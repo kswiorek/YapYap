@@ -91,6 +91,27 @@ actual suspend fun pickImage(): LocalFile? {
     return withContext(Dispatchers.IO) { picked.toLocalFile() }
 }
 
+actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? {
+    val portal = PortalFileDialogs.available
+    val picked = if (portal != null) {
+        val globs = extensions.flatMap { listOf("*.$it", "*.${it.uppercase()}") }
+        portal.openOne(title, PortalFileFilter(filterName, globs))
+    } else {
+        withContext(Dispatchers.Main) {
+            val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+            // As in pickImage: the name filter on Linux and macOS, the wildcard file name on Windows.
+            dialog.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in extensions }
+            dialog.file = extensions.joinToString(";") { "*.$it" }
+            dialog.isVisible = true
+            dialog.files.firstOrNull()
+        }
+    } ?: return null
+    return withContext(Dispatchers.IO) {
+        require(picked.length() <= maxBytes) { "${picked.name} is larger than $maxBytes bytes" }
+        picked.readText()
+    }
+}
+
 /**
  * One target for the element's lifetime. Showing the drop overlay recomposes the chat mid-drag; a
  * target rebuilt then is not the one the drag entered, so the first drop was lost and the overlay

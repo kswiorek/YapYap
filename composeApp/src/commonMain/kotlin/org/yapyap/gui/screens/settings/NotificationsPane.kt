@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.SoonChip
@@ -12,11 +13,13 @@ import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.backgroundModeChoice
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.settings_background
 import yapyap.composeapp.generated.resources.settings_background_always_on
 import yapyap.composeapp.generated.resources.settings_background_desc
 import yapyap.composeapp.generated.resources.settings_background_periodic
+import yapyap.composeapp.generated.resources.settings_background_push
 import yapyap.composeapp.generated.resources.settings_badges
 import yapyap.composeapp.generated.resources.settings_badges_desc
 import yapyap.composeapp.generated.resources.settings_desktop_notif
@@ -24,13 +27,11 @@ import yapyap.composeapp.generated.resources.settings_desktop_notif_desc
 import yapyap.composeapp.generated.resources.settings_nav_notifications
 import yapyap.composeapp.generated.resources.settings_notify_focused
 import yapyap.composeapp.generated.resources.settings_notify_focused_desc
-import yapyap.composeapp.generated.resources.settings_push
-import yapyap.composeapp.generated.resources.settings_push_desc
 import yapyap.composeapp.generated.resources.settings_sound
 import yapyap.composeapp.generated.resources.settings_sound_desc
 
 @Composable
-fun NotificationsPane(session: YapSession) {
+fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     val prefs by session.prefsController.prefs.collectAsState()
     val notifications = prefs.notifications
     PaneTitle(stringResource(Res.string.settings_nav_notifications))
@@ -78,8 +79,9 @@ fun NotificationsPane(session: YapSession) {
         SettingsRow(stringResource(Res.string.settings_background), stringResource(Res.string.settings_background_desc)) {
             YapChipChoice(
                 options = listOf(
-                    stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,
+                    stringResource(Res.string.settings_background_push) to BackgroundMode.PUSH,
                     stringResource(Res.string.settings_background_periodic) to BackgroundMode.PERIODIC,
+                    stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,
                 ),
                 selected = notifications.background,
                 onSelect = { mode ->
@@ -88,5 +90,7 @@ fun NotificationsPane(session: YapSession) {
             )
         }
     }
-    SettingsRow(stringResource(Res.string.settings_push), stringResource(Res.string.settings_push_desc)) { SoonChip() }
+    if (LocalCapabilities.current.pushNotifications && notifications.background == BackgroundMode.PUSH) {
+        PushWakeRows(session, runtime)
+    }
 }

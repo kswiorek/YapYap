@@ -54,6 +54,15 @@ jnativehook = "2.2.2"
 qrcodeKotlin = "4.5.0"
 # QR decoding for the Android scanner and the JVM invite test (Apache-2.0).
 zxing = "3.5.3"
+# Push wakes (docs/mobile/push-notifications.md). FCM in the play flavor only, without the Google Services plugin:
+# Firebase is initialized at run time from a gateway's public identifiers. Its POM declares Play services' tasks and
+# basement runtime-only, so the two the app calls (the token's Task, the availability check) are named here at the
+# versions firebase-messaging asks for.
+firebaseMessaging = "26.0.3"
+playServicesBasement = "18.9.0"
+playServicesTasks = "18.4.1"
+# UnifiedPush in both flavors (Apache-2.0, no Play services); decrypts RFC 8291 itself.
+unifiedpushConnector = "3.3.6"
 
 [libraries]
 android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "androidDriver" }
@@ -111,6 +120,10 @@ jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jnativehook = { module = "com.github.kwhat:jnativehook", version.ref = "jnativehook" }
 qrcode-kotlin = { module = "io.github.g0dkar:qrcode-kotlin", version.ref = "qrcodeKotlin" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
+play-services-basement = { module = "com.google.android.gms:play-services-basement", version.ref = "playServicesBasement" }
+play-services-tasks = { module = "com.google.android.gms:play-services-tasks", version.ref = "playServicesTasks" }
+unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpushConnector" }
 dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbusJava" }
 dbus-java-transport-native-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbusJava" }
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdownRenderer" }

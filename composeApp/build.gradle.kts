@@ -122,9 +122,13 @@ kotlin {
                 implementation(libs.androidx.camera.lifecycle)
                 implementation(libs.androidx.camera.view)
                 implementation(libs.zxing.core)
+                // UnifiedPush wakes in both of :androidApp's flavors (FOSS, no Play services); FCM is the play
+                // flavor's, in :androidApp alone (docs/mobile/push-notifications.md, Settled Decision 6).
+                implementation(libs.unifiedpush.connector)
             }
             getByName("androidHostTest").dependencies {
                 implementation(libs.kotlin.test)
+                implementation(libs.kotlinx.coroutinesTest)
                 implementation(libs.zxing.core)
             }
         }

@@ -54,7 +54,7 @@ Components read individual fields; only the settings screens write.
 | Devices                                                        | **ready**                                           | Real: `identity` + `account`.                                                                              |
 | Family Centre / Nitro / Boost / Subscriptions / Gift / Billing | **out**                                             | Commerce does not exist. Do not stub.                                                                      |
 | Voice & Video                                                  | **ready (audio)**                                   | Voice & Video (§3.4a): devices, processing, push-to-talk, mic test, camera and its preview.    |
-| Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently); push and sounds settings are stubs. |
+| Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
 | Appearance                                                     | **mostly ready**                                    | Theme (dark), accent, density, message display, text size, motion are real; light/custom themes are stubs. |
@@ -88,12 +88,25 @@ No editable fields — changing identity is a network event, not a setting.
 | Show mention badges               | switch  | on *(mentions aren't a backend feature — see note)* |
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
-| In the background                 | chips   | Always on (Android only; Periodic is the other)     |
+| In the background                 | chips   | Push (Android only; Periodic, Always on the others) |
 
 **In the background** (`NotificationPrefs.background`, shown where `backgroundModeChoice()` is true: Android) is
 how the node runs while the app is off screen. *Always on* keeps it in a foreground service; *Periodic* stops it a
 minute after the app leaves the screen and boots it for a short sync window every 15 to 45 minutes (WorkManager and
-JobScheduler's batching; less often in Doze). See [`../mobile/plan.md`](../mobile/plan.md) Phase 4.
+JobScheduler's batching; less often in Doze). See [`../mobile/plan.md`](../mobile/plan.md) Phase 4. *Push* is
+Periodic plus a push wake when a message or a call comes ([`../mobile/push-notifications.md`](../mobile/push-notifications.md)
+P7).
+
+While it is *Push*, the pane adds the push rows (`PushWakeRows`, where `Capabilities.pushNotifications` is set:
+Android; P8 there):
+
+| Row                 | Control                                   | Source                                                          |
+|---------------------|-------------------------------------------|-----------------------------------------------------------------|
+| Push wakes          | status text                               | `AndroidPushManager.status`, the endpoint's host                |
+| Push method         | chips: Automatic / FCM / UnifiedPush      | `PushPrefs.provider`; play build only                           |
+| Push gateway        | radio list: Automatic + each gateway      | `PushPrefs.preferredGatewayId`, `push.gateways` for the method  |
+| UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
+| Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
 
 > **Note:** YapYap has no mention system yet. Render the mention rows with the `Soon` chip rather
 > than hiding them, so the notification model stays visible as it fills in.
@@ -199,7 +212,12 @@ Split into three sub-pages:
 
 1. **Members** — admin roster (see `04` S9).
 2. **Devices** — self-service devices/account.
-3. **Advanced** — the generic renderer below.
+3. **Push gateway** — desktop only (`Capabilities.pushGateway`): whether this device wakes the network's phones,
+   what it forwarded and its last failure; Firebase set up through a form (the four public identifiers, filled in
+   by hand or from `google-services.json`, and the service-account key, pasted or picked, kept in the OS keyring),
+   or UnifiedPush only; "Remove Firebase" and "Turn off" confirm first
+   ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) P8).
+4. **Advanced** — the generic renderer below.
 
 ---
 

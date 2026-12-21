@@ -21,10 +21,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK and run the Android host tests
+      # Both flavors' debug APKs; the foss flavor's release classpath is checked for Google services.
+      - name: Build debug APKs and run the Android host tests
         run: |
           chmod +x gradlew
-          ./gradlew :androidApp:assembleDebug :core:testAndroidHostTest :composeApp:testAndroidHostTest -PenableAndroid=true --console=plain
+          ./gradlew :androidApp:assembleDebug :androidApp:checkFossDependencies :core:testAndroidHostTest :composeApp:testAndroidHostTest -PenableAndroid=true --console=plain
 
       - name: Upload test reports
         if: failure()

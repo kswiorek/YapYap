@@ -1,6 +1,6 @@
 # Push notifications and proper process management
 
-Status updated 2026-12-19 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
+Status updated 2026-12-20 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
 fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
 [Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
 [Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
@@ -9,7 +9,14 @@ WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--w
 (router wake dispatcher and push gateway; see its
 [Status](#phase-p4--router-push-engine-pushwakedispatcher--pushgatewayservice)); **P5 done 2026-12-19** (runtime
 `PushService`, gateway setup and the headless import bootstrap; see its
-[Status](#phase-p5--runtime-api-pushservice--headless-gateway-bootstrap)); **P6 is next.** The gateway announcement
+[Status](#phase-p5--runtime-api-pushservice--headless-gateway-bootstrap)); **P6 done 2026-12-20** (`play`/`foss`
+flavors, cold-start Firebase, the FCM and UnifiedPush services and `AndroidPushManager`; on-device wake delivery is
+left to the owner; see its [Status](#phase-p6--android-playfoss-flavors-cold-start-fcm-init--unifiedpush-receiver));
+**P7 done 2026-12-20** (the push background mode, wake windows held by `NodeService` or an expedited worker, a
+non-sticky service outside always-on; the device walkthrough is left to the owner; see its
+[Status](#phase-p7--android-process-management-backgroundmodepush--wake-hold)); **P8 done 2026-12-20** (the desktop's
+push gateway pane and the Android push rows; seeing them is left to the owner; see its
+[Status](#phase-p8--gui-settings-gateway-management--mobile-push-controls)); **P9 is next.** The gateway announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -183,9 +190,12 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
   — done 2026-12-19, see its Status
 - [x] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
   — done 2026-12-19, see its Status
-- [ ] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
-- [ ] **P7** — Android process management (`BackgroundMode.PUSH`, wake sync hold, non-sticky `NodeService`, `BootReceiver`)
-- [ ] **P8** — GUI settings (Gateway setup/status on desktop; Push mode, gateway picker & UnifiedPush on Android)
+- [x] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
+  — done 2026-12-20, see its Status (wake delivery on a device still to be seen by the owner)
+- [x] **P7** — Android process management (`BackgroundMode.PUSH`, wake sync hold, non-sticky `NodeService`, `BootReceiver`)
+  — done 2026-12-20, see its Status (the device walkthrough is the owner's)
+- [x] **P8** — GUI settings (Gateway setup/status on desktop; Push mode, gateway picker & UnifiedPush on Android)
+  — done 2026-12-20, see its Status (seeing the screens is the owner's)
 - [ ] **P9** — Real-phone verification (Xiaomi + GrapheneOS), battery & Stage 2 decision, documentation updates
 
 ---
@@ -1053,7 +1063,7 @@ Caveats:
   reconcile leaves the committed entry as it is. `off` still withdraws the entry. A slot it can't delete is logged
   (`PUSH_GATEWAY_SETUP_FAILED`) and stays in the keyring, unused, until the next `off`.
 - Until a headless launcher exists, the node is the desktop app (`FULL_CLIENT`). The import file goes in its data
-  directory.
+  directory, or, since P8, the desktop's Settings → Push gateway does the same.
 
 **Goal.** Expose push gateway management and mobile push target registration through `OrchestratorRuntime.push`, plus
 enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gateway without a GUI.
@@ -1109,6 +1119,134 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
 ---
 
 ### Phase P6 — Android `play`/`foss` flavors, cold-start FCM init & UnifiedPush receiver
+
+**Status: done 2026-12-20**, except wake delivery on a device, which is the owner's (last item). What landed, and
+where it differs from the plan below:
+
+- **Flavors** (`androidApp/build.gradle.kts`). Dimension `distribution`, flavors `play` and `foss`, same package
+  (the debug build stays `org.yapyap.debug`). `dependenciesInfo` is still off.
+  - **play only:** `firebase-messaging` 26.0.3, with `play-services-tasks` 18.4.1 and `play-services-basement` 18.9.0
+    declared beside it. Firebase's POM declares those two runtime-only, and `PlayFcmBridge` compiles against `Task`
+    and `GoogleApiAvailabilityLight`. There is no Google Services plugin.
+  - **Both flavors:** `org.unifiedpush.android:connector` 3.3.6 goes in `composeApp`'s androidMain, not in
+    `androidApp`: the service and the manager that use it are flavor-free and live there.
+  - **`:androidApp:checkFossDependencies`** walks the resolved graph of `fossReleaseRuntimeClasspath`. It fails on a
+    `com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport` module. It is wired into
+    `check` and run by both workflows. Pointed at the play classpath it fails, listing them. It walks the graph, not
+    the artifacts: `composeApp`'s AGP artifact variants are ambiguous without an artifact type.
+  - **Workflows.** `android-release.yml` runs the check, builds both flavors and names each APK
+    `YapYap-<version>-<flavor>-<abi>.apk` (AGP's output is now `apk/<flavor>/release/androidApp-<flavor>-<abi>-release.apk`),
+    with checksums beside them. `android.yml` builds both debug APKs and runs the check.
+- **The flavor bridge is two narrow interfaces, not one** (`composeApp/src/androidMain`):
+  - `FcmBridge` (`isAvailable`, `initialize`, `token`, `deleteToken`) is the only per-flavor part. `YapYapApplication`
+    is now abstract with `createFcmBridge(): FcmBridge?`. Each flavor's `FlavorApplication` (the manifest's
+    `android:name`) returns `PlayFcmBridge` or null. **`initialize` takes the four identifiers as strings**:
+    `:androidApp` sees no core type (it depends on `:composeApp` only, and `:composeApp` uses the core as
+    `implementation`).
+  - `UnifiedPushBridge` (`distributors`, `defaultDistributor`, `register(distributor, vapidPublicKey)`, `unregister`)
+    is `ConnectorUnifiedPushBridge` in both flavors. It uses `saveDistributor` and then `register`, and the
+    connector's `resolveDefaultDistributor` only when it is `Found`.
+  - Saving the four identifiers, the token and the distributor list are done by the manager, not the bridge (below).
+- **`play`** (`androidApp/src/play`): the manifest removes `FirebaseInitProvider` and declares
+  `YapFirebaseMessagingService`. In the release manifest it comes before Firebase's own service, which has priority
+  -500. `onMessageReceived` logs the delivered and original priority and hands the urgency to the hook.
+  `onNewToken` tells the manager to read the token again; the token is never logged.
+  - **Not stored while the node is stopped:** the next Running pass asks Firebase for the token, so a refresh that
+    came while stopped is published then.
+  - **Registration tokens are deprecated.** firebase-messaging 25.1.0 (June 2026) deprecated `getToken`,
+    `deleteToken` and `onNewToken` for Firebase installation IDs. The new flow is `register()`, `onRegistered(fid)`
+    and `unregister()`, and it needs `<meta-data android:name="firebase_messaging_installation_id_enabled"
+    android:value="true"/>`. The flag makes the token calls throw. The HTTP v1 send then goes to `message.fid`, and
+    `message.fid` refuses tokens. P3's `FcmClient` sends `message.token`, which Google calls deprecated and "will be
+    removed in the future", with no date. So the shell keeps the token flow that P0 tested, with
+    `@Suppress("DEPRECATION")` and the reason in `PlayFcmBridge`'s KDoc.
+  - **Moving to IDs is one change across the gateway's sender and this bridge**, and it needs a check on a phone
+    that a runtime-initialized default app registers an ID. That is an open item for P9 or after (see the end of
+    this list).
+- **UnifiedPush:** `YapUnifiedPushService` (a connector `PushService`, declared in the main manifest).
+  - `onNewEndpoint` decodes the keys and hands the endpoint to the manager; keys that don't decode count as
+    `INTERNAL_ERROR`.
+  - `onMessage` takes only a message the connector decrypted. A plain POST to the endpoint is logged and dropped,
+    since anyone who has seen the endpoint can send one.
+  - `onRegistrationFailed` maps `FailedReason` to `UnifiedPushFailure`.
+  - **`onUnregistered` does not clear the target itself.** The manager drops the registration and reconciles, which
+    clears the target when no other distributor is left. A distributor still installed is remembered as declined
+    (`declinedDistributor`), because the user unregistered on its screens. One that was uninstalled can be chosen
+    again.
+- **`AndroidPushManager`** (`composeApp/src/androidMain`), built and started by `YapYapApplication`.
+  - It reconciles while a node is `Running`, on each change of `push.gateways`, of the prefs, or of what FCM or the
+    distributor reported, one pass at a time on the latest. Its `status` is a closed `AndroidPushStatus` for P8,
+    including `RestartRequired`, `WaitingForDistributor`, `DistributorRefused` and `PublishRefused`. Nothing shows it
+    yet.
+  - **FCM gateway order:** the preferred one, then the one the committed target names, then one of the Firebase
+    project this process already runs, then the first. A withdrawn gateway falls to the next.
+  - **A project other than the process's** is saved and reported as `RestartRequired(gateway)`, and the target stays
+    as it was. The manager doesn't end the process itself: restarting it is P7's process management, and telling the
+    user is P8.
+  - **UnifiedPush distributor order:** the picked one, then the registered one, then the system default. None
+    installed, or several with none picked, is `Unavailable(NO_DISTRIBUTOR)`. Its wakes go through the preferred
+    gateway when that one has a VAPID key.
+  - **`VAPID_REQUIRED`** retries once through the first gateway with a key, or waits for one.
+  - **A registration is sent again** only when what is asked changes, or once per run while unanswered. Some
+    distributors may give a new endpoint, and so a new chain event, for each registration.
+  - **Auto** takes FCM when the bridge is there, Play services are available and a gateway offers FCM. Otherwise it
+    takes UnifiedPush. A switch to FCM unregisters the distributor only once a token was issued.
+  - **What is not used is withdrawn:** the token deleted, the distributor unregistered, the target cleared.
+  - **foss never reaches Firebase.** Its bridge is null, so a saved FCM project is dropped and an FCM choice is
+    `Unavailable(NO_PLAY_SERVICES)`.
+  - **Cold start:** `initOnColdStart()` in `onCreate` initializes `[DEFAULT]` from the saved project, before an FCM
+    delivery can arrive.
+  - **Storage:** the saved project and the UnifiedPush registration are one file,
+    `noBackupFilesDir/push-registration.json`, written to a temporary file and moved into place. It is not the plan's
+    `push-fcm-config.json`. A missing or unreadable file reads as no registration. It holds no token, and the
+    endpoint's keys and URL never reach `toString` or the log.
+- **Prefs come in P6, not P7:** the manager reads them. `UiPreferences.push` is `PushPrefs(provider =
+  PushProviderChoice.AUTO, preferredGatewayId, unifiedPushDistributor)`. Old files decode with the defaults
+  (`ignoreUnknownKeys` and defaults, as `init_oldFileWithStringThemeAndRemovedFields_decodes` covers). No screen sets
+  them yet (P8).
+- **The hook** is `BackgroundRunner.onPushWake(source, urgency)`, not `app.onPushWake`. It only logs
+  (`YapYapPush`: "Push wake through FCM for a CALL"); P7 starts the node from it. The urgency comes from the wake
+  marker, parsed in the shell (`PushWakeUrgency.fromMarker`, FCM data or WebPush JSON body). The core's
+  `PushWakeMarker` is internal to `transport/push`, and an unknown or missing code is a message. `NodeService`'s
+  special-use description still says no push server wakes it; P7 changes that along with the service.
+- **R8 and the APKs.** `assemblePlayRelease` and `assembleFossRelease` build; on this phone host that took 46 minutes.
+  - **The foss dex has no `com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport`
+    class**, and its manifest has no Google component or permission. The play dex keeps by name every registrar and
+    backend Firebase finds through meta-data, plus `YapFirebaseMessagingService`, `YapUnifiedPushService` and
+    `FlavorApplication`. Neither manifest has `FirebaseInitProvider`.
+  - **No new keep rule:** Firebase's consumer rules, AAPT's manifest rules and the default Parcelable rule cover the
+    rest, and the connector calls Tink's WebPush primitives directly, without keysets or protobuf.
+    `proguard-rules.pro`'s header says so.
+- **Tests** (`composeApp/src/androidHostTest`, hand-written doubles in `AndroidPushTestFixtures.kt`).
+  - `AndroidPushManagerTest` (23) covers:
+    - FCM: publish and save the project; a new token published while the same one publishes nothing; the gateway
+      order and the fallbacks when one is withdrawn; another project asking for a restart; cold start; the token
+      failure that keeps UnifiedPush.
+    - UnifiedPush: no Play services; foss refusing FCM; `VAPID_REQUIRED` once and waiting for a gateway; a VAPID
+      gateway withdrawn; the two unregister cases; several distributors; the once-per-run resend; and the endpoint
+      published.
+    - Choices: Off and UnifiedPush withdrawing FCM, and a refused publish.
+  - `PushWakeUrgencyTest` (4) and `PushRegistrationFileTest` (3, real files) cover the marker and the file.
+- **Not done here; the owner's** (ground rule: real-phone runs and Firebase credentials):
+  - **Wake delivery on a device.** Both services are in both release manifests and their parsing is tested, but no
+    FCM or UnifiedPush wake was delivered on a phone in P6. Neither was a release APK's cold-start registration.
+    No emulator runs on this host, and the phone here is the owner's.
+  - **A UnifiedPush check on the debug build:**
+    1. Install `ntfy` and `installPlayDebug` or `installFossDebug`. Auto picks ntfy as the only distributor.
+    2. Wait for the endpoint's host under Settings → Notifications (shown since P8), or for the `SetPushTarget`
+       event.
+    3. Close the link (the push mode, which since P7 is the only one that registers; node stopped).
+    4. Send a message to that account from the desktop.
+    5. `adb logcat -s YapYapPush` should show "Push wake through UnifiedPush for a MESSAGE" (since P7 followed by
+       how it was held, and the node boots; P7's Status has the whole walkthrough).
+  - **The FCM check** needs a gateway with the owner's Firebase project (P5's import file), then the same steps on
+    the play build.
+  - **Open item: installation IDs** instead of registration tokens (above). This is a protocol-side change
+    (`FcmClient` to `message.fid`) plus the bridge and the manifest flag. Decide before P9's real-phone run;
+    recommended there, once a runtime-initialized app is seen registering an ID.
+- **Standards** (owner decision, 2026-12-20): `global/release-build.md` gains "The foss flavor carries no Google
+  services" (the `checkFossDependencies` gate), and `frontend/gui-boundary.md` gains "An interface `:androidApp`
+  implements takes plain values".
 
 **Goal.** Wire Android push reception for both flavors: `play` (runtime-initialized FCM + UnifiedPush) and `foss`
 (UnifiedPush only, zero Play Services), without violating `GuiApiBoundaryTest` or R8 release builds.
@@ -1194,6 +1332,117 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
 
 ### Phase P7 — Android process management (`BackgroundMode.PUSH` & wake hold)
 
+**Status: done 2026-12-20**, except the device walkthrough, which is the owner's (last item). What landed, and where
+it differs from the plan below:
+
+- **`BackgroundMode.PUSH`** (`"push"`) is the default of `NotificationPrefs.background`, so a new install (no
+  `ui-prefs.json`) takes it.
+  - **A saved file keeps its mode** (Settled Decision 8). The preferences encode their defaults, so every file
+    written since the mode came (mobile Phase 4) holds one. An install that never changed it stays always on;
+    moving those installs to push too would be the owner's call (`plan.md`, still open).
+  - **"Periodic until configured" needs no switch.** The push mode is the periodic mode plus wakes, so until a
+    gateway or a distributor is there to register with, it simply syncs periodically, and it registers as soon as
+    one is.
+  - The Notifications pane offers Push, Periodic and Always on, with a description of each. The push method,
+    gateway and distributor controls are P8's.
+  - `PushPrefs` came in P6, since the manager reads it.
+- **Only the push mode registers for push.** `UiPreferences.activePush()` is the user's `push` in the push mode
+  and the same with `provider = OFF` in the others, and `AndroidPushManager` reads that. Leaving the push mode
+  withdraws the target the next time the node runs. A wake from a registration not yet withdrawn opens a window in
+  the periodic mode as in the push mode; in the always-on mode it only starts `NodeService`.
+- **`BackgroundRunner` is host-tested now**, through two ports: `BackgroundNode` (`SessionBackgroundNode` over
+  `YapSession`) and `BackgroundPlatform` (`AndroidBackgroundPlatform`: `NodeService`, WorkManager, the process).
+  The periodic logic is the same, and the push mode runs it: no resident service, the activity's resume boots the
+  node, it lingers 1 minute after the app leaves the screen, and a call runs `NodeService` until it ends.
+  - **The fallback sync keeps the periodic mode's cadence**, a 15-minute request. The plan's "slow fallback (e.g.
+    30–60 min)" was not adopted, since nothing measured says what a longer one saves or costs. P9's battery
+    numbers decide it (owner).
+- **The wake window** (`BackgroundRunner.onPushWake()`):
+  - **Ignored** while the app is on screen with its node running.
+  - **It lasts `SYNC_WINDOW` (3 minutes), the periodic run's window**, not a window of seconds. P0's 4.9–6.4 s to
+    the waiting message and 16 s self-dial were emulator numbers with Tor's state cached; P9 decides whether real
+    phones let it be shorter. A wake while a window is open moves its end to a full window from that wake: one boot
+    and one service start for a burst.
+  - **Both sources try `NodeService` first:** the high-priority FCM exemption, or a distributor's raise to the
+    foreground. When Android refuses it (`NodeService.start` now returns false), an expedited `PushWakeWorker`
+    holds the window: unique work `wake`, `APPEND_OR_REPLACE`, `NetworkType.CONNECTED`, and
+    `RUN_AS_NON_EXPEDITED_WORK_REQUEST` out of quota. This differs from the plan, where FCM had no fallback: an FCM
+    message that FCM delivers at normal priority brings no exemption.
+  - **The worker is idempotent:** a run holds at least a full window from its own start, so a run that waited for a
+    network, was stopped, or comes again after the process died still syncs.
+  - **The window's end is decided under a lock together with the wakes**, so a wake either moves the end or opens
+    the next window; it is never lost between the two.
+  - **A ringing call holds the node:** every hold (sync, linger, wake) waits for a call ringing here to stop
+    (`AndroidCallSink.ringing`, bounded by the core's 45 s `callRingWindow`). The periodic mode gains this too. An
+    active call keeps the node and the service as before, and the node lingers when it ends off screen.
+  - **Not done: extending the window while messages arrive.** The dispatcher sends no wake to a device with an open
+    link, so messages over the window's link don't extend it. A conversation that goes on past the window costs
+    another wake and boot. P9 shows whether that matters.
+  - **The urgency changes nothing.** A call's wake is held by its ringing. P6's `PushWakeSource` went, since
+    nothing branched on it. Each service logs the wake and its `PushWakeHandling` (`IGNORED`, `EXTENDED`,
+    `SERVICE`, `WORKER`, `ALWAYS_ON`): `Push wake through FCM for a MESSAGE: SERVICE; delivered at high priority,
+    sent at high` (tag `YapYapPush`).
+- **`NodeService`**:
+  - A start runs only while `BackgroundRunner.serviceWanted()` says so: always on, a call, or a wake window.
+  - It returns `START_STICKY` only in the always-on mode, and `START_NOT_STICKY` otherwise.
+  - A wake window's notification reads "Getting new messages" and "Woken by a push, for a few minutes".
+  - The special-use subtype in the manifest now describes push wakes.
+- **`BootReceiver`** starts the service in the always-on mode only, as before; the push mode joins the periodic one.
+- **A restart for another Firebase project** (left to P7 by P6). `AndroidPushManager.restartPending` is true while
+  the saved project is another than the one this process initialized. Unlike `RestartRequired`, it outlives the
+  node.
+  - When a hold ends with the node stopped, nothing wanting the service and a restart pending, the runner ends the
+    process. `AndroidBackgroundPlatform.endProcess` doesn't while an activity is visible (importance foreground or
+    visible). It flushes the preferences first.
+  - The next start initializes the saved project and publishes the new target. That start may be WorkManager
+    running the interrupted job again, a periodic run, a wake through the old target (still published until then),
+    or the user.
+- **The battery exemption** is still asked only in the always-on mode (`MainActivity`). P8 may offer it in the
+  UnifiedPush settings.
+- **No new keep rule.** WorkManager's consumer rules keep a worker it reaches by name (`-keepnames` on every
+  `ListenableWorker`, its constructors kept), and `PushWakeWorker` is referenced from its request.
+- **Tests** (`composeApp/src/androidHostTest`, virtual time through `testScheduler.timeSource`, hand-written doubles
+  in `BackgroundTestFixtures.kt`: `FakeOrchestrator`, `FakeBackgroundNode`, `RecordingBackgroundPlatform`):
+  - `BackgroundRunnerTest` (15) covers:
+    - The window: it opens and ends, boots the node and starts the service, and stops both. A coalesced wake moves
+      the end with one boot. A wake after the end opens a new window. A wake on screen is ignored.
+    - Holds: a call at the window's end keeps the node and the service, then lingers; a ringing call holds until it
+      stops.
+    - Fallback: a refused service gets the worker, and a second wake only extends.
+    - The worker rerun in a new process holds a whole window.
+    - Always on: a wake only starts the service.
+    - Restart: the process ends at the window's end when a restart is pending, not otherwise, and not with the app
+      back on screen.
+    - Periodic linger, and the switch to always on.
+  - `AndroidPushManagerTest` +2 (`restartPending`).
+  - `UiPreferencesControllerTest` +2 (a new install takes push; a saved mode is kept) and `UiPreferencesTest` (2,
+    `activePush`).
+- **The gate** (`check :core:testAndroidHostTest :composeApp:testAndroidHostTest`, with both debug APKs and
+  `lintPlayDebug`):
+  - `composeApp` Android host tests pass, 635 of 635. The core is unchanged: 2384 Android host and 2966 JVM tests,
+    all passing. `GuiApiBoundaryTest` passes.
+  - `checkFossDependencies`, `checkComposeStringValues` and lint of both flavors pass. Lint shows the same warnings
+    as before the flavors, none in a file P7 changed beyond a comment.
+  - Only the two known host-only failures remain, as in P6: `:core:verifyCommonMainYapYapDatabaseMigration` (the
+    SQLite native) and 85 `composeApp` jvmTest failures in the same 14 GUI classes, all `HeadlessException`.
+  - `assemblePlayRelease` and `assembleFossRelease` build (40 minutes on this phone host). R8 keeps
+    `org.yapyap.PushWakeWorker` by name with its `(Context, WorkerParameters)` constructor in both, as it keeps
+    `SyncWorker`. The foss dex still has no `com.google.firebase`, `com.google.android.gms` or
+    `com.google.android.datatransport` class.
+- **Not done here; the owner's** (no emulator runs on this host, and the phone is the owner's):
+  - **The walkthrough on a device**, debug build, push mode, a desktop peer in the same network:
+    1. `am kill org.yapyap.debug` with the app off screen. That ends the process without the stopped state, unlike
+       a force stop, which drops wakes (P0).
+    2. Send a message from the desktop.
+    3. `adb logcat -s YapYapPush` shows the wake and `SERVICE`, or `WORKER` (UnifiedPush on API 31 in P0).
+    4. The message notifies.
+    5. About 3 minutes later `adb shell dumpsys activity services org.yapyap.debug` lists no `NodeService`.
+    6. Run it with FCM on the play build (a gateway with the owner's Firebase project) and with ntfy on the foss
+       build.
+    7. Optionally ring a call from the desktop: it rings, and the node stays up until it stops ringing.
+  - **Owner choices:** the fallback cadence in the push mode (kept at 15 minutes), the wake window (kept at 3
+    minutes), and whether existing always-on installs move to push.
+
 **Goal.** Replace continuous background execution with push-driven wake holds, keeping periodic sync as fallback and
 `ALWAYS_ON` as opt-in.
 
@@ -1257,6 +1506,113 @@ delivers message & call alerts, and shuts down cleanly afterwards.
 ---
 
 ### Phase P8 — GUI settings (Gateway management + Mobile push controls)
+
+**Status: done 2026-12-20**, except seeing the screens, which is the owner's (last item). What landed, and where it
+differs from the plan below:
+
+- **Desktop: Settings → Network → Push gateway** (`PushGatewayPane` and `PushGatewayController`,
+  `gui/screens/settings`). It shows where `Capabilities.pushGateway` is set, the desktop. A phone's node runs only
+  now and then, so Android and iOS don't show it.
+  - **The status** is `runtime.push.localGatewayStatus`. A running gateway shows its Firebase project, whether VAPID
+    is on, the wakes forwarded since start, and the last failure with its time.
+  - **Off:** "Set up" under Firebase opens the setup form. "Turn on" under UnifiedPush only calls
+    `enableVapidOnlyGateway` at once.
+  - **Running:** "Change" opens the form with the identifiers this device publishes, read from its own `gateways`
+    entry. A VAPID-only gateway shows "Set up" instead. The key file is never read back, so a change asks for it
+    again; a new key of the same project replaces the key without a chain event (P5).
+  - **Confirmations:** "Remove Firebase" and "Turn off" each ask first (`ConfirmDialog`), since the phones using the
+    gateway lose a way to be woken.
+  - **The setup form** (`YapFormDialog`, so a `YapModal`) has:
+    - the four identifiers, and "Fill in from google-services.json", which takes its app for `org.yapyap`, else its
+      first;
+    - the service-account key, pasted into a masked one-line field or picked with "Choose file".
+  - **Checks before sending:** under the key, the form names the key's project, says it isn't a key file, or says it
+    belongs to another project. Save is enabled only with all four identifiers and a key of their project. A note says
+    the key stays in this device's keyring.
+  - **The core still checks everything (P5).** A refusal shows in the form, which stays open
+    (`RefusalText.pushGateway`); an edit clears it. The identifiers are trimmed; the key is sent as given.
+  - **The key is never printed:** `GatewayForm.toString` names only the project (the secrets standard).
+  - **Read-only:** while the chain hasn't confirmed this device, the pane's actions are hidden (`LocalReadOnly`), as
+    in the other panes.
+  - **`pickTextFile`** (a new `expect` in `gui/platform/LocalFiles`) is the desktop's one-file picker: the portal or
+    the AWT dialog, with a `.json` filter. It reads the whole file, up to `FirebaseFiles.MAX_FILE_BYTES` (64 KB, only
+    against a large file picked by mistake). Android and iOS throw, as they do for other file actions they lack;
+    neither shows the pane.
+- **Android: the push rows** (`PushWakeRows`) under Settings → Notifications → In the background, while that is
+  Push. It is an `expect` composable whose desktop and iOS actuals draw nothing, gated on
+  `Capabilities.pushNotifications`, now true on Android. The "Push notifications — Soon" row is gone.
+  - **Push wakes:** `AndroidPushManager.status` in words, with the gateway owner's name and the distributor's name
+    from the launcher. It says one of:
+    - woken through FCM by X's gateway, or through ntfy at the endpoint's host, such as `ntfy.sh` (and by X's
+      gateway), or waiting for ntfy;
+    - a restart needed to switch to another Firebase project;
+    - no FCM gateway, no Play services, or no UnifiedPush app (none installed, or none picked);
+    - a distributor's refusal (VAPID required, action required, network, internal);
+    - a refused publish (`RefusalText.globalText`), or a failure.
+  - **Push method** (Automatic, FCM, UnifiedPush) shows in the play build only. The foss build has only UnifiedPush,
+    so it shows no such row, unless an FCM choice saved by the play build (same package, same key) must be undone.
+  - **Push gateway:** "Automatic" and one radio row per gateway: the owner's avatar and name, the device's name, what
+    it offers, and "In use".
+    - With FCM in use the FCM gateways are listed. With UnifiedPush the VAPID ones are, and only when there is one,
+      since UnifiedPush needs no gateway.
+    - With FCM and no gateway, the empty state points to a desktop's Settings → Push gateway.
+    - A picked gateway that was withdrawn shows as Automatic: the manager falls back, and the pick is kept.
+  - **UnifiedPush app:** "Automatic" (the system's default, or the only one installed) and one row per installed
+    distributor. With none installed, it says to install one, such as ntfy.
+  - **Picking a distributor forgets its decline** (`AndroidPushManager.onDistributorPicked`). P6 never chose again a
+    distributor that had unregistered from its own screens, "until the user picks it", but a pick in the prefs
+    couldn't undo that.
+  - **The battery exemption** ("Start at once in the background", Allow) is offered while UnifiedPush may be in use
+    and the app has none. It opens Android's request, or Android's list where a phone has no request. `MainActivity`
+    still asks for it only in the always-on mode.
+  - **Coming back to the screen rereads** the installed distributors and the exemption, and the manager reconciles
+    again (`recheck`). Without that, a distributor installed after the guidance was registered with only at the next
+    node start or prefs change.
+  - **One pure function**, `PushWakeSettings.of` (androidMain), decides which method, gateways and distributors
+    show, so it is host-tested.
+- **Shared:** `YapRadioRow` (`gui/components`) is a choice row with a radio mark and a 48 dp touch target;
+  `AccountPickRow` is built on it now. The strings are in `strings_push.xml`, the refusals in `strings_copy.xml`.
+- **Where it differs from the plan:**
+  - The gateway picker has no online status (P5 dropped it). It shows the owner and "In use" instead.
+  - There is no Off choice under Push: the Periodic mode is that.
+  - The plan's "Enable Push Gateway (FCM + UnifiedPush VAPID)" is "Set up" under Firebase: setting up FCM makes the
+    VAPID key too (P5).
+- **Tests:**
+  - `PushGatewayControllerTest` (18, commonTest) covers:
+    - Nothing is sent for a malformed key, a key of another project, or a blank identifier.
+    - A complete form sends trimmed identifiers and closes.
+    - The core's `ProjectIdMismatch` stays in the open form, and an edit clears it.
+    - A throw keeps the form and reports the failure; a second call while one runs is ignored.
+    - Opening with the published identifiers leaves the key empty.
+    - Filling from a google-services.json, and an unreadable one.
+    - VAPID-only, and its refusal; Remove Firebase and Turn off after confirming, refused, and cancelled.
+    - `toString` leaves the key out.
+  - `FirebaseFilesTest` (6) covers the key check (a key, blank, seven malformed cases) and google-services.json (the
+    release app among several, only another app, four files that aren't one).
+  - `PushWakeSettingsTest` (13, androidHostTest) covers the methods per build, the lists per method and status, the
+    in-use and picked marks, a withdrawn gateway and an uninstalled distributor as Automatic, the battery advice, and
+    Off.
+  - `AndroidPushManagerTest` +2 (27): a declined distributor that is picked is registered with again, and a
+    distributor installed meanwhile is registered with on `recheck`.
+  - `RefusalTextTest` +1 (`pushGateway`). On this host it fails with the rest of its class, `HeadlessException` (no
+    display), as before P8.
+  - `FakePushService` moved to commonTest (`gui/screens/settings`) and gained the gateway calls, for the controller
+    and the manager alike.
+- **The gate:** `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
+  - Everything passes except this host's two known gaps:
+    - `:core:verifyCommonMainYapYapDatabaseMigration` (the SQLite native);
+    - `composeApp:jvmTest`, where 86 of 913 fail in the same 14 GUI classes as before, from AWT having no display:
+      the 85 of earlier phases and the new `RefusalTextTest` case.
+  - The governance gates pass: `GuiApiBoundaryTest`, `checkComposeStringValues`, `checkFossDependencies` and the
+    lint of both flavors. `PublicApiSurfaceTest` and `ArchitectureTest` pass, up to date, since P8 changes nothing
+    in `core`.
+  - `composeApp:testAndroidHostTest`: 674, none failing. `:androidApp:assembleDebug` builds.
+  - No release build: P8 adds no class loaded by name and no dependency.
+- **Not done here; the owner's** (no emulator or display runs on this host):
+  - **The desktop pane:** set a gateway up with a Firebase project, change its key, remove Firebase, turn it off,
+    and turn on VAPID-only.
+  - **The Android rows:** the play build with a gateway in the network, and the foss build with ntfy, including no
+    distributor and a refused one.
 
 **Goal.** Give desktop users a clean UI to run/advertise a Push Gateway, and mobile users clear controls for background
 mode, gateway selection, and UnifiedPush distributor selection.

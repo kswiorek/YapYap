@@ -57,21 +57,22 @@ jobs:
           ORG_GRADLE_PROJECT_yapyapKeyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :androidApp:assembleRelease -PenableAndroid=true -PappVersion="$APP_VERSION" --console=plain
+          ./gradlew :androidApp:checkFossDependencies :androidApp:assembleRelease -PenableAndroid=true -PappVersion="$APP_VERSION" --console=plain
 
       - name: Remove the keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      # Fails on an unsigned APK. Names each for the version and ABI, with their checksums beside them.
+      # Fails on an unsigned APK. Names each for the version, flavor (play with FCM, foss without Google services)
+      # and ABI, with their checksums beside them.
       - name: Verify and name the APKs
         run: |
           mkdir dist
-          for apk in androidApp/build/outputs/apk/release/androidApp-*-release.apk; do
+          for apk in androidApp/build/outputs/apk/*/release/androidApp-*-release.apk; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
-            abi=${apk##*/androidApp-}
-            abi=${abi%-release.apk}
-            cp "$apk" "dist/YapYap-$APP_VERSION-$abi.apk"
+            variant=${apk##*/androidApp-}
+            variant=${variant%-release.apk}
+            cp "$apk" "dist/YapYap-$APP_VERSION-$variant.apk"
           done
           (cd dist && sha256sum YapYap-*.apk > SHA256SUMS-android.txt)
           ls -l dist

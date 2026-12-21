@@ -31,7 +31,9 @@ state, decisions, ground rules, completed outcomes, the emulator verification lo
 notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as device
 services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android spike and P1
 wire types/keyring slots/schema, P2 fold/commit/read views, P3 FCM/WebPush senders, P4 router wake dispatcher/push
-gateway and P5 runtime `push`/gateway setup/headless import bootstrap done, P6 next — see
+gateway, P5 runtime `push`/gateway setup/headless import bootstrap, P6 Android `play`/`foss` flavors/push
+reception, P7 push background mode/wake windows and P8 settings (desktop push gateway pane, Android push rows) done,
+P9 next — see
 `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
@@ -42,7 +44,7 @@ build/install) is done (2026-12-18) and master's tag-driven release versioning i
 YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people) —
 every device runs the same Kotlin core, all traffic is E2EE (X3DH + Double Ratchet) over Tor with store-and-forward
 relays, and WebRTC (signaled over Tor) is the low-latency / large-file path. Covers current state (pre-release v0.0.6;
-desktop works end-to-end; the core runs on Android with an always-on or periodic background mode, notifications and
+desktop works end-to-end; the core runs on Android with a push, periodic or always-on background mode, notifications and
 a shell that fits a phone and works by touch, files through the system's picker, viewers and share sheet, voice
 calls with the desktop, and signed R8-minified APKs from a version tag; no video on mobile yet, iOS only compiles),
 owner-selected goals (finalize the file branch — remaining `[File cleanup]` TODOs and the soak matrix; wire the GUI
@@ -257,7 +259,8 @@ deliberate (no strings/booleans as vocabulary, no else branch on closed types).
 
 Code shrinking in the release builds (R8 on Android's `androidApp`, ProGuard on the desktop): a class a library loads
 by name gets a keep rule saying what loads it and what fails without it; a dependency reached by name is checked on a
-release build, not only a debug build.
+release build, not only a debug build; the `foss` flavor carries no Google services (Play-services dependencies are
+`playImplementation` in `:androidApp` only; `:androidApp:checkFossDependencies` in `check` and both Android workflows).
 
 ### Frontend Standards
 
@@ -269,7 +272,8 @@ boundary against :core.
 #### GUI Boundary (`standards/frontend/gui-boundary.md`)
 
 The GUI reaches the core through exactly three types (OrchestratorFactory, Orchestrator, OrchestratorRuntime — ask,
-don't bypass; GuiApiBoundaryTest enforces the allow-list), suspend service calls with sealed-value refusals, hot flows
+don't bypass; GuiApiBoundaryTest enforces the allow-list), an interface `:androidApp` implements takes plain values
+(it sees no core type), suspend service calls with sealed-value refusals, hot flows
 collected in the GUI's own scope, reuse core types (a new enum value should break the GUI's when), display strings are a
 GUI concern, GLOBAL never listed / UNKNOWN filtered / invites opaque, visible LOCAL marker for loopback, resetApp state
 gates, GUI module uses default visibility.
@@ -450,7 +454,35 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-19 — push P5 done (`docs/mobile/push-notifications.md`, Phase P5 Status, with the
+**Last Updated**: 2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
+desktop's Settings → Network → Push gateway (`PushGatewayPane`/`PushGatewayController`: status, Firebase setup form
+with the four identifiers from `google-services.json` and the service-account key pasted or picked, checked before
+it is sent and kept in the keyring, VAPID-only, Remove Firebase and Turn off after a confirmation), and the Android
+push rows under Notifications → Push (`PushWakeRows`, an `expect` composable: status, method in the play build,
+gateway and UnifiedPush app pickers, the battery exemption; `PushWakeSettings.of` decides what shows), gated on
+`Capabilities.pushGateway`/`pushNotifications`. A picked distributor forgets its decline, and coming back to the
+screen rechecks the distributors (`AndroidPushManager`). Architecture, roadmap, `docs/guide.md`,
+`docs/mobile/plan.md`, `docs/gui/05-settings.md`, `docs/gui/08-feature-readiness.md`. Seeing the screens is left to
+the owner.
+2026-12-20 — push P7 done (`docs/mobile/push-notifications.md`, Phase P7 Status):
+`BackgroundMode.PUSH` is a new install's default (a saved mode is kept) and the only mode that registers for push
+(`UiPreferences.activePush()`); a push wake opens a 3-minute window, held by `NodeService` or, when Android refuses
+it a background start, an expedited `PushWakeWorker` with a network; holds wait for a ringing call; `NodeService` is
+sticky only in always-on; an idle process ends itself when the push gateway's Firebase project changed.
+`BackgroundRunner` is host-tested through `BackgroundNode`/`BackgroundPlatform` ports (architecture, tech-stack,
+vision, roadmap, `docs/guide.md`, `docs/mobile/plan.md`). The device walkthrough, the fallback cadence and the wake
+window length are left to the owner.
+2026-12-20 — push P6 done (`docs/mobile/push-notifications.md`, Phase P6 Status): `:androidApp`
+has `play` (firebase-messaging 26.0.3, no Google Services plugin, `FirebaseInitProvider` removed) and `foss`
+flavors, both with the UnifiedPush connector 3.3.6; `:androidApp:checkFossDependencies` (in `check`, both Android
+workflows) fails if foss carries Google services; release APKs are `YapYap-<ver>-<flavor>-<abi>.apk`.
+`YapYapApplication` is abstract (each flavor's `FlavorApplication` supplies the FCM bridge); `AndroidPushManager`
+keeps the push target in step with the gateways and `UiPreferences.push`; wakes reach a logging hook
+(`BackgroundRunner.onPushWake`) until P7. Tech-stack, architecture, `docs/mobile/plan.md` build notes. Wake delivery
+on a phone and FCM installation IDs (registration tokens are deprecated) are open for the owner. Two standards from
+P6 (owner decision): the foss flavor carries no Google services (`release-build.md`), and an interface `:androidApp`
+implements takes plain values (`gui-boundary.md`).
+2026-12-19 — push P5 done (`docs/mobile/push-notifications.md`, Phase P5 Status, with the
 headless gateway setup flow): `OrchestratorRuntime.push` (`PushService`: `gateways`, `localTarget`,
 `localGatewayStatus`; idempotent target registration refused as `TargetNotFound`/`TargetNotEligible` for a device
 offering no gateway of that kind; FCM/VAPID-only gateway setup and disable), `orchestrator/push` (the gateway setup

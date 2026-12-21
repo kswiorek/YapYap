@@ -64,6 +64,10 @@ actual suspend fun pickImage(): LocalFile? {
 
 private val PICKABLE_IMAGE_TYPES = arrayOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
+/** Only a push gateway's settings pick a text file, and a phone runs no gateway (`Capabilities.pushGateway`). */
+actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? =
+    throw UnsupportedOperationException("A phone runs no push gateway")
+
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 

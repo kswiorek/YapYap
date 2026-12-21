@@ -503,10 +503,12 @@ Not done yet:
   network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message
   over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
   session lives in the `Application`, and messages raise notifications that open
-  their room. The user picks the background mode: always on (while the node is Running a foreground service,
-  `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an update) or periodic
-  (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync
-  window). Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
+  their room. The user picks the background mode: push (the default for a new install: periodic, and a push wake
+  boots the node for a sync window too, held by the `specialUse` foreground service or, where Android refuses that
+  from the background, an expedited WorkManager job), periodic (the node stops a minute after the app leaves the
+  screen, and WorkManager boots it every 15 to 45 minutes for a sync window) or always on (while the node is Running
+  a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an
+  update). Only the push mode registers for push. Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
   on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system
   back (Esc on the desktop); on a narrow tablet the rail beside one pane ([`gui/02`](gui/02-layout-and-adaptive.md)
   §2–3). On touch a long-press opens a message's actions as a sheet, the composer has a send button and stays above
@@ -516,11 +518,15 @@ Not done yet:
   with the phone's echo canceller, the output picked beside the call controls (earpiece, speaker, headset,
   Bluetooth), a call that goes on with the screen off (the node service records as a `microphone` service), and a
   ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
-  with a key kept out of the repository; a version tag builds an APK per ABI and a universal one and attaches them
-  to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets the release version. The
+  with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush) and `foss`
+  (UnifiedPush only, no Google services). A version tag builds an APK per flavor and ABI, plus a universal one per
+  flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets
+  the release version. The
   iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
-  wakes and gateway, `runtime.push` and the headless gateway import: push-notifications.md P1–P5); the Android
-  receivers and process management are next (P6–P9). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  wakes and gateway, `runtime.push` and the headless gateway import: push-notifications.md P1–P5). The Android app
+  receives them and keeps its push target published (P6), and a wake boots the node for a sync window (P7). The
+  desktop sets up its push gateway in Settings → Push gateway, and a phone picks its push method, gateway and
+  UnifiedPush app under Notifications (P8). The real-phone check is next (P9). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

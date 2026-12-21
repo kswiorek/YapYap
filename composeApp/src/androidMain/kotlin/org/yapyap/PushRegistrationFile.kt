@@ -1,0 +1,101 @@
+package org.yapyap
+
+import kotlinx.io.buffered
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.readString
+import kotlinx.io.writeString
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import org.yapyap.gui.session.runGuarded
+import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
+import kotlin.io.encoding.Base64
+
+/**
+ * [PushRegistration] as `push-registration.json` in [dir], the app's no-backup files directory: outside the data
+ * directory, which a reset wipes, and small enough to read in `Application.onCreate`. App-private, like the tokens
+ * Firebase and the UnifiedPush connector keep in their own preferences. A file that doesn't parse reads as no
+ * registration, which the next reconcile rebuilds.
+ */
+class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
+    private val path = Path(dir, "push-registration.json")
+    private val partial = Path(dir, "push-registration.json.tmp")
+
+    override fun read(): PushRegistration = runGuarded {
+        if (!SystemFileSystem.exists(path)) return@runGuarded PushRegistration()
+        val raw = SystemFileSystem.source(path).buffered().use { it.readString() }
+        json.decodeFromString(StoredRegistration.serializer(), raw).toRegistration()
+    }.getOrDefault(PushRegistration())
+
+    /** Written whole and moved over the old file, so a crash mid-write leaves the old one. */
+    override fun write(registration: PushRegistration) {
+        SystemFileSystem.createDirectories(dir)
+        val raw = json.encodeToString(StoredRegistration.serializer(), StoredRegistration.of(registration))
+        SystemFileSystem.sink(partial).buffered().use { it.writeString(raw) }
+        SystemFileSystem.atomicMove(partial, path)
+    }
+
+    @Serializable
+    private data class StoredRegistration(
+        val fcm: StoredFcmConfig? = null,
+        val unifiedPush: StoredUnifiedPush? = null,
+        val declinedDistributor: String? = null,
+    ) {
+        fun toRegistration(): PushRegistration = PushRegistration(
+            fcmConfig = fcm?.let { FcmGatewayPublicConfig(it.projectId, it.applicationId, it.apiKey, it.gcmSenderId) },
+            unifiedPush = unifiedPush?.let { stored ->
+                UnifiedPushRegistration(
+                    distributor = stored.distributor,
+                    vapidPublicKey = stored.vapidPublicKey,
+                    endpoint = stored.endpoint?.let {
+                        UnifiedPushEndpoint(it.url, Base64.UrlSafe.decode(it.p256dh), Base64.UrlSafe.decode(it.auth))
+                    },
+                    failure = stored.failure,
+                )
+            },
+            declinedDistributor = declinedDistributor,
+        )
+
+        companion object {
+            fun of(registration: PushRegistration): StoredRegistration = StoredRegistration(
+                fcm = registration.fcmConfig?.let {
+                    StoredFcmConfig(it.projectId, it.applicationId, it.apiKey, it.gcmSenderId)
+                },
+                unifiedPush = registration.unifiedPush?.let { asked ->
+                    StoredUnifiedPush(
+                        distributor = asked.distributor,
+                        vapidPublicKey = asked.vapidPublicKey,
+                        endpoint = asked.endpoint?.let {
+                            StoredEndpoint(it.url, Base64.UrlSafe.encode(it.p256dh), Base64.UrlSafe.encode(it.auth))
+                        },
+                        failure = asked.failure,
+                    )
+                },
+                declinedDistributor = registration.declinedDistributor,
+            )
+        }
+    }
+
+    @Serializable
+    private data class StoredFcmConfig(
+        val projectId: String,
+        val applicationId: String,
+        val apiKey: String,
+        val gcmSenderId: String,
+    )
+
+    @Serializable
+    private data class StoredUnifiedPush(
+        val distributor: String,
+        val vapidPublicKey: String? = null,
+        val endpoint: StoredEndpoint? = null,
+        val failure: UnifiedPushFailure? = null,
+    )
+
+    @Serializable
+    private data class StoredEndpoint(val url: String, val p256dh: String, val auth: String)
+
+    private companion object {
+        val json = Json { ignoreUnknownKeys = true }
+    }
+}

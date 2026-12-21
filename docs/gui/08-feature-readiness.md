@@ -120,7 +120,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
 | Invite QR code / scanning (Android)   | **READY**           | Invite overlay shows the base64 invite as a 280 dp QR code (error correction M); Android's Scan button decodes an invite with the camera (paste still works when no camera/permission) | — | `InviteQr`, `QrScanner` |
 | Background mode (Android)             | **READY**           | Always on (node service) or periodic (WorkManager sync every 15 to 45 min) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
-| Notifications (push)                  | **STUB**            | Android notifies with the app closed through its background mode  | Settings row with `Soon`             | Push pipeline                   |
+| Notifications (push)                  | **READY**           | Android: the push background mode and its rows (method, gateway, UnifiedPush app); desktop: Settings → Push gateway | — | `runtime.push`, `AndroidPushManager` |
 | Notification sounds                   | **READY**           | Desktop: bundled chime (libnotify replaces per room and suppress-sound); Android: the channel's sound, silenced by the switch | — | `NotificationSound`, `silent` |
 
 ### Structure

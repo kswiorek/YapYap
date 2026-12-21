@@ -22,6 +22,7 @@ import kotlin.math.pow
 data class UiPreferences(
     val appearance: AppearancePrefs = AppearancePrefs(),
     val notifications: NotificationPrefs = NotificationPrefs(),
+    val push: PushPrefs = PushPrefs(),
     val chat: ChatPrefs = ChatPrefs(),
     val embeds: EmbedPrefs = EmbedPrefs(),
     val files: FilePrefs = FilePrefs(),
@@ -44,6 +45,13 @@ data class UiPreferences(
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)
+
+    /**
+     * How this device registers for push: as [push] says in the push background mode, and not at all in the others,
+     * whose node either keeps running or wakes by its own sync alone.
+     */
+    fun activePush(): PushPrefs =
+        if (notifications.background == BackgroundMode.PUSH) push else push.copy(provider = PushProviderChoice.OFF)
 
     companion object {
         const val CURRENT_SCHEMA = 1
@@ -102,19 +110,63 @@ data class NotificationPrefs(
     val sound: Boolean = true,
     val showMentionBadges: Boolean = true,
     val notifyWhenFocused: Boolean = false,
-    /** How the node runs while the app is not on screen; only Android offers the choice ([org.yapyap.gui.session.backgroundModeChoice]). */
-    val background: BackgroundMode = BackgroundMode.ALWAYS_ON,
+    /**
+     * How the node runs while the app is not on screen; only Android offers the choice
+     * ([org.yapyap.gui.session.backgroundModeChoice]). A new install takes push; a file saved before push came keeps
+     * its mode, since every saved file holds one.
+     */
+    val background: BackgroundMode = BackgroundMode.PUSH,
 )
 
 @Serializable
 enum class BackgroundMode {
-    /** The node keeps running in a foreground service: messages arrive at once, at a battery cost. */
-    @SerialName("always_on")
-    ALWAYS_ON,
+    /**
+     * As [PERIODIC], and a push from the network wakes the node to sync when a message or a call waits for it
+     * (docs/mobile/push-notifications.md). Until a push gateway or a UnifiedPush distributor is there to register
+     * with, only the periodic sync wakes it.
+     */
+    @SerialName("push")
+    PUSH,
 
     /** The node stops soon after the app leaves the screen and wakes every 15 to 45 minutes to sync. */
     @SerialName("periodic")
     PERIODIC,
+
+    /** The node keeps running in a foreground service: messages arrive at once, at a battery cost. */
+    @SerialName("always_on")
+    ALWAYS_ON,
+}
+
+/**
+ * How this device asks to be woken by push (docs/mobile/push-notifications.md); only Android registers for push.
+ *
+ * @property preferredGatewayId the push gateway the user picked ([org.yapyap.protocol.PeerId.id]), used for FCM and
+ *   for UnifiedPush whenever it offers that; null lets the app choose.
+ * @property unifiedPushDistributor the package of the UnifiedPush distributor the user picked; null takes the
+ *   system's default distributor, or the only one installed.
+ */
+@Serializable
+data class PushPrefs(
+    val provider: PushProviderChoice = PushProviderChoice.AUTO,
+    val preferredGatewayId: String? = null,
+    val unifiedPushDistributor: String? = null,
+)
+
+@Serializable
+enum class PushProviderChoice {
+    /** FCM through a network gateway when this build and device have it and a gateway offers it, else UnifiedPush. */
+    @SerialName("auto")
+    AUTO,
+
+    @SerialName("fcm")
+    FCM,
+
+    @SerialName("unified_push")
+    UNIFIED_PUSH,
+
+    /** No push: this device is woken by its own sync only. */
+    @SerialName("off")
+    OFF,
 }
 
 @Serializable

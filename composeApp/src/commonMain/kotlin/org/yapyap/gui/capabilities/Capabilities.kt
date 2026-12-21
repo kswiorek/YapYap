@@ -41,16 +41,25 @@ data class Capabilities(
      * speaker in settings.
      */
     val callOutputRoutes: Boolean = false,
+    /**
+     * This device may run a push gateway for the network's phones (docs/mobile/push-notifications.md): the desktop,
+     * whose node stays up. A phone's node runs only now and then, so it could not forward their wakes.
+     */
+    val pushGateway: Boolean = true,
+    /** This device registers to be woken by push, in the push background mode (Android). */
+    val pushNotifications: Boolean = false,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,
     val multipleAccounts: Boolean = false,
     val lightTheme: Boolean = false,
     val customKeybinds: Boolean = false,
-    val pushNotifications: Boolean = false,
     val localisation: Boolean = false,
 )
 
 val LocalCapabilities = staticCompositionLocalOf { Capabilities() }
 
-/** What this platform's build offers: the defaults on the desktop; voice only on a phone (docs/mobile/plan.md, phase 8). */
+/**
+ * What this platform's build offers: the defaults on the desktop; voice only on a phone (docs/mobile/plan.md, phase 8),
+ * which registers for push instead of running a push gateway.
+ */
 expect fun platformCapabilities(): Capabilities

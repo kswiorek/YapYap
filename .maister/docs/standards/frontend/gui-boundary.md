@@ -39,6 +39,22 @@ import org.yapyap.orchestrator.runtime.message.SendMessageResult  // allowed
 import org.yapyap.routing.*                                        // build failure
 ```
 
+### An interface `:androidApp` implements takes plain values
+
+`:androidApp` sees no core type: it depends on `:composeApp` only, and `:composeApp` takes `:core` as
+`implementation`, so the core's types are not on `:androidApp`'s classpath. An interface in `:composeApp` that
+`:androidApp` implements (a flavor's bridge, such as the play flavor's FCM bridge) therefore takes plain values
+(strings, bytes, `:composeApp`'s own types), never core vocabulary. `:composeApp` unpacks the core type at the call.
+Exposing the core to `:androidApp` (`api(project(":core"))`) to get around this would widen the boundary
+`GuiApiBoundaryTest` guards, so it is not done.
+
+Sources: docs (mobile/push-notifications.md, Phase P6 Status) · code · owner decision 2026-12-20.
+Evidence:
+
+- `FcmBridge.initialize(projectId, applicationId, apiKey, gcmSenderId)` takes the four strings, and
+  `AndroidPushManager` passes them from `FcmGatewayPublicConfig`. A first version that took `FcmGatewayPublicConfig`
+  failed `:androidApp:compilePlayDebugKotlin` with "Unresolved reference 'orchestrator'" in `PlayFcmBridge.kt`.
+
 ### Service calls are suspend; refusals are values, never exceptions
 
 All runtime service calls are `suspend`; infrastructure failures throw, but domain refusals are sealed outcome values,

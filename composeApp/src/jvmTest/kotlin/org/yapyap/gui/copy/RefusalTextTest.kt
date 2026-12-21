@@ -6,6 +6,7 @@ import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.InviteDefect
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
+import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
@@ -93,6 +94,21 @@ class RefusalTextTest {
             GlobalEventRefusal.TargetNotEligible,
             GlobalEventRefusal.SelfServiceRequired,
         ).forEach { assertTrue(RefusalText.global(it).isNotBlank(), "$it") }
+    }
+
+    @Test
+    fun pushGateway_everyRefusal_hasText_aPublishRefusalTheGlobalOne() = runTest {
+        listOf(
+            PushGatewayConfigRefusal.NotOnboarded,
+            PushGatewayConfigRefusal.InvalidFcmConfig,
+            PushGatewayConfigRefusal.InvalidServiceAccountJson,
+            PushGatewayConfigRefusal.ProjectIdMismatch,
+            PushGatewayConfigRefusal.KeyringUnavailable,
+        ).forEach { assertTrue(RefusalText.pushGateway(it).isNotBlank(), "$it") }
+        assertEquals(
+            RefusalText.global(GlobalEventRefusal.NotReady),
+            RefusalText.pushGateway(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady)),
+        )
     }
 
     @Test

@@ -31,7 +31,13 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
   2026-12-18, results in its Spike Findings; P1 (wire types, keyring slots, schema) done 2026-12-19; P2 (fold,
   commit, read views) done 2026-12-19; P3 (FCM and WebPush senders) done 2026-12-19; P4 (router wake dispatcher
   and push gateway) done 2026-12-19; P5 (runtime `push`, gateway setup, headless import bootstrap) done
-  2026-12-19; P6 next. No headless launcher exists yet (`NodeMode.HEADLESS_RELAY` is never started).
+  2026-12-19; P6 (`play`/`foss` flavors, cold-start Firebase, the FCM and UnifiedPush services and
+  `AndroidPushManager`) done 2026-12-20, its wake delivery on a phone left to the owner; P7 (the push background
+  mode, wake windows held by `NodeService` or an expedited `PushWakeWorker`, non-sticky service outside always-on)
+  done 2026-12-20, its device walkthrough left to the owner; P8 (the desktop's Settings → Push gateway, and the
+  Android push rows under Notifications: method, gateway, UnifiedPush app, battery exemption) done 2026-12-20,
+  seeing the screens left to the owner; P9 next. No headless launcher exists yet
+  (`NodeMode.HEADLESS_RELAY` is never started).
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -228,12 +234,16 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `windowFocused`, handles config changes in place (`configChanges`), asks `POST_NOTIFICATIONS` and (always-on only)
   battery-optimization exemption through `PermissionRequests` queue.
 - `YapSession` owns one `MessageNotifier` and one `CallNotifier` per running node. `BackgroundRunner` implements:
-  - **Always on** (default): `NodeService` (`specialUse` foreground service, plus `microphone` during calls) tracks
-    node Running; started from `BackgroundRunner` on Running or leaving screen during boot, stopped otherwise;
-    `BootReceiver` starts on `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED`; service uses `START_STICKY`.
-  - **Periodic:** no node service; unique `PeriodicWorkRequest` (15 min, network constraint) + `SyncWorker`
+  - **Push** (default for a new install since push P7; a saved file keeps its mode): periodic, plus push wakes. A
+    wake opens a 3 min window (the sync window; another wake moves its end) held by `NodeService`, or by an expedited
+    `PushWakeWorker` (network constraint) when Android refuses the service a background start. Only this mode
+    registers for push (`UiPreferences.activePush()`). See push-notifications.md, P7 Status.
+  - **Periodic:** no resident node service; unique `PeriodicWorkRequest` (15 min, network constraint) + `SyncWorker`
     (3 min sync window) and `LingerWorker` (holds 1 min after app pauses); node boots on activity resume and stops
-    when last hold ends; JobScheduler/Doze can stretch runs (observed 15–46 min).
+    when last hold ends and no call rings; JobScheduler/Doze can stretch runs (observed 15–46 min).
+  - **Always on** (default before push P7): `NodeService` (`specialUse` foreground service, plus `microphone` during
+    calls) tracks node Running; started from `BackgroundRunner` on Running or leaving screen during boot, stopped
+    otherwise; `BootReceiver` starts on `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED`; only this mode uses `START_STICKY`.
   - Background setting is `NotificationPrefs.background` in `ui-prefs.json`, shown in Notifications settings via
     `backgroundModeChoice()` (Android only).
 - Notifications (L2 shared `AndroidNotifications.kt`): channels `messages` (high), `node` (low, ongoing service),
@@ -250,7 +260,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   looper; hold/unhold queued in order; pending incoming keyed by room; connection advertises hold/support-hold only;
   room title set as caller display name. `AndroidMediaNative` remains audio owner; Telecom maps answer/reject/
   disconnect/hold/unhold to session operations and muted/deafened while held (restores prior flags).
-- The Android node/always-on services still keep the process running continuously; replacing that is item 1.
+- Only the always-on mode keeps the process running continuously; push and periodic leave nothing resident (push
+  P7). A process whose push gateway changed Firebase project ends itself once idle, so the next start registers.
 
 ### GUI shell, spaces, touch, files, QR
 
@@ -310,7 +321,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 1. **Android first.** iOS outlined (Phases 10–13) for later on a Mac.
 2. **Background behaviour is a user setting:** always-on (default today; foreground service keeps node/Tor up) or
    periodic sync (WorkManager ≥15 min). **Next change (item 1): push wake-ups + proper process management;**
-   always-on becomes opt-in, push (or periodic without push) becomes default.
+   always-on becomes opt-in, push (or periodic without push) becomes default. Done in push P7 (2026-12-20): push
+   is the default of a new install and works as periodic until there is something to register with.
 3. **Voice calls in scope**; camera video/screen share future.
 4. **Distribution sideloaded signed APKs / F-Droid-friendly, not Google Play:** no Google Play Services dependency
    except FCM in the push flavor (2026-12-18, item 1; a `foss` flavor stays free of it);
@@ -345,7 +357,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   - The latest event from a device replaces its list, and the entries are readable by every member.
   - `SetPushTarget` stays a separate event, since it is something a device uses.
 - **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push background-mode
-  migration and stage 2 (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install
+  migration (P7 keeps a saved mode, as push-notifications.md Settled Decision 8 says, so an existing install stays
+  always on; moving those to push too would be the owner's call) and stage 2 (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install
   confirmed
   2026-12-18).
 
@@ -363,9 +376,12 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   - Full gate: `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`
     (JVM+Android host tests; `checkComposeStringValues` has a pre-existing config-cache warning but succeeds).
   - Device tests: start emulator, then `:core:connectedAndroidDeviceTest` (18 tests).
-  - Debug APK: `./gradlew -PenableAndroid=true :androidApp:assembleDebug`; install
-    `androidApp/build/outputs/apk/debug/androidApp-universal-debug.apk`.
-  - Release: `:androidApp:assembleRelease` (R8; unsigned unless signing properties).
+  - Debug APKs: `./gradlew -PenableAndroid=true :androidApp:assembleDebug` builds both flavors (`play` with FCM,
+    `foss` without Google services; push P6); install
+    `androidApp/build/outputs/apk/play/debug/androidApp-play-universal-debug.apk` (or `foss/…`), or
+    `:androidApp:installPlayDebug` / `installFossDebug`. Both are `org.yapyap.debug`, so one replaces the other.
+  - Release: `:androidApp:assembleRelease` (R8, both flavors; unsigned unless signing properties).
+    `:androidApp:checkFossDependencies` (in `check`) fails if the foss release classpath holds Google services.
   - Integration (desktop JVM, real natives): `-PintegrationTests` for
     `WebRtcInMemorySignalingIntegrationTest` (opt-in; natives can be flaky — rerun once before reading a failure).
 - **Emulators/AVD:** local available AVD is `tablet_test` (Pixel Tablet, Android 12/API 31, x86_64); start headless
@@ -383,7 +399,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `android.aapt2FromMavenOverride` to a static aarch64 aapt2 (`lzhiyong/android-sdk-tools`). Connect with Wireless
   debugging to the phone itself (`adb pair 127.0.0.1:<port> <code>`, then `adb connect 127.0.0.1:<port>`). adb
   then lists the phone twice (`127.0.0.1` and mDNS), so set `ANDROID_SERIAL=127.0.0.1:<port>`.
-  `:androidApp:installDebug`, `adb logcat --pid=$(adb shell pidof org.yapyap.debug)` and
+  `:androidApp:installPlayDebug` (was `installDebug` before the push flavors), `adb logcat --pid=$(adb shell pidof org.yapyap.debug)` and
   `jdb -attach` through `adb forward tcp:8700 jdwp:<pid>` all work. Kotlin/Native (iOS) is disabled on that host.
   JVM tests that open SQLite need the glibc native of sqlite-jdbc: it sees `/system/bin/app_process` through
   proot, takes the host for Android and loads its bionic `Linux-Android` build, so every `JdbcSqliteDriver` fails

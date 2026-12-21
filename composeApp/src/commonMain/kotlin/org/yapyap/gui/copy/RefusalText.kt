@@ -10,6 +10,7 @@ import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
+import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
@@ -36,6 +37,11 @@ import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
 import yapyap.composeapp.generated.resources.refusal_profile_no_space
+import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_fcm_config
+import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_key
+import yapyap.composeapp.generated.resources.refusal_push_gateway_keyring_unavailable
+import yapyap.composeapp.generated.resources.refusal_push_gateway_not_onboarded
+import yapyap.composeapp.generated.resources.refusal_push_gateway_project_mismatch
 import yapyap.composeapp.generated.resources.refusal_role_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_member
@@ -69,7 +75,8 @@ private enum class ImageSubject { PROFILE_PICTURE, SPACE_PICTURE }
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
  * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
- * for use in coroutines; [sendText] is the composable twin for views that render a send refusal.
+ * for use in coroutines; [sendText], [globalText] and [pushGatewayText] are the composable twins for views that render
+ * a refusal.
  */
 object RefusalText {
     suspend fun send(r: SendRefusal, overBy: Long = 0): String = getString(sendResource(r), overBy)
@@ -132,20 +139,17 @@ object RefusalText {
         },
     )
 
-    suspend fun global(r: GlobalEventRefusal): String = getString(
-        when (r) {
-            GlobalEventRefusal.NotAdmin -> Res.string.refusal_not_admin
-            GlobalEventRefusal.NotReady -> Res.string.refusal_not_ready
-            GlobalEventRefusal.TargetNotFound -> Res.string.refusal_global_target_not_found
-            GlobalEventRefusal.NotOwnDevice -> Res.string.refusal_global_not_own_device
-            GlobalEventRefusal.OnboardingActive -> Res.string.refusal_global_onboarding_active
-            GlobalEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
-            GlobalEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
-            GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
-            GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
-            GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
-        },
-    )
+    suspend fun global(r: GlobalEventRefusal): String = getString(globalResource(r))
+
+    /** [global]'s composable twin, for a refusal shown as state. */
+    @Composable
+    fun globalText(r: GlobalEventRefusal): String = stringResource(globalResource(r))
+
+    suspend fun pushGateway(r: PushGatewayConfigRefusal): String = getString(pushGatewayResource(r))
+
+    /** [pushGateway]'s composable twin, for the push gateway's setup form. */
+    @Composable
+    fun pushGatewayText(r: PushGatewayConfigRefusal): String = stringResource(pushGatewayResource(r))
 
     suspend fun profile(r: ProfileUpdateRefusal): String = getString(profileResource(r))
 
@@ -156,6 +160,28 @@ object RefusalText {
             is SponsorRefusal.MalformedInvite -> Res.string.refusal_sponsor_malformed_invite
         },
     )
+
+    private fun globalResource(r: GlobalEventRefusal): StringResource = when (r) {
+        GlobalEventRefusal.NotAdmin -> Res.string.refusal_not_admin
+        GlobalEventRefusal.NotReady -> Res.string.refusal_not_ready
+        GlobalEventRefusal.TargetNotFound -> Res.string.refusal_global_target_not_found
+        GlobalEventRefusal.NotOwnDevice -> Res.string.refusal_global_not_own_device
+        GlobalEventRefusal.OnboardingActive -> Res.string.refusal_global_onboarding_active
+        GlobalEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
+        GlobalEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+        GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
+        GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
+        GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
+    }
+
+    private fun pushGatewayResource(r: PushGatewayConfigRefusal): StringResource = when (r) {
+        PushGatewayConfigRefusal.NotOnboarded -> Res.string.refusal_push_gateway_not_onboarded
+        PushGatewayConfigRefusal.InvalidFcmConfig -> Res.string.refusal_push_gateway_invalid_fcm_config
+        PushGatewayConfigRefusal.InvalidServiceAccountJson -> Res.string.refusal_push_gateway_invalid_key
+        PushGatewayConfigRefusal.ProjectIdMismatch -> Res.string.refusal_push_gateway_project_mismatch
+        PushGatewayConfigRefusal.KeyringUnavailable -> Res.string.refusal_push_gateway_keyring_unavailable
+        is PushGatewayConfigRefusal.PublishFailed -> globalResource(r.reason)
+    }
 
     private fun profileResource(r: ProfileUpdateRefusal): StringResource = when (r) {
         ProfileUpdateRefusal.InvalidName -> Res.string.refusal_profile_invalid_name

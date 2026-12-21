@@ -119,8 +119,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   and the app is its own module, `:androidApp` (`com.android.application` with AGP's built-in Kotlin): `MainActivity`,
   the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals,
   `YapYapApplication` (which builds `OrchestratorFactory` and the session), the node service, the boot receiver and the
-  periodic mode's WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
-  Services) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
+  periodic and push modes' WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
+  Services; a push wake's fallback is expedited work, a job from Android 12) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
   Compose and Android resources reach the APK through `androidResources`. `:androidApp` depends on `:composeApp` only
 - `:core` has a shared source set `jvmCommonMain` (jvm + android, wired by hand with `applyDefaultHierarchyTemplate()`
   so `iosMain` stays) for what runs on both JVMs: the java.nio `FileAccess`, the file logger, network keys
@@ -130,7 +130,7 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
-  each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`, package
+  each plus a universal one, per flavor (a debug build makes only the universal `androidApp-<flavor>-universal-debug.apk`, package
   `org.yapyap.debug` named "YapYap Debug", so it installs beside the release `org.yapyap`). `versionCode` is
   the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 10203)
   times ten, plus 1 for arm64 and 2 for x86_64
@@ -146,6 +146,17 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   `packaging.jniLibs.useLegacyPackaging = true` extracts the native libraries at install
 - WebRTC: ktor-client-webrtc's Android engine brings `io.getstream:stream-webrtc-android` 1.3.10
   (`libjingle_peerconnection_so`); nothing pulls in Google Play Services
+- Two product flavors, `play` and `foss` (dimension `distribution`, same `org.yapyap` package, P6 of
+  `docs/mobile/push-notifications.md`). Both wake by UnifiedPush (`org.unifiedpush.android:connector` 3.3.6,
+  Apache-2.0, in `composeApp`'s androidMain; it decrypts RFC 8291 with Tink). Only `play` adds
+  `firebase-messaging` 26.0.3, with `play-services-tasks` 18.4.1 and `play-services-basement` 18.9.0 named for the
+  token's `Task` and the availability check (Firebase's POM declares them runtime-only). There is no Google Services
+  plugin or `google-services.json`: Firebase is initialized at run time from a gateway's public identifiers, and the
+  play manifest removes `FirebaseInitProvider`. Each flavor has its `FlavorApplication` (a `YapYapApplication` with
+  its FCM bridge, null in foss). `:androidApp:checkFossDependencies`, wired into `check` and run by both Android
+  workflows, fails when the foss release classpath holds a `com.google.firebase`, `com.google.android.gms` or
+  `com.google.android.datatransport` library. Tasks and APKs carry the flavor: `assemblePlayDebug`,
+  `installFossDebug`, `androidApp-play-universal-debug.apk`, `androidApp-foss-arm64-v8a-release.apk`
 - Emulators: AVDs `yapyap_phone` (Pixel 8) and `yapyap_tablet` (Pixel Tablet), API 36 `google_apis` x86_64
 
 ## Infrastructure
@@ -161,11 +172,13 @@ None — a distributed P2P app has no server infrastructure by design.
 by
 `:composeApp:packageReleaseLinuxRpm` from the release distributable with our own spec in `composeApp/packaging/linux`,
 so the menu entry is a packaged file rather than an `xdg-desktop-menu` call that fails silently under PackageKit).
-`android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
-the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
-a `v*` tag (the tag supplies the version or the run fails without three numbers; untagged dispatch uses
-`gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
-secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
+`android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs (`:androidApp:assembleDebug`),
+checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android host tests
+(`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on a `v*` tag (the tag
+supplies the version or the run fails without three numbers; untagged dispatch uses `gradle.properties`
+`appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the keystore and its
+passwords from repository secrets), checks each signature and attaches them, named
+`YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
 resolves the version the same way. The four release secrets are set on the repository and the signed CI APKs
 install (Phase H done 2026-12-18).
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
