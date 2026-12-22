@@ -16,10 +16,8 @@ jobs:
             name: Linux
           - os: windows-latest
             name: Windows
-          # jpackage builds for the runner's architecture only: macOS packages an Apple Silicon dmg on the arm64
-          # runner and an Intel dmg on the x86_64 runner.
-          - os: macos-15
-            name: macOS-arm64
+          # jpackage builds for the runner's architecture only, so macOS gets an Intel dmg and no Apple Silicon one:
+          # GitHub's arm64 macOS runners are rarely available.
           - os: macos-15-intel
             name: macOS-x64
     runs-on: ${{ matrix.os }}
@@ -101,8 +99,7 @@ jobs:
           codesign --verify --strict --verbose=2 "$app"
           codesign -d --entitlements :- "$app" | grep -q "com.apple.security.device.audio-input"
 
-      # Both architectures package the same file name (YapYap-<version>.dmg); name it per architecture so the
-      # two do not collide in the GitHub release.
+      # The dmg is packaged as YapYap-<version>.dmg; its name in the release says which architecture it is for.
       - name: Name the macOS installer
         if: runner.os == 'macOS'
         shell: bash
@@ -158,7 +155,9 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes what was built even when one of the builds failed; rerunning that build ("Re-run failed jobs") runs this
+    # again and adds its files. The update feed and the repositories still wait for all of them (tools/pages).
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -171,6 +170,10 @@ jobs:
       - name: Zip portables (installers stay straight)
         run: |
           ls -R dist
+          if [ -z "$(find dist -type f)" ]; then
+            echo "::error::No build produced any files"
+            exit 1
+          fi
           cd dist
           for d in YapYap-portable-*; do
             [ -d "$d" ] && zip -r "$d.zip" "$d"

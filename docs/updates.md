@@ -222,6 +222,8 @@ follow from the invariants.
 - The Pages workflow publishes, once every asset of a release is uploaded, a `release.json` to the Pages site: the version, the
   release URL, and per platform and architecture the asset URL and its SHA-256. The site also hosts the dnf and apt
   repositories (§4.2, §4.4).
+- A GitHub release carries whatever was built, even when one build failed; rerunning that build adds its files. The
+  feed and the repositories wait for all of them.
 - A tag with a suffix (`v1.2.3-beta`) publishes a GitHub pre-release: the feed, the repositories, the relay image's
   `latest` tag and the Home Assistant add-on all ignore it (its image is `1.2.3-beta`). It still builds as version 1.2.3, so the release after it
   needs a higher number.
@@ -277,7 +279,7 @@ follow from the invariants.
 
 ### 4.5 macOS and Android
 
-- **macOS:** a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install.
+- **macOS:** Intel only for now (GitHub's arm64 runners are rarely available, 2026-12-22); a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install.
   Replacing the app bundle in place (a download made by our own client may not be quarantined) can be tried later.
 - **Android:** a notification linking to the release. Off in an F-Droid build, which updates the app itself and flags
   apps that check on their own.

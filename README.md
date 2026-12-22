@@ -29,7 +29,7 @@ The design choices made here rely on the assumption that there are arount 20-40 
 Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
 
 - **Desktop:** the Linux `.rpm` or the portable zip (Linux, Windows), the Windows `.msi`/`.exe` installer, or the
-  macOS `.dmg` (`YapYap-<version>-macOS-arm64.dmg` for Apple Silicon, `YapYap-<version>-macOS-x64.dmg` for Intel).
+  macOS `.dmg` for Intel (`YapYap-<version>-macOS-x64.dmg`; there is no Apple Silicon build for now).
   macOS builds are ad-hoc signed but not notarized yet: after copying YapYap to Applications, the first launch needs
   approval in **System Settings → Privacy & Security → Open Anyway** (or
   `xattr -dr com.apple.quarantine /Applications/YapYap.app`); later launches are normal. Because the signature is

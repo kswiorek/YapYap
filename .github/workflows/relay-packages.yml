@@ -84,7 +84,9 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes what was built even when one of the builds failed; rerunning that build ("Re-run failed jobs") runs this
+    # again and adds its files. The update feed and the repositories still wait for all of them (tools/pages).
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -94,6 +96,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Check that there are packages
+        run: |
+          if [ -z "$(find dist -type f)" ]; then
+            echo "::error::No build produced any packages"
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

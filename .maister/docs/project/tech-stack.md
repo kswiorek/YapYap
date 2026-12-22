@@ -160,13 +160,14 @@ a systemd unit and a daily update timer), built for x86_64 and aarch64 by `relay
 by
 `:composeApp:packageReleaseLinuxRpm` from the release distributable with our own spec in `composeApp/packaging/linux`,
 so the menu entry is a packaged file rather than an `xdg-desktop-menu` call that fails silently under PackageKit).
-On macOS, `desktop-release.yml` builds the `.dmg` on `macos-15` (arm64, Apple Silicon) and `macos-15-intel`
-(x86_64) because `jpackage` packages for the host architecture only. Compose's `NoCertificateSigner` ad-hoc signs the
+On macOS, `desktop-release.yml` builds the `.dmg` on `macos-15-intel` (x86_64) only: `jpackage` packages for the host
+architecture, and GitHub's arm64 macOS runners are rarely available, so there is no Apple Silicon release for now
+(the Gradle build still packages one on such a Mac). Compose's `NoCertificateSigner` ad-hoc signs the
 Apple Silicon app image with `composeApp/packaging/macos/entitlements.plist`, but only removes signatures on Intel;
 the build's `:composeApp:adhocSignMacApp` task (via `composeApp/packaging/macos/adhoc-sign.sh`) ad-hoc signs the
 Intel release app image with the app and runtime entitlements under `composeApp/packaging/macos/` before the dmg is
-packaged. Info.plist carries microphone/camera/local-network usage strings, and the release names the two dmgs per
-architecture. No Developer ID certificate or notarization is configured yet, so macOS downloads
+packaged. Info.plist carries microphone/camera/local-network usage strings, and the dmg's name in the release says
+its architecture. The release job publishes whatever was built, even when one of the builds failed. No Developer ID certificate or notarization is configured yet, so macOS downloads
 need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
 `android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs

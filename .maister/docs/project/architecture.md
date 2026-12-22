@@ -154,9 +154,8 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 
 ## Deployment Architecture
 
-- Desktop installers via GitHub Actions `desktop-release.yml` on tag (`jpackage`: Dmg on macOS from arm64 and Intel
-  runners — the Apple Silicon app image is ad-hoc signed by the Compose plugin and the Intel one by
-  `adhocSignMacApp` (`packaging/macos/adhoc-sign.sh`), using `entitlements.plist` for the app and
+- Desktop installers via GitHub Actions `desktop-release.yml` on tag (`jpackage`: Dmg on macOS from the Intel
+  runner only — the app image is ad-hoc signed by `adhocSignMacApp` (`packaging/macos/adhoc-sign.sh`), using `entitlements.plist` for the app and
   `runtime-entitlements.plist` for the bundled runtime; Info.plist TCC usage strings; Developer ID signing and
   notarization are not configured yet; Msi/Exe on Windows; on Linux the RPM
   from `packageReleaseLinuxRpm` and our own spec, `composeApp/packaging/linux/yapyap.spec`, which ships the menu entry

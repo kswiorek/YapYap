@@ -6,7 +6,6 @@
 def feedAssets($v): {
   "linux-x64": "yapyap-\($v)-1.x86_64.rpm",
   "windows-x64": "YapYap-\($v).msi",
-  "macos-arm64": "YapYap-\($v)-macOS-arm64.dmg",
   "macos-x64": "YapYap-\($v)-macOS-x64.dmg",
   "android": "YapYap-\($v)-universal.apk"
 };
