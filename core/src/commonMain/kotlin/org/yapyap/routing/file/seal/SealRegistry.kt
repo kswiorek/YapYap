@@ -167,7 +167,7 @@ internal class SealRegistry(
     suspend fun serve(fileId: FileId, device: PeerId, fromOffset: Long): Boolean {
         val manifest = plaintext.describe(fileId) ?: return false
         if (manifest.totalBytes > ctx.routerConfig.value.smallFileMaxBytes) return false
-        val chunkSize = ctx.fileLimits.value.chunkSizeBytes
+        val chunkSize = ctx.fileLimits.chunkSizeBytes
         val byteFrom = (fromOffset.coerceIn(0, manifest.totalBytes) / chunkSize) * chunkSize
         val plan = when (val decision = planServe(manifest, device, byteFrom)) {
             ServePlan.InFlight -> return false
@@ -456,7 +456,7 @@ internal class SealRegistry(
             )
             return false
         }
-        if (sealBytes.size > ctx.fileLimits.value.maxSealBytes) {
+        if (sealBytes.size > ctx.fileLimits.maxSealBytes) {
             AppLog.warn(
                 component = LogComponent.FILE,
                 event = LogEvent.FILE_TASK_FAILED,
@@ -465,7 +465,7 @@ internal class SealRegistry(
                     "fileId" to manifest.fileId,
                     "device" to device,
                     "sealBytes" to sealBytes.size,
-                    "maxSealBytes" to ctx.fileLimits.value.maxSealBytes,
+                    "maxSealBytes" to ctx.fileLimits.maxSealBytes,
                 ),
             )
             return false
@@ -484,7 +484,7 @@ internal class SealRegistry(
             expiresAt = now + ctx.routerConfig.value.fileTransferTtl,
         )
         sealStore.insert(seal)
-        val shape = TransferShape(ctx.fileLimits.value.chunkSizeBytes, byteFrom, manifest.totalBytes)
+        val shape = TransferShape(ctx.fileLimits.chunkSizeBytes, byteFrom, manifest.totalBytes)
         engine.start(newTransfer(seal, device, shape))
         return true
     }

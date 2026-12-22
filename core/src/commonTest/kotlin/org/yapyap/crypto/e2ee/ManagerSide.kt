@@ -54,7 +54,7 @@ internal fun managerSide(
         peerKeys = resolver,
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = peerOneTimePreKeys,
-        cryptoLimits = MutableStateFlow(testCryptoLimits()),
+        cryptoLimits = testCryptoLimits(),
         clock = clock,
         sessionConfig = MutableStateFlow(CryptoSessionConfig()),
         peerLocks = peerLocks,

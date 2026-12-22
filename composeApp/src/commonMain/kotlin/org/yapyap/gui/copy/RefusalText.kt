@@ -23,6 +23,7 @@ import yapyap.composeapp.generated.resources.refusal_friend_unknown
 import yapyap.composeapp.generated.resources.refusal_global_not_own_device
 import yapyap.composeapp.generated.resources.refusal_global_onboarding_active
 import yapyap.composeapp.generated.resources.refusal_global_recovery_key_required
+import yapyap.composeapp.generated.resources.refusal_global_invalid_policy_url
 import yapyap.composeapp.generated.resources.refusal_global_self_service_required
 import yapyap.composeapp.generated.resources.refusal_global_target_not_eligible
 import yapyap.composeapp.generated.resources.refusal_global_target_not_found
@@ -144,6 +145,7 @@ object RefusalText {
             GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
             GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
             GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
+            GlobalEventRefusal.InvalidPolicyUrl -> Res.string.refusal_global_invalid_policy_url
         },
     )
 

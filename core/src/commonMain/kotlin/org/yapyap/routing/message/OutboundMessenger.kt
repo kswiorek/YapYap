@@ -142,7 +142,7 @@ internal class OutboundMessenger(
             return outboundResultForProtectionFailure(target, e)
         }
 
-        if (binaryEnvelope.encode().size.toLong() > ctx.transportLimits.value.maxRoutableBytes) {
+        if (binaryEnvelope.encode().size.toLong() > ctx.transportLimits.maxRoutableBytes) {
             AppLog.warn(
                 component = LogComponent.ROUTER,
                 event = LogEvent.SIZE_EXCEEDED,

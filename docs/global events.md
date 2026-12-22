@@ -47,6 +47,7 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
 | `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
 | `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
+| `SetNetworkPolicySource` | the https url of the network's policy file (at most 256 bytes); empty returns to the upstream default                                                                                                                             | Admins only; the last valid one wins (§3 "The policy source follows the fold")    |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
@@ -487,6 +488,12 @@ RbacProjector(
   writes it to `device_services`; tombstoning the device deletes its rows, and readers take only confirmed ACTIVE
   devices of ACTIVE accounts. The list is checked when decoded (bounded counts and sizes, `stun:`/`turn:`/`turns:`
   urls), so a malformed one is a forgery of a known kind.
+- **The policy source follows the fold.** `SetNetworkPolicySource` ([`updates.md`](updates.md) §2.2) is admin-gated
+  as `GrantAdmin` is: valid iff its author device is live and its account an effective admin, unsealed, at that
+  position; a url that is neither empty nor https stays VERIFIED with no effect. The last valid one in canonical order
+  is the network's (`FoldOutput.networkPolicySourceNodeId`). Nothing is stored: the projector publishes it as
+  `GlobalEventProjector.networkPolicySource` on every commit (`Unfolded` until the first since start), and the policy
+  loader follows it. It cannot stop delivery: a url that does not answer leaves the cached policy in force.
 - **Account metadata follows the fold.** `UpdateAccountMetadata` has no target and no seals: its subject is the
   header's `senderAccountId`, so it can only ever change the author's own profile. It is valid iff its author device
   is ACTIVE and belongs to that account, the account is ACTIVE, and no ban seal voids it at that position. Shape rules

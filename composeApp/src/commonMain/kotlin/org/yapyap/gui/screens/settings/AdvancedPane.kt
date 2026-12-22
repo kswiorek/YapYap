@@ -66,6 +66,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
             }
         }
     }
+    NetworkPolicySection(session, runtime)
     OfferedIceServers(runtime)
     Spacer(Modifier.height(16.dp))
     YapButton(

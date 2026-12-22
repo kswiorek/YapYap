@@ -13,7 +13,7 @@ internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md
 devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [
 `friends/friends.md`](friends/friends.md)
 (friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use), [`updates.md`](updates.md)
-(network settings from a policy file, release updates; designed, not built).
+(network settings from a policy file, release updates).
 
 
 ## 1. What YapYap is
@@ -144,7 +144,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `ConfigValue`, `UpdateResult`) and the config-file watcher. The aggregate of all layer configs (`RuntimeConfig`), the
   settings registry that maps file keys onto it, and loading, watching and distributing
   config live in the composition root. So do the defaults the settings apply onto: where a default differs by device
-  type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value.
+  type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value. The
+  network's values come from its policy file over HTTPS through Tor: `wiring/NetworkPolicyLoader` fetches it, and
+  `ConfigStore.applyNetwork` takes it whole or not at all and caches it in `state.toml` ([updates.md](updates.md) §2).
 - **Size limits** — each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
   `CryptoLimits.forSessionWireFrameBudget`); the composition root chains them from the transport limits
   (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
@@ -283,7 +285,7 @@ builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
 - Platform code takes one of two shapes. A choice that needs no runtime input and is never swapped is an
-  `expect fun` inside its own package (the Tor resource loader). One that needs an input from the app (an
+  `expect fun` inside its own package (the Tor resource loader, `wiring/torFetcher`). One that needs an input from the app (an
   Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member. A relay differs only
   in inputs: `JvmPlatform` takes its keyring (the key file) and its log output from the factory, and the wiring
   builds no media stack in `HEADLESS_RELAY` (a `NoWebRtcTransport` stands in for the direct path).
@@ -522,9 +524,12 @@ Not done yet:
   only the global chain and relay copies (device roles and audiences, §6); relayed messages are held to the pledge
   when they arrive. Any device can offer a STUN/TURN server to the network (`SetDeviceServices` on the global chain,
   three settings under Services); new WebRTC sessions use the offered servers after the configured ones. It ships as
-  a container image (also the base of a Home Assistant add-on) and a systemd unit;
-  measurements on constrained hardware are in the plan.
-- - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
+  `.deb`/`.rpm` packages that update themselves by a timer, and as a container image (also the base of a Home
+  Assistant add-on); measurements on constrained hardware are in the plan.
+- Updates ([`updates.md`](updates.md)): the core reads the release feed over Tor (`OrchestratorRuntime.updates`); dnf
+  updates the Fedora desktop, the app runs the Windows MSI itself, macOS and Android only show a notice. Not yet
+  checked on Windows, arm64 or with a real release.
+- `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 

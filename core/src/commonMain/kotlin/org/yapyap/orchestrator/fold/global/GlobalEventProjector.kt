@@ -6,6 +6,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -82,6 +84,17 @@ internal sealed interface IdentityStateChange {
     data class DeviceServicesChanged(val deviceId: PeerId) : IdentityStateChange
 }
 
+/** The network's policy file as the chain names it (docs/updates.md §2.2). */
+internal sealed interface NetworkPolicySource {
+    /** The global room has not been folded since this start: what the chain names is not known yet. */
+    data object Unfolded : NetworkPolicySource
+
+    /** No admin named a file, or the last one returned to the upstream default. */
+    data object Default : NetworkPolicySource
+
+    data class Url(val url: String) : NetworkPolicySource
+}
+
 /**
  * Sole writer of chain-derived identity columns (`accounts` / `devices`).
  *
@@ -110,6 +123,9 @@ internal sealed interface IdentityStateChange {
  */
 internal interface GlobalEventProjector {
     val stateChanges: Flow<IdentityStateChange>
+
+    /** The network's policy file from the last committed fold; [NetworkPolicySource.Unfolded] before the first. */
+    val networkPolicySource: StateFlow<NetworkPolicySource>
 
     fun start(scope: CoroutineScope)
     suspend fun stop()
@@ -159,6 +175,12 @@ internal interface GlobalEventProjector {
     suspend fun publishSetDeviceServices(services: List<DeviceService>)
 
     /**
+     * Names the network's policy file: appends `SetNetworkPolicySource` carrying [url] (empty: the upstream default),
+     * folds and commits. The fold ignores it unless the local account is an admin; the service layer refuses first.
+     */
+    suspend fun publishSetNetworkPolicySource(url: String)
+
+    /**
      * Whole-replaces the local account's metadata: appends `UpdateAccountMetadata` carrying [entries]
      * and [media] (null refs are ill-formed here), folds and commits, then pushes the hot media to the
      * other active global members. The pull leg covers a push that fails.
@@ -199,6 +221,9 @@ internal class DefaultGlobalEventProjector(
 
     private val _stateChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<IdentityStateChange> = _stateChanges.asSharedFlow()
+
+    private val _networkPolicySource = MutableStateFlow<NetworkPolicySource>(NetworkPolicySource.Unfolded)
+    override val networkPolicySource: StateFlow<NetworkPolicySource> = _networkPolicySource.asStateFlow()
 
     /** Serializes all fold triggers (publish path, ingest collector, boot). */
     private val foldMutex = Mutex()
@@ -382,6 +407,10 @@ internal class DefaultGlobalEventProjector(
         publish(listOf(GlobalEventPayload.GrantAdmin(targetAccountId)))
     }
 
+    override suspend fun publishSetNetworkPolicySource(url: String) {
+        publish(listOf(GlobalEventPayload.SetNetworkPolicySource(url)))
+    }
+
     override suspend fun publishRemoveAdmin(targetAccountId: AccountId) {
         publish(listOf(GlobalEventPayload.RemoveAdmin(targetAccountId)))
     }
@@ -549,6 +578,7 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.RemoveDevice,
             is GlobalEventPayload.SetSignedPreKey,
             is GlobalEventPayload.SetDeviceServices,
+            is GlobalEventPayload.SetNetworkPolicySource,
             is GlobalEventPayload.UpdateAccountMetadata,
             is GlobalEventPayload.Unknown,
             null -> true
@@ -681,6 +711,14 @@ internal class DefaultGlobalEventProjector(
         return event.services
     }
 
+    /** The policy file the node the fold names sets; the default without one. */
+    private fun networkPolicySourceOf(output: FoldOutput, nodes: Map<MessageId, FoldNode>): NetworkPolicySource {
+        val nodeId = output.networkPolicySourceNodeId ?: return NetworkPolicySource.Default
+        val event = nodes[nodeId]?.event as? GlobalEventPayload.SetNetworkPolicySource
+            ?: error("fold invariant violated: policy source node $nodeId is not a SetNetworkPolicySource")
+        return if (event.url.isEmpty()) NetworkPolicySource.Default else NetworkPolicySource.Url(event.url)
+    }
+
     /** What one account commits from its defining and metadata nodes. */
     private class AccountMaterial(
         val displayName: String,
@@ -774,6 +812,7 @@ internal class DefaultGlobalEventProjector(
         for (deviceId in result.tombstonedDevices) {
             identityWriter.tombstoneDevice(deviceId)
         }
+        _networkPolicySource.value = networkPolicySourceOf(output, nodes)
         val prev = lastCommit
         if (prev == null && trigger == "boot") {
             for (accountId in output.accounts.keys) {

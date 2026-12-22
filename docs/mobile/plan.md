@@ -271,7 +271,7 @@ Steps:
    already exists race occurs, rerun the workflow.
 3. Claude checks release APKs/checksums and arm64 APK installs over H build.
 4. If F-Droid yes: prepare metadata recipe for `fdroiddata` (one ABI per build, versionCode scheme, commit, STUN
-   explanation, prebuilt natives names); owner opens GitLab MR and answers reviewers (weeks).
+   explanation, prebuilt natives names, `-PupdateCheck=false` so the app does not look for releases itself); owner opens GitLab MR and answers reviewers (weeks).
 
 **Exit:** public release, signed APKs install over H build; F-Droid decision recorded/MR open if yes.
 **Verify:** release page; `apksigner verify`; install on phone.

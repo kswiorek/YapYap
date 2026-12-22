@@ -1,7 +1,5 @@
-# The headless relay under systemd (docs/headless/plan.md §10, H6). Install the distribution
-# (`./gradlew :headless:installDist`, or the jlink image) at /opt/yapyap-relay, create the service user
-# (`useradd --system --home-dir /var/lib/yapyap --shell /usr/sbin/nologin yapyap`), then
-# `systemctl enable --now yapyap-relay` and `sudo -u yapyap yapyap-relay invite` for the onboarding QR.
+# The headless relay under systemd (docs/headless/plan.md §10). The yapyap-relay package installs, enables and starts
+# it; `sudo -u yapyap yapyap-relay invite` then prints the onboarding QR.
 [Unit]
 Description=YapYap headless relay
 Wants=network-online.target
@@ -15,8 +13,9 @@ Group=yapyap
 StateDirectory=yapyap yapyap-keys
 StateDirectoryMode=0700
 Environment="JAVA_OPTS=-XX:SharedArchiveFile=/var/lib/yapyap/relay.jsa -XX:+AutoCreateSharedArchive -Xlog:cds=off"
-ExecStart=/opt/yapyap-relay/bin/yapyap-relay run --data-dir /var/lib/yapyap/data --key-file /var/lib/yapyap-keys/keyring
-ExecStop=/opt/yapyap-relay/bin/yapyap-relay stop --data-dir /var/lib/yapyap/data
+ExecStart=/usr/bin/yapyap-relay run --data-dir /var/lib/yapyap/data --key-file /var/lib/yapyap-keys/keyring
+# SIGTERM stops the node cleanly, and a JVM ended by it exits with 143.
+SuccessExitStatus=143
 Restart=on-failure
 RestartSec=10
 # Logs go to the journal, which rotates and caps them.

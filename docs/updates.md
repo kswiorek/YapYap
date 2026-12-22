@@ -1,6 +1,6 @@
 # Updates and network settings
 
-Status: design settled with the owner on 2026-12-21; nothing implemented yet. Branch `headless`. It replaces the
+Status: design settled with the owner on 2026-12-21; phases in §6. Branch `headless`. It replaces the
 in-band config path drawn in `docs/update config diagram.mmd` (config events over Tor, a self-swapping relay watchdog),
 which is deleted with the first phase.
 
@@ -61,8 +61,9 @@ In order:
 2. The network's URL, published by an admin on the global chain: `GlobalEventPayload.SetNetworkPolicySource(url)`,
    valid iff its author holds the admin role at its fold position, last valid event in canonical order wins, an empty
    url returns to the default. It cannot stop delivery: a URL that does not answer leaves the cached policy in force.
-   Projected by the global fold into a one-row `network_policy_source` table (orchestrator-owned, guide §4 row in the
-   same change), read by the loader through a reader port.
+   The projector publishes it on every commit as `GlobalEventProjector.networkPolicySource` (no table: the fold runs
+   from the chain at every start), and the loader fetches nothing without a user url until the first fold, so a
+   forked network's device never takes the upstream file at start.
 3. The upstream default, a build constant.
 
 The admin GUI gets a field for the URL (settings → network, admins only) and shows what every device shows: the URL in
@@ -72,9 +73,10 @@ use, when it was last fetched, and the last rejection with its reason.
 
 - **Over Tor.** The fetch goes through the embedded Tor's SOCKS port (`KmpTorBackend` already reads it), so it never
   shows GitHub a member's address. Until Tor is up the device runs on the cache; there is no clearnet fallback.
-- **The fetcher is a platform primitive** (`Platform.httpFetcher`, one common interface, guide §5): on both JVMs a plain
-  `HttpsURLConnection` over a SOCKS `Proxy` (no new library: ktor's Java engine has no SOCKS support), on iOS a stub
-  until iOS's factory is real. It takes a URL and a byte limit and returns the body or a typed failure.
+- **The fetcher is a platform primitive** (`wiring/torFetcher`, an `expect fun`, guide §5: it needs no runtime
+  input and tests hand the loader their own): on both JVMs a plain `HttpURLConnection` over a SOCKS `Proxy` (no new
+  library: ktor's Java engine has no SOCKS support), on iOS a stub until iOS's factory is real. It takes a URL, the
+  SOCKS port, a byte limit and a timeout and returns the body or a typed failure.
 - **Cadence:** once Tor is online after start, then every `networkPolicyRefreshInterval` (internal config), and at once
   when the source URL changes. A failed fetch (timeout, 4xx/5xx, 429 from a blocked exit) keeps the current policy and
   retries at the next tick.
@@ -93,8 +95,7 @@ use, when it was last fetched, and the last rejection with its reason.
 ### 2.4 Where it lives
 
 - `wiring`: the policy loader (fetch, parse, bounds, invariants, cache, `applyNetwork`), beside `ConfigStore`, started
-  by `NodeGraph` after Tor. It reads the chain's URL through a port the orchestrator implements over
-  `network_policy_source`.
+  by `NodeGraph` after the router. It reads the chain's URL from the global projector's `networkPolicySource`.
 - The status (URL, last fetch, last rejection) is exposed to the GUI through the existing config runtime service.
 
 ## 3. Every config value, and where it goes
@@ -138,7 +139,7 @@ Two rules shape the N list beyond tuning:
 | Tor links: `torLinkRetryDelay`, `torLinkMaxRetryDelay`                                                                                                                                                                                          | —   | **N**  | dial pressure on peers that are down                                                                                                  |
 | WebRTC links: `proactiveSessionFreshness`, `proactiveSessionRetryDelay`, `webrtcLinkMaxRetryDelay`                                                                                                                                              | —   | **N**  | each open costs the peer Tor signaling and ICE                                                                                        |
 | `linkKeeperStableLinkAfter`, `linkKeeperRetryJitter`                                                                                                                                                                                            | —   | **N**  | flap backoff and retry spreading across peers                                                                                         |
-| sync: `syncAttemptTimeout`, `syncOfflineRetryDelay`                                                                                                                                                                                             | —   | **N**  | when the next candidate device is asked                                                                                               |
+| sync: `syncAttemptTimeout`                                                                                                                                                                                                                      | —   | **N**  | when the next candidate device is asked                                                                                               |
 | `dispositionSendBudget`                                                                                                                                                                                                                         | —   | **N**  | how long ACK/NACK dials back to senders are tried                                                                                     |
 | files: `filePullDelay`, `fileChunkRetryDelay`, `filePullAttemptTimeout`, `fileRequestWaitTimeout`, `chunkAckTimeout`                                                                                                                            | —   | **N**  | push window, retries and the gone signal that triggers relay deposits                                                                 |
 | files: `maxInFlightChunks`, `largeFileStreamWindowBytes`                                                                                                                                                                                        | —   | **N**  | sender windows the receiver's buffers must hold (two-device relations)                                                                |
@@ -205,11 +206,11 @@ Two rules shape the N list beyond tuning:
 | `BootConfig` (`mode`, `localDeviceType`)              | B           |                                       |
 | `LogConfig` (level, size, files, output)              | B           | headless plan §8                      |
 | `networkPolicyUrl`                                    | **U** (new) | §2.2                                  |
-| `networkPolicyRefreshInterval`, `updateCheckInterval` | **I** (new) | on the fetch path (§2.3, §4.1)        |
+| `NetworkPolicyConfig` (refresh, retry, timeout, size), `updateCheckInterval` | **I** (new) | on the fetch path (§2.3, §4.1) |
 
 Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `autoDownloadMaxBytes`,
 `singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, each editable or
-locked with "set by your network". The network fields go in an advanced group: most users never touch them.
+locked with "Set by your network". All of them are in the Advanced pane, grouped by topic.
 
 Bounds for the N fields are the owner's call (the measured-values rule), set in U1; the lower bounds of the lifetimes
 follow from the invariants.
@@ -218,9 +219,12 @@ follow from the invariants.
 
 ### 4.1 The release feed
 
-- The release workflows publish, after every asset is uploaded, a `release.json` to the Pages site: the version, the
+- The Pages workflow publishes, once every asset of a release is uploaded, a `release.json` to the Pages site: the version, the
   release URL, and per platform and architecture the asset URL and its SHA-256. The site also hosts the dnf and apt
   repositories (§4.2, §4.4).
+- A tag with a suffix (`v1.2.3-beta`) publishes a GitHub pre-release: the feed, the repositories, the relay image's
+  `latest` tag and the Home Assistant add-on all ignore it (its image is `1.2.3-beta`). It still builds as version 1.2.3, so the release after it
+  needs a higher number.
 - **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
   so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
   member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and
@@ -229,8 +233,7 @@ follow from the invariants.
   version older than the running one; not built until a mirror is needed.
 - The core checks it through the same Tor fetcher every `updateCheckInterval`, and exposes
   `OrchestratorRuntime.updates: StateFlow<AvailableUpdate?>` (a version newer than the running one, with this
-  platform's asset). The orchestrator declares the feed as a port; wiring implements it. What to do with it is the
-  GUI's, per platform.
+  platform's asset). What to do with it is the GUI's, per platform.
 - The running version is a build constant (`-PappVersion`, as the release workflows pass it today).
 
 ### 4.2 Linux desktop: a dnf repository
@@ -245,9 +248,8 @@ follow from the invariants.
   ```
 - Requirements: the RPM version always rises (the tag's version already does); AppStream metadata only if YapYap should
   also show up when browsing Discover.
-- **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The build writes its version
-  into the app's resource directory; the GUI compares it with the running version (on focus and every few minutes) and
-  offers "Restart to update", which starts `jpackage.app-path` and exits. The feed (§4.1) is not needed for this; it
+- **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The GUI compares the
+  version in the image's launcher configuration with the running one (on focus and every few minutes) and offers "Restart to update", which starts `jpackage.app-path` and exits. The feed (§4.1) is not needed for this; it
   only covers a machine that has not run `dnf` yet ("a new version is out").
 - A `.deb` desktop package and an apt entry can come later from the same pipeline; Fedora goes first.
 
@@ -262,14 +264,15 @@ follow from the invariants.
 
 - `nfpm` builds a `.deb` and an `.rpm` per architecture (amd64, arm64) from the H6 jlink runtime, built natively on
   GitHub's arm64 runner: the runtime, the launcher, the systemd unit and a sysusers file for the service user. The
-  key and data directories stay as in headless plan §6.
+  key and data directories stay as in headless plan §6. A first install enables and starts the relay and the timer.
 - The packages go into the same Pages repositories (an apt repository beside the dnf one, signed with the same key).
 - The package ships `yapyap-relay-update.timer` (daily, randomized delay) that upgrades only YapYap
-  (`apt-get install --only-upgrade yapyap-relay` or `dnf upgrade -y yapyap-relay`), independent of whether the host
+  (`apt-get install --only-upgrade yapyap-relay` or `dnf -y --refresh upgrade yapyap-relay`), independent of whether the host
   runs `unattended-upgrades` or `dnf-automatic`. The post-install script runs `systemctl try-restart yapyap-relay`.
-- To check: the relay stops cleanly on systemd's SIGTERM (the launcher's shutdown hook stops the orchestrator).
-- **Home Assistant:** the release workflow bumps the add-on's `version` and image tag, which H6 does by hand; HA's
-  Supervisor offers the update or installs it itself.
+- systemd stops the relay with SIGTERM: the launcher's shutdown hook stops the node and waits for it (up to 30 s).
+- **Home Assistant:** after a plain release tag's image is pushed, `relay-image.yml` commits the add-on's new `version`
+  and image tag to `master`; HA's Supervisor then offers the update or installs it itself. `repository.yaml` in the root
+  makes the repository one HA can add. A run by hand pushes the image as `dev`.
 - The container image stays for HA and anyone who wants one.
 
 ### 4.5 macOS and Android
@@ -281,42 +284,130 @@ follow from the invariants.
 
 ## 5. Open for the owner
 
-- Bounds for each N field (U1).
+- Bounds for each N field: the configs' own checks and the invariants for now (owner, 2026-12-22; the loop periods
+  were made so that even a huge value cannot stop a loop for good).
+- The policy fetch cadence (`NetworkPolicyConfig`: 6 h refresh, 15 min retry, 2 min timeout, 64 KiB), placeholders.
 - The relay pledge default (headless plan §7, still open).
-- The GPG signing key (generate, store as a GitHub secret, publish the public key on Pages).
-- Enabling GitHub Pages and the final site URL: it is baked into every install, so it cannot change later.
+- The GPG signing key: generate it, keep a copy offline, store it as the secret `PACKAGE_SIGNING_KEY`. A lost or
+  replaced key means every Linux user has to import the new one by hand.
+- GitHub Pages is on (2026-12-22, `https://kswiorek.github.io/YapYap/`): that address is baked into every install, so
+  neither the account nor the repository can be renamed.
+- The release feed cadence (`ReleaseFeedConfig`: 6 h, 15 min, 2 min, 64 KiB), placeholders.
 
 ## 6. Phases
 
 Each phase is its own commit with tests per the testing standards; docs in the same change.
 
-- [ ] **U1 — Config audit applied.** §3 classes: the new N fields registered (with a list field type for
+- [x] **U1 — Config audit applied.** §3 classes: the new N fields registered (with a list field type for
   `iceServers`), network fields editable while no policy sets them, `singleDevicePerCall` in, the C fields moved into
   code, per-field bounds, the new two-device invariants; every N field read live. Delete
   `docs/update config diagram.mmd`. Tests: bounds
   refuse,
   invariants refuse a policy that breaks them, non-network ids ignored, a policy value beats the user's, a user value
   applies to a network field the policy leaves out.
-- [ ] **U2 — Policy fetch.** `Platform.httpFetcher` over Tor's SOCKS port, the loader, the `state.toml` cache, the
+  *As built:*
+    - **Precedence:** `ConfigStore` layers defaults, the user's values and the network's, in that order. `updateUser`
+      accepts a network field while the network does not set it. `Setting.setByNetwork` marks a locked value, and the
+      GUI adds "Set by your network." to its description. `userSettings.toml` holds the user's values of both kinds;
+      `state.toml` is now the network cache only (it was a dump of the whole effective config, read back only to
+      project the network fields; an old one reads as empty).
+    - **Registry:** 54 network fields and 7 user ones. Fractions (`relayTargetSuccessProbability`, `minRelayScore`,
+      `linkKeeperRetryJitter`) are whole percents in the settings. The fallback STUN list is a text field of urls, one
+      server each, without credentials (TURN with credentials comes from devices' offered servers). Groups are single
+      words (`Lifetimes`, `Delivery`, `Relays`, `Availability`, `Links`, `Sessions`, `Sync`, `Presence`, `Files`),
+      because they are the TOML tables of the files a relay owner edits by hand. `ackLifetime` and `gracePeriod` kept
+      their ids but moved group, so a value set under the old group is dropped once.
+    - **Bounds:** a `NumberField` now enforces its own `min`/`max` (only the GUI checked them before). Apart from
+      the positivity rules in each config's `init` and the invariants, no network field has bounds yet: the values are
+      the owner's (§5).
+    - **Constants:** `TOR_MAX_PAYLOAD_BYTES`, `TOR_ONION_PORT` and `WEBRTC_MAX_PAYLOAD_BYTES`. Both data channels use
+      one `reliableChannel()`. `MessageLimits.FIXED`, `TRANSPORT_LIMITS` and `FILE_LIMITS` replace the derivation
+      from config. (The limit `StateFlow`s in `ConfigStore` stayed until U9.)
+    - **Live reads:** an audit of every network field found each one read at its use. The ICE servers apply to new
+      connections, and a sleep already running ends on the old value.
+    - **Dead field:** `syncOfflineRetryDelay` was never read and is deleted.
+    - **New invariant:** `sweepInterval > pingInterval`.
+
+- [x] **U2 — Policy fetch.** `Platform.httpFetcher` over Tor's SOCKS port, the loader, the `state.toml` cache, the
   `networkPolicyUrl` setting, the status on the config service. Tests: accepted, rejected whole (bounds, invariants,
   unknown schema),
   unknown keys ignored, fetch failure keeps the policy, cache used at start, `networkPolicyUrl` replaces the
   chain's URL.
-- [ ] **U3 — Policy source on the chain.** `SetNetworkPolicySource`, the fold rule (admins only, last wins, empty
+  *As built:* `NetworkPolicyLoader` (wiring) fetches once Tor reports `Ready`, every `refreshInterval` (6 h) after a
+  file lands, `retryDelay` (15 min) after a try that lands nothing, and at once when the url changes; one fetch has
+  `fetchTimeout` (2 min) and reads at most `maxBytes` (64 KiB). These four are `NetworkPolicyConfig`, internal and
+  not settings; the values are placeholders for the owner. Until U3 the url is `networkPolicyUrl` (group `Network`)
+  or `DEFAULT_NETWORK_POLICY_URL`, the raw file on `master` until U4 moved it to Pages; the repository root holds a
+  `network.toml` that sets nothing. `ConfigStore.applyNetwork` checks a policy alone on the defaults (bounds and
+  invariants), so the user's own values can never make the network's file rejected; the user's values then apply
+  onto it, and one that clashes is dropped and logged like any invalid override. The status
+  (`NetworkPolicyStatus`: url, last acceptance this start, `NetworkPolicyProblem`) is `runtime.config.networkPolicy`;
+  the GUI shows it with the admin field in U3. `TorBackend.socksPort()` reads Tor's listener per fetch.
+- [x] **U3 — Policy source on the chain.** `SetNetworkPolicySource`, the fold rule (admins only, last wins, empty
   resets), `network_policy_source` and its migration, the admin GUI field. Tests: the fold's negative paths (non-admin,
   sealed, backdated), codec round trip.
-- [ ] **U4 — Release feed and notices.** `release.json` in the release workflows, the feed port, `runtime.updates`,
+  *As built:* event kind 12 (9 and 10 stay reserved for the mobile branch's push kinds). No `network_policy_source`
+  table or migration: the fold re-runs from the chain at every start, so the projector's `networkPolicySource` flow
+  carries it (`Unfolded` before the first fold, `Default`, `Url`). `AdminService.networkPolicyUrl` and
+  `setNetworkPolicyUrl` (refused `InvalidPolicyUrl` unless empty or https); Settings → Advanced has a Network policy
+  section with the status for everyone and the field for admins. The dynamics fuzzer emits the event from any device
+  and checks that the network's source is a VERIFIED, well-formed one.
+- [x] **U4 — Release feed and notices.** `release.json` in the release workflows, the feed port, `runtime.updates`,
   notices on every platform, the Linux restart prompt.
+  *As built:*
+    - **The site:** `.github/workflows/pages.yml` builds it whole on master (`tools/pages/build-site.sh`) when
+      `network.toml` changes and after each release workflow. `release-feed.jq` publishes the newest release only once
+      every expected file is uploaded, so a release whose Windows build failed is offered to nobody until that is
+      rerun. A tag with a suffix (`v1.2.3-beta`) is never offered.
+    - **Core:** `ReleaseFeedLoader` (wiring) reads `RELEASE_FEED_URL` through the policy's Tor fetcher (now
+      `TorFetcher`) with `ReleaseFeedConfig` (6 h, 15 min, 2 min, 64 KiB: placeholders) and exposes
+      `OrchestratorRuntime.updates`, without a port of its own (like the policy's status). A relay does not read it.
+      The version is `BuildInfo.VERSION`, generated from `-PappVersion`; `-PupdateCheck=false` builds without the
+      check (F-Droid).
+    - **GUI:** `UpdateController` and `UpdateBanner` in the shell, the platform's `AppUpdater` in `YapSession`. The
+      RPM install points to the system's updates, macOS to the dmg, a portable image and Android to the release page;
+      Android also posts one notification per version. A development run says nothing. Dismissing lasts until the next
+      start.
+    - **Restart prompt:** the version on disk is `jpackage.app-version` in the image's `lib/app/YapYap.cfg`, so the
+      build writes no file of its own. The restart drops `_JPACKAGE_LAUNCHER` from the environment: a launcher that
+      inherits it starts a bare `java`.
 - [ ] **U5 — dnf repository.** RPM signing, `createrepo_c`, Pages, `yapyap.repo`; check an upgrade with `dnf` and
   Discover on Fedora.
+  *As built (open: the key, and an upgrade of the desktop app through Discover):* `tools/pages/sign-rpms.sh` signs in
+  the release workflows and `build-site.sh` writes `rpm/`, `yapyap.repo` and `yapyap.asc`. The repository lists the
+  newest complete release only. The secret is `PACKAGE_SIGNING_KEY`, an ASCII-armored private key without a passphrase;
+  without it, or for a release built before it was set, the site carries the policy and the feed but no repositories.
+  Checked in containers with a throwaway key and stand-in releases: signed metadata and packages verify, unsigned ones
+  are refused, `dnf` installs and upgrades (Fedora 45).
 - [ ] **U6 — Windows updater.** `upgradeUuid`, per-user install, download, hash check, `msiexec`.
+  *As built (open: never run on Windows):* `DesktopUpdater` downloads the MSI directly, not over Tor (as `dnf` and a
+  browser do), checks its SHA-256, stops the node and starts a script that waits for the app to be gone, runs
+  `msiexec /passive` and then the app again with its arguments, and deletes the download. Only an install under `%LOCALAPPDATA%\YapYap` updates itself; a portable copy and an older machine-wide install
+  are sent to the release page. The MSI also gets a Start menu entry, since its folder is hidden from users.
 - [ ] **U7 — Relay packages.** nfpm `.deb`/`.rpm` for amd64 and arm64, the apt repository, the update timer, restart
   on upgrade, the HA version bump in CI. Check on a Debian arm64 host: install, upgrade by the timer, restart.
+  *As built (open: arm64, and the first HA version bump):* `headless/packaging/linux` and
+  `relay-packages.yml`. The package holds the relay, a Temurin 21 jlink runtime and only its own processor's Tor and
+  SQLite libraries (67 MB). A first install enables and starts the relay and the timer; an upgrade restarts a running
+  relay; removal keeps the data and the keys. apt cannot name a package on another host, so the `.deb` files are on
+  Pages. Checked in x86_64 systemd containers (Debian 12, Fedora 45) with real Tor: install from the signed
+  repository, invite and status, upgrade by the update unit, clean stop in about a second and restart.
+
+- [x] **U8 — Byte and duration inputs.** The settings get typed values the GUI renders as a size input (number and
+  unit, KB to GB) and a duration input (number and unit, seconds to days), instead of raw bytes and `Duration`
+  strings.
+  *As built:* `NumberSetting.unit` is a `NumberUnit` (`BYTES`, `PERCENT`) instead of a string; `PeriodSetting` already
+  carried a `Duration`. Both render as a whole number with unit chips under it (B to GB, ms to days), opening in the
+  largest unit that shows the value exactly. Picking a unit keeps the number. The files keep raw bytes and `Duration`
+  strings, and an endless duration (`Infinity`) can be written only there.
+- [x] **U9 — Fixed limits as plain values** (last, with the cleanup). Since U1 the size limits are constants, but
+  `ConfigStore` still published them as `StateFlow`s; their consumers, and `OrchestratorRuntime`'s, take plain values.
+  *As built:* `NodeGraph` hands out `MessageLimits.FIXED`, `TRANSPORT_LIMITS` and `FILE_LIMITS`; `ConfigStore` holds
+  only values that can change.
 
 ## 7. Docs to update with the implementation
 
-- `docs/guide.md`: §2 (the policy loader and the fetcher as a platform primitive), §4 (`network_policy_source`), §5
-  (`Platform.httpFetcher`), §8 (status).
+- `docs/guide.md`: §2 (the policy loader), §5 (`torFetcher`), §8 (status).
 - `docs/global events.md` (`SetNetworkPolicySource`), `docs/gui-api.md` (`runtime.updates`, the policy status),
   `docs/headless/plan.md` (packages replace the container on boards; H6's Containerfile stays for HA).
 - `.maister/docs/standards/architecture/config-and-limits.md` (network values come from the policy file; their bounds),

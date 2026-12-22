@@ -37,6 +37,15 @@ internal sealed interface DeviceService {
             require((credential?.encodeToByteArray()?.size ?: 0) <= MAX_CREDENTIAL_BYTES) { "credential too long" }
         }
 
+        /**
+         * Whether WebRTC can use it: every url is well-formed, and a TURN server has its credentials. One server
+         * WebRTC refuses makes it refuse the whole connection, so a reader leaves out a service that is not usable.
+         * Not a decode rule: the service is stored and passed on as its device published it.
+         */
+        val usable: Boolean
+            get() = urls.all(::isValidUrl) &&
+                    (urls.none(::isTurn) || (!username.isNullOrEmpty() && !credential.isNullOrEmpty()))
+
         override fun encodeBody(): ByteArray {
             val writer = ByteWriter(64)
             writer.writeByte(urls.size)
@@ -53,6 +62,21 @@ internal sealed interface DeviceService {
             const val MAX_URL_BYTES: Int = 256
             const val MAX_CREDENTIAL_BYTES: Int = 256
             val URL_SCHEMES: List<String> = listOf("stun:", "turn:", "turns:")
+
+            /** `scheme:host[:port][?transport=udp|tcp]` (RFC 7064, RFC 7065); a host is a name, an IPv4 or a `[IPv6]`. */
+            private val URL =
+                Regex("""(?:stun|turns?):(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?(\?transport=(?:udp|tcp))?""")
+
+            /** Whether [url] is a STUN or TURN url WebRTC accepts. */
+            fun isValidUrl(url: String): Boolean {
+                val match = URL.matchEntire(url) ?: return false
+                val port = match.groupValues[1]
+                val transport = match.groupValues[2]
+                return (port.isEmpty() || port.toInt() in 1..65535) && (transport.isEmpty() || isTurn(url))
+            }
+
+            /** Whether [url] names a TURN server, which needs a username and a credential. */
+            fun isTurn(url: String): Boolean = url.startsWith("turn:") || url.startsWith("turns:")
 
             fun decodeBody(body: ByteArray): IceServer {
                 val reader = ByteReader(body)

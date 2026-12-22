@@ -2,6 +2,16 @@
 <!-- Shell chrome: room list, create room, onboarding cancel, brand. -->
 <resources>
     <string name="app_name">YapYap</string>
+    <string name="update_available">YapYap %1$s is out.</string>
+    <string name="update_available_package">YapYap %1$s is out. Your system's software updates install it.</string>
+    <string name="update_release_page">Release page</string>
+    <string name="update_install">Update now</string>
+    <string name="update_download">Download</string>
+    <string name="update_downloading">Downloading YapYap %1$s: %2$d%</string>
+    <string name="update_restart_ready">YapYap %1$s is installed. Restart to use it.</string>
+    <string name="update_restart">Restart to update</string>
+    <string name="update_dismiss">Dismiss</string>
+    <string name="update_failed">Couldn't download the update — try again.</string>
     <string name="roomlist_unsupported">Update the app to open this room</string>
     <string name="chat_newer_content">This room has content from a newer version — update to see it</string>
     <string name="roomlist_sent_file">sent a file: %1$s</string>

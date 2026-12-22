@@ -53,8 +53,8 @@ Two transfer classes:
 **`smallFileMaxBytes` is a network value, not a device setting.** The requester picks its path by it (a
 REQUEST through the outbox, or a pull over WebRTC), and the holder picks how to serve, so every device must
 settle on the same number. It lives in `RouterConfig` and is surfaced through the settings registry as a
-network field (`FieldSource.NETWORK`, `wiring/Settings.kt`): written programmatically, never user-editable, and
-settled from the network's page once that exists.
+network field (`FieldSource.NETWORK`, `wiring/Settings.kt`): the network's policy file sets it, overriding the
+user's value; while the policy leaves it out it is an ordinary setting (docs/updates.md §1.5).
 
 **The receiver enforces its own value**, so a peer that lags behind the settled number loses nothing:
 

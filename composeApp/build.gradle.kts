@@ -413,6 +413,11 @@ compose.desktop {
             }
             windows {
                 iconFile.set(project.file("icons/icon-windows.ico"))
+                // Never change it: the installer finds the version it replaces by it (docs/updates.md §4.3).
+                upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
+                // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
+                perUserInstall = true
+                menu = true
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))

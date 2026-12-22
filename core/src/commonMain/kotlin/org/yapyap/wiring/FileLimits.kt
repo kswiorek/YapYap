@@ -17,7 +17,7 @@ import org.yapyap.routing.router.TransportLimits
  * this only subtracts them and hands the router its piece ([FileLimits]). The large path's frame
  * size has no chunk-floor rule: it stores no rows, and its credit window, pacing and the transport
  * payload limit bound it. The transport sizes are
- * not user settings, so these are fixed while the node runs. A transfer's chunk size is part of
+ * protocol constants ([TRANSPORT_LIMITS]), so these are fixed ([FILE_LIMITS]). A transfer's chunk size is part of
  * its public shape, fixed when it is created, and receivers place chunks by byte range
  * (docs/envelope-redesign.md §5.3), so a different size in a later run reads fine; a size lowered
  * under queued chunk rows would not, which is why the transport sizes stay out of the settings.
@@ -44,10 +44,5 @@ internal fun fileLimitsFor(transport: TransportLimits): FileLimits {
     )
 }
 
-/** Chains the file sizes from a node's transport config; throws when a transport is too small. */
-internal fun fileLimitsFor(config: RuntimeConfig): FileLimits = fileLimitsFor(
-    TransportLimits(
-        torMaxPayloadBytes = config.tor.maxPayloadBytes,
-        webRtcMaxPayloadBytes = config.webRtc.maxPayloadBytes,
-    ),
-)
+/** The file sizes of [TRANSPORT_LIMITS]: every node's. */
+internal val FILE_LIMITS: FileLimits = fileLimitsFor(TRANSPORT_LIMITS)

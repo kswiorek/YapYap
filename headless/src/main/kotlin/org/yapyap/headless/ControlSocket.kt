@@ -2,8 +2,11 @@ package org.yapyap.headless
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -14,12 +17,18 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The relay's control socket (docs/headless/plan.md §10): a Unix domain socket, mode 0600, one line-oriented exchange
- * per connection — the client sends a verb line, the node answers with text and closes.
+ * per connection — the client sends a verb line, the node answers with text and closes. Clients are served one at a
+ * time, so one that sends nothing is dropped after [commandTimeout].
  */
-internal class ControlServer(private val socketFile: Path) : AutoCloseable {
+internal class ControlServer(
+    private val socketFile: Path,
+    private val commandTimeout: Duration = 5.seconds,
+) : AutoCloseable {
     private var channel: ServerSocketChannel? = null
 
     /** Binds the socket afresh (a reset wipes the data directory, socket file included). */
@@ -44,18 +53,33 @@ internal class ControlServer(private val socketFile: Path) : AutoCloseable {
                 if (channel === server) return
                 continue
             }
-            client.use {
-                val command = withContext(Dispatchers.IO) { Channels.newReader(it, Charsets.UTF_8).buffered().readLine() }
-                val reply = try {
-                    handle(command.orEmpty().trim())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    "error: ${e.message}"
-                }
-                withContext(Dispatchers.IO) { writeFully(it, reply) }
+            try {
+                client.use { answer(it, handle) }
+            } catch (_: IOException) {
+                // This client went away (Ctrl+C, a dropped ssh session) or sent nothing: the next one is served.
             }
         }
+    }
+
+    private suspend fun answer(client: SocketChannel, handle: suspend (String) -> String) {
+        val command = readCommand(client)
+        val reply = try {
+            handle(command.trim())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "error: ${e.message}\n"
+        }
+        // A verb that ends the process (`stop`) cancels this coroutine while its reply is still to be sent.
+        withContext(NonCancellable + Dispatchers.IO) { writeFully(client, reply) }
+    }
+
+    private suspend fun readCommand(client: SocketChannel): String = try {
+        withTimeout(commandTimeout) {
+            runInterruptible(Dispatchers.IO) { Channels.newReader(client, Charsets.UTF_8).buffered().readLine().orEmpty() }
+        }
+    } catch (e: TimeoutCancellationException) {
+        throw IOException("no command within $commandTimeout", e)
     }
 
     override fun close() {

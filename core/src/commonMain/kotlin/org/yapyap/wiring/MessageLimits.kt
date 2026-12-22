@@ -5,10 +5,19 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.routing.router.TransportLimits
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
+import org.yapyap.transport.webrtc.backend.WEBRTC_MAX_PAYLOAD_BYTES
 
 /**
- * All message-size limits, derived from the transport backend configs — not independently
- * configurable. Each layer subtracts its own framing ([BinaryEnvelope.maxContentBytes] with the
+ * The transports' limits: protocol constants, so every size chained from them is fixed too.
+ */
+internal val TRANSPORT_LIMITS: TransportLimits = TransportLimits(
+    torMaxPayloadBytes = TOR_MAX_PAYLOAD_BYTES,
+    webRtcMaxPayloadBytes = WEBRTC_MAX_PAYLOAD_BYTES,
+)
+
+/**
+ * All message-size limits, derived from the transport limits — not configurable. Each layer subtracts its own framing ([BinaryEnvelope.maxContentBytes] with the
  * [MessageHeader], 
  * [CryptoLimits.forSessionWireFrameBudget]); this only chains them and hands each consumer
  * its piece:
@@ -26,13 +35,8 @@ internal data class MessageLimits(
     val maxTextMessageBytes: Int,
 ) {
     companion object {
-        fun from(config: RuntimeConfig): MessageLimits =
-            from(
-                TransportLimits(
-                    torMaxPayloadBytes = config.tor.maxPayloadBytes,
-                    webRtcMaxPayloadBytes = config.webRtc.maxPayloadBytes,
-                )
-            )
+        /** The limits of [TRANSPORT_LIMITS]: every node's. */
+        val FIXED: MessageLimits = from(TRANSPORT_LIMITS)
 
         fun from(transport: TransportLimits): MessageLimits {
             // Crypto must handle anything any transport can carry → use max.

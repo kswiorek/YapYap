@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.yapyap.config.AvailableUpdate
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.runtime.CreateResult
@@ -148,6 +150,7 @@ class RoomsControllerTest {
             override val spaces: SpaceService get() = error(UNUSED)
             override val friends = friends
             override val media: Media get() = error(UNUSED)
+            override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }

@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.runtime.config
 
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.config.ConfigValue
+import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.config.Setting
 import org.yapyap.config.UpdateResult
 
@@ -14,6 +15,9 @@ public interface ConfigService {
      * restore the default. Non-user-editable ids and invalid values are rejected.
      */
     public suspend fun update(id: String, value: ConfigValue?): UpdateResult
+
+    /** The network policy this device follows and how its last fetch went, live (docs/updates.md §2.4). */
+    public val networkPolicy: StateFlow<NetworkPolicyStatus>
 }
 
 /** The user-settings side of the config store, as the config service sees it. */
@@ -27,6 +31,7 @@ internal interface UserSettings {
 
 internal class DefaultConfigService(
     private val configStore: UserSettings,
+    override val networkPolicy: StateFlow<NetworkPolicyStatus>,
 ) : ConfigService {
 
     override val settings: StateFlow<List<Setting>> = configStore.settings

@@ -3,11 +3,13 @@ package org.yapyap.headless
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.wiring.OrchestratorFactory
 import java.io.IOException
 import kotlin.system.exitProcess
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.io.files.Path as IoPath
 
 /** `yapyap-relay`: the headless relay (docs/headless/plan.md §10). Settings come from the data directory's files. */
@@ -38,7 +40,29 @@ private fun control(command: RelayCommand.Control): Int {
     return if (reply.startsWith("error:")) 1 else 0
 }
 
-private fun runRelay(command: RelayCommand.Run): Int = runBlocking {
+/** The longest a SIGTERM waits for the node to stop; systemd kills the process after 90 s. */
+private val STOP_TIMEOUT = 30.seconds
+
+private fun runRelay(command: RelayCommand.Run): Int {
+    val exitCode = CompletableDeferred<Int>()
+    val finished = CompletableDeferred<Unit>()
+    // systemd's stop (SIGTERM) asks for the same stop as the `stop` verb and waits for it: the JVM halts, whatever the
+    // node is doing, as soon as its hooks return.
+    Runtime.getRuntime().addShutdownHook(
+        Thread {
+            exitCode.complete(0)
+            runBlocking { withTimeoutOrNull(STOP_TIMEOUT) { finished.await() } }
+        },
+    )
+    try {
+        return runNode(command, exitCode)
+    } finally {
+        finished.complete(Unit)
+    }
+}
+
+/** Runs the node until [exitCode] is set, by a client, a signal or a failure, and returns it. */
+private fun runNode(command: RelayCommand.Run, exitCode: CompletableDeferred<Int>): Int = runBlocking {
     val factory = try {
         OrchestratorFactory(
             dataDirectory = IoPath(command.paths.dataDirectory.toString()),
@@ -53,15 +77,14 @@ private fun runRelay(command: RelayCommand.Run): Int = runBlocking {
     }
     val orchestrator = factory.create()
     val server = ControlServer(command.paths.controlSocket)
-    val stopRequested = CompletableDeferred<Unit>()
     val node = RelayNode(
         orchestrator = orchestrator,
         announce = ::println,
         onReset = server::bind,
-        onStop = { stopRequested.complete(Unit) },
+        onStop = { exitCode.complete(0) },
+        // A new process, which systemd starts after a failure.
+        onFailed = { exitCode.complete(1) },
     )
-    // systemd's stop (SIGTERM) shuts the node down cleanly; a no-op once it is stopped.
-    Runtime.getRuntime().addShutdownHook(Thread { runBlocking { orchestrator.stop() } })
 
     node.start()
     val failed = orchestrator.state.value as? OrchestratorState.Failed
@@ -75,9 +98,9 @@ private fun runRelay(command: RelayCommand.Run): Int = runBlocking {
         launch { node.resetWhenRequired() },
         launch { node.followOnboarding() },
     )
-    stopRequested.await()
+    val code = exitCode.await()
     jobs.forEach { it.cancel() }
     server.close()
     orchestrator.stop()
-    0
+    code
 }

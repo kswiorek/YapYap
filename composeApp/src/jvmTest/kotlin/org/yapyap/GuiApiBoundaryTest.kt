@@ -90,9 +90,14 @@ class GuiApiBoundaryTest {
         "org.yapyap.config.ConfigValue",
         "org.yapyap.config.UpdateResult",
         "org.yapyap.config.NumberSetting",
+        "org.yapyap.config.NumberUnit",
         "org.yapyap.config.TextSetting",
         "org.yapyap.config.ToggleSetting",
         "org.yapyap.config.PeriodSetting",
+        "org.yapyap.config.NetworkPolicyStatus",
+        "org.yapyap.config.AvailableUpdate",
+        "org.yapyap.config.ReleaseAsset",
+        "org.yapyap.config.NetworkPolicyProblem",
     )
 
     private val allowedSubtrees: Set<String> = setOf(

@@ -1,6 +1,5 @@
 package org.yapyap.routing.router
 
-import kotlinx.serialization.Serializable
 import org.yapyap.routing.link.LinkKeeperConfig
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -9,7 +8,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-@Serializable
 internal data class RouterConfig(
     /**
      * How long a message's content lives, from its first hop; relay copies and forwards keep the
@@ -117,8 +115,6 @@ internal data class RouterConfig(
      * an unacknowledged packet, and its duplicate is answered again.
      */
     val dispositionSendBudget: Duration = 30.seconds,
-    /** Backoff when a pending sync has no candidate device that looks reachable. */
-    val syncOfflineRetryDelay: Duration = 60.seconds,
 
     val pingInterval: Duration = 5.minutes,
     /**
@@ -281,7 +277,6 @@ internal data class RouterConfig(
         require(dispositionSendBudget > Duration.ZERO) { "dispositionSendBudget must be > 0" }
         require(sessionAwaitTimeout > Duration.ZERO) { "sessionAwaitTimeout must be > 0" }
         require(sessionAwaitReopenDelay > Duration.ZERO) { "sessionAwaitReopenDelay must be > 0" }
-        require(syncOfflineRetryDelay > Duration.ZERO) { "syncOfflineRetryDelay must be > 0" }
         require(pingInterval > Duration.ZERO) { "pingInterval must be > 0" }
         require(sweepInterval > Duration.ZERO) { "sweepInterval must be > 0" }
         require(reliabilityHalfLife > Duration.ZERO) { "reliabilityHalfLife must be > 0" }

@@ -150,7 +150,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 No servers. The optional headless relay ships as a container image (`headless/packaging/Containerfile`: a jlink
 runtime of six modules with a CDS archive on `debian:bookworm-slim`, the `:headless` install as its contents;
 linux/arm64 and linux/amd64 pushed to GHCR by `relay-image.yml` on a `v*` tag), the base of a Home Assistant add-on,
-and as a systemd unit for a plain Linux host.
+and as `.deb`/`.rpm` packages for a plain Linux host (`headless/packaging/linux`, nfpm, a jlink runtime from Temurin 21,
+a systemd unit and a daily update timer), built for x86_64 and aarch64 by `relay-packages.yml` on a `v*` tag.
 
 ### CI/CD
 
@@ -173,7 +174,9 @@ the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHos
 a `v*` tag (the tag supplies the version or the run fails without three numbers; untagged dispatch uses
 `gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
 secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
-resolves the version the same way. The four release secrets are set on the repository and the signed CI APKs
+resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
+workflow and on a `network.toml` change: the network policy, the release feed and the signed dnf and apt repositories
+(`tools/pages`, `docs/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
 install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
 it through Google's hosted Maven Central mirror first (`settings.gradle.kts`) with retries/backoff for fallback
 (`gradle.properties`), and `setup-gradle` uses `cache-cleanup: never` so artifacts used only by one workflow (such as

@@ -208,6 +208,8 @@ class GlobalEventPayloadCodecTest {
             GlobalEventPayload.SetSignedPreKey(key, key),
             GlobalEventPayload.UpdateAccountMetadata(listOf(MetadataEntry("name", "Ada")), emptyList()),
             GlobalEventPayload.SetDeviceServices(listOf(DeviceService.IceServer(listOf("turn:relay.example:3478"), "user", "secret"))),
+            GlobalEventPayload.SetNetworkPolicySource("https://example.org/network.toml"),
+            GlobalEventPayload.SetNetworkPolicySource(""),
         )
     }
 
@@ -220,6 +222,7 @@ class GlobalEventPayloadCodecTest {
         is GlobalEventPayload.RemoveDevice -> unknownExtensions
         is GlobalEventPayload.SetSignedPreKey -> unknownExtensions
         is GlobalEventPayload.SetDeviceServices -> unknownExtensions
+        is GlobalEventPayload.SetNetworkPolicySource -> unknownExtensions
         is GlobalEventPayload.UpdateAccountMetadata -> unknownExtensions
         is GlobalEventPayload.Unknown -> error("not a known kind")
     }

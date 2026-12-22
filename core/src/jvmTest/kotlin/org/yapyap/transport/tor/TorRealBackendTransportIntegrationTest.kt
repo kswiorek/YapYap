@@ -1,5 +1,6 @@
 package org.yapyap.transport.tor
 
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +127,7 @@ class TorRealBackendTransportIntegrationTest {
         val t0 = epochSeconds(1_700_000_000L)
         val routingHeader = MessageHeader(origin = local, finalTarget = remote).encode()
         val payload = ByteArray(
-            TorBackendConfig().maxPayloadBytes - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size
+            TOR_MAX_PAYLOAD_BYTES - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size
         )
         val out = BinaryEnvelope(
             packetId = Uuid.random(),

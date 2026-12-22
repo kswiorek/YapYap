@@ -127,8 +127,8 @@ locators, no lateinit), routing is its own composition root below wiring.
 Each layer defines its own config type next to its code, size limits are chained by the composition root from the
 transport limits, content-lifetime config invariants (content lifetime < supersededSessionRetention) are checked at
 wiring, four kinds of number (protocol constants change only with the format; derived sizes chained from transport
-limits, never configured or checked after the fact; network values as FieldSource.NETWORK RouterConfig fields,
-receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
+limits, never configured or checked after the fact; network values as FieldSource.NETWORK fields (the network's policy overrides the user, otherwise a user setting;
+docs/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
 defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
 
 #### API Surface (`standards/architecture/api-surface.md`)

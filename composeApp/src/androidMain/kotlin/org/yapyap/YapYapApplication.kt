@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.session.AndroidCallSink
+import org.yapyap.gui.session.AndroidUpdateNotifier
+import org.yapyap.gui.session.AndroidUpdater
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
@@ -36,6 +38,7 @@ class YapYapApplication : Application() {
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = calls,
+            updater = AndroidUpdater,
             readPrefs = prefs::read,
             writePrefs = prefs::write,
         )
@@ -43,6 +46,7 @@ class YapYapApplication : Application() {
         session.setWindowFocused(false)
         background = BackgroundRunner(this, session, calls.active)
         background.start()
+        AndroidUpdateNotifier(this, session).start()
     }
 
     companion object {

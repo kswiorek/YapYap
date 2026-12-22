@@ -4,6 +4,8 @@ import org.yapyap.protocol.ByteWriter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertIs
 
 class DeviceServicesCodecTest {
@@ -68,5 +70,21 @@ class DeviceServicesCodecTest {
     fun setDeviceServices_kindTwice_refused() {
         val other = DeviceService.IceServer(listOf("stun:other.example:3478"), null, null)
         assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetDeviceServices(listOf(turn, other)) }
+    }
+
+    @Test
+    fun usable_onlyForUrlsWebRtcAccepts_withCredentialsForTurn() {
+        fun usable(url: String, username: String? = null, credential: String? = null) =
+            DeviceService.IceServer(listOf(url), username, credential).usable
+
+        for (url in listOf("stun:relay.example", "stun:10.0.0.1:3478", "stun:[2001:db8::1]:3478")) assertTrue(usable(url), url)
+        for (url in listOf("turn:relay.example:3478?transport=udp", "turns:relay.example:5349?transport=tcp")) {
+            assertTrue(usable(url, "user", "secret"), url)
+            assertFalse(usable(url), url)
+            assertFalse(usable(url, "user", ""), url)
+        }
+        for (url in listOf("stun:", "stun:a b", "stun:relay.example:0", "stun:relay.example:70000", "stun://relay.example", "stun:relay.example:")) {
+            assertFalse(usable(url), url)
+        }
     }
 }

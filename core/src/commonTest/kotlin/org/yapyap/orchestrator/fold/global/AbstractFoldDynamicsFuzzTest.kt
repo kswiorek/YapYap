@@ -188,7 +188,7 @@ private fun genWorld(seed: Int): FuzzWorld {
     // 0..4 forgeries with small stale ancestries (backdated/concurrent).
     repeat(r.nextInt(5)) {
         val stale = stalePool.shuffled(r).take(r.nextInt(stalePool.size + 1)).toSet()
-        when (r.nextInt(140)) {
+        when (r.nextInt(150)) {
             // Counter-ban of the banner by the attacker.
             in 0 until 40 -> emit(attacker, GlobalEventPayload.RemoveDevice(fuzzDevice(banner)), stale)
             // Third-party ban by attacker.
@@ -241,6 +241,15 @@ private fun genWorld(seed: Int): FuzzWorld {
                 r.nextInt(nDevices),
                 GlobalEventPayload.SetDeviceServices(
                     listOf(DeviceService.IceServer(listOf("turn:fuzz${r.nextInt(10)}.example"), null, null)),
+                ),
+                stale,
+            )
+            // The network's policy file named by any device on a stale ancestry, sometimes not https: only an
+            // effective admin's well-formed one may become the network's, and it never changes bans or the owner.
+            in 140 until 150 -> emit(
+                r.nextInt(nDevices),
+                GlobalEventPayload.SetNetworkPolicySource(
+                    if (r.nextInt(4) == 0) "http://fuzz.example/network.toml" else "https://fuzz${r.nextInt(10)}.example/n.toml",
                 ),
                 stale,
             )
@@ -360,6 +369,16 @@ class AbstractFoldDynamicsFuzzTest {
                 val servicesNode = device.servicesNodeId?.let { world.nodes.getValue(it) } ?: continue
                 if (servicesNode.authorDeviceId != deviceId) {
                     fail("seed $seed: device $deviceId took services published by ${servicesNode.authorDeviceId}")
+                }
+            }
+            result.output.networkPolicySourceNodeId?.let { sourceNode ->
+                val source = world.nodes.getValue(sourceNode).event as? GlobalEventPayload.SetNetworkPolicySource
+                    ?: fail("seed $seed: the policy source node is not a SetNetworkPolicySource")
+                if (result.verdicts[sourceNode] != VerificationState.VERIFIED) {
+                    fail("seed $seed: the policy source node is ${result.verdicts[sourceNode]}")
+                }
+                if (source.url.isNotEmpty() && !source.url.startsWith("https://")) {
+                    fail("seed $seed: the network took a policy source that is not https")
                 }
             }
             for ((deviceId, device) in result.output.devices) {

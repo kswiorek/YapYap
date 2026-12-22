@@ -215,8 +215,8 @@ class LargeFileStrategyTest {
             torTransport = requesterTor,
             webRtcTransport = requesterWebRtc,
             torPeers = testTorPeers(identity, requesterTor),
-            transportLimits = MutableStateFlow(testTransportLimits()),
-            fileLimits = MutableStateFlow(FileLimits(32 * 1024, 32 * 1024, maxSealBytes = 64 * 1024)),
+            transportLimits = testTransportLimits(),
+            fileLimits = FileLimits(32 * 1024, 32 * 1024, maxSealBytes = 64 * 1024),
             envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
             clock = clock,
             routerConfig = configFlow,
@@ -254,7 +254,7 @@ class LargeFileStrategyTest {
         val holderEvents = MutableSharedFlow<FileEvent>(extraBufferCapacity = 64)
         val attempts = InMemoryFilePullAttemptStore()
         val requesterGate = CompletingSource(candidates = listOf(holderAccount), defaultTotalBytes = largeTotal)
-        val fileLimits = MutableStateFlow(FileLimits(32 * 1024, 32 * 1024, maxSealBytes = 64 * 1024))
+        val fileLimits = FileLimits(32 * 1024, 32 * 1024, maxSealBytes = 64 * 1024)
         val requesterManager = LargeFileService(
             devices = ctx.devices,
             transport = requesterWebRtc,

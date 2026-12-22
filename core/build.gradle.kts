@@ -38,6 +38,45 @@ val webrtcNativeClassifier: String? = run {
     }
 }
 
+/** Writes the values this build carries into the core: its version, and whether it checks for new releases. */
+abstract class GenerateBuildInfo : DefaultTask() {
+    @get:Input
+    abstract val appVersion: Property<String>
+
+    @get:Input
+    abstract val updateCheck: Property<Boolean>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val file = outputDir.get().asFile.resolve("org/yapyap/wiring/BuildInfo.kt")
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            |package org.yapyap.wiring
+            |
+            |/** What this build was made with (core/build.gradle.kts writes it from the Gradle properties). */
+            |internal object BuildInfo {
+            |    /** `appVersion`: the release this build is. */
+            |    const val VERSION: String = "${appVersion.get()}"
+            |
+            |    /** `updateCheck`: false in a build whose store updates it (F-Droid), which then never asks for releases. */
+            |    val updateCheck: Boolean = ${updateCheck.get()}
+            |}
+            |
+            """.trimMargin(),
+        )
+    }
+}
+
+val generateBuildInfo = tasks.register<GenerateBuildInfo>("generateBuildInfo") {
+    appVersion = providers.gradleProperty("appVersion")
+    updateCheck = providers.gradleProperty("updateCheck").map(String::toBooleanStrict)
+    outputDir = layout.buildDirectory.dir("generated/buildInfo/kotlin")
+}
+
 kotlin {
     // Strict explicit API mode: SQLDelight 2.x generates explicit modifiers, so generated
     // sources comply. The GUI boundary itself is enforced by PublicApiSurfaceTest (fails CI).
@@ -91,6 +130,9 @@ kotlin {
         if (enableAndroid) {
             androidMain.get().dependsOn(jvmCommonMain)
         }
+        commonMain {
+            kotlin.srcDir(generateBuildInfo)
+        }
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.runtime)
@@ -105,6 +147,8 @@ kotlin {
             implementation(libs.cryptography.provider.optimal)
             implementation(libs.tomlkt)
             implementation(libs.kotlinx.serialization.core)
+            // The release feed (wiring/ReleaseFeed.kt); never the wire format (guide: hand-written codecs).
+            implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

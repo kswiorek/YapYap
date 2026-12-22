@@ -90,6 +90,8 @@ internal data class FoldOutput(
     val devices: Map<PeerId, FoldDevice>,
     /** The single ACTIVE OWNER account, or null pre-genesis (the slot is never empty after). */
     val ownerAccountId: AccountId?,
+    /** The last valid `SetNetworkPolicySource` in canonical order, or null when none applied (the upstream default). */
+    val networkPolicySourceNodeId: MessageId? = null,
 )
 
 /** Genesis root: the empty-`prevIds` `AddAccount` the DAG grew from. */
@@ -189,6 +191,7 @@ internal suspend fun replayFold(
     // The owner slot: the genesis account initially, moved only by its own handover.
     // Irrevocable by others — the network's repair path (mirrors the room tier's slot).
     var owner: AccountId? = null
+    var networkPolicySource: MessageId? = null
     // Validated (signer, account) AddAccount links — the branch-2 onboarding proof.
     val sponsorKeys = HashMap<Pair<PeerId, AccountId>, ByteArray>()
     val verdicts = HashMap<MessageId, VerificationState>()
@@ -650,6 +653,19 @@ internal suspend fun replayFold(
                 verdicts[id] = VerificationState.VERIFIED
             }
 
+            is GlobalEventPayload.SetNetworkPolicySource -> {
+                // Admin-gated like GrantAdmin; no target, so nothing else to check but the url's shape.
+                if (!authorIsShadow || authorAccountId == null || !effectiveAdmin(authorAccountId) ||
+                    sealed(authorAccountId) ||
+                    !(event.url.isEmpty() || event.url.startsWith("https://"))
+                ) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                networkPolicySource = id
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
             is GlobalEventPayload.Unknown ->
                 error("fold invariant violated: an unknown event must be marked unsupported by the adapter")
         }
@@ -674,6 +690,7 @@ internal suspend fun replayFold(
             ownerAccountId = accounts.values
                 .firstOrNull { it.status == IdentityStatus.ACTIVE && it.role == AccountRole.OWNER }
                 ?.accountId,
+            networkPolicySourceNodeId = networkPolicySource,
         ),
         verdicts = verdicts,
         tombstonedAccounts = tombstonedAccounts,

@@ -117,7 +117,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Purpose**: two-phase composition root: `VaultGraph` (pre-identity) → `NodeGraph` (post-identity);
   `OrchestratorFactory` is the only public entry. Manual constructor injection of interfaces (~28 constructor deps in
   `DefaultOrchestratorRuntime`); components subscribe to their own inputs in `start()`; wiring contains no
-  launch/collect; no service locators
+  launch/collect; no service locators. `ConfigStore` derives every layer's config from the device type's defaults,
+  the network's policy values and the user's; `NetworkPolicyLoader` keeps the policy current over Tor
 
 ## Data Flow
 
@@ -160,7 +161,11 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   notarization are not configured yet; Msi/Exe on Windows; on Linux the RPM
   from `packageReleaseLinuxRpm` and our own spec, `composeApp/packaging/linux/yapyap.spec`, which ships the menu entry
   in `/usr/share/applications` instead of registering it in `%post`)
-- Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability
+- Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability, as `.deb`/`.rpm` packages that
+  update themselves from the project's repositories, or as a container image
+- Updates (`docs/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
+  `OrchestratorRuntime.updates`; dnf updates the Fedora desktop, the app itself runs the Windows MSI, and macOS and
+  Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
   behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)

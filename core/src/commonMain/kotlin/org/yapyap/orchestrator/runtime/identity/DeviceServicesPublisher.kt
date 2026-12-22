@@ -3,7 +3,7 @@ package org.yapyap.orchestrator.runtime.identity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -30,10 +30,11 @@ internal class DeviceServicesPublisher(
     private val identityReader: IdentityReader,
 ) {
     fun start(scope: CoroutineScope): Job = scope.launch {
+        // Conflated, never cut short: a publish changes the state itself, before it is broadcast.
         merge(
             config.map { it.offeredServices }.distinctUntilChanged(),
-            projector.stateChanges.map { config.value.offeredServices },
-        ).collectLatest { publishIfChanged(it) }
+            projector.stateChanges,
+        ).conflate().collect { publishIfChanged(config.value.offeredServices) }
     }
 
     private suspend fun publishIfChanged(offered: List<DeviceService>) {

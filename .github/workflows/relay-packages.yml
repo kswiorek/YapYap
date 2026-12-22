@@ -1,0 +1,104 @@
+name: Relay packages
+
+# The headless relay's .deb and .rpm for x86_64 and aarch64 (headless/packaging/linux), each built on a runner of its
+# own processor: jlink makes a runtime for the machine it runs on. The Pages workflow lists them in the repositories a
+# relay updates itself from (docs/updates.md §4.4).
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+env:
+  NFPM_VERSION: 2.49.2
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            nfpm: Linux_x86_64
+            sha256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+          - os: ubuntu-24.04-arm
+            nfpm: Linux_arm64
+            sha256: c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The packaged runtime is linked from this JDK: Temurin's needs only an old glibc (build-packages.sh).
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Resolve the app version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version="$(printf '%s' "${GITHUB_REF_NAME#v}" | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
+            if [ -z "$version" ]; then
+              echo "::error::Cannot read a version from tag '$GITHUB_REF_NAME'. Use a tag like v1.2.3."
+              exit 1
+            fi
+          else
+            version=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install the packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm zip
+          archive="nfpm_${NFPM_VERSION}_${{ matrix.nfpm }}.tar.gz"
+          curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/$archive"
+          echo "${{ matrix.sha256 }}  $archive" | sha256sum -c
+          mkdir "$RUNNER_TEMP/nfpm"
+          tar xzf "$archive" -C "$RUNNER_TEMP/nfpm" nfpm
+          echo "$RUNNER_TEMP/nfpm" >> "$GITHUB_PATH"
+
+      - name: Build the relay distribution
+        run: |
+          chmod +x gradlew
+          ./gradlew :headless:installDist -PappVersion="$APP_VERSION" --console=plain
+
+      - name: Build the packages
+        run: headless/packaging/linux/build-packages.sh dist
+
+      - name: Sign the RPM
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: tools/pages/sign-rpms.sh dist/*.rpm
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v5
+        with:
+          name: yapyap-relay-${{ matrix.nfpm }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          # A tag with a suffix (v1.2.3-beta) must not become the repository's latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/*
+          generate_release_notes: true

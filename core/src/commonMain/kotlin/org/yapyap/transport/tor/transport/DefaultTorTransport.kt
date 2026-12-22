@@ -33,6 +33,7 @@ import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.tor.TorLinkId
 import org.yapyap.transport.tor.TorSessionState
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import org.yapyap.transport.tor.backend.TorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.backend.TorDuplex
@@ -217,7 +218,7 @@ internal class DefaultTorTransport(
     override suspend fun send(target: TorEndpoint, envelope: BinaryEnvelope, budget: Duration?, via: TorLinkId?) {
         check(started) { "Tor transport must be started before send" }
         val payload = envelope.encode()
-        val limit = config.value.maxPayloadBytes
+        val limit = TOR_MAX_PAYLOAD_BYTES
         if (payload.size > limit) throw TransportException.PayloadTooLarge(sizeBytes = payload.size, limitBytes = limit)
         val path = when {
             via != null && sendOnLink(linkOrNull(via), payload) -> "reply-link"
@@ -411,9 +412,8 @@ internal class DefaultTorTransport(
     }
 
     private suspend fun readLoop(link: Link) {
-        val maxPayloadBytes = config.value.maxPayloadBytes
         while (true) {
-            val record = readTorStreamRecord(link.duplex.input, maxPayloadBytes)
+            val record = readTorStreamRecord(link.duplex.input, TOR_MAX_PAYLOAD_BYTES)
             link.lastReceived = TimeSource.Monotonic.markNow()
             link.unansweredSince = null
             when (record.type) {

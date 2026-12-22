@@ -31,7 +31,13 @@ class RelayNodeTest {
             MutableStateFlow(LocalTransportStatus.Connecting(progress = 0, problem = null))
         override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNAVAILABLE)
 
+        var startFailure: Exception? = null
+
         override suspend fun start() {
+            startFailure?.let {
+                state.value = OrchestratorState.Failed(it)
+                return
+            }
             state.value = if (fresh || resets > 0) OrchestratorState.SetupRequired else OrchestratorState.Running
         }
 
@@ -47,6 +53,7 @@ class RelayNodeTest {
         }
 
         override suspend fun resetApp() {
+            check(state.value !is OrchestratorState.Running) { "resetApp() refuses a running node" }
             resets++
             state.value = OrchestratorState.Stopped
         }
@@ -56,9 +63,10 @@ class RelayNodeTest {
 
     private val announced = mutableListOf<String>()
     private var rebinds = 0
+    private var failures = 0
 
     private fun node(orchestrator: Orchestrator) =
-        RelayNode(orchestrator, announce = { announced += it }, onReset = { rebinds++ }, onStop = {})
+        RelayNode(orchestrator, announce = { announced += it }, onReset = { rebinds++ }, onStop = {}, onFailed = { failures++ })
 
     @Test
     fun start_fresh_setsUpAsAddedDeviceAndAnnouncesInvite() = runTest {
@@ -96,6 +104,19 @@ class RelayNodeTest {
         assertEquals(1, rebinds)
         assertEquals(1, orchestrator.setups.size)
         assertTrue(reply.contains(Base64.encode(invite)))
+    }
+
+    @Test
+    fun handle_reset_thatDoesNotStartAgain_isAnErrorAndEndsTheProcess() = runTest {
+        val orchestrator = FakeOrchestrator(fresh = false)
+        val node = node(orchestrator)
+        node.start()
+        orchestrator.startFailure = IllegalStateException("no disk")
+
+        val reply = node.handle("reset")
+
+        assertTrue(reply.startsWith("error:") && "no disk" in reply, reply)
+        assertEquals(1, failures)
     }
 
     @Test

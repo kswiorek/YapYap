@@ -1,0 +1,6 @@
+# The network policy every YapYap device fetches by default (docs/updates.md §2).
+# Each key is a network setting's id; a key set here overrides every device's own value, a key left out stays each
+# device's own setting. A value out of bounds, or one breaking the config's invariants, rejects the whole file and the
+# devices keep the policy they had. A network that wants its own values forks this repository and points its devices
+# at its fork's copy (the networkPolicyUrl setting).
+schema = 1

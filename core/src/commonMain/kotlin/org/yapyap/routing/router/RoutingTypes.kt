@@ -318,8 +318,8 @@ internal class RoutingContext(
     val webRtcTransport: WebRtcTransport,
     /** Tor's sessions keyed by device id, and where each device's onion is. */
     val torPeers: TorPeerSessions,
-    val transportLimits: StateFlow<TransportLimits>,
-    val fileLimits: StateFlow<FileLimits>,
+    val transportLimits: TransportLimits,
+    val fileLimits: FileLimits,
     val envelopeProtections: EnvelopeProtections,
     val clock: Clock,
     val routerConfig: StateFlow<RouterConfig>,

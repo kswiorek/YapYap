@@ -1,5 +1,7 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -222,6 +224,9 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) =
         error("not used")
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error("not used")
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = error("not used")
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used")
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error("not used")
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = error("not used")

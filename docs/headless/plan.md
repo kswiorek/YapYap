@@ -273,9 +273,9 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   container under `--memory=1g --memory-swap=1g` with real Tor: Tor online, setup as an added device, invite and
   terminal QR printed (UTF-8 forced, the QR showed `?` without it), `status` and `stop` over the socket; about 196 MB
   in the container shortly after start. Image 236 MB, of which the jars are 107 MB (Tor's natives for every platform,
-  62 MB, are the largest; trimming them to the image's architecture is a follow-up). The relay pledge keeps the
+  62 MB, are the largest; the `.deb`/`.rpm` packages carry only their own, the image still all). The relay pledge keeps the
   desktop default until the owner picks the value. The add-on's `version` in `config.yaml` and the image tag
-  in its `Dockerfile` are bumped by hand with each release tag (Home Assistant details are still to settle).
+  in its `Dockerfile` are raised by `relay-image.yml` after each plain release tag (Home Assistant details are still to settle).
 - [x] **H7 — `SetDeviceServices` with `IceServer` and `Unknown`.** Wire type and codec round trips, fold and commit,
   `device_services` and its migration, `IceServerSource` into the WebRTC backend, the GUI registration and provider
   list, the relay's `DeviceServicesPublisher` (§9.1–9.2). Tests: the fold's trust rules (author is subject, last wins,
@@ -288,6 +288,9 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       `transport` (guide §3), so the composition root implements it in `NodeGraph` over
       `IdentityReader.getActiveDeviceServices()` (a lambda, no new class). A failed read leaves the session with
       the configured servers. The reachability probe keeps using the configured servers only.
+    - A server WebRTC would refuse (a malformed url, TURN without credentials) costs it the whole connection, so it
+      is not offered, is left out when read, and if the native side still refuses the list the session is built with
+      the configured servers.
     - The offered server is three plain `USER` settings (`[Services]` `iceServerUrls`, `iceServerUsername`,
       `iceServerCredential`, the last a secret field), not a `[deviceServices]` config section and a separate
       runtime service: the GUI's advanced settings render them like any other setting, and a relay sets them in
@@ -297,7 +300,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the setting's changes and on every
       identity change (so it publishes once the device is confirmed, and retries a refused publish), not only at
       boot. The network's providers show in the advanced settings from `DeviceView.offeredIceServerUrls`.
-- [ ] **Updates and network settings** — designed in [`../updates.md`](../updates.md) (phases U1–U7): network values
+- [ ] **Updates and network settings** — built, [`../updates.md`](../updates.md) §6 lists what is left to check
+  (phases U1–U9): network values
   from an HTTP policy file, the config audit, dnf/apt repositories, and relays as `.deb`/`.rpm` packages updated by a
   timer on 2 GB boards (the container stays for Home Assistant).
 - [ ] **H8 — Push gateway as a device service** (after `mobile` and `headless` merge). §9.3.

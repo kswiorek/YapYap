@@ -1,10 +1,14 @@
 package org.yapyap.orchestrator.runtime.identity
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.identity.buildAttestedDeviceIdentity
@@ -29,6 +33,7 @@ import org.yapyap.testfixtures.InMemoryIdentityStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** Records each publish and commits it to [store] for [local], as the real projector's fold would. */
 private class CommittingServicesProjector(
@@ -38,6 +43,7 @@ private class CommittingServicesProjector(
     val changes = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 8)
     override val stateChanges: Flow<IdentityStateChange> = changes
     val published = mutableListOf<List<DeviceService>>()
+    val broadcast = mutableListOf<List<DeviceService>>()
 
     override fun start(scope: CoroutineScope) = Unit
     override suspend fun stop() = Unit
@@ -62,10 +68,16 @@ private class CommittingServicesProjector(
         error("not used")
 
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error("not used")
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = error("not used")
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
         published += services
         store.replaceDeviceServices(local(), services)
         changes.emit(IdentityStateChange.DeviceServicesChanged(local()))
+        // As the real one: the broadcast comes after the change is announced, and takes time.
+        delay(1.seconds)
+        broadcast += services
     }
 
     override suspend fun seedProvisionalMember(accountId: AccountId) = error("not used")
@@ -131,6 +143,17 @@ class DeviceServicesPublisherTest {
     }
 
     @Test
+    fun publish_isNotCutShortByTheChangeItMakes() = runTest {
+        val rig = Rig(this, turnConfig, buildAttestedDeviceIdentity(crypto, "local"))
+        rig.store.insertLocalDevice(account, rig.device, provisional = false)
+        rig.projector.changes.emit(IdentityStateChange.DeviceAdded(account, rig.device.deviceId))
+        advanceTimeBy(2.seconds)
+
+        assertEquals(listOf(listOf<DeviceService>(turn)), rig.projector.broadcast)
+        assertEquals(1, rig.projector.published.size)
+    }
+
+    @Test
     fun configChange_serverCleared_publishesTheEmptyList() = runTest {
         val rig = Rig(this, turnConfig, buildAttestedDeviceIdentity(crypto, "local"))
         rig.store.insertLocalDevice(account, rig.device, provisional = false)
@@ -138,7 +161,7 @@ class DeviceServicesPublisherTest {
         runCurrent()
 
         rig.config.value = OrchestratorConfig()
-        runCurrent()
+        advanceTimeBy(2.seconds)
 
         assertEquals(listOf(listOf<DeviceService>(turn), emptyList()), rig.projector.published)
     }

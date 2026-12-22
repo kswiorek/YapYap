@@ -100,6 +100,7 @@ import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.isCallChatRoom
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
@@ -127,6 +128,7 @@ import yapyap.composeapp.generated.resources.toast_invite_copied
 import yapyap.composeapp.generated.resources.toast_onboarding_cancel_failed
 import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
 import yapyap.composeapp.generated.resources.toast_room_copied
+import yapyap.composeapp.generated.resources.update_failed
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -230,6 +232,14 @@ private fun ShellContent(
     }
     val taskbarBadge = remember(runtime) { TaskbarBadgeController(scope, roomsController.items, session.taskbarBadge) }
     LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
+    val updateFailed = stringResource(Res.string.update_failed)
+    val updateController = remember(runtime) {
+        UpdateController(scope, runtime.updates, session.updater, session.windowFocused) {
+            session.showToast(updateFailed, ToastKind.Error)
+        }
+    }
+    LaunchedEffect(updateController) { updateController.start() }
+    val updateNotice by updateController.notice.collectAsState()
     val members = remember(runtime) {
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
@@ -966,6 +976,7 @@ private fun ShellContent(
             }
             Column(Modifier.fillMaxSize()) {
                 TransportBanner(transportStatus, directLinkStatus)
+                updateNotice?.let { UpdateBanner(it, updateController::install, updateController::restart, updateController::dismiss) }
                 if (handingOver) HandoverBanner()
                 NewcomerStatusBanner(
                     state = newcomerState,

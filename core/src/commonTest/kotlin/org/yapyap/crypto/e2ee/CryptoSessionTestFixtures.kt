@@ -207,7 +207,7 @@ internal fun managerForPeer(
         peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
         sessionConfig = MutableStateFlow(sessionConfig),
-        cryptoLimits = MutableStateFlow(cryptoLimits),
+        cryptoLimits = cryptoLimits,
         peerLocks = CryptoPeerLocks(),
     )
 }
@@ -219,7 +219,7 @@ internal fun testCryptoLimits() = CryptoLimits(
     maxRatchetBodyBytes = 256 * 1024,
 )
 
-internal fun testCryptoWireCodec() = CryptoWireCodec(MutableStateFlow(testCryptoLimits()))
+internal fun testCryptoWireCodec() = CryptoWireCodec(testCryptoLimits())
 
 internal fun testTransportLimits() = TransportLimits(
     torMaxPayloadBytes = 4 * 1024 * 1024,

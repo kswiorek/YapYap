@@ -15,13 +15,14 @@ import kotlin.io.encoding.Base64
  * no account, sets it up at once as a device to be added to its owner's account, [announce]-ing the invite; it answers
  * the control socket's verbs; and it resets itself when the node can only go on from scratch (an invite that expired,
  * a relay removed from its account). [onReset] runs after a reset wiped the data directory; [onStop] when a client
- * asks the node to stop.
+ * asks the node to stop; [onFailed] when the node could not come back from a reset, and only a new process can help.
  */
 internal class RelayNode(
     private val orchestrator: Orchestrator,
     private val announce: (String) -> Unit,
     private val onReset: () -> Unit,
     private val onStop: () -> Unit,
+    private val onFailed: () -> Unit,
 ) {
     private val lock = Mutex()
     private var invite: String? = null
@@ -39,7 +40,10 @@ internal class RelayNode(
 
         ControlVerb.RESET -> lock.withLock {
             resetLocked()
-            "Reset done. ${inviteText()}"
+            when (val state = orchestrator.state.value) {
+                is OrchestratorState.Failed -> "error: the relay did not start after the reset: ${state.cause.message}\n"
+                else -> "Reset done. ${inviteText()}"
+            }
         }
 
         null -> "error: unknown command '$command'\n"
@@ -82,10 +86,19 @@ internal class RelayNode(
     }
 
     private suspend fun resetLocked() {
-        invite = null
-        orchestrator.resetApp()
-        onReset()
-        startLocked()
+        // A running node refuses the wipe; stop() is a no-op in the states that already allow it.
+        orchestrator.stop()
+        try {
+            orchestrator.resetApp()
+            invite = null
+            onReset()
+            startLocked()
+        } catch (e: Exception) {
+            // Stopped and not started again.
+            onFailed()
+            throw e
+        }
+        if (orchestrator.state.value is OrchestratorState.Failed) onFailed()
     }
 
     private fun inviteText(): String {

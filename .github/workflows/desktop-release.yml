@@ -29,7 +29,7 @@ jobs:
       # The Gradle daemon and the packaged app both run on the JetBrains Runtime 25 (with jpackage) that
       # gradle/gradle-daemon-jvm.properties names; Gradle downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
@@ -122,6 +122,14 @@ jobs:
           path: composeApp/build/compose/binaries/main-release/app/**
           if-no-files-found: warn
 
+      # The dnf repository on Pages lists only packages signed with its key (docs/updates.md §4.2).
+      - name: Sign the RPM
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: tools/pages/sign-rpms.sh composeApp/build/compose/binaries/main-release/rpm/*.rpm
+        shell: bash
+
       - name: Upload Linux installer (rpm)
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v5
@@ -171,8 +179,10 @@ jobs:
         shell: bash
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          # A tag with a suffix (v1.2.3-beta) must not become the repository's latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/*.zip
             dist/YapYap-installer-Linux-rpm/**/*.rpm

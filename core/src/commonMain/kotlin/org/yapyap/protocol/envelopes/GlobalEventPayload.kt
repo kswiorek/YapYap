@@ -540,6 +540,48 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
+     * Names the network's policy file (docs/updates.md §2.2): the https url every device fetches its network settings
+     * from, unless its user set one; an empty [url] returns the network to the upstream default. Valid iff its author
+     * is an effective admin, unsealed, at its fold position; the last valid one in canonical order is the network's.
+     * A [url] that is not https stays VERIFIED with no effect (authenticity-only doctrine).
+     */
+    data class SetNetworkPolicySource(
+        val url: String,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.SET_NETWORK_POLICY_SOURCE
+
+        init {
+            require(url.encodeToByteArray().size <= MAX_URL_BYTES) { "the policy url is over $MAX_URL_BYTES bytes" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(16 + url.length)
+            writer.writeByte(kind.wireValue)
+            writer.writeString(url)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            /** The longest url, a decode bound (the same as a device service's url). */
+            const val MAX_URL_BYTES: Int = 256
+
+            fun decode(bytes: ByteArray): SetNetworkPolicySource {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.SET_NETWORK_POLICY_SOURCE.wireValue) {
+                    "Expected SET_NETWORK_POLICY_SOURCE event kind"
+                }
+                val url = reader.readBoundedString(MAX_URL_BYTES)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SetNetworkPolicySource(url, unknownExtensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -571,6 +613,7 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
                 GlobalEventKind.UPDATE_ACCOUNT_METADATA -> UpdateAccountMetadata.decode(bytes)
                 GlobalEventKind.SET_DEVICE_SERVICES -> SetDeviceServices.decode(bytes)
+                GlobalEventKind.SET_NETWORK_POLICY_SOURCE -> SetNetworkPolicySource.decode(bytes)
             }
         }
     }
@@ -587,7 +630,8 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     UPDATE_ACCOUNT_METADATA(8),
 
     /** 9 and 10 are the push kinds on the `mobile` branch (docs/headless/plan.md §9.3). */
-    SET_DEVICE_SERVICES(11);
+    SET_DEVICE_SERVICES(11),
+    SET_NETWORK_POLICY_SOURCE(12);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

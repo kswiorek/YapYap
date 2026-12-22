@@ -1300,7 +1300,7 @@ internal fun buildE2eeRouterStack(
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
-        cryptoLimits = MutableStateFlow(testCryptoLimits()),
+        cryptoLimits = testCryptoLimits(),
         sessionConfig = MutableStateFlow(
             CryptoSessionConfig()
         ),
@@ -1348,13 +1348,11 @@ internal fun testRoutingContext(
         torTransport = tor,
         webRtcTransport = webRtc,
         torPeers = torPeers,
-        transportLimits = MutableStateFlow(testTransportLimits()),
-        fileLimits = MutableStateFlow(
-            FileLimits(
-                chunkSizeBytes = fileChunkSize,
-                largeFileFrameBytes = fileChunkSize,
-                maxSealBytes = 64 * 1024
-            )
+        transportLimits = testTransportLimits(),
+        fileLimits = FileLimits(
+            chunkSizeBytes = fileChunkSize,
+            largeFileFrameBytes = fileChunkSize,
+            maxSealBytes = 64 * 1024
         ),
         envelopeProtections = protections,
         clock = clock,
@@ -1379,13 +1377,11 @@ internal fun testRoutingContext(
         torTransport = tor,
         webRtcTransport = webRtc,
         torPeers = torPeers,
-        transportLimits = MutableStateFlow(testTransportLimits()),
-        fileLimits = MutableStateFlow(
-            FileLimits(
-                chunkSizeBytes = fileChunkSize,
-                largeFileFrameBytes = fileChunkSize,
-                maxSealBytes = 64 * 1024
-            )
+        transportLimits = testTransportLimits(),
+        fileLimits = FileLimits(
+            chunkSizeBytes = fileChunkSize,
+            largeFileFrameBytes = fileChunkSize,
+            maxSealBytes = 64 * 1024
         ),
         envelopeProtections = protections,
         clock = clock,

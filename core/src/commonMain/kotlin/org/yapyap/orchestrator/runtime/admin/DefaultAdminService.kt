@@ -1,5 +1,7 @@
 package org.yapyap.orchestrator.runtime.admin
 
+import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,9 @@ internal class DefaultAdminService(
     private val _localIsAdmin = MutableStateFlow(false)
     override val localIsAdmin: StateFlow<Boolean> = _localIsAdmin.asStateFlow()
 
+    private val _networkPolicyUrl = MutableStateFlow("")
+    override val networkPolicyUrl: StateFlow<String> = _networkPolicyUrl.asStateFlow()
+
     private var collectJob: Job? = null
 
     fun start(scope: CoroutineScope) {
@@ -47,6 +52,11 @@ internal class DefaultAdminService(
         collectJob = scope.launch {
             refreshLocalIsAdmin()
             launch { projector.stateChanges.collect { refreshLocalIsAdmin() } }
+            launch {
+                projector.networkPolicySource.collect { source ->
+                    _networkPolicyUrl.value = (source as? NetworkPolicySource.Url)?.url ?: ""
+                }
+            }
         }
     }
 
@@ -131,6 +141,18 @@ internal class DefaultAdminService(
         // already-BANNED target — the seal mints even when the ban's target is
         // already dead (§3 rule 1) — so refusing would be stricter than the fold.
         return publish { projector.publishRemoveDevice(target) }
+    }
+
+    override suspend fun setNetworkPolicyUrl(url: String): Outcome<GlobalEventRefusal> {
+        commonRefusal()?.let { return it }
+        val trimmed = url.trim()
+        // Fold mirror (SetNetworkPolicySource): anything but empty or https is a silent no-op.
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("https://") ||
+            trimmed.encodeToByteArray().size > GlobalEventPayload.SetNetworkPolicySource.MAX_URL_BYTES
+        ) {
+            return Outcome.Refused(GlobalEventRefusal.InvalidPolicyUrl)
+        }
+        return publish { projector.publishSetNetworkPolicySource(trimmed) }
     }
 
     /** Shared preamble: onboarding in flight → unanchored local device → not admin. */

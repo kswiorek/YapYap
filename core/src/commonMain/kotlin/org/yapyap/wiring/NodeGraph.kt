@@ -93,6 +93,7 @@ import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
+import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
 import org.yapyap.transport.webrtc.port.IceServerSource
@@ -145,11 +146,9 @@ internal class NodeGraph(
     }
 
     // Transports
-    private val torTransport =
-        DefaultTorTransport(
-            torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot),
-            config.torConfig,
-        )
+    private val torBackend = torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot)
+    private val torTransport = DefaultTorTransport(torBackend, config.torConfig)
+
     private val webRtcTransport: WebRtcTransport =
         webRtcTransport(
             loopback,
@@ -158,6 +157,7 @@ internal class NodeGraph(
             IceServerSource {
                 identityStore.getActiveDeviceServices().values.flatten()
                     .filterIsInstance<DeviceService.IceServer>()
+                    .filter { it.usable }
                     .map { WebRtcIceServerConfig(it.urls, it.username, it.credential) }
             },
             config.webRtcConfig,
@@ -236,7 +236,7 @@ internal class NodeGraph(
         peerKeys = peerKeys,
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = peerOneTimePreKeys,
-        cryptoLimits = config.cryptoLimits,
+        cryptoLimits = MessageLimits.FIXED.crypto,
         sessionConfig = config.cryptoConfig,
         peerLocks = cryptoPeerLocks,
     )
@@ -262,8 +262,8 @@ internal class NodeGraph(
         torTransport = torTransport,
         webRtcTransport = webRtcTransport,
         torPeers = torPeers,
-        transportLimits = config.transportLimits,
-        fileLimits = config.fileLimits,
+        transportLimits = TRANSPORT_LIMITS,
+        fileLimits = FILE_LIMITS,
         envelopeProtections = envelopeProtections,
         clock = clock,
         routerConfig = config.routerConfig,
@@ -354,6 +354,30 @@ internal class NodeGraph(
         metadata = metadataRepository,
         config = config.orchestratorConfig,
         mediaPush = mediaPush,
+    )
+
+    private val torAccess = object : TorAccess {
+        override val online = torBackend.health.map { it == TorHealth.Ready }
+        override suspend fun socksPort(): Int? = torBackend.socksPort()
+    }
+
+    // The network's policy file, fetched through this node's Tor (docs/updates.md §2.3).
+    private val networkPolicyLoader = NetworkPolicyLoader(
+        config = config.networkPolicyConfig,
+        chain = globalEventProjector.networkPolicySource,
+        sink = config,
+        tor = torAccess,
+        fetcher = torFetcher(),
+        clock = clock,
+    )
+
+    // New releases (docs/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
+    private val releaseFeedLoader = ReleaseFeedLoader(
+        config = ReleaseFeedConfig(),
+        runningVersion = BuildInfo.VERSION,
+        platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) releasePlatform() else null,
+        tor = torAccess,
+        fetcher = torFetcher(),
     )
 
     // Maintenance (after the projector: signed-prekey rotation publishes through it)
@@ -506,10 +530,12 @@ internal class NodeGraph(
             deliveryRepository = deliveryRepository,
             causalHoldRepository = causalHoldRepository,
             localIdentity = localIdentity,
-            maxTextMessageBytes = config.maxTextMessageBytes,
-            maxContentBytes = config.maxMessageContentBytes,
+            maxTextMessageBytes = MessageLimits.FIXED.maxTextMessageBytes,
+            maxContentBytes = MessageLimits.FIXED.maxContentBytes,
             orchestratorConfig = config.orchestratorConfig,
             userSettings = config,
+            networkPolicy = networkPolicyLoader.status,
+            updates = releaseFeedLoader.update,
             onboardingProvider = onboardingProvider,
             identityReader = identityStore,
             identityProvisioning = vault.identityProvisioning,
@@ -547,6 +573,8 @@ internal class NodeGraph(
         fileReceiveEngine.start(scope)
         outgoingAttachments.start(scope)
         router.start()
+        networkPolicyLoader.start(scope)
+        releaseFeedLoader.start(scope)
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.STARTED,
