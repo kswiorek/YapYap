@@ -1,0 +1,323 @@
+# Updates and network settings
+
+Status: design settled with the owner on 2026-12-21; nothing implemented yet. Branch `headless`. It replaces the
+in-band config path drawn in `docs/update config diagram.mmd` (config events over Tor, a self-swapping relay watchdog),
+which is deleted with the first phase.
+
+Two things every deployment needs before relays run unattended: the values the whole network must agree on come from a
+place the network's admins control and that YapYap itself can never break, and every install learns about new releases
+and, where the platform allows it, installs them.
+
+## 1. Decisions
+
+1. **Network settings come over HTTP, never over the chain.** A value on the global chain that stops messages from being
+   received could never be corrected, because the correction would be a message. An HTTP file can always be fixed by
+   whoever controls it. The values tolerate devices disagreeing for a while (until each one refetches).
+2. **TLS is the only trust.** No signature on the file. A network's owner controls its file by forking the YapYap
+   repository and keeping the fork's collaborators to the network's admins; a fork does not follow upstream until its
+   owner syncs it, so new upstream defaults reach a network only when its owner accepts them.
+3. **Nothing on the fetch path is a network value.** Tor, the fetcher and the policy loader read only internal config
+   and constants (§3), so no policy can stop its own replacement from arriving.
+4. **Every network value has bounds in the build.** A file with a value outside them, or one breaking a
+   `ConfigInvariants` relation, is rejected whole and the last accepted policy stays.
+5. **The network overrides the user, never the reverse.** A network field the policy sets is locked to the policy's
+   value. A network field the policy leaves out, or every network field while the device has no policy, is an ordinary
+   user setting over the build's default. Only user fields are the user's alone. The one user-side way out is choosing
+   the file itself (`networkPolicyUrl`, §2.2), for when an admin loses it.
+6. **Updates use each platform's own mechanism.** Linux installs come from our dnf and apt repositories (Fedora is the
+   main desktop platform; Discover and `dnf upgrade` update YapYap like any package). Windows downloads and runs the new
+   MSI from inside the app. macOS (not notarized) and Android only say that a version is out. No Conveyor: it has no
+   RPM output, and without paid certificates its Windows and macOS updates need the same manual steps.
+7. **Relays are packages, not containers**, on Pi-Zero-class boards with 2 GB: a `.deb` and an `.rpm` with the systemd
+   unit, updated from the same repositories by a timer the package ships. The Home Assistant add-on stays for HA hosts.
+8. **A relay's own settings stay with its owner** (`userSettings.toml` over ssh). There is no remote configuration of a
+   device; network values are the admins' only lever.
+
+## 2. Network settings
+
+### 2.1 The policy file
+
+- `network.toml` in the repository root, published by GitHub Pages (`https://<owner>.github.io/YapYap/network.toml`;
+  a fork publishes its own). The raw URL works too; never the GitHub API, which allows 60 unauthenticated requests an
+  hour per IP, shared by everyone on a Tor exit.
+- Flat TOML: `schema = 1` and one key per network field, keyed by its settings id (§3). Keys a device does not know are
+  ignored (a newer release's values). A key it knows that is missing takes the build's default. Example:
+
+  ```toml
+  schema = 1
+  messageLifetime = "2d"
+  fileTransferTtl = "2d"
+  supersededSessionRetention = "3d"
+  smallFileMaxBytes = 10485760
+  ```
+- A `schema` this build does not know rejects the file (a future format change, not a new key).
+
+### 2.2 Which URL a device fetches
+
+In order:
+
+1. The `networkPolicyUrl` user setting, when set: the escape hatch, and how a device joins a forked file before an admin
+   publishes it. It chooses the file, never individual values.
+2. The network's URL, published by an admin on the global chain: `GlobalEventPayload.SetNetworkPolicySource(url)`,
+   valid iff its author holds the admin role at its fold position, last valid event in canonical order wins, an empty
+   url returns to the default. It cannot stop delivery: a URL that does not answer leaves the cached policy in force.
+   Projected by the global fold into a one-row `network_policy_source` table (orchestrator-owned, guide §4 row in the
+   same change), read by the loader through a reader port.
+3. The upstream default, a build constant.
+
+The admin GUI gets a field for the URL (settings → network, admins only) and shows what every device shows: the URL in
+use, when it was last fetched, and the last rejection with its reason.
+
+### 2.3 Fetching and applying
+
+- **Over Tor.** The fetch goes through the embedded Tor's SOCKS port (`KmpTorBackend` already reads it), so it never
+  shows GitHub a member's address. Until Tor is up the device runs on the cache; there is no clearnet fallback.
+- **The fetcher is a platform primitive** (`Platform.httpFetcher`, one common interface, guide §5): on both JVMs a plain
+  `HttpsURLConnection` over a SOCKS `Proxy` (no new library: ktor's Java engine has no SOCKS support), on iOS a stub
+  until iOS's factory is real. It takes a URL and a byte limit and returns the body or a typed failure.
+- **Cadence:** once Tor is online after start, then every `networkPolicyRefreshInterval` (internal config), and at once
+  when the source URL changes. A failed fetch (timeout, 4xx/5xx, 429 from a blocked exit) keeps the current policy and
+  retries at the next tick.
+- **Applying:** parse, bound-check every field, derive the whole `RuntimeConfig` (defaults, then the user's values, then
+  the policy's, so the policy wins on every field it sets) and run `ConfigInvariants`; any failure rejects the file
+  whole. An accepted file goes to `ConfigStore.applyNetwork` and is
+  cached in `state.toml`, so the next start begins with it before any fetch. `applyNetwork` already ignores ids that are
+  not `NETWORK` fields, so a file can never set a user or internal value.
+- **Editing:** `ConfigStore.updateUser` accepts a `NETWORK` field while the policy does not set it (today it refuses
+  every non-`USER` field), and the settings show it editable; once a policy sets it, the user's stored value stays in
+  `userSettings.toml` but is overridden, and the setting shows the network's value locked with its source. A user value
+  that breaks an invariant together with the policy's values is refused like any other.
+- **Live values:** every network field must be read where it is used, through the config `StateFlow`, never captured at
+  construction. The audit phase (§6, U1) checks each one.
+
+### 2.4 Where it lives
+
+- `wiring`: the policy loader (fetch, parse, bounds, invariants, cache, `applyNetwork`), beside `ConfigStore`, started
+  by `NodeGraph` after Tor. It reads the chain's URL through a port the orchestrator implements over
+  `network_policy_source`.
+- The status (URL, last fetch, last rejection) is exposed to the GUI through the existing config runtime service.
+
+## 3. Every config value, and where it goes
+
+Classes:
+
+- **N, network:** set by the policy when it has the key, and then locked; otherwise a user setting over the build's
+  default (§1.5). The build carries its bounds. Everything that shapes how the network performs and may need tuning
+  goes here: cadences, retry delays, timeouts that decide when a peer counts as gone, and windows between devices.
+- **U, user:** a setting only this device's user decides, shown in settings.
+- **I, internal:** a plain config field (kind 4, local mechanics): this device's own pacing and resource use, with no
+  effect on other devices worth tuning. It exists so the code has no invented constant and changes only with a release.
+  Not in the settings and not in the policy file.
+- **C, protocol constant:** must be the same on every device of every network; moves out of config into code (kind 1).
+- **B, boot input:** chosen by the platform factory or the launcher before the config store exists.
+
+Two rules shape the N list beyond tuning:
+
+- **Relations between two devices' values are N on both sides.** A sender's value that a receiver's value must exceed
+  (or hold) can only be kept true by one source: `maxInFlightChunks` and `maxStagedBytes`, `chunkAckTimeout` and
+  `fileStallTimeout`, `largeFileStreamWindowBytes` and `fileCheckpointBytes`, the content lifetimes and crypto's
+  retentions, Tor's `sessionKeepaliveInterval` and `sessionIdleTimeout`. `ConfigInvariants` checks each relation on the
+  merged config.
+- **Nothing on the policy fetch path is N** (§1.3): Tor's start-up, SOCKS, probe and supervisor values stay I, so a
+  policy can never stop its own replacement from arriving.
+
+"Now" is the current registration (`wiring/Settings.kt`); "—" means a plain field today.
+
+### RouterConfig
+
+| Field                                                                                                                                                                                                                                           | Now | Agreed | Why                                                                                                                                   |
+|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----|--------|---------------------------------------------------------------------------------------------------------------------------------------|
+| `binaryEnvelopeLifetime` (`messageLifetime`), `fileTransferTtl`                                                                                                                                                                                 | N/— | N      | content lifetimes the receivers enforce; they size every relay's storage                                                              |
+| `dedupRetention`                                                                                                                                                                                                                                | N   | N      | must outlast the content lifetimes                                                                                                    |
+| `smallFileMaxBytes`                                                                                                                                                                                                                             | N   | N      | small/large boundary the receivers enforce                                                                                            |
+| `ackLifetime`                                                                                                                                                                                                                                   | U   | **N**  | an ACK's wire lifetime and the retry after it: delivery tuning, not a user's choice                                                   |
+| retry loop: `fastRetryBudget`, `torRetryDelay`, `webRtcRetryDelay`, `standbyRetryDelay`, `onionRefreshRetryDelay`                                                                                                                               | —   | **N**  | how hard every device retries against every peer                                                                                      |
+| `relayBackupAfter`                                                                                                                                                                                                                              | —   | **N**  | when relays get copies: relay load against latency                                                                                    |
+| relay selection: `maxRelays`, `relayTargetSuccessProbability`, `minRelayScore`                                                                                                                                                                  | —   | **N**  | the redundancy the network asks of its relays                                                                                         |
+| availability: `pingInterval`, `sweepInterval`, `reliabilityHalfLife`                                                                                                                                                                            | —   | **N**  | ping traffic and the availability score everyone's relay choice reads; `sweepInterval` several times `pingInterval` (a new invariant) |
+| Tor links: `torLinkRetryDelay`, `torLinkMaxRetryDelay`                                                                                                                                                                                          | —   | **N**  | dial pressure on peers that are down                                                                                                  |
+| WebRTC links: `proactiveSessionFreshness`, `proactiveSessionRetryDelay`, `webrtcLinkMaxRetryDelay`                                                                                                                                              | —   | **N**  | each open costs the peer Tor signaling and ICE                                                                                        |
+| `linkKeeperStableLinkAfter`, `linkKeeperRetryJitter`                                                                                                                                                                                            | —   | **N**  | flap backoff and retry spreading across peers                                                                                         |
+| sync: `syncAttemptTimeout`, `syncOfflineRetryDelay`                                                                                                                                                                                             | —   | **N**  | when the next candidate device is asked                                                                                               |
+| `dispositionSendBudget`                                                                                                                                                                                                                         | —   | **N**  | how long ACK/NACK dials back to senders are tried                                                                                     |
+| files: `filePullDelay`, `fileChunkRetryDelay`, `filePullAttemptTimeout`, `fileRequestWaitTimeout`, `chunkAckTimeout`                                                                                                                            | —   | **N**  | push window, retries and the gone signal that triggers relay deposits                                                                 |
+| files: `maxInFlightChunks`, `largeFileStreamWindowBytes`                                                                                                                                                                                        | —   | **N**  | sender windows the receiver's buffers must hold (two-device relations)                                                                |
+| `fileRelayIdleTtl`                                                                                                                                                                                                                              | —   | **N**  | how long a relay holds quota for a partial deposit                                                                                    |
+| `relayForOthers`, `relayStoragePledgeBytes`                                                                                                                                                                                                     | U   | U      | the HEADLESS pledge default is still for the owner to pick (headless plan §7)                                                         |
+| `fileRelayShare`                                                                                                                                                                                                                                | —   | I      |                                                                                                                                       |
+| `bootstrapIntroLifetime`                                                                                                                                                                                                                        | —   | I      | a replay bound on onboarding secrets: a security property, changes with a release                                                     |
+| `maxBillableGap`                                                                                                                                                                                                                                | —   | I      | an edge clamp of the score, not a tuning                                                                                              |
+| `retryLoopMaxIdlePoll`, `noLinkRecheckDelay`, `linkKeeperRecheckInterval`, `linkKeeperMinWait`, `sessionAwaitReopenDelay`                                                                                                                       | —   | I      | safety-net polls; events drive the real work                                                                                          |
+| concurrency: `outboxMaxInFlight`, `outboxMaxInFlightPerTarget`, `torLinkMaxConcurrentOpens`, `webrtcLinkMaxConcurrentOpens`, `dispositionMaxInFlight`, `maxConcurrentLargeFiles`, `maxLargeFileServesPerPeer`                                   | —   | I      | this device's own resources                                                                                                           |
+| `linkPreference`, `torLinkOpenTimeout`, `sessionAwaitTimeout`, `largeFileSessionOpenTimeout`, `fileSweepInterval`, `largeFileAnswerGrace`, `largeFilePacingDelay`, `largeFileDeferRetry`, `largeFileParkedPoll`, `largeFileBufferedResumeBytes` | —   | I      | local pacing (the WebRTC answer timeout relation stays in `ConfigInvariants`)                                                         |
+| `callStatsInterval`, `callInputLevelInterval`                                                                                                                                                                                                   | —   | I      |                                                                                                                                       |
+
+### OrchestratorConfig
+
+| Field                                                                                                                                                                                                                                                                    | Now | Agreed | Why                                                                                                                        |
+|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----|--------|----------------------------------------------------------------------------------------------------------------------------|
+| `metadataBudgetBytes`, `spaceOfferLifetime`                                                                                                                                                                                                                              | N   | N      | every device trims and expires alike                                                                                       |
+| `syncGracePeriod` (`gracePeriod`)                                                                                                                                                                                                                                        | U   | **N**  | sync timing: how soon a missing message is chased                                                                          |
+| `fileStallTimeout`, `maxStagedBytes`, `fileCheckpointBytes`                                                                                                                                                                                                              | —   | **N**  | receiver sides of the two-device file relations                                                                            |
+| `syncMaxMessages`                                                                                                                                                                                                                                                        | —   | **N**  | a sync response's page size: round trips against packet size                                                               |
+| `removalRePushBackoff`, `historyPushMax`                                                                                                                                                                                                                                 | —   | **N**  | repair and history-push load on the network                                                                                |
+| `typingIndicatorInterval`, `callPresenceInterval`                                                                                                                                                                                                                        | —   | **N**  | traffic per typing user and per call; receivers derive their expiry from their own value, so one source keeps them in step |
+| `autoDownloadMaxBytes`                                                                                                                                                                                                                                                   | U   | U      | the user's attention and disk                                                                                              |
+| `iceServerUrls`, `iceServerUsername`, `iceServerCredential`                                                                                                                                                                                                              | U   | U      | the server this device offers                                                                                              |
+| `singleDevicePerCall`                                                                                                                                                                                                                                                    | —   | **U**  | a real preference (two devices in one room feed back; on by default)                                                       |
+| `syncMaxKnownIds`                                                                                                                                                                                                                                                        | —   | I      | a DoS bound on forged requests, not a tuning                                                                               |
+| `onboardingSessionLifetime`                                                                                                                                                                                                                                              | —   | I      | tied to `bootstrapIntroLifetime`                                                                                           |
+| `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
+
+### CryptoSessionConfig
+
+| Field                                                                   | Now | Agreed | Why                                                                                                                                  |
+|-------------------------------------------------------------------------|-----|--------|--------------------------------------------------------------------------------------------------------------------------------------|
+| `supersededSessionRetention`, `retiredSignedPreKeyRetention`            | —   | **N**  | must exceed the content lifetimes (`ConfigInvariants`); a policy raising a lifetime raises these in the same file, or it is rejected |
+| `signedPreKeyRotation`                                                  | —   | I      | a security cadence; changes with a release                                                                                           |
+| `canonicalIdleSupersede`, `supersedeRogueSessionsAfterSimultaneousInit` | —   | I      |                                                                                                                                      |
+
+### TorBackendConfig
+
+| Field                                                                                                                                                                                                                                                                          | Now | Agreed | Why                                                                                                                                       |
+|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----|--------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `maxPayloadBytes`                                                                                                                                                                                                                                                              | —   | **C**  | the frame limit every size is chained from (`wiring/MessageLimits`, `FileLimits`); peers with different values refuse each other's frames |
+| `defaultTorPort`                                                                                                                                                                                                                                                               | —   | **C**  | the onion's virtual port every peer dials                                                                                                 |
+| sessions: `sessionKeepaliveInterval`, `sessionIdleTimeout`, `sessionResponseTimeout`, `transientLinkIdleTimeout`                                                                                                                                                               | —   | **N**  | keepalive traffic and when a silent peer counts as gone; idle must exceed the peer's keepalive                                            |
+| `sessionDialBudget`, `sessionAcceptTimeout`, `sessionWriteTimeout`, `sessionLivenessChecksPerInterval`, `sessionSendAttempts`, inbound bounds                                                                                                                                  | —   | I      |                                                                                                                                           |
+| start-up, SOCKS, probe, supervisor (`startupTimeout`, `socks*`, `probe*`, `descriptorFetchStallTimeout`, `onionLookupRefreshMinInterval`, `uploadGracePeriod`, `publishTimeout`, `bootstrapStallTimeout`, `recovery*`, `guardResetMinInterval`, `reachabilityRecheckInterval`) | —   | I      | the policy fetch path (§1.3)                                                                                                              |
+
+### WebRtcBackendConfig
+
+| Field                                                                          | Now | Agreed | Why                                                                                                |
+|--------------------------------------------------------------------------------|-----|--------|----------------------------------------------------------------------------------------------------|
+| `iceServers` (the fallback STUN list)                                          | —   | **N**  | today Google's servers; a network can replace them (devices' offered servers still come first, H7) |
+| `maxPayloadBytes`                                                              | —   | **C**  | the measured SCTP message limit, chained into the file sizes like Tor's                            |
+| `orderedDataChannel`, `maxRetransmits`, `maxPacketLifeTimeMs`                  | —   | **C**  | the protocol assumes an ordered, reliable channel; verify nothing else sets them before moving     |
+| `answerTimeout`, `disconnectedGrace`                                           | —   | **N**  | when a silent offer or a dropped connection is given up, on both peers                             |
+| `channelOpenTimeout`, `drainChannelTimeout`, `earlyIce*`, `reachabilityProbe*` | —   | I      |                                                                                                    |
+
+### Other
+
+| Field                                                 | Agreed      | Why                                   |
+|-------------------------------------------------------|-------------|---------------------------------------|
+| `MediaConfig` (all)                                   | I           | already documented as local mechanics |
+| `BootConfig` (`mode`, `localDeviceType`)              | B           |                                       |
+| `LogConfig` (level, size, files, output)              | B           | headless plan §8                      |
+| `networkPolicyUrl`                                    | **U** (new) | §2.2                                  |
+| `networkPolicyRefreshInterval`, `updateCheckInterval` | **I** (new) | on the fetch path (§2.3, §4.1)        |
+
+Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `autoDownloadMaxBytes`,
+`singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, each editable or
+locked with "set by your network". The network fields go in an advanced group: most users never touch them.
+
+Bounds for the N fields are the owner's call (the measured-values rule), set in U1; the lower bounds of the lifetimes
+follow from the invariants.
+
+## 4. Updates
+
+### 4.1 The release feed
+
+- The release workflows publish, after every asset is uploaded, a `release.json` to the Pages site: the version, the
+  release URL, and per platform and architecture the asset URL and its SHA-256. The site also hosts the dnf and apt
+  repositories (§4.2, §4.4).
+- **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
+  so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
+  member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and
+  elsewhere the feed only drives a notice. A network that ships its own builds changes the constant in its own build.
+  Mirrors, if ever needed, come with release signatures checked against a key in the build and a refusal of any
+  version older than the running one; not built until a mirror is needed.
+- The core checks it through the same Tor fetcher every `updateCheckInterval`, and exposes
+  `OrchestratorRuntime.updates: StateFlow<AvailableUpdate?>` (a version newer than the running one, with this
+  platform's asset). The orchestrator declares the feed as a port; wiring implements it. What to do with it is the
+  GUI's, per platform.
+- The running version is a build constant (`-PappVersion`, as the release workflows pass it today).
+
+### 4.2 Linux desktop: a dnf repository
+
+- CI signs the jpackage RPM (`rpmsign`, a GPG key in a GitHub secret), runs `createrepo_c --baseurl` so the packages
+  stay as GitHub release assets and only the signed metadata goes to Pages (well under Pages' 1 GB), and publishes a
+  `yapyap.repo` with `gpgcheck=1`, `repo_gpgcheck=1` and the key's URL.
+- A user adds it once, then `dnf upgrade` and Discover (through PackageKit) update YapYap:
+
+  ```bash
+  sudo dnf config-manager addrepo --from-repofile=https://<owner>.github.io/YapYap/yapyap.repo
+  ```
+- Requirements: the RPM version always rises (the tag's version already does); AppStream metadata only if YapYap should
+  also show up when browsing Discover.
+- **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The build writes its version
+  into the app's resource directory; the GUI compares it with the running version (on focus and every few minutes) and
+  offers "Restart to update", which starts `jpackage.app-path` and exits. The feed (§4.1) is not needed for this; it
+  only covers a machine that has not run `dnf` yet ("a new version is out").
+- A `.deb` desktop package and an apt entry can come later from the same pipeline; Fedora goes first.
+
+### 4.3 Windows: the MSI from inside the app
+
+- `upgradeUuid` fixed in `composeApp/build.gradle.kts` (unset today, so every MSI would install beside the last) and a
+  per-user install, so no admin prompt. Changing the install scope needs one manual reinstall by existing users.
+- On an update the GUI downloads the MSI, checks its SHA-256 against `release.json`, runs `msiexec /i <msi> /passive`
+  detached, and exits. The installer is unsigned, so SmartScreen warns on each update.
+
+### 4.4 Relays: packages and a timer
+
+- `nfpm` builds a `.deb` and an `.rpm` per architecture (amd64, arm64) from the H6 jlink runtime, built natively on
+  GitHub's arm64 runner: the runtime, the launcher, the systemd unit and a sysusers file for the service user. The
+  key and data directories stay as in headless plan §6.
+- The packages go into the same Pages repositories (an apt repository beside the dnf one, signed with the same key).
+- The package ships `yapyap-relay-update.timer` (daily, randomized delay) that upgrades only YapYap
+  (`apt-get install --only-upgrade yapyap-relay` or `dnf upgrade -y yapyap-relay`), independent of whether the host
+  runs `unattended-upgrades` or `dnf-automatic`. The post-install script runs `systemctl try-restart yapyap-relay`.
+- To check: the relay stops cleanly on systemd's SIGTERM (the launcher's shutdown hook stops the orchestrator).
+- **Home Assistant:** the release workflow bumps the add-on's `version` and image tag, which H6 does by hand; HA's
+  Supervisor offers the update or installs it itself.
+- The container image stays for HA and anyone who wants one.
+
+### 4.5 macOS and Android
+
+- **macOS:** a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install.
+  Replacing the app bundle in place (a download made by our own client may not be quarantined) can be tried later.
+- **Android:** a notification linking to the release. Off in an F-Droid build, which updates the app itself and flags
+  apps that check on their own.
+
+## 5. Open for the owner
+
+- Bounds for each N field (U1).
+- The relay pledge default (headless plan §7, still open).
+- The GPG signing key (generate, store as a GitHub secret, publish the public key on Pages).
+- Enabling GitHub Pages and the final site URL: it is baked into every install, so it cannot change later.
+
+## 6. Phases
+
+Each phase is its own commit with tests per the testing standards; docs in the same change.
+
+- [ ] **U1 — Config audit applied.** §3 classes: the new N fields registered (with a list field type for
+  `iceServers`), network fields editable while no policy sets them, `singleDevicePerCall` in, the C fields moved into
+  code, per-field bounds, the new two-device invariants; every N field read live. Delete
+  `docs/update config diagram.mmd`. Tests: bounds
+  refuse,
+  invariants refuse a policy that breaks them, non-network ids ignored, a policy value beats the user's, a user value
+  applies to a network field the policy leaves out.
+- [ ] **U2 — Policy fetch.** `Platform.httpFetcher` over Tor's SOCKS port, the loader, the `state.toml` cache, the
+  `networkPolicyUrl` setting, the status on the config service. Tests: accepted, rejected whole (bounds, invariants,
+  unknown schema),
+  unknown keys ignored, fetch failure keeps the policy, cache used at start, `networkPolicyUrl` replaces the
+  chain's URL.
+- [ ] **U3 — Policy source on the chain.** `SetNetworkPolicySource`, the fold rule (admins only, last wins, empty
+  resets), `network_policy_source` and its migration, the admin GUI field. Tests: the fold's negative paths (non-admin,
+  sealed, backdated), codec round trip.
+- [ ] **U4 — Release feed and notices.** `release.json` in the release workflows, the feed port, `runtime.updates`,
+  notices on every platform, the Linux restart prompt.
+- [ ] **U5 — dnf repository.** RPM signing, `createrepo_c`, Pages, `yapyap.repo`; check an upgrade with `dnf` and
+  Discover on Fedora.
+- [ ] **U6 — Windows updater.** `upgradeUuid`, per-user install, download, hash check, `msiexec`.
+- [ ] **U7 — Relay packages.** nfpm `.deb`/`.rpm` for amd64 and arm64, the apt repository, the update timer, restart
+  on upgrade, the HA version bump in CI. Check on a Debian arm64 host: install, upgrade by the timer, restart.
+
+## 7. Docs to update with the implementation
+
+- `docs/guide.md`: §2 (the policy loader and the fetcher as a platform primitive), §4 (`network_policy_source`), §5
+  (`Platform.httpFetcher`), §8 (status).
+- `docs/global events.md` (`SetNetworkPolicySource`), `docs/gui-api.md` (`runtime.updates`, the policy status),
+  `docs/headless/plan.md` (packages replace the container on boards; H6's Containerfile stays for HA).
+- `.maister/docs/standards/architecture/config-and-limits.md` (network values come from the policy file; their bounds),
+  `.maister/docs/project/{architecture,tech-stack,roadmap}.md`.

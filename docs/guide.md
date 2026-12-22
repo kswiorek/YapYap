@@ -12,7 +12,8 @@ internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md
 (accounts,
 devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [
 `friends/friends.md`](friends/friends.md)
-(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use).
+(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use), [`updates.md`](updates.md)
+(network settings from a policy file, release updates; designed, not built).
 
 
 ## 1. What YapYap is

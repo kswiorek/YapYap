@@ -297,6 +297,9 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the setting's changes and on every
       identity change (so it publishes once the device is confirmed, and retries a refused publish), not only at
       boot. The network's providers show in the advanced settings from `DeviceView.offeredIceServerUrls`.
+- [ ] **Updates and network settings** — designed in [`../updates.md`](../updates.md) (phases U1–U7): network values
+  from an HTTP policy file, the config audit, dnf/apt repositories, and relays as `.deb`/`.rpm` packages updated by a
+  timer on 2 GB boards (the container stays for Home Assistant).
 - [ ] **H8 — Push gateway as a device service** (after `mobile` and `headless` merge). §9.3.
 - [ ] **H9 — Verification on constrained hardware.** The packaged relay (the H6 image, real Tor, no loopback) in
   containers that stand in for a 1 GB RK3566 board (four Cortex-A55 cores at ~1.8 GHz), before any real board:
