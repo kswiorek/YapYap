@@ -1,5 +1,6 @@
 package org.yapyap
 
+import kotlinx.serialization.Serializable
 import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -36,7 +37,12 @@ sealed interface FcmToken {
  * A WebPush endpoint a UnifiedPush distributor gave this device, with the keys its wakes are encrypted to (RFC 8291).
  * The endpoint is a capability and is never printed.
  */
-class UnifiedPushEndpoint(val url: String, val p256dh: ByteArray, val auth: ByteArray) {
+@Serializable
+class UnifiedPushEndpoint(
+    val url: String,
+    @Serializable(with = Base64UrlSerializer::class) val p256dh: ByteArray,
+    @Serializable(with = Base64UrlSerializer::class) val auth: ByteArray,
+) {
     override fun equals(other: Any?): Boolean =
         other is UnifiedPushEndpoint && other.url == url && other.p256dh.contentEquals(p256dh) &&
             other.auth.contentEquals(auth)
@@ -50,6 +56,7 @@ class UnifiedPushEndpoint(val url: String, val p256dh: ByteArray, val auth: Byte
  * The registration asked of a UnifiedPush [distributor] (a package name), and its answer: an [endpoint], a [failure],
  * or neither while it is pending.
  */
+@Serializable
 data class UnifiedPushRegistration(
     val distributor: String,
     val endpoint: UnifiedPushEndpoint? = null,
@@ -57,15 +64,16 @@ data class UnifiedPushRegistration(
 )
 
 /**
- * What this app registered for push, kept across process starts.
+ * What this app registered for push, kept across process starts ([PushRegistrationFile]).
  *
  * @property fcmConfig the Firebase project the app registers under; the next process start initializes Firebase for
  *   it, before a push can arrive.
  * @property declinedDistributor a distributor that unregistered this app (from its own screens); it is not chosen
  *   again until the user picks it.
  */
+@Serializable
 data class PushRegistration(
-    val fcmConfig: FcmClientConfig? = null,
+    @Serializable(with = FcmClientConfigSerializer::class) val fcmConfig: FcmClientConfig? = null,
     val unifiedPush: UnifiedPushRegistration? = null,
     val declinedDistributor: String? = null,
 )

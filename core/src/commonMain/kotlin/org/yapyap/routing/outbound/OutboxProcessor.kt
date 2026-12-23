@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
@@ -258,13 +259,10 @@ internal class OutboxProcessor(
      * peer, no ACK within `relayBackupAfter` of a send, or a retry (the earlier attempt went
      * unacknowledged). While a link delivers, relays carry nothing.
      */
-    suspend fun backUpToRelays(envelope: BinaryEnvelope, tag: OutboxTag?, reason: String): Int {
+    suspend fun backUpToRelays(envelope: BinaryEnvelope, reason: String): Int {
         if (!packetOutbox.claimRelayBackup(envelope.packetId)) return 0
         val copies = try {
-            relayCopies(envelope).onEach { copy ->
-                // Nobody waits for a copy, but one of read state must be told from user traffic like the original.
-                packetOutbox.enqueue(copy, ctx.clock.now(), tag = tag.takeIf { it == OutboxTag.ReadState })
-            }.size
+            relayCopies(envelope).onEach { copy -> packetOutbox.enqueue(copy, ctx.clock.now()) }.size
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -293,8 +291,11 @@ internal class OutboxProcessor(
 
     /** Delivery of [entry] looks doubtful: makes the relay copies and reports the phone, where the row wants them. */
     private suspend fun onDoubtful(entry: OutboxEntry, reason: String) {
-        if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, entry.tag, reason)
-        if (entry.pushWake == PushWakeMark.WANTED) doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target, entry.tag))
+        if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, reason)
+        val message = (entry.tag as? OutboxTag.Message)?.messageId
+        if (message != null && entry.pushWake == PushWakeMark.WANTED) {
+            doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target, message))
+        }
     }
 
     /**
@@ -503,14 +504,10 @@ internal class OutboxProcessor(
         if (entry.attempts > 0) onDoubtful(entry, reason = "retry")
         // Only file chunk rows retry at the flat delay (design §6.2): OFFERs and REQUESTs use the
         // message schedule. The row's own retry_class decides, never the tag kind.
-        val nextRetryAt = if (entry.retryClass == RetryClass.FLAT) {
-            now + ctx.routerConfig.value.fileChunkRetryDelay
-        } else {
-            now + outbound.retryDelay
-        }.let {
-            // A wake is worth little late: the next provider is asked when the request expires, not a retry later.
-            if (entry.tag == OutboxTag.PushWake) minOf(it, envelope.expiresAt) else it
-        }
+        val retryDelay =
+            if (entry.retryClass == RetryClass.FLAT) ctx.routerConfig.value.fileChunkRetryDelay else outbound.retryDelay
+        // An entry expiring sooner is looked at when it expires, so its expiry is reported then.
+        val nextRetryAt = minOf(now + retryDelay, envelope.expiresAt)
         packetOutbox.recordAttempt(envelope.packetId, nextRetryAt, now)
         return ClaimedDispatch(entry, transport, now, nextRetryAt)
     }
@@ -622,11 +619,10 @@ internal class OutboxProcessor(
         }
     }
 
-    /** A message or file data that went out for the first time; a repeat, asking for a sync, or read state is no progress. */
+    /** A message or a file packet that went out for the first time is progress for the user; what goes untagged is not. */
     private fun countTraffic(entry: OutboxEntry) {
-        val type = entry.envelope.packetType
-        if (entry.attempts > 0 || entry.tag is OutboxTag.Sync || entry.tag == OutboxTag.ReadState) return
-        if (type == PacketType.MESSAGE || type == PacketType.FILE) ctx.userTraffic.mark()
+        if (entry.attempts > 0) return
+        if (entry.tag is OutboxTag.Message || entry.envelope.packetType == PacketType.FILE) ctx.userTraffic.mark()
     }
 
     /** Asks the transport to drop Tor's cached lookups (throttled there); true when it did. */
@@ -642,5 +638,5 @@ internal class OutboxProcessor(
     }
 }
 
-/** A message to the phone [target] whose delivery looks doubtful; [packetId] is its outbox row, [tag] what it carries. */
-internal data class DoubtfulDelivery(val packetId: Uuid, val target: PeerId, val tag: OutboxTag?)
+/** The message [messageId] to the phone [target], whose delivery looks doubtful; [packetId] is its outbox row. */
+internal data class DoubtfulDelivery(val packetId: Uuid, val target: PeerId, val messageId: MessageId)

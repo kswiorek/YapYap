@@ -307,7 +307,7 @@ private class RecordingProjectorRouter : NoopMessageCarrier() {
         target: AccountId,
         payload: DagPayload,
         audience: Audience,
-        wakeOnOffline: Boolean,
+        wakePhones: Boolean,
     ): AccountPushReport {
         sent.add(target to payload)
         return AccountPushReport(devicesTotal = 0, devicesQueued = 0, devicesDeferred = 0, devicesFailed = 0)

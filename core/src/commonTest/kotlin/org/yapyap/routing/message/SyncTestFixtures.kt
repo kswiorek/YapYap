@@ -201,10 +201,10 @@ internal class RecordingSyncRouter {
             target: AccountId,
             payload: DagPayload,
             audience: Audience,
-            wakeOnOffline: Boolean,
+            wakePhones: Boolean,
         ): AccountPushReport {
             sent += target to payload
-            return super.sendMessage(target, payload, audience, wakeOnOffline)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
     }
 }

@@ -2,11 +2,16 @@ package org.yapyap.orchestrator.runtime
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
@@ -72,11 +77,11 @@ import org.yapyap.orchestrator.sync.DefaultRoomHistoryPush
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
-import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.Push
 import kotlin.time.Clock
 
 public interface OrchestratorRuntime {
@@ -129,7 +134,7 @@ public interface OrchestratorRuntime {
 
 internal class DefaultOrchestratorRuntime(
     dagEngine: DagEngine,
-    messageCarrier: MessageCarrier,
+    private val messageCarrier: MessageCarrier,
     bootstrapCarrier: BootstrapCarrier,
     presence: Presence,
     callCarrier: CallCarrier,
@@ -144,7 +149,7 @@ internal class DefaultOrchestratorRuntime(
     localIdentity: LocalIdentity,
     maxTextMessageBytes: Int,
     maxContentBytes: Int,
-    orchestratorConfig: StateFlow<OrchestratorConfig>,
+    private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     userSettings: UserSettings,
     networkPolicy: StateFlow<NetworkPolicyStatus>,
     override val updates: StateFlow<AvailableUpdate?>,
@@ -170,7 +175,7 @@ internal class DefaultOrchestratorRuntime(
     smallFileMaxBytes: StateFlow<Long>,
     hostedServices: HostedServicesStore,
     pushGatewayKeys: PushGatewayKeys,
-    pushGateway: LocalPushGateway,
+    pushWakes: Push,
     ownDevices: OwnDevices,
     readTracker: ReadTracker,
 ) : OrchestratorRuntime {
@@ -336,10 +341,9 @@ internal class DefaultOrchestratorRuntime(
         projector = globalEventProjector,
         localIdentity = localIdentity,
         onboardingState = onboardingProvider.state,
-        pushGateway = pushGateway,
-        presence = presence,
+        push = pushWakes,
         ownDevices = ownDevices,
-        phoneHandover = PhoneHandover(ownDevices, readTracker, orchestratorConfig),
+        phoneHandover = PhoneHandover(ownDevices, pushWakes, readTracker, orchestratorConfig),
     )
 
     override val hosting = DefaultHostingService(hostedServices, pushGatewayKeys)
@@ -372,6 +376,7 @@ internal class DefaultOrchestratorRuntime(
         calls.stop()
         push.stop()
         messaging.stop()
+        settle()
         rooms.stop()
         admin.stop()
         identity.stop()
@@ -380,5 +385,16 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
         friends.stop()
+    }
+
+    /** Gives what the services sent as they stopped, and the wakes phones are owed, time to leave. */
+    private suspend fun settle() {
+        val wait = orchestratorConfig.value.stopSendWait
+        guarded(
+            component = LogComponent.ORCHESTRATOR,
+            event = LogEvent.OUTBOX_PROCESSED,
+            message = "Waiting for the last sends before the stop failed",
+            level = LogLevel.WARN,
+        ) { withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) } }
     }
 }

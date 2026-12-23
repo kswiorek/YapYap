@@ -2,6 +2,7 @@ package org.yapyap.routing.push
 
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
+import kotlin.time.Duration
 
 /**
  * The sender side of push (docs/mobile/push-notifications.md §1): gets phones woken that a message or a ringing call
@@ -11,20 +12,14 @@ import org.yapyap.protocol.PeerId
  * rest. No report comes back: a wake only shortens the wait, and the pull path delivers anyway.
  */
 internal interface PushWakes {
-    /** A call started to ring on [devices]: wakes the phones among them, whatever links look open. */
-    fun callRinging(devices: Collection<PeerId>)
+    /** A call rings on [devices] for [duration]: wakes the phones among them meanwhile, whatever links look open. */
+    fun callRinging(devices: Collection<PeerId>, duration: Duration)
 
     /** This device left the call that rang on [devices]: stops waking them for it. */
     fun callEnded(devices: Collection<PeerId>)
 
     /** [messageId] waits for [device] without an outbox row, its session not being ready: owes the wake in memory. */
     fun messageDeferred(device: PeerId, messageId: MessageId)
-
-    /**
-     * This device received [messages] and its user is not here to see them: owes the account's own phones a wake, in
-     * memory. A phone that is awake is left out.
-     */
-    fun messagesHandedOver(messages: Collection<MessageId>)
 
     /** Returns once every wake filed so far was asked of a provider and answered, or has none to ask right now. */
     suspend fun awaitAsked()

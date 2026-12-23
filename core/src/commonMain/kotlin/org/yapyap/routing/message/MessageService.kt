@@ -108,10 +108,10 @@ internal class MessageService(
         target: AccountId,
         payload: DagPayload,
         audience: Audience,
-        wakeOnOffline: Boolean,
+        wakePhones: Boolean,
     ): AccountPushReport {
         lifecycle.requireStarted("sending messages")
-        return outboundMessenger.sendMessage(target, payload, audience, wakeOnOffline)
+        return outboundMessenger.sendMessage(target, payload, audience, wakePhones)
     }
 
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {
@@ -235,7 +235,7 @@ internal class MessageService(
 
                 is OutboxTag.Sync -> pullProcessor.onAttemptOutcome(outcome)
 
-                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake, OutboxTag.ReadState ->
+                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake ->
                     error("Not a message outcome: ${tag.kind}")
             }
         },

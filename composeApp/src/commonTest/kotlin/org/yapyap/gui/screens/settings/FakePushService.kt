@@ -5,13 +5,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.push.LocalPushGatewayStatus
 import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.routing.router.PushGatewayStats
 
 /** A push target as the chain holds it. */
 sealed interface PublishedTarget {
@@ -32,7 +32,7 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
     private val _localTarget = MutableStateFlow<LocalPushTargetView>(LocalPushTargetView.None)
     override val localTarget: StateFlow<LocalPushTargetView> = _localTarget.asStateFlow()
 
-    override val localGatewayStatus = MutableStateFlow<LocalPushGatewayStatus>(LocalPushGatewayStatus.Disabled)
+    override val localGateway = MutableStateFlow<PushGatewayStats?>(null)
 
     override val activeElsewhere = MutableStateFlow(false)
     override val unwakeableAccounts = MutableStateFlow<Set<AccountId>>(emptySet())

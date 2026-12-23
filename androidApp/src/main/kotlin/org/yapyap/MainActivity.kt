@@ -1,13 +1,10 @@
 package org.yapyap
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -110,7 +107,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 PermissionRequests.request(listOf(Manifest.permission.POST_NOTIFICATIONS))
             }
-            askBatteryExemption()
+            askBatteryExemptionOnce()
         }
     }
 
@@ -118,21 +115,18 @@ class MainActivity : ComponentActivity() {
      * The exemption keeps app standby and vendors' battery managers from restricting the always-on mode's node
      * service, and lets the app start it from the background (Android 12+); the periodic mode needs none, and the push
      * mode runs in jobs, which the exemption only frees from a quota (its push rows in Settings offer it). Asked
-     * once: after a refusal it stays in the system's battery settings. The request is fine outside Google Play, where
-     * this app is not distributed.
+     * once: after a refusal it stays in the system's battery settings.
      */
-    @SuppressLint("BatteryLife")
-    private fun askBatteryExemption() {
+    private fun askBatteryExemptionOnce() {
         val prefs = getSharedPreferences(BACKGROUND_PREFS, MODE_PRIVATE)
-        val power = getSystemService(PowerManager::class.java)
         val alwaysOn = session.prefsController.prefs.value.notifications.background == BackgroundMode.ALWAYS_ON
-        if (!alwaysOn || power.isIgnoringBatteryOptimizations(packageName) ||
+        if (!alwaysOn || batteryExempt(this) ||
             prefs.getBoolean(BATTERY_EXEMPTION_ASKED, false)
         ) {
             return
         }
         prefs.edit().putBoolean(BATTERY_EXEMPTION_ASKED, true).apply()
-        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        askBatteryExemption(this)
     }
 }
 

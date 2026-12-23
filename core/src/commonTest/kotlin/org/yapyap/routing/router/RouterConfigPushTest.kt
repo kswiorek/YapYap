@@ -20,6 +20,5 @@ class RouterConfigPushTest {
         assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeCallAttemptTimeout = Duration.ZERO) }
         assertFailsWith<IllegalArgumentException> { RouterConfig(pushGatewaySendTimeout = Duration.ZERO) }
         assertFailsWith<IllegalArgumentException> { RouterConfig(pushGatewayMaxInFlight = 0) }
-        assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeCallWindow = Duration.ZERO) }
     }
 }

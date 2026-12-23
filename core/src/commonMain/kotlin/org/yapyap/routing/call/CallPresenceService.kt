@@ -40,6 +40,7 @@ import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
+import kotlin.time.Duration
 
 /**
  * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
@@ -66,14 +67,14 @@ internal class CallPresenceService(
     override suspend fun sendPresence(
         targets: Collection<AccountId>,
         presence: SystemPayload.CallPresence,
-        wakeOnOffline: Boolean,
+        ringingFor: Duration?,
     ) {
         lifecycle.requireStarted("sending call presence")
         val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
             .distinct()
         // A device without a link is skipped below; a woken one gets the snapshot when its link comes up.
-        if (wakeOnOffline) pushWakes.callRinging(devices)
+        if (ringingFor != null) pushWakes.callRinging(devices, ringingFor)
         if (presence.state == CallPresenceState.LEFT) pushWakes.callEnded(devices)
         coroutineScope {
             devices.map { device ->

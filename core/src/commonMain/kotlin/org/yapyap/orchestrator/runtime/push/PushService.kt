@@ -6,6 +6,7 @@ import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.routing.router.PushGatewayStats
 
 /**
  * Push (docs/mobile/push-notifications.md §2): the push providers the network offers, where this device is woken, and
@@ -34,8 +35,8 @@ public interface PushService {
      */
     public val unwakeableAccounts: StateFlow<Set<AccountId>>
 
-    /** This device as an FCM provider. */
-    public val localGatewayStatus: StateFlow<LocalPushGatewayStatus>
+    /** What this device forwarded as an FCM provider since the node started; null while the network has no such entry of it. */
+    public val localGateway: StateFlow<PushGatewayStats?>
 
     /**
      * Wake this device through FCM, with [token] from the Firebase project [projectId]. Refused as

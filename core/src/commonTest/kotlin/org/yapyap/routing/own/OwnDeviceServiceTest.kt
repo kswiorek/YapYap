@@ -21,10 +21,7 @@ import org.yapyap.routing.push.OWN_PHONE_DEVICE
 import org.yapyap.routing.push.PHONE_DEVICE
 import org.yapyap.routing.push.PushTestWorld
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
-import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,15 +47,9 @@ class OwnDeviceServiceTest {
             EnvelopeDispatcher(world.ctx),
             InMemoryPacketDeduplicator(),
         ),
-        RecordingPushWakes(),
     )
 
     private val grace = world.config.ownDeviceGrace
-
-    private fun closeLink(peer: PeerId) {
-        world.webRtc.simulateEnvelopeChannelClosed(peer)
-        world.webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CLOSED))
-    }
 
     private fun TestScope.start() {
         service.runIn(backgroundScope)
@@ -155,7 +146,7 @@ class OwnDeviceServiceTest {
         start()
         hear(OWN_DESKTOP_DEVICE, state(true))
 
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace - 1.milliseconds)
         assertTrue(service.activeElsewhere.value)
         advanceTimeBy(2.milliseconds)
@@ -169,7 +160,7 @@ class OwnDeviceServiceTest {
         start()
         hear(OWN_DESKTOP_DEVICE, state(true))
 
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace / 2)
         world.openLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace)
@@ -202,7 +193,7 @@ class OwnDeviceServiceTest {
         start()
         hear(OWN_DESKTOP_DEVICE, state(true, room))
         service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE, epochSeconds(101))
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         assertFalse(service.activeElsewhere.value)
         assertEquals(setOf(room), service.declinedElsewhere.value)
         advanceTimeBy(world.config.ownDeviceDeclinesKept - 1.milliseconds)
@@ -252,7 +243,7 @@ class OwnDeviceServiceTest {
         hear(OWN_DESKTOP_DEVICE, state(true))
         runCurrent()
 
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace + 1.milliseconds)
 
         val overTor = world.tor.sends.map { SystemPayload.decode(it.second.routingHeader) }
@@ -282,7 +273,7 @@ class OwnDeviceServiceTest {
         runCurrent()
 
         service.stopTelling()
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         runCurrent()
 
         assertTrue(world.tor.sends.isEmpty())
@@ -303,11 +294,11 @@ class OwnDeviceServiceTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true))
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace - 5.seconds)
         world.openLink(OWN_DESKTOP_DEVICE)
         runCurrent()
-        closeLink(OWN_DESKTOP_DEVICE)
+        world.closeLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(grace - 1.milliseconds)
         assertTrue(service.activeElsewhere.value)
         advanceTimeBy(2.milliseconds)

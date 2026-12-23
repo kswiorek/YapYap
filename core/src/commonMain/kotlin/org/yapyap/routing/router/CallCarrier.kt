@@ -7,6 +7,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
+import kotlin.time.Duration
 
 /**
  * Call presence between devices (docs/av/design.md §4.2–§4.3). The router fans it out per account and
@@ -22,13 +23,13 @@ internal interface CallCarrier {
      * devices included; never to this device. Devices without a link are skipped: presence that waits
      * would be stale on arrival, and the link-up snapshot ([org.yapyap.routing.call.port.CallPresenceSnapshotProvider]) catches them up.
      *
-     * With [wakeOnOffline], each of those devices is woken by push instead (docs/mobile/push-notifications.md), so it
-     * comes online and gets the snapshot. Only for a call that rings for every account in [targets].
+     * With [ringingFor], the call rings for every account in [targets] that much longer: until then each of their phones
+     * is woken by push (docs/mobile/push-notifications.md), so it comes online and gets the snapshot.
      */
     suspend fun sendPresence(
         targets: Collection<AccountId>,
         presence: SystemPayload.CallPresence,
-        wakeOnOffline: Boolean = false,
+        ringingFor: Duration? = null,
     )
 
     /**

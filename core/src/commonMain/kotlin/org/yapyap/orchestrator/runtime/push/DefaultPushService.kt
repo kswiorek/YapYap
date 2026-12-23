@@ -23,14 +23,13 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.OwnDevices
-import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.Push
 import org.yapyap.routing.router.PushGatewayStats
 
 /**
  * The push runtime over the committed device services and push targets. The views are re-read at start and on every
- * committed global fold; the local gateway's status also follows the router's [pushGateway] stats. This
+ * committed global fold; this device's gateway also follows the router's stats. This
  * device's push target is published here, through the projector.
  */
 internal class DefaultPushService(
@@ -38,8 +37,7 @@ internal class DefaultPushService(
     private val projector: GlobalEventProjector,
     private val localIdentity: LocalIdentity,
     private val onboardingState: StateFlow<OnboardingState>,
-    private val pushGateway: LocalPushGateway,
-    private val presence: Presence,
+    private val push: Push,
     private val ownDevices: OwnDevices,
     private val phoneHandover: PhoneHandover,
 ) : PushService {
@@ -50,11 +48,11 @@ internal class DefaultPushService(
     private val _localTarget = MutableStateFlow<LocalPushTargetView>(LocalPushTargetView.None)
     override val localTarget: StateFlow<LocalPushTargetView> = _localTarget.asStateFlow()
 
-    private val _localGatewayStatus = MutableStateFlow<LocalPushGatewayStatus>(LocalPushGatewayStatus.Disabled)
-    override val localGatewayStatus: StateFlow<LocalPushGatewayStatus> = _localGatewayStatus.asStateFlow()
+    /** Whether the chain holds a gateway entry of this device. */
+    private val offersGateway = MutableStateFlow(false)
 
-    /** This device's committed gateway entry, which the status combines with the router's stats. */
-    private val localEntry = MutableStateFlow<DeviceService.PushGateway?>(null)
+    private val _localGateway = MutableStateFlow<PushGatewayStats?>(null)
+    override val localGateway: StateFlow<PushGatewayStats?> = _localGateway.asStateFlow()
 
     private var collectJob: Job? = null
 
@@ -65,19 +63,19 @@ internal class DefaultPushService(
             refresh()
             launch { projector.stateChanges.collect { refresh() } }
             launch {
-                combine(localEntry, pushGateway.stats, ::statusOf).collect { _localGatewayStatus.value = it }
+                combine(offersGateway, push.gatewayStats) { offers, stats -> stats.takeIf { offers } }
+                    .collect { _localGateway.value = it }
             }
         }
     }
 
-    /** Before the read state's stop, which waits for what this hands over to be sent. */
     suspend fun stop() {
         collectJob?.cancel()
         collectJob = null
         phoneHandover.stop()
     }
 
-    override val unwakeableAccounts: StateFlow<Set<AccountId>> get() = presence.unwakeableAccounts
+    override val unwakeableAccounts: StateFlow<Set<AccountId>> get() = push.unwakeableAccounts
 
     override val activeElsewhere: StateFlow<Boolean> get() = ownDevices.activeElsewhere
 
@@ -155,20 +153,8 @@ internal class DefaultPushService(
             }
             .sortedWith(compareBy({ it.ownerDisplayName }, { it.ownerAccountId.id }, { it.deviceId.id }))
         _localTarget.value = targetViewOf(identityReader.getPushTarget(local))
-        localEntry.value = DeviceService.pushGatewayIn(services[local].orEmpty())
+        offersGateway.value = DeviceService.pushGatewayIn(services[local].orEmpty()) != null
     }
-
-    private fun statusOf(entry: DeviceService.PushGateway?, stats: PushGatewayStats): LocalPushGatewayStatus =
-        if (entry == null) {
-            LocalPushGatewayStatus.Disabled
-        } else {
-            LocalPushGatewayStatus.Active(
-                fcmProjectId = entry.fcm.projectId,
-                wakesForwarded = stats.forwarded,
-                lastFailure = stats.lastFailure,
-                lastFailureAt = stats.lastFailureAt,
-            )
-        }
 
     private fun targetViewOf(target: PushTarget?): LocalPushTargetView = when (target) {
         null -> LocalPushTargetView.None

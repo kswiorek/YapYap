@@ -119,9 +119,9 @@ class NetworkPolicyLoaderTest {
     }
 
     @Test
-    fun policy_callWakeWindowLongerThanTheRing_isRejectedWhole() = runTest {
+    fun policy_declinesKeptForLessThanTheRing_isRejectedWhole() = runTest {
         val harness = Harness(this, store())
-        harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("pushWakeCallWindow = \"10m\"", "maxRelays = 5")
+        harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("ownDeviceDeclinesKept = \"40s\"", "maxRelays = 5")
         runCurrent()
 
         assertEquals(RuntimeConfig().router.maxRelays, harness.store.routerConfig.value.maxRelays)

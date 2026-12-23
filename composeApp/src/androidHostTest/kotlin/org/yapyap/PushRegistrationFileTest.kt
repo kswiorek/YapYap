@@ -51,4 +51,13 @@ class PushRegistrationFileTest {
 
         assertEquals(PushRegistration(), file.read())
     }
+
+    @Test
+    fun read_unknownFailure_keepsTheRest() {
+        SystemFileSystem.sink(Path(dir.absolutePath, "push-registration.json")).buffered().use {
+            it.writeString("""{"unifiedPush":{"distributor":"$NTFY","failure":"FROM_LATER"},"declinedDistributor":"$SUNUP"}""")
+        }
+
+        assertEquals(PushRegistration(unifiedPush = UnifiedPushRegistration(NTFY), declinedDistributor = SUNUP), file.read())
+    }
 }

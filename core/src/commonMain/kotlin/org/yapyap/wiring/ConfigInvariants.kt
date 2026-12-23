@@ -116,15 +116,6 @@ internal object ConfigInvariants {
             )
         }
 
-        // A call rings for callRingWindow after it starts: waking a phone for it later is no use
-        // (docs/mobile/push-notifications.md §1.3).
-        if (router.pushWakeCallWindow > orchestrator.callRingWindow) {
-            add(
-                "Call push wake window (${router.pushWakeCallWindow}) must not be longer than the call ring window " +
-                        "(${orchestrator.callRingWindow})",
-            )
-        }
-
         // A device that quits must not take back a decline while the call may still ring elsewhere (§5.2 there).
         if (router.ownDeviceDeclinesKept < orchestrator.callRingWindow) {
             add(

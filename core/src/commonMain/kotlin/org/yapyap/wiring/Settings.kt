@@ -701,15 +701,6 @@ internal val FIELDS: List<Field> = listOf(
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallRetryDelay = v)) },
     ),
     PeriodField(
-        id = "pushWakeCallWindow",
-        title = "Call wake window",
-        description = "How long phones are being woken for a call. Not longer than it rings.",
-        group = "Push wakes",
-        source = FieldSource.NETWORK,
-        readValue = { it.router.pushWakeCallWindow },
-        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallWindow = v)) },
-    ),
-    PeriodField(
         id = "ownDeviceGrace",
         title = "Device absence grace",
         description = "How long another desktop of the account still counts as active after its last link closed. Not longer than declined calls are kept.",

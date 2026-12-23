@@ -3,8 +3,6 @@ package org.yapyap.orchestrator.runtime.push
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
-import org.yapyap.routing.router.PushGatewayFailure
-import kotlin.time.Instant
 
 // The push runtime's vocabulary (docs/mobile/push-notifications.md §2).
 
@@ -28,20 +26,4 @@ public sealed interface LocalPushTargetView {
 
     /** [endpointHost] is the distributor's host, such as `ntfy.sh`; the path that addresses the device stays hidden. */
     public data class UnifiedPush(val endpointHost: String) : LocalPushTargetView
-}
-
-/** Whether this device runs a push gateway, from its committed services, and what it has forwarded since start. */
-public sealed interface LocalPushGatewayStatus {
-    public data object Disabled : LocalPushGatewayStatus
-
-    /**
-     * @property fcmProjectId the Firebase project it pushes to phones of.
-     * @property lastFailure the latest send that wasn't accepted since the node started, and [lastFailureAt] when.
-     */
-    public data class Active(
-        val fcmProjectId: String,
-        val wakesForwarded: Long,
-        val lastFailure: PushGatewayFailure?,
-        val lastFailureAt: Instant?,
-    ) : LocalPushGatewayStatus
 }

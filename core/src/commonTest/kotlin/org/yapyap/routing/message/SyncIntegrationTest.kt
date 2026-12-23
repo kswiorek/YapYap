@@ -481,10 +481,10 @@ private class RecordingRouter {
             target: AccountId,
             payload: DagPayload,
             audience: Audience,
-            wakeOnOffline: Boolean,
+            wakePhones: Boolean,
         ): AccountPushReport {
             sent.add(payload)
-            return super.sendMessage(target, payload, audience, wakeOnOffline)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
 
         override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) = onStartSync(syncId, firstAttemptAt)

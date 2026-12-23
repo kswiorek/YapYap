@@ -23,7 +23,6 @@ import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.BootstrapPacketEvent
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.DirectLinkStatus
-import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
@@ -31,6 +30,7 @@ import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.Push
 import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.Router
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -51,7 +51,7 @@ internal open class NoopMessageCarrier : MessageCarrier {
         target: AccountId,
         payload: DagPayload,
         audience: Audience,
-        wakeOnOffline: Boolean,
+        wakePhones: Boolean,
     ): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
 
@@ -84,7 +84,6 @@ internal open class NoopBootstrapCarrier : BootstrapCarrier {
 
 /** [Presence] with nobody online. */
 internal open class NoopPresence : Presence {
-    override val unwakeableAccounts: StateFlow<Set<AccountId>> = MutableStateFlow(emptySet())
     override val onlineAccounts: Flow<Set<AccountId>> = emptyFlow()
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
         MutableStateFlow(LocalTransportStatus.WarmingUp)
@@ -102,7 +101,7 @@ internal open class NoopRouter(
     override val presence: Presence = NoopPresence(),
     override val files: FileCarrier = NoopFileCarrier(),
     override val calls: CallCarrier = NoopCallCarrier(),
-    override val pushGateway: LocalPushGateway = FakeLocalPushGateway(),
+    override val push: Push = FakePush(),
     override val ownDevices: OwnDevices = FakeOwnDevices(),
 ) : Router {
     override suspend fun start() = Unit

@@ -112,7 +112,7 @@ internal class DefaultFcmClient(
     /** A usable token for [account]: the cached one unless it has expired or is another account's. */
     private suspend fun accessToken(account: FcmServiceAccount): TokenOutcome = tokenLock.withLock {
         val current = cached
-        if (current != null && current.account === account && clock.now() < current.expiresAt) {
+        if (current != null && current.account == account && clock.now() < current.expiresAt) {
             return@withLock TokenOutcome.Ready(current)
         }
         mint(account).also { if (it is TokenOutcome.Ready) cached = it.token }

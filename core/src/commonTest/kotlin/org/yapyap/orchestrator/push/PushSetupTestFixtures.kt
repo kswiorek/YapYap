@@ -30,8 +30,8 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakePush
 import org.yapyap.testfixtures.InMemoryIdentityStore
-import org.yapyap.testfixtures.FakeLocalPushGateway
 import kotlin.time.Instant
 
 internal val LOCAL_ACCOUNT = AccountId("local-account")
@@ -56,10 +56,8 @@ internal class FakePushGatewayKeys : PushGatewayKeys {
     /** The projects Google was asked about, in order. */
     val asked = mutableListOf<String>()
 
-    override suspend fun isServiceAccount(serviceAccountJson: String): Boolean =
-        serviceAccountJson.startsWith("""{"type":"service_account"""")
-
     override suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess {
+        if (!serviceAccountJson.startsWith("""{"type":"service_account"""")) return FcmAccess.UNUSABLE_KEY
         asked += projectId
         return access(projectId)
     }
@@ -137,7 +135,7 @@ internal class FakeGlobalEventProjector(
 internal class PushSetupWorld {
     val store = InMemoryIdentityStore()
     val projector = FakeGlobalEventProjector(store)
-    val gateway = FakeLocalPushGateway()
+    val push = FakePush()
     val localIdentity = FakeIdentityResolver(localAccountId = LOCAL_ACCOUNT, localDeviceId = LOCAL_DEVICE)
 
     private var keyCounter = 0

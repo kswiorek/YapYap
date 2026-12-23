@@ -21,7 +21,6 @@ import org.yapyap.transport.push.serviceAccountJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -111,27 +110,14 @@ class DefaultPushGatewayServiceTest {
     }
 
     @Test
-    fun forward_noUsableKey_isUnavailable_andTheKeyIsReadAgainNextTime() = runTest {
+    fun forward_noKey_isUnavailable_andTheKeyIsReadAgainNextTime() = runTest {
         val g = gateway(credentials = FakePushGatewayCredentials(fcmKey = null))
 
-        assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
-        g.credentials.fcmKey = "not a key"
         assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
         assertEquals(PushGatewayFailure.AUTH_FAILED, g.stats.lastFailure)
         g.credentials.fcmKey = serviceAccountJson()
 
         assertEquals(WakeAnswer.ACCEPTED, g.ask())
-    }
-
-    @Test
-    fun forward_twice_sharesOneParsedAccount() = runTest {
-        val g = gateway()
-
-        g.ask()
-        g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce)
-        g.ask()
-
-        assertSame(g.fcm.wakes[0].account, g.fcm.wakes[1].account)
     }
 
     @Test

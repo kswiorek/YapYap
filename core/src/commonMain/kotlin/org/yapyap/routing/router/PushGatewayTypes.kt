@@ -32,8 +32,8 @@ public enum class PushGatewayFailure {
  * @property lastFailure the latest send that wasn't accepted, an unregistered target included.
  * @property lastFailureAt when [lastFailure] came back.
  */
-internal data class PushGatewayStats(
-    val forwarded: Long = 0,
-    val lastFailure: PushGatewayFailure? = null,
-    val lastFailureAt: Instant? = null,
+public data class PushGatewayStats(
+    public val forwarded: Long = 0,
+    public val lastFailure: PushGatewayFailure? = null,
+    public val lastFailureAt: Instant? = null,
 )

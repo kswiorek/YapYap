@@ -111,6 +111,14 @@ class FcmClientTest {
     }
 
     @Test
+    fun sendWake_sameKeyParsedAgain_reusesTheToken() = runTest {
+        sendWake(testServiceAccount())
+        sendWake(testServiceAccount())
+
+        assertEquals(1, google.tokenRequests.size)
+    }
+
+    @Test
     fun sendWake_tokenExpired_mintsANewOne() = runTest {
         val account = testServiceAccount()
 
@@ -125,7 +133,7 @@ class FcmClientTest {
     @Test
     fun sendWake_anotherAccount_mintsItsOwnToken() = runTest {
         sendWake(testServiceAccount())
-        sendWake(testServiceAccount())
+        sendWake(FcmServiceAccount.parse(serviceAccountJson("client_email" to "other@push")))
 
         assertEquals(2, google.tokenRequests.size)
     }

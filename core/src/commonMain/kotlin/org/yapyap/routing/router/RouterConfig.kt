@@ -280,11 +280,6 @@ internal data class RouterConfig(
     /** Push wakes: wait before a call's wake that no provider took is tried again; a message's uses [candidateRetryDelay]. */
     val pushWakeCallRetryDelay: Duration = 5.seconds,
     /**
-     * How long phones are being woken for a call. It rings for the orchestrator's `callRingWindow`, after which a wake
-     * is no use (checked in `wiring/ConfigInvariants`).
-     */
-    val pushWakeCallWindow: Duration = 45.seconds,
-    /**
      * How long another desktop of the account whose last link closed still counts as active, so that a short
      * interruption wakes no phone.
      */
@@ -391,7 +386,6 @@ internal data class RouterConfig(
         require(pushWakeMessageArrivalWait > Duration.ZERO) { "pushWakeMessageArrivalWait must be > 0" }
         require(pushWakeCallArrivalWait > Duration.ZERO) { "pushWakeCallArrivalWait must be > 0" }
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
-        require(pushWakeCallWindow > Duration.ZERO) { "pushWakeCallWindow must be > 0" }
         require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
         require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
         require(ownDeviceReorderSpan >= Duration.ZERO) { "ownDeviceReorderSpan must be >= 0" }

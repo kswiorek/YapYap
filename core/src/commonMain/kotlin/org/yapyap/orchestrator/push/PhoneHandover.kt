@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.OwnDevices
+import org.yapyap.routing.router.Push
 
 /**
  * Hands messages this desktop received over to the user's phones when the user is not here to see them
@@ -32,6 +33,7 @@ import org.yapyap.routing.router.OwnDevices
  */
 internal class PhoneHandover(
     private val ownDevices: OwnDevices,
+    private val push: Push,
     private val readTracker: ReadTracker,
     private val config: StateFlow<OrchestratorConfig>,
 ) {
@@ -122,7 +124,7 @@ internal class PhoneHandover(
             waiting.clear()
             if (unread.isEmpty()) return@withLock
             handedOver += unread
-            ownDevices.wakePhones(unread)
+            push.wakePhones(unread)
         }
     }
 

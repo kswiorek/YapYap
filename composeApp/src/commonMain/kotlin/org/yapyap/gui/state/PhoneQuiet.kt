@@ -38,9 +38,9 @@ internal fun phoneHoldsBack(
     wokenByPush,
     prefs.map { it.readCatchUpWait }.distinctUntilChanged().flatMapLatest { catchingUp(missingNewest, it, clock) },
 ) { current, active, woken, fetching ->
-    if (woken) HeldBack.NOTHING else HeldBack(all = quietForDesktop(current, active, woken), rooms = fetching)
+    if (woken) HeldBack.NOTHING else HeldBack(all = quietForDesktop(current, active), rooms = fetching)
 }.distinctUntilChanged()
 
-/** Whether a phone keeps quiet because its user is active on one of their desktops; never after a push wake. */
-internal fun quietForDesktop(prefs: NotificationPrefs, activeElsewhere: Boolean, wokenByPush: Boolean): Boolean =
-    prefs.quietWhileActiveOnPc && activeElsewhere && !wokenByPush
+/** Whether a phone keeps quiet because its user is active on one of their desktops; not to be asked after a push wake. */
+internal fun quietForDesktop(prefs: NotificationPrefs, activeElsewhere: Boolean): Boolean =
+    prefs.quietWhileActiveOnPc && activeElsewhere

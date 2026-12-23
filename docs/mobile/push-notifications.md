@@ -612,8 +612,8 @@ serviceAccount = '''
 - **One path.** `HostedServicesStore` reads and watches the file, `DeviceServicesPublisher` publishes the four identifiers
   from it, and the sender takes its key from it. The desktop's form asks Google about the key and then writes the file.
 - **A file edited by hand has no form to say what is wrong.** So Google is asked about every key the file
-  brings (`PushGatewayKeyCheck`), again and less and less often until it lets the key in, since a new key or role takes a
-  while to count. New answers are logged; nothing else depends on them.
+  brings (`PushGatewayKeyCheck`), once, and the answer is logged; nothing else depends on it. A push that Google refuses
+  later is logged as well.
 - **A file that can't be read changes nothing** until it is mended: the gateway stays on the chain. After a restart it has
   no key until then, and answers `UNAVAILABLE`.
 - **The key is in the file in plain text,** like a TURN server's credential, and readable by the user alone. A relay's
@@ -828,7 +828,6 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushWakeMessageAttemptTimeout`, `…Call…` | 30 s / 5 s                      | router        |
 | `pushWakeMessageArrivalWait`, `…Call…`   | 60 s / 15 s                      | router        |
 | Wake retry: `candidateRetryDelay` (message), `pushWakeCallRetryDelay` | 30 s doubling to 1 h / 5 s fixed | router |
-| `pushWakeCallWindow`                     | 45 s, at most `callRingWindow`   | router        |
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
@@ -969,7 +968,8 @@ Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layerin
 5. If this device can push to the phone itself, the strategy uses its own `PushGatewayService` first (U7); the loop
    leaves the local device out of the candidates.
 6. `onExhausted` returns false: with every provider declined, the entry waits for a new provider.
-7. `CallPresenceService` files a call entry whatever links are open. The entry ends with `callRingWindow`.
+7. `CallPresenceService` files a call entry whatever links are open. The entry ends with `callRingWindow`,
+   which the orchestrator passes along.
 
 **2e. The provider** (`DefaultPushGatewayService`, `transport/push/`).
 
@@ -1079,9 +1079,9 @@ not list its room as missing messages.
 **As built:** `orchestrator/read/`: `ReadTracker` counts and sends, `ReadPositions` is the only writer, `UnreadWalk`
 walks. Two tables, `read_positions` (does this device know the baseline) and `read_tips` (tips, partial tips and holes).
 A position from another device is stored at once and counted later, so the router waits for nothing. Read state travels
-under its own outbox tag, `ReadState`, which counts as no user traffic, or it would keep a phone awake. A linked send
+untagged in the outbox, which counts as no user traffic, or it would keep a phone awake. A linked send
 carries a relay copy too, made when its ACK stays out. Going away sends to every device that was not linked. At a stop,
-`MessageCarrier.settle` waits up to `stopSendWait`, half of it for ACKs and the rest for the relay copies. A wake's
+once every service has sent its last, `MessageCarrier.settle` waits up to `stopSendWait`, half of it for ACKs and the rest for the relay copies. A wake's
 notification and a friend request's have separate kinds, so reading a DM doesn't take the request back.
 
 ### - [x] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
@@ -1108,7 +1108,7 @@ each option of "Notify my phone".
 **Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows. The second half is still open.
 
 **As built:** `routing/own/OwnDeviceService` (`Router.ownDevices`) carries `OWN_DEVICE_STATE`;
-`orchestrator/push/PhoneHandover` decides; `PushWakes.messagesHandedOver` files the wakes. At a stop the handover comes
+`orchestrator/push/PhoneHandover` decides; `Push.wakePhones` files the wakes. At a stop the handover comes
 first and `MessageCarrier.settle` waits for the providers' answers within `stopSendWait`. The notifier passes on every
 new message of a room that may notify, whatever has focus and even with desktop notifications off. Messages alerted in
 an earlier run are not passed again. "Declined" covers a call just left too, and only the device it was declined on says
@@ -1123,7 +1123,7 @@ phone is locked or its screen is off.
 Steps 1 and 3 are done (2026-12-23); 2 and 4 wait for the owner's tests.
 
 1. The accounts nobody can wake, as a `StateFlow` on `runtime.push` read from the wakes already waiting, and the line in
-   DMs. **As built:** `DefaultPushWakes.unwakeableAccounts`, up through `Presence` to `PushService`; a provider that took
+   DMs. **As built:** `DefaultPushWakes.unwakeableAccounts`, up through `Push` to `PushService`; a provider that took
    a push without the phone showing up counts as able to wake it, since the phone may just be off. The line stays while a
    provider is asked, so that it does not blink with every message.
 2. The setup's "join this project" flow, only after the owner's test with two Firebase projects.

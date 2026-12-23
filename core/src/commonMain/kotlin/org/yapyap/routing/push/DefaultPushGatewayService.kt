@@ -1,6 +1,5 @@
 package org.yapyap.routing.push
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,30 +15,25 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
-import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.push.FcmClient
-import org.yapyap.transport.push.FcmServiceAccount
 import org.yapyap.transport.push.PushSendResult
 import org.yapyap.transport.push.WebPushClient
 import kotlin.time.Instant
 
 /**
- * [PushGatewayService] and [LocalPushGateway]. Pushes to one phone go one at a time: a request that comes while
+ * [PushGatewayService] over the FCM and WebPush senders. Pushes to one phone go one at a time: a request that comes while
  * another is being sent waits for that result, takes it when the push was accepted, and is sent itself otherwise. At
  * most `RouterConfig.pushGatewayMaxInFlight` pushes run at once.
- *
- * The service-account key is parsed again only when it changed: keeping the parsed [FcmServiceAccount] is what lets
- * the FCM sender reuse its access token.
  */
 internal class DefaultPushGatewayService(
     private val ctx: RoutingContext,
     private val fcm: FcmClient,
     private val webPush: WebPushClient,
     private val credentials: PushGatewayCredentialsProvider,
-) : PushGatewayService, LocalPushGateway {
+) : PushGatewayService {
 
     /** One phone's pushes; [acceptedAt] is the last one the push service took. */
     private class Slot {
@@ -52,11 +46,6 @@ internal class DefaultPushGatewayService(
     private val inFlight = Semaphore(ctx.routerConfig.value.pushGatewayMaxInFlight)
     private val stale = StalePushTargets()
     private val statsFlow = MutableStateFlow(PushGatewayStats())
-
-    private val fcmAccountLock = Mutex()
-
-    /** The key file [fcmAccount] parsed last, with what it holds; guarded by [fcmAccountLock]. */
-    private var parsedFcmAccount: Pair<String, FcmServiceAccount?>? = null
 
     override val stats: StateFlow<PushGatewayStats> = statsFlow.asStateFlow()
 
@@ -94,7 +83,7 @@ internal class DefaultPushGatewayService(
         val ttl = ctx.routerConfig.value.pushWakeTtl
         return when (target) {
             // Offered without a key: the services file can't be read since start, or the entry is about to be withdrawn.
-            is PushTarget.Fcm -> fcmAccount()?.let { fcm.sendWake(it, target, ttl) } ?: PushSendResult.AuthFailed
+            is PushTarget.Fcm -> credentials.fcmServiceAccount()?.let { fcm.sendWake(it, target, ttl) } ?: PushSendResult.AuthFailed
             is PushTarget.UnifiedPush -> webPush.sendWake(target, ttl)
             is PushTarget.Unknown -> error("serves() refuses a target of an unknown kind")
         }
@@ -132,26 +121,5 @@ internal class DefaultPushGatewayService(
             fields = mapOf("source" to source, "phone" to phone),
         )
         return WakeAnswer.DECLINED
-    }
-
-    private suspend fun fcmAccount(): FcmServiceAccount? = fcmAccountLock.withLock {
-        val json = credentials.fcmServiceAccountJson() ?: return@withLock null
-        parsedFcmAccount?.takeIf { it.first == json }?.let { return@withLock it.second }
-        parsed(json).also { parsedFcmAccount = json to it }
-    }
-
-    /** Null when the key is unusable. The parser's messages name a field, never the secret. */
-    private suspend fun parsed(json: String): FcmServiceAccount? = try {
-        FcmServiceAccount.parse(json)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppLog.warn(
-            component = LogComponent.ROUTER,
-            event = LogEvent.PUSH_WAKE_FAILED,
-            message = "The FCM service account is unusable",
-            fields = mapOf("error" to e.message),
-        )
-        null
     }
 }

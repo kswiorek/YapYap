@@ -216,11 +216,6 @@ internal sealed interface OutboxTag {
         override val kind: Kind get() = Kind.PUSH_WAKE
     }
 
-    /** The account's read state, to another of its devices, and its relay copies: nobody waits for it. */
-    data object ReadState : OutboxTag {
-        override val kind: Kind get() = Kind.READ_STATE
-    }
-
     /** The stored discriminator; codes are persisted, never renumbered. */
     enum class Kind(val code: Long) {
         MESSAGE(0),
@@ -229,7 +224,6 @@ internal sealed interface OutboxTag {
         FILE_REQUEST(4),
         FILE_TRANSFER(5),
         PUSH_WAKE(6),
-        READ_STATE(7),
         ;
 
         companion object {
@@ -246,7 +240,7 @@ internal sealed interface OutboxTag {
             is Message -> messageId.value
             is Sync -> syncId.value
             is FileTransfer -> transferId.value
-            Bootstrap, FileRequest, PushWake, ReadState -> null
+            Bootstrap, FileRequest, PushWake -> null
         }
 
     /** Tag queries match on the id; a tag without one correlates by packet id instead. */
@@ -263,7 +257,6 @@ internal sealed interface OutboxTag {
                 Kind.SYNC -> Sync(SyncId(checkNotNull(id) { "SYNC tag without an id" }))
                 Kind.FILE_REQUEST -> FileRequest
                 Kind.PUSH_WAKE -> PushWake
-                Kind.READ_STATE -> ReadState
                 Kind.FILE_TRANSFER -> FileTransfer(TransferId(checkNotNull(id) { "FILE_TRANSFER tag without an id" }))
             }
         }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
@@ -15,7 +16,7 @@ import org.yapyap.routing.push.PushGatewayService
 import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
-import org.yapyap.routing.router.LocalPushGateway
+import org.yapyap.routing.router.Push
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.transport.push.FcmClient
 import org.yapyap.transport.push.FcmServiceAccount
@@ -36,10 +37,9 @@ internal class RecordingPushWakes : PushWakes {
         synchronized(lock) { recorded += call }
     }
 
-    override fun callRinging(devices: Collection<PeerId>) = record("ringing ${devices.joinToString { it.id }}")
+    override fun callRinging(devices: Collection<PeerId>, duration: Duration) = record("ringing ${devices.joinToString { it.id }}")
     override fun callEnded(devices: Collection<PeerId>) = record("ended ${devices.joinToString { it.id }}")
     override fun messageDeferred(device: PeerId, messageId: MessageId) = record("deferred ${device.id}")
-    override fun messagesHandedOver(messages: Collection<MessageId>) = record("handed over ${messages.size}")
 
     /** Holds [awaitAsked] up until it completes. */
     var asked: CompletableDeferred<Unit>? = null
@@ -61,6 +61,8 @@ internal class FakePushGatewayService(
     /** Every `(source, phone)` asked for, in order. */
     val forwarded: List<Pair<PeerId, PeerId>> get() = synchronized(lock) { recorded.toList() }
 
+    override val stats: StateFlow<PushGatewayStats> = MutableStateFlow(PushGatewayStats())
+
     override suspend fun serves(phone: PeerId): Boolean = phone in served
 
     override suspend fun forward(source: PeerId, phone: PeerId, until: Instant): WakeAnswer {
@@ -69,10 +71,17 @@ internal class FakePushGatewayService(
     }
 }
 
-/** This device's push gateway as the orchestrator sees it: [stats] are set by the test. */
-internal class FakeLocalPushGateway : LocalPushGateway {
-    val statsFlow = MutableStateFlow(PushGatewayStats())
-    override val stats: StateFlow<PushGatewayStats> = statsFlow
+/** Push as the orchestrator uses it: the state is set by the test, and what it wakes phones for is recorded. */
+internal class FakePush : Push {
+    override val gatewayStats = MutableStateFlow(PushGatewayStats())
+    override val unwakeableAccounts = MutableStateFlow<Set<AccountId>>(emptySet())
+
+    /** The messages of each [wakePhones] call. */
+    val woken = mutableListOf<Set<MessageId>>()
+
+    override fun wakePhones(messages: Collection<MessageId>) {
+        woken += messages.toSet()
+    }
 }
 
 /** One FCM wake as [RecordingFcmClient] received it. */
@@ -135,5 +144,5 @@ internal class RecordingWebPushClient(
 
 /** The push gateway's key as the test sets it; null is none. */
 internal class FakePushGatewayCredentials(var fcmKey: String? = null) : PushGatewayCredentialsProvider {
-    override fun fcmServiceAccountJson(): String? = fcmKey
+    override suspend fun fcmServiceAccount(): FcmServiceAccount? = fcmKey?.let { FcmServiceAccount.parse(it) }
 }

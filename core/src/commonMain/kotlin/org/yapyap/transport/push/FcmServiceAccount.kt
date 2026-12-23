@@ -20,9 +20,18 @@ internal class FcmServiceAccount private constructor(
     /** Google's OAuth2 token endpoint for this account: where [DefaultFcmClient] exchanges its assertion. */
     val tokenUri: String,
     private val privateKey: RSA.PKCS1.PrivateKey,
+    /** [privateKey] as the file has it, only to tell a replaced key of the same account. */
+    private val pem: String,
 ) {
     /** RS256: RSASSA-PKCS1-v1_5 with SHA-256 over [data]. */
     suspend fun sign(data: ByteArray): ByteArray = privateKey.signatureGenerator().generateSignature(data)
+
+    /** The same account with the same key, which may use one access token. */
+    override fun equals(other: Any?): Boolean =
+        other is FcmServiceAccount && projectId == other.projectId && clientEmail == other.clientEmail &&
+            tokenUri == other.tokenUri && pem == other.pem
+
+    override fun hashCode(): Int = clientEmail.hashCode()
 
     override fun toString(): String = "FcmServiceAccount(projectId=$projectId, clientEmail=$clientEmail)"
 
@@ -53,7 +62,7 @@ internal class FcmServiceAccount private constructor(
             } catch (_: Exception) {
                 throw IllegalArgumentException("service account JSON: private_key is not a PKCS#8 PEM RSA key")
             }
-            return FcmServiceAccount(projectId, clientEmail, tokenUri, privateKey)
+            return FcmServiceAccount(projectId, clientEmail, tokenUri, privateKey, pem)
         }
 
         private fun JsonObject.text(field: String): String? =

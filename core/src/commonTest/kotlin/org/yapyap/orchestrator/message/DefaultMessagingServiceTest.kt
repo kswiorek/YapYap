@@ -2928,12 +2928,12 @@ private class RecordingRouter {
             target: AccountId,
             payload: DagPayload,
             audience: Audience,
-            wakeOnOffline: Boolean,
+            wakePhones: Boolean,
         ): AccountPushReport {
             onSendMessage?.invoke(target)
             sentTargets.add(target)
-            if (wakeOnOffline) wakeTargets.add(target)
-            return super.sendMessage(target, payload, audience, wakeOnOffline)
+            if (wakePhones) wakeTargets.add(target)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
 
         override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) {

@@ -7,8 +7,6 @@ import org.yapyap.transport.push.PushSendResult
 import org.yapyap.transport.push.serviceAccountJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class DefaultPushGatewayKeysTest {
 
@@ -16,10 +14,10 @@ class DefaultPushGatewayKeysTest {
     private val keys = DefaultPushGatewayKeys(fcm)
 
     @Test
-    fun isServiceAccount_onlyForAUsableKeyFile() = runTest {
-        assertTrue(keys.isServiceAccount(serviceAccountJson()))
-        assertFalse(keys.isServiceAccount("not json"))
-        assertFalse(keys.isServiceAccount(serviceAccountJson("private_key" to null)))
+    fun checkFcmAccess_notAUsableKeyFile_isUnusable() = runTest {
+        for (key in listOf("not json", serviceAccountJson("private_key" to null))) {
+            assertEquals(FcmAccess.UNUSABLE_KEY, keys.checkFcmAccess(key, "project"))
+        }
     }
 
     @Test

@@ -32,7 +32,6 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
-import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
@@ -58,7 +57,6 @@ class DeclinedOnAnotherDeviceTest {
             EnvelopeDispatcher(world.ctx),
             InMemoryPacketDeduplicator(),
         ),
-        RecordingPushWakes(),
     )
 
     private suspend fun TestScope.startCalls(): DefaultCallService {

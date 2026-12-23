@@ -40,9 +40,9 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.push.LocalPushGatewayStatus
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.routing.router.PushGatewayFailure
+import org.yapyap.routing.router.PushGatewayStats
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.push_gateway_change
 import yapyap.composeapp.generated.resources.push_gateway_disable
@@ -99,7 +99,7 @@ import yapyap.composeapp.generated.resources.toast_op_failed
 @Composable
 fun PushGatewaySection(
     configured: FcmClientConfig?,
-    status: LocalPushGatewayStatus,
+    stats: PushGatewayStats?,
     timestamps24h: Boolean,
     busy: Boolean,
     editable: Boolean,
@@ -128,14 +128,14 @@ fun PushGatewaySection(
         }
         return
     }
-    when (status) {
+    if (stats != null) {
+        GatewayActivity(stats, timestamps24h)
+    } else {
         // The file has it, and the network doesn't yet.
-        LocalPushGatewayStatus.Disabled -> SettingsRow(
+        SettingsRow(
             stringResource(Res.string.push_gateway_status),
             stringResource(Res.string.push_gateway_status_waiting),
         ) {}
-
-        is LocalPushGatewayStatus.Active -> GatewayActivity(status, timestamps24h)
     }
     SettingsRow(
         stringResource(Res.string.push_gateway_fcm),
@@ -170,14 +170,14 @@ fun PushGatewaySection(
 
 /** That the gateway runs, and what it forwarded since the node started. */
 @Composable
-private fun GatewayActivity(status: LocalPushGatewayStatus.Active, timestamps24h: Boolean) {
+private fun GatewayActivity(stats: PushGatewayStats, timestamps24h: Boolean) {
     SettingsRow(stringResource(Res.string.push_gateway_status), stringResource(Res.string.push_gateway_status_active)) {}
     SettingsRow(
         stringResource(Res.string.push_gateway_forwarded),
-        stringResource(Res.string.push_gateway_forwarded_desc, status.wakesForwarded),
+        stringResource(Res.string.push_gateway_forwarded_desc, stats.forwarded),
     ) {}
-    val failure = status.lastFailure
-    val failedAt = status.lastFailureAt
+    val failure = stats.lastFailure
+    val failedAt = stats.lastFailureAt
     SettingsRow(
         stringResource(Res.string.push_gateway_last_failure),
         if (failure == null || failedAt == null) {

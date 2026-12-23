@@ -24,10 +24,10 @@ class OutboundMessengerWakeTest {
     )
 
     @Test
-    fun sendMessage_wakeOnOffline_marksTheRowsOfDevicesWithAPushTarget() = runTest {
+    fun sendMessage_wakePhones_marksTheRowsOfDevicesWithAPushTarget() = runTest {
         stack.identity.pushTargets[phone] = PushTarget.Fcm("project", "token")
 
-        stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakeOnOffline = true)
+        stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakePhones = true)
 
         assertEquals(mapOf(phone to PushWakeMark.WANTED, laptop to PushWakeMark.NONE), marks())
         assertTrue(stack.pushWakes.calls.isEmpty())
@@ -37,7 +37,7 @@ class OutboundMessengerWakeTest {
     fun sendMessage_withoutWake_marksNothing() = runTest {
         stack.identity.pushTargets[phone] = PushTarget.Fcm("project", "token")
 
-        stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakeOnOffline = false)
+        stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakePhones = false)
 
         assertEquals(mapOf(phone to PushWakeMark.NONE, laptop to PushWakeMark.NONE), marks())
     }

@@ -24,13 +24,14 @@ import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
+import kotlin.time.Duration
 import kotlin.uuid.Uuid
 
 /** One `sendPresence` call as the carrier received it. */
 internal data class SentPresence(
     val targets: Set<AccountId>,
     val presence: SystemPayload.CallPresence,
-    val wakeOnOffline: Boolean = false,
+    val ringingFor: Duration? = null,
 )
 
 /** Call carrier that records every send and lets a test push inbound presence into the service. */
@@ -68,9 +69,9 @@ internal class RecordingCallCarrier : CallCarrier {
     override suspend fun sendPresence(
         targets: Collection<AccountId>,
         presence: SystemPayload.CallPresence,
-        wakeOnOffline: Boolean,
+        ringingFor: Duration?,
     ) {
-        sends += SentPresence(targets.toSet(), presence, wakeOnOffline)
+        sends += SentPresence(targets.toSet(), presence, ringingFor)
         sendGate?.await()
     }
 

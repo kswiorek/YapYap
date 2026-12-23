@@ -1,7 +1,6 @@
 package org.yapyap.routing.router
 
 import kotlinx.coroutines.flow.StateFlow
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 
 /**
@@ -25,10 +24,4 @@ internal interface OwnDevices {
 
     /** Says which calls the user declined here; all of them, each time. */
     fun setDeclined(rooms: Set<RoomId>)
-
-    /**
-     * Gets the account's phones woken for [messages], which this device received and its user is not here to see.
-     * Phones that are awake are left out: they hear that nobody is active, and alert by themselves.
-     */
-    fun wakePhones(messages: Collection<MessageId>)
 }

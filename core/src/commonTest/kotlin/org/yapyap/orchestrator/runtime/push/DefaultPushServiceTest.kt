@@ -22,10 +22,10 @@ import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.testfixtures.FakeOwnDevices
-import org.yapyap.testfixtures.NoopPresence
 import org.yapyap.testfixtures.quietReadTracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -41,10 +41,9 @@ class DefaultPushServiceTest {
             projector = world.projector,
             localIdentity = world.localIdentity,
             onboardingState = onboarding,
-            pushGateway = world.gateway,
-            presence = NoopPresence(),
+            push = world.push,
             ownDevices = ownDevices,
-            phoneHandover = PhoneHandover(ownDevices, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
+            phoneHandover = PhoneHandover(ownDevices, world.push, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
         )
     }
 
@@ -235,28 +234,21 @@ class DefaultPushServiceTest {
     }
 
     @Test
-    fun localGatewayStatus_followsTheCommittedEntryAndTheRouterStats() = runTest {
+    fun localGateway_followsTheCommittedEntryAndTheRouterStats() = runTest {
         val f = fixture()
-        assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
+        assertNull(f.service.localGateway.value)
 
         f.world.projector.publishSetDeviceServices(listOf(DeviceService.PushGateway(FCM_CONFIG)))
         val at = Instant.fromEpochSeconds(1_800_000_000)
-        f.world.gateway.statsFlow.value = PushGatewayStats(4, PushGatewayFailure.QUOTA_EXCEEDED, at)
+        val stats = PushGatewayStats(4, PushGatewayFailure.QUOTA_EXCEEDED, at)
+        f.world.push.gatewayStats.value = stats
         runCurrent()
 
-        assertEquals(
-            LocalPushGatewayStatus.Active(
-                fcmProjectId = FCM_CONFIG.projectId,
-                wakesForwarded = 4,
-                lastFailure = PushGatewayFailure.QUOTA_EXCEEDED,
-                lastFailureAt = at,
-            ),
-            f.service.localGatewayStatus.value,
-        )
+        assertEquals(stats, f.service.localGateway.value)
         assertTrue(f.service.gateways.value.any { it.deviceId == LOCAL_DEVICE })
 
         f.world.projector.publishSetDeviceServices(emptyList())
         runCurrent()
-        assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
+        assertNull(f.service.localGateway.value)
     }
 }

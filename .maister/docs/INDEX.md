@@ -452,7 +452,10 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-23 — hosted services: a device's TURN server and push gateway moved out of the settings and the
+**Last Updated**: 2026-12-24 — push simplified after a pragmatic review: one `Router.push` (`wakePhones`,
+`unwakeableAccounts`, `gatewayStats`) instead of `pushGateway` and detours through `ownDevices` and `presence`; guide §2/§6,
+gui-api, updates §3, push-notifications.
+2026-12-23 — hosted services: a device's TURN server and push gateway moved out of the settings and the
 keyring into `services.toml` (`orchestrator/hosting`, `runtime.hosting`, Settings → Services); guide §2/§7, gui-api, updates §3,
 `docs/headless/plan.md` §9.2, push-notifications §2.4, identity and design-constraints standards, architecture.
 2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the

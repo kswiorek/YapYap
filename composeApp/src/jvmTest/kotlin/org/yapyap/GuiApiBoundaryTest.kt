@@ -38,6 +38,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.routing.router.RecoveryAction",
         "org.yapyap.routing.router.PeerConnectionState",
         "org.yapyap.routing.router.PushGatewayFailure",
+        "org.yapyap.routing.router.PushGatewayStats",
         "org.yapyap.protocol.envelopes.SourceKind",
         "org.yapyap.protocol.envelopes.MediaSize",
         "org.yapyap.protocol.envelopes.MessageAttachment",

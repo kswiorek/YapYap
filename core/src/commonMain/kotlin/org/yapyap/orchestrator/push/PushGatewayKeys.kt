@@ -6,15 +6,15 @@ package org.yapyap.orchestrator.push
  * returned or thrown quotes a key.
  */
 internal interface PushGatewayKeys {
-    /** Whether [serviceAccountJson] is a usable service-account key file. */
-    suspend fun isServiceAccount(serviceAccountJson: String): Boolean
-
-    /** Asks Google whether [serviceAccountJson], a usable key, may push for [projectId]. Nothing is pushed. */
+    /** Asks Google whether the key file [serviceAccountJson] may push for [projectId]. Nothing is pushed. */
     suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess
 }
 
 internal enum class FcmAccess {
     GRANTED,
+
+    /** Not a service-account key file, so Google wasn't asked. */
+    UNUSABLE_KEY,
 
     /** Google refused the key, or it lacks the right to send for that project. */
     DENIED,

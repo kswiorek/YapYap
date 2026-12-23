@@ -600,7 +600,7 @@ internal class DefaultCallService(
             if (ring) {
                 val local = localIdentity.getLocalAccountId()
                 val (ours, others) = members.partition { it == local }
-                callCarrier.sendPresence(others, presence, wakeOnOffline = true)
+                callCarrier.sendPresence(others, presence, ringingFor = config.value.callRingWindow)
                 callCarrier.sendPresence(ours, presence)
             } else {
                 callCarrier.sendPresence(members, presence)

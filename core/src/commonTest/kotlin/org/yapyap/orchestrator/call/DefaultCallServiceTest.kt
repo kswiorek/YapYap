@@ -232,8 +232,8 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertEquals(
-            listOf(setOf(peer) to true, setOf(local) to false),
-            h.carrier.sends.map { it.targets to it.wakeOnOffline },
+            listOf(setOf(peer) to h.config.value.callRingWindow, setOf(local) to null),
+            h.carrier.sends.map { it.targets to it.ringingFor },
         )
     }
 
@@ -246,7 +246,7 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertTrue(h.carrier.sends.isNotEmpty())
-        assertTrue(h.carrier.sends.none { it.wakeOnOffline })
+        assertTrue(h.carrier.sends.none { it.ringingFor != null })
     }
 
     @Test
@@ -257,7 +257,7 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertEquals(listOf(setOf(local, peer)), h.carrier.sends.map { it.targets })
-        assertTrue(h.carrier.sends.none { it.wakeOnOffline })
+        assertTrue(h.carrier.sends.none { it.ringingFor != null })
     }
 
     @Test
@@ -273,7 +273,7 @@ class DefaultCallServiceTest {
 
         val later = h.carrier.sends.drop(afterJoin)
         assertTrue(later.any { it.presence.state == CallPresenceState.LEFT })
-        assertTrue(later.none { it.wakeOnOffline })
+        assertTrue(later.none { it.ringingFor != null })
     }
 
     @Test
@@ -286,8 +286,8 @@ class DefaultCallServiceTest {
 
         assertEquals(Outcome.Published, result)
         assertEquals(
-            listOf(setOf(peer) to true, setOf(local) to false),
-            h.carrier.sends.map { it.targets to it.wakeOnOffline },
+            listOf(setOf(peer) to h.config.value.callRingWindow, setOf(local) to null),
+            h.carrier.sends.map { it.targets to it.ringingFor },
         )
         h.carrier.sends.forEach { sent ->
             assertEquals(directRoom, sent.presence.roomId)

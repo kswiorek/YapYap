@@ -51,7 +51,7 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
     }
     val state by controller.state.collectAsState()
     val services by runtime.hosting.services.collectAsState()
-    val gatewayStatus by runtime.push.localGatewayStatus.collectAsState()
+    val gatewayStats by runtime.push.localGateway.collectAsState()
     val prefs by session.prefsController.prefs.collectAsState()
     val readable by runtime.hosting.fileReadable.collectAsState()
     // The core refuses every change of a file it can't read.
@@ -68,7 +68,7 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
         SectionLabel(stringResource(Res.string.services_push_gateway))
         PushGatewaySection(
             configured = hosted.pushGateway,
-            status = gatewayStatus,
+            stats = gatewayStats,
             timestamps24h = prefs.chat.timestamps24h,
             busy = state.busy,
             editable = editable,

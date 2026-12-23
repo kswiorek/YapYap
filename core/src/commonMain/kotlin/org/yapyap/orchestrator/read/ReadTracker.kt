@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -118,17 +117,13 @@ internal class ReadTracker(
         )
     }
 
-    /** Sends what the other devices have not been told, waits for everything on its way to them, and stops. */
+    /** Sends what the other devices have not been told, and stops. The caller waits for it to leave. */
     suspend fun stop() {
         if (jobs.isEmpty()) return
         // Before the last send, so that nothing a cancelled one was sending is left out.
         jobs.forEach { it.cancelAndJoin() }
         jobs = emptyList()
-        guard("Sending read state before the stop") {
-            val wait = config.value.stopSendWait
-            sendOwed()
-            withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) }
-        }
+        guard("Sending read state before the stop") { sendOwed() }
     }
 
     /** Marks everything [roomId] holds now as read; a message still missing counts as new when it arrives. */
@@ -158,8 +153,8 @@ internal class ReadTracker(
         unreadItems(roomId, positions.position(roomId).position, readBefore(roomId))
             .mapNotNullTo(mutableSetOf()) { item -> item.messageId.takeIf { it in candidates } }
 
-    /** Sends the positions that changed here to every other device that may not have them; false when there were none. */
-    suspend fun sendOwed(): Boolean {
+    /** Sends the positions that changed here to every other device that may not have them. */
+    suspend fun sendOwed() {
         val changed = owed.getAndUpdate { emptySet() }
         var sent = false
         try {
@@ -168,7 +163,6 @@ internal class ReadTracker(
         } finally {
             if (!sent) owed.update { it + changed }
         }
-        return changed.isNotEmpty()
     }
 
     // --- Counting -----------------------------------------------------------------------

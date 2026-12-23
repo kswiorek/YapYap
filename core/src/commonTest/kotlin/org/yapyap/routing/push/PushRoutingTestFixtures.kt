@@ -106,6 +106,11 @@ internal class PushTestWorld(
         webRtc.simulateEnvelopeChannelOpen(peer)
         webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CONNECTED))
     }
+
+    fun closeLink(peer: PeerId) {
+        webRtc.simulateEnvelopeChannelClosed(peer)
+        webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CLOSED))
+    }
 }
 
 /**

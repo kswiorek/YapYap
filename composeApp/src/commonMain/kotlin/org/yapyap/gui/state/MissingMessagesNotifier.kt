@@ -52,7 +52,7 @@ internal class MissingMessagesNotifier(
     suspend fun atRunEnd() {
         val current = prefs.prefs.value
         if (!notificationsAllowed(current.notifications, watched.value) || messaging.unread.value == null) return
-        if (quietForDesktop(current.notifications, activeElsewhere.value, wokenByPush.value)) return
+        if (!wokenByPush.value && quietForDesktop(current.notifications, activeElsewhere.value)) return
         val missing = messaging.missingNewest.value
         val tell = rooms.value.filter {
             it.details.roomId in missing && roomKey(it.details.roomId) !in current.toldOfMissing && it.openable &&

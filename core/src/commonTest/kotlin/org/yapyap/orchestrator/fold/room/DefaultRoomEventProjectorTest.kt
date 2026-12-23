@@ -246,10 +246,10 @@ private class FakeRouter : NoopMessageCarrier() {
         target: AccountId,
         payload: DagPayload,
         audience: Audience,
-        wakeOnOffline: Boolean,
+        wakePhones: Boolean,
     ): AccountPushReport {
         sent.add(target to payload)
-        return super.sendMessage(target, payload, audience, wakeOnOffline)
+        return super.sendMessage(target, payload, audience, wakePhones)
     }
 }
 

@@ -1,6 +1,8 @@
 package org.yapyap.routing.push
 
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.PeerId
+import org.yapyap.routing.router.PushGatewayStats
 import kotlin.time.Instant
 
 /**
@@ -9,6 +11,9 @@ import kotlin.time.Instant
  * wake phones that want to be woken.
  */
 internal interface PushGatewayService {
+    /** What this device has forwarded since the node started. */
+    val stats: StateFlow<PushGatewayStats>
+
     /** Whether this device can push to [phone]: it offers the phone's Firebase project, or forwards UnifiedPush. */
     suspend fun serves(phone: PeerId): Boolean
 

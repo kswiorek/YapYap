@@ -271,7 +271,6 @@ internal class DefaultRouter(
         pingProvider = pingProvider,
         syncing = messageService.syncing,
         delivering = combine(outboxProcessor.awaitingFirstAck, pushWakes.busy) { unconfirmed, waking -> unconfirmed || waking },
-        unwakeableAccounts = pushWakes.unwakeableAccounts,
     )
 
     private val fileService = FileService(
@@ -306,7 +305,7 @@ internal class DefaultRouter(
         pushWakes,
     )
 
-    private val ownDeviceService = OwnDeviceService(ctx, systemSender, pushWakes)
+    private val ownDeviceService = OwnDeviceService(ctx, systemSender)
 
     /**
      * The services started once the transports are up, uniformly; those owning outbox traffic
@@ -358,7 +357,7 @@ internal class DefaultRouter(
     override val presence: Presence get() = presenceService
     override val files: FileCarrier get() = fileService
     override val calls: CallCarrier get() = callService
-    override val pushGateway: LocalPushGateway get() = pushGatewayService
+    override val push: Push get() = pushWakes
     override val ownDevices: OwnDevices get() = ownDeviceService
 
     // --- lifecycle ----------------------------------------------------------------------

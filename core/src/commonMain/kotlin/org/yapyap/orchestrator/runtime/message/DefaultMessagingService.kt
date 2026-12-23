@@ -602,7 +602,7 @@ internal class DefaultMessagingService(
                         member,
                         payload,
                         audienceOf(payload),
-                        wakeOnOffline = wakeOthers && member != local,
+                        wakePhones = wakeOthers && member != local,
                     )
                 }
             }.awaitAll()

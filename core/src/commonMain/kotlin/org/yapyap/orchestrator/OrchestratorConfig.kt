@@ -122,24 +122,17 @@ internal data class OrchestratorConfig(
     /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
     val readStateSendDelay: Duration = 2.seconds,
     /**
-     * How long a stopping node waits for the read state it just sent to leave; the shutdown has other work to fit in.
-     * Half of it is for the devices to confirm it, the rest to hand what they did not to relays.
+     * How long a stopping node waits for what it just sent to leave: the read state, a call's end, the wakes phones are
+     * owed. The shutdown has other work to fit in. Half of it is for the devices to confirm, the rest to hand what they
+     * did not to relays.
      */
     val stopSendWait: Duration = 3.seconds,
     /** When this desktop gets the user's phones woken for messages it received (docs/mobile/push-notifications.md §5.3). */
     val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
     /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
     val handOverOnQuit: Boolean = false,
-    /** Wait before Google is asked again about a push gateway key it hasn't let in, doubling per attempt. */
-    val pushGatewayKeyCheckDelay: Duration = 1.minutes,
-    /** Cap on [pushGatewayKeyCheckDelay]'s doubling. */
-    val pushGatewayKeyCheckMaxDelay: Duration = 1.hours,
 ) {
     init {
-        require(pushGatewayKeyCheckDelay > Duration.ZERO) { "pushGatewayKeyCheckDelay must be > 0" }
-        require(pushGatewayKeyCheckMaxDelay >= pushGatewayKeyCheckDelay) {
-            "pushGatewayKeyCheckMaxDelay must be >= pushGatewayKeyCheckDelay"
-        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
@@ -175,10 +168,6 @@ internal data class OrchestratorConfig(
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
-
-    /** The wait after Google was asked [attempts] times more about the same push gateway key. */
-    fun pushGatewayKeyCheckDelayAfter(attempts: Int): Duration =
-        (pushGatewayKeyCheckDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(pushGatewayKeyCheckMaxDelay)
 }
 
 /** When a desktop hands the messages it received over to the user's phones. */

@@ -184,11 +184,11 @@ class CallPresenceServiceTest {
     }
 
     @Test
-    fun sendPresence_wakeOnOffline_asksToWakeEveryDeviceOfTheTargets() = runBlocking {
+    fun sendPresence_ringing_asksToWakeEveryDeviceOfTheTargets() = runBlocking {
         val s = setup()
         openWebRtcLink(s.webRtc, peerDevice)
 
-        s.service.sendPresence(listOf(peerAccount), presence(), wakeOnOffline = true)
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
 
         // A link that looks open may be dead, so its device is asked about too.
         assertEquals(listOf("ringing ${peerDevice.id}, ${silentDevice.id}"), s.pushWakes.calls)

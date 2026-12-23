@@ -1,13 +1,8 @@
 package org.yapyap.gui.screens.settings
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
@@ -30,6 +25,8 @@ import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.AndroidPushStatus
 import org.yapyap.PushUnavailable
 import org.yapyap.YapYapApplication
+import org.yapyap.askBatteryExemption
+import org.yapyap.batteryExempt
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapChipChoice
@@ -112,7 +109,6 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
         manager.recheck()
     }
     val settings = PushWakeSettings.of(prefs.push, status, gateways, installed, manager.hasFcm, exempt)
-    val colors = yapColors
     fun updatePush(change: (PushPrefs) -> PushPrefs) {
         session.prefsController.update { it.copy(push = change(it.push)) }
     }
@@ -132,76 +128,38 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
         }
     }
     settings.projects?.let { choices ->
-        SectionHeading(stringResource(Res.string.push_wake_project), stringResource(Res.string.push_wake_project_desc))
-        if (choices.isEmpty()) {
-            BasicText(
-                stringResource(Res.string.push_wake_project_none),
-                style = yapType.bodySm.copy(color = colors.textMuted),
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-        } else {
-            Column {
-                YapRadioRow(settings.automaticProject, { updatePush { it.copy(preferredProjectId = null) } }) {
-                    ChoiceText(
-                        stringResource(Res.string.push_wake_automatic),
-                        stringResource(Res.string.push_wake_project_auto_desc),
-                        Modifier.weight(1f),
-                    )
-                }
-                choices.forEach { choice ->
-                    YapRadioRow(choice.picked, { updatePush { it.copy(preferredProjectId = choice.projectId) } }) {
-                        val offeredBy =
-                            stringResource(Res.string.push_wake_project_offered_by, choice.offeredBy.joinToString())
-                        ChoiceText(
-                            choice.projectId,
-                            if (choice.inUse) {
-                                stringResource(Res.string.push_wake_in_use_subtitle, offeredBy)
-                            } else {
-                                offeredBy
-                            },
-                            Modifier.weight(1f),
-                        )
-                    }
-                }
+        ChoiceSection(
+            title = stringResource(Res.string.push_wake_project),
+            description = stringResource(Res.string.push_wake_project_desc),
+            none = stringResource(Res.string.push_wake_project_none),
+            automaticDescription = stringResource(Res.string.push_wake_project_auto_desc),
+            automatic = settings.automaticProject,
+            onAutomatic = { updatePush { it.copy(preferredProjectId = null) } },
+            choices = choices,
+        ) { choice ->
+            val offeredBy = stringResource(Res.string.push_wake_project_offered_by, choice.offeredBy.joinToString())
+            val subtitle =
+                if (choice.inUse) stringResource(Res.string.push_wake_in_use_subtitle, offeredBy) else offeredBy
+            ChoiceRow(choice.picked, choice.projectId, subtitle) {
+                updatePush { it.copy(preferredProjectId = choice.projectId) }
             }
         }
     }
     settings.distributors?.let { choices ->
-        SectionHeading(
-            stringResource(Res.string.push_wake_distributor),
-            stringResource(Res.string.push_wake_distributor_desc),
-        )
-        if (choices.isEmpty()) {
-            BasicText(
-                stringResource(Res.string.push_wake_distributor_none),
-                style = yapType.bodySm.copy(color = colors.textMuted),
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-        } else {
-            Column {
-                YapRadioRow(settings.automaticDistributor, { updatePush { it.copy(unifiedPushDistributor = null) } }) {
-                    ChoiceText(
-                        stringResource(Res.string.push_wake_automatic),
-                        stringResource(Res.string.push_wake_distributor_auto_desc),
-                        Modifier.weight(1f),
-                    )
-                }
-                choices.forEach { choice ->
-                    val app = choice.app
-                    YapRadioRow(
-                        choice.picked,
-                        {
-                            manager.onDistributorPicked(app.packageName)
-                            updatePush { it.copy(unifiedPushDistributor = app.packageName) }
-                        },
-                    ) {
-                        ChoiceText(
-                            app.label,
-                            if (choice.inUse) stringResource(Res.string.push_wake_in_use) else app.packageName,
-                            Modifier.weight(1f),
-                        )
-                    }
-                }
+        ChoiceSection(
+            title = stringResource(Res.string.push_wake_distributor),
+            description = stringResource(Res.string.push_wake_distributor_desc),
+            none = stringResource(Res.string.push_wake_distributor_none),
+            automaticDescription = stringResource(Res.string.push_wake_distributor_auto_desc),
+            automatic = settings.automaticDistributor,
+            onAutomatic = { updatePush { it.copy(unifiedPushDistributor = null) } },
+            choices = choices,
+        ) { choice ->
+            val app = choice.app
+            val subtitle = if (choice.inUse) stringResource(Res.string.push_wake_in_use) else app.packageName
+            ChoiceRow(choice.picked, app.label, subtitle) {
+                manager.onDistributorPicked(app.packageName)
+                updatePush { it.copy(unifiedPushDistributor = app.packageName) }
             }
         }
     }
@@ -216,23 +174,48 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
     }
 }
 
+/** A heading, and "Automatic" with the [choices] below it, or [none] when there are none. */
 @Composable
-private fun SectionHeading(title: String, description: String) {
+private fun <T> ChoiceSection(
+    title: String,
+    description: String,
+    none: String,
+    automaticDescription: String,
+    automatic: Boolean,
+    onAutomatic: () -> Unit,
+    choices: List<T>,
+    row: @Composable (T) -> Unit,
+) {
+    val colors = yapColors
     Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
-        BasicText(title, style = yapType.bodySmMedium.copy(color = yapColors.textDefault))
+        BasicText(title, style = yapType.bodySmMedium.copy(color = colors.textDefault))
         BasicText(
             description,
-            style = yapType.bodyXs.copy(color = yapColors.textMuted),
+            style = yapType.bodyXs.copy(color = colors.textMuted),
             modifier = Modifier.padding(top = 2.dp),
         )
+    }
+    if (choices.isEmpty()) {
+        BasicText(
+            none,
+            style = yapType.bodySm.copy(color = colors.textMuted),
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        return
+    }
+    Column {
+        ChoiceRow(automatic, stringResource(Res.string.push_wake_automatic), automaticDescription, onAutomatic)
+        choices.forEach { row(it) }
     }
 }
 
 @Composable
-private fun ChoiceText(title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Column(modifier.padding(end = 10.dp)) {
-        BasicText(title, style = yapType.bodySmMedium.copy(color = yapColors.textDefault))
-        BasicText(subtitle, style = yapType.bodyXs.copy(color = yapColors.textMuted))
+private fun ChoiceRow(picked: Boolean, title: String, subtitle: String, onPick: () -> Unit) {
+    YapRadioRow(picked, onPick) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            BasicText(title, style = yapType.bodySmMedium.copy(color = yapColors.textDefault))
+            BasicText(subtitle, style = yapType.bodyXs.copy(color = yapColors.textMuted))
+        }
     }
 }
 
@@ -311,19 +294,8 @@ private fun appLabel(context: Context, packageName: String): String {
     }.getOrDefault(packageName)
 }
 
-private fun batteryExempt(context: Context): Boolean =
-    context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
-
-/**
- * Asks for the exemption from battery optimization, as `MainActivity` does in the always-on mode; the system's list
- * where a phone has no such request. Fine outside Google Play, where this app is not distributed.
- */
-@SuppressLint("BatteryLife")
 private fun askBatteryExemption(context: Context, session: YapSession) {
-    val app = Uri.parse("package:${context.packageName}")
-    runGuarded { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)) }
-        .recoverCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-        .onFailure {
-            session.scope.launch { session.showToast(getString(Res.string.push_wake_battery_failed), ToastKind.Error) }
-        }
+    askBatteryExemption(context).onFailure {
+        session.scope.launch { session.showToast(getString(Res.string.push_wake_battery_failed), ToastKind.Error) }
+    }
 }

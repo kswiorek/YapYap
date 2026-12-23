@@ -15,7 +15,7 @@ internal interface Router {
     val presence: Presence
     val files: FileCarrier
     val calls: CallCarrier
-    val pushGateway: LocalPushGateway
+    val push: Push
     val ownDevices: OwnDevices
 
     suspend fun start()

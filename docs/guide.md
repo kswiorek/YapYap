@@ -93,16 +93,15 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - `Router` is only a lifecycle plus one service per concern: `messages` (`MessageCarrier`, both push and pull),
   `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
   call presence, handed up per sending device under an opaque handle, never a `PeerId` to address; and which
-  local media sources go to which handles, kept applied on the WebRTC sessions), plus `pushGateway`
-  (`LocalPushGateway`: this device's push-gateway stats and a credential reload, for the gateway setup) and `ownDevices`
-  (`OwnDevices`: whether the user is active on another desktop of the account, the calls declined there, and waking the
-  account's own phones).
+  local media sources go to which handles, kept applied on the WebRTC sessions), plus `push`
+  (`Push`: waking the account's own phones, `unwakeableAccounts`, whose phones no linked push gateway can wake, and what
+  this device's own gateway forwarded) and `ownDevices` (`OwnDevices`: whether the user is active on another desktop of
+  the account, and the calls declined there).
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
 - Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per account
-  only** (`onlineAccounts`, and `unwakeableAccounts`, whose phones no linked push gateway can wake); which device
-  carries an account stays inside the router.
+  only** (`onlineAccounts`); which device carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).
@@ -115,7 +114,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
   the
   WebRTC reachability probe into `DirectLinkStatus` (`Presence.directLinkStatus`); both are public types the
   orchestrator and the GUI use as they are, and transport types stop at the router.
-- Wakes an offline device by push when the orchestrator asks (`wakeOnOffline` on `sendMessage` and `sendPresence`;
+- Wakes an offline device by push when the orchestrator asks (`wakePhones` on `sendMessage`, `ringingFor` on `sendPresence`;
   the orchestrator decides which content is worth a wake). `PushWakes` files what is owed, and the candidate loop that
   syncs and files use asks one push gateway after the other until the phone links. As a push gateway it forwards a wake
   only between active devices, never as an open relay (`routing/push`;
@@ -344,7 +343,7 @@ A wake is owed once a message could not be handed to the phone directly, unless 
 it (`outbox.push_wake`, so it survives a restart). It ends when the phone links. Until then the gateways that can reach
 the phone are asked in turn: one that declines, stays silent, or whose push brought no phone in time makes way for the
 next, and one whose push the service took is not asked again until something new is owed. While no gateway that reaches
-the phone is linked, the account shows in `Presence.unwakeableAccounts`, and the GUI says so in its DM.
+the phone is linked, the account shows in `Push.unwakeableAccounts`, and the GUI says so in its DM.
 
 A desktop that confirms a message takes responsibility for it, so nobody wakes the account's phones for it. When its
 user is away, or leaves with the message unread, the desktop has the phones woken itself, by the user's "Notify my

@@ -175,7 +175,7 @@ class DefaultPushWakesTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
 
-        r.wakes.messagesHandedOver(List(3) { MessageId(Uuid.random()) })
+        r.wakes.wakePhones(List(3) { MessageId(Uuid.random()) })
         runCurrent()
 
         val request = r.asked.single()
@@ -188,7 +188,7 @@ class DefaultPushWakesTest {
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
         r.availability.markReachable(OWN_PHONE_DEVICE, r.clock.now())
 
-        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+        r.wakes.wakePhones(listOf(MessageId(Uuid.random())))
         advanceTimeBy(5.minutes)
 
         assertTrue(r.asked.isEmpty())
@@ -293,7 +293,7 @@ class DefaultPushWakesTest {
     @Test
     fun unwakeableAccounts_aCallOnly_namesNobody() = runTest {
         val r = rig(linked = emptyArray())
-        r.wakes.callRinging(listOf(PHONE_DEVICE))
+        r.wakes.callRinging(listOf(PHONE_DEVICE), RINGING)
         runCurrent()
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
     }
@@ -302,7 +302,7 @@ class DefaultPushWakesTest {
     fun awaitAsked_waitsForTheProvidersAnswer_notForThePhone() = runTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
-        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+        r.wakes.wakePhones(listOf(MessageId(Uuid.random())))
 
         val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
         runCurrent()
@@ -317,7 +317,7 @@ class DefaultPushWakesTest {
     fun awaitAsked_afterAWakeThatCouldNotBeHandled_doesNotWaitForIt() = runTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
-        r.wakes.messagesHandedOver(object : AbstractCollection<MessageId>() {
+        r.wakes.wakePhones(object : AbstractCollection<MessageId>() {
             override val size = 1
             override fun iterator(): Iterator<MessageId> = error("unreadable")
         })
@@ -332,7 +332,7 @@ class DefaultPushWakesTest {
     fun awaitAsked_noProviderLinked_doesNotWait() = runTest {
         val r = rig(linked = emptyArray())
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
-        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+        r.wakes.wakePhones(listOf(MessageId(Uuid.random())))
 
         val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
         runCurrent()
@@ -692,7 +692,7 @@ class DefaultPushWakesTest {
     fun call_wakesThePhoneAtOnce_whateverIsLinked() = runTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE, DESKTOP_DEVICE)
 
-        r.wakes.callRinging(listOf(PHONE_DEVICE, DESKTOP_DEVICE))
+        r.wakes.callRinging(listOf(PHONE_DEVICE, DESKTOP_DEVICE), RINGING)
         runCurrent()
 
         assertEquals(PHONE_DEVICE, (SystemPayload.decode(r.asked.single().routingHeader) as SystemPayload.PushWake).targetDeviceId)
@@ -706,7 +706,7 @@ class DefaultPushWakesTest {
         r.answer()
         advanceTimeBy(1.seconds)
 
-        r.wakes.callRinging(listOf(PHONE_DEVICE))
+        r.wakes.callRinging(listOf(PHONE_DEVICE), RINGING)
         runCurrent()
 
         assertEquals(2, r.asked.size)
@@ -716,11 +716,11 @@ class DefaultPushWakesTest {
     fun call_goesFasterThroughTheProviders_andStopsWithTheRinging() = runTest {
         val r = rig()
 
-        r.wakes.callRinging(listOf(PHONE_DEVICE))
+        r.wakes.callRinging(listOf(PHONE_DEVICE), RINGING)
         advanceTimeBy(r.config.pushWakeCallAttemptTimeout + 100.milliseconds)
         assertEquals(listOf(PROVIDER_A, PROVIDER_B), r.providersAsked)
 
-        advanceTimeBy(r.config.pushWakeCallWindow)
+        advanceTimeBy(RINGING)
         val asked = r.asked.size
         advanceTimeBy(10.minutes)
         assertEquals(asked, r.asked.size)
@@ -729,7 +729,7 @@ class DefaultPushWakesTest {
     @Test
     fun call_endedByTheCaller_stops() = runTest {
         val r = rig(linked = emptyArray())
-        r.wakes.callRinging(listOf(PHONE_DEVICE))
+        r.wakes.callRinging(listOf(PHONE_DEVICE), RINGING)
         runCurrent()
 
         r.wakes.callEnded(listOf(PHONE_DEVICE))
@@ -799,6 +799,9 @@ class DefaultPushWakesTest {
     private companion object {
         const val PROJECT = "network-push"
         val PROVIDER_A = OTHER_GATEWAY_DEVICE
+
+        /** How long a call rings. */
+        val RINGING = 45.seconds
         val PROVIDER_B = SENDER_DEVICE
     }
 
@@ -972,5 +975,41 @@ class DefaultPushWakesTest {
 
         assertTrue(r.world.webRtc.sendEnvelopeCalls.count { it.first == PHONE_DEVICE } > 1, "sent again without an ACK")
         assertEquals(sentAt, r.world.ctx.userTraffic.lastAt.value)
+    }
+
+    @Test
+    fun userTraffic_doesNotCountWhatGoesUntagged() = runTest {
+        val r = rig(PHONE_DEVICE)
+
+        r.processor.enqueueAndWake(
+            r.world.ctx.envelope(
+                packetType = PacketType.MESSAGE,
+                target = PHONE_DEVICE,
+                routingHeader = byteArrayOf(1),
+                expiresAt = r.clock.now() + 1.hours,
+                dispositionRequested = true,
+            ),
+            nextRetryAt = r.clock.now(),
+        )
+        runCurrent()
+
+        assertEquals(1, r.world.webRtc.sendEnvelopeCalls.count { it.first == PHONE_DEVICE })
+        assertEquals(null, r.world.ctx.userTraffic.lastAt.value)
+    }
+
+    @Test
+    fun messageDeferred_thePhoneComesAndGoesWhileTheDesktopIsAwaited_owesNothing() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        runCurrent()
+        assertTrue(r.wakes.busy.value)
+
+        r.world.openLink(PHONE_DEVICE)
+        runCurrent()
+        assertFalse(r.wakes.busy.value)
+        r.world.closeLink(PHONE_DEVICE)
+        advanceTimeBy(5.minutes)
+
+        assertTrue(r.asked.isEmpty())
     }
 }

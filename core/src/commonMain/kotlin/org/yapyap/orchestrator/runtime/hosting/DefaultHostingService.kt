@@ -52,9 +52,9 @@ internal class DefaultHostingService(
         serviceAccountJson: String,
     ): Outcome<HostingRefusal> {
         val key = serviceAccountJson.trim()
-        if (!keys.isServiceAccount(key)) return Outcome.Refused(HostingRefusal.InvalidServiceAccountJson)
         return when (keys.checkFcmAccess(key, config.projectId)) {
             FcmAccess.GRANTED -> write { it.copy(pushGateway = HostedPushGateway(config, key)) }
+            FcmAccess.UNUSABLE_KEY -> Outcome.Refused(HostingRefusal.InvalidServiceAccountJson)
             FcmAccess.DENIED -> Outcome.Refused(HostingRefusal.AccessDenied)
             FcmAccess.UNKNOWN -> Outcome.Refused(HostingRefusal.AccessNotChecked)
         }

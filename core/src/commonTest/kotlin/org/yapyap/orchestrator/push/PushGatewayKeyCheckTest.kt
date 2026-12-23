@@ -1,8 +1,6 @@
 package org.yapyap.orchestrator.push
 
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.logging.AppLog
@@ -10,7 +8,6 @@ import org.yapyap.logging.AppLogger
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.NoopAppLogger
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.hosting.HostedPushGateway
 import org.yapyap.orchestrator.hosting.HostedServices
 import org.yapyap.protocol.envelopes.DeviceService
@@ -19,9 +16,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 class PushGatewayKeyCheckTest {
 
@@ -46,21 +40,20 @@ class PushGatewayKeyCheckTest {
 
     private fun TestScope.started(services: HostedServices?): FakeHostedServicesStore {
         val store = FakeHostedServicesStore(services)
-        val config = OrchestratorConfig(pushGatewayKeyCheckDelay = 1.minutes, pushGatewayKeyCheckMaxDelay = 1.hours)
-        PushGatewayKeyCheck(store, keys, MutableStateFlow(config)).start(backgroundScope)
+        PushGatewayKeyCheck(store, keys).start(backgroundScope)
         runCurrent()
         return store
     }
 
     @Test
-    fun services_aKeyGoogleLetsIn_isAskedAboutOnce() = runTest {
+    fun services_eachNewKey_isAskedAboutOnce() = runTest {
         val store = started(null)
         assertEquals(emptyList(), keys.asked)
 
         store.services.value = HostedServices(pushGateway = gateway)
         runCurrent()
         store.services.value = HostedServices(DeviceService.IceServer(listOf("stun:a.example"), null, null), gateway)
-        advanceTimeBy(5.hours)
+        runCurrent()
         assertEquals(1, keys.asked.size)
         assertEquals(listOf("The push gateway's key works"), logged)
 
@@ -70,37 +63,20 @@ class PushGatewayKeyCheckTest {
     }
 
     @Test
-    fun services_noAnswerYet_asksAgain_andLogsOnlyNewAnswers() = runTest {
+    fun services_answerIsLogged() = runTest {
         keys.access = { FcmAccess.UNKNOWN }
-        started(HostedServices(pushGateway = gateway))
-        advanceTimeBy(1.minutes + 1.seconds)
-        assertEquals(2, keys.asked.size)
-
+        val store = started(HostedServices(pushGateway = gateway))
         keys.access = { FcmAccess.DENIED }
-        advanceTimeBy(2.minutes)
-        keys.access = { FcmAccess.GRANTED }
-        advanceTimeBy(10.hours)
+        store.services.value = HostedServices(pushGateway = otherKey)
+        runCurrent()
 
-        assertEquals(4, keys.asked.size)
         assertEquals(
             listOf(
                 "Google did not answer whether the push gateway's key works",
                 "Google does not let the push gateway's key push for the project",
-                "The push gateway's key works",
             ),
             logged,
         )
-    }
-
-    @Test
-    fun services_gatewayRemoved_isNotAskedAboutAnyMore() = runTest {
-        keys.access = { FcmAccess.DENIED }
-        val store = started(HostedServices(pushGateway = gateway))
-
-        store.services.value = HostedServices()
-        advanceTimeBy(5.hours)
-
-        assertEquals(1, keys.asked.size)
     }
 
     @Test

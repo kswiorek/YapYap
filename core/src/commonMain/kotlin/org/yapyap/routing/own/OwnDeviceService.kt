@@ -21,12 +21,10 @@ import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MAX_DECLINED_CALLS
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.outbound.SystemSender
-import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.RouterService
@@ -46,7 +44,6 @@ import kotlin.time.Instant
 internal class OwnDeviceService(
     private val ctx: RoutingContext,
     private val systemSender: SystemSender,
-    private val pushWakes: PushWakes,
 ) : OwnDevices, OwnDeviceInbound, RouterService {
     /** [sentAt] is by the sender's clock, [heardAt] by this device's. */
     private class Heard(val state: SystemPayload.OwnDeviceState, val sentAt: Instant, val heardAt: Instant)
@@ -85,8 +82,6 @@ internal class OwnDeviceService(
         val told = rooms.take(MAX_DECLINED_CALLS).toSet()
         if (it == null && told.isEmpty()) null else SystemPayload.OwnDeviceState(it?.active == true, told)
     }
-
-    override fun wakePhones(messages: Collection<MessageId>) = pushWakes.messagesHandedOver(messages)
 
     override suspend fun onOwnDeviceState(source: PeerId, state: SystemPayload.OwnDeviceState, sentAt: Instant) {
         if (source == ctx.localDeviceId || ctx.devices.getAccountIdForDevice(source) != ownAccount()) return
@@ -190,14 +185,7 @@ internal class OwnDeviceService(
         val tellers = HashMap<PeerId, Channel<Unit>>()
         for (peer in due) {
             if (own.value == null) continue
-            val devices = guarded("Own devices not read") { ownDevices() }
-            if (devices == null) {
-                launch {
-                    delay(ctx.routerConfig.value.ownDeviceRetryDelay)
-                    due.trySend(peer)
-                }
-                continue
-            }
+            val devices = guarded("Own devices not read") { ownDevices() } ?: continue
             for (device in devices) {
                 if (peer != null && peer != device || ctx.peerLinks.linksOf(device).isEmpty()) continue
                 tellers.getOrPut(device) {

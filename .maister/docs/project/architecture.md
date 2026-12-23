@@ -88,7 +88,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/routing/`
 - **Purpose**: device-level delivery. Router = lifecycle + one service per concern (messages, bootstrap, presence,
-  files, calls, and `pushGateway`: this device's gateway stats and credential reload);
+  files, calls, `push`: waking phones and this device's gateway stats, and `ownDevices`);
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
   request/retry/payload; `push/` wakes offline devices by push (`PushWakes`, on the candidate loop syncs and files

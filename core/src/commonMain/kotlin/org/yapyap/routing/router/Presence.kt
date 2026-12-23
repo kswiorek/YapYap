@@ -23,14 +23,6 @@ internal interface Presence {
     suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach>
 
     /**
-     * The accounts a message waits for whose phones nobody can wake right now: no push provider that reaches them is
-     * linked, or all that are have declined. The message still arrives when they next sync. An account whose phone a
-     * provider pushed to without the phone showing up is left out, since the phone may just be off. An account leaves the
-     * set once a provider takes the push, or the message no longer waits.
-     */
-    val unwakeableAccounts: StateFlow<Set<AccountId>>
-
-    /**
      * This device's own connectivity, folded from the transports' health (network, Tor bootstrap,
      * onion publication, automatic recovery). Device-local. Transport types stop here.
      */
