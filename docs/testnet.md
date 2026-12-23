@@ -39,35 +39,36 @@ them in order and the scenario's own steps marked `=====`.
 ### Sending, then closing the app (`SendThenCloseTests`)
 
 Alice writes to Bob, who has just left, and closes the app soon after. Bob comes back while Alice is away; the message
-has to come from a relay. One group per way Bob leaves, about 11 minutes with all three at the same time.
+has to come from a relay. One group per way Bob leaves, about 9 minutes with all three at the same time.
 
-**These tests fail today: they show an open fault.** Results of 2026-12-23, for the room only Alice and Bob share:
+Every message arrives, in both rooms, for all three ways Bob leaves: Alice closing 0, 3, 15 or 45 seconds after sending,
+and 3 seconds after with a relay she only just met (2026-12-24). It guards two faults it found the day before, when up to
+four of these five rounds were lost per group:
 
-| Alice closes after | Bob closed the app | Bob's app crashed | Bob's device froze |
-|--------------------|--------------------|-------------------|--------------------|
-| 0 s                | lost               | lost              | lost               |
-| 3 s                | delivered          | lost              | lost               |
-| 15 s               | delivered          | delivered         | lost               |
-| 45 s               | delivered          | delivered         | delivered          |
-| 3 s, relay just met | lost              | lost              | lost               |
+1. **A dead link looks open.** The message went into it, and relay copies came only after `relayBackupAfter` or a retry.
+   Closing before that left no copy anywhere but on Alice's device. A router stop now hands unconfirmed messages to
+   relays first, bounded by `closingHandOverBudget`.
+2. **A relay just met was not used, and the backup was not repeated.** A new peer had no reliability score until the next
+   sweep or start, and the message's one backup was spent on no relay. A new peer now counts as neutral, and a
+   backup with no relay to use stays owed.
 
-"Lost" means missing for a minute while Alice was away; every such message arrived once she was back. In the group room
-Carol, who is online, sometimes brings it instead.
-
-Two causes show in the logs:
-
-1. **A dead link looks open.** Alice's message goes into it, and relay copies are made only after `relayBackupAfter`
-   (30 s) without an ACK, or at a retry (10 s over WebRTC, 60 s over Tor). `DefaultRouter.stop()` does not look at
-   messages nobody has confirmed, so closing before that leaves no copy anywhere but on Alice's device. For a few seconds
-   this also happens after Bob closed properly.
-2. **A relay just met is not used, and the backup is not repeated.** A new peer has no reliability score until the next
-   sweep (`sweepInterval`, 15 minutes) or start of the app, so `selectRelays` returns none.
-   `OutboxProcessor.backUpToRelays` has claimed the message's one backup by then, and it is never made later.
+Closing takes about a second. In two of the fifteen rounds it took about six: WebRTC needed the other five to stop, with
+Bob gone without a goodbye.
 
 Also seen while devices join: the first sync of a new device often finds nobody to ask and waits for its backoff, so
 onboarding takes about a minute longer than it needs to.
 
+## Planned
+
+The sandbox should cover everything the app does, not only messages:
+
+- **Calls**: starting, answering, ending and losing one, with sound arriving at the other side.
+- **Small files**: pushed directly, and through a relay when the recipient is away or the sender closes the app.
+- **Big files**: pulled over WebRTC, including a device leaving in the middle and the transfer resuming.
+
+`TestNode` has no commands for calls or files yet; they come first.
+
 ## Not covered
 
-Routers and NAT, changing networks, a second relay, TURN, long random runs and Android. The timing of the real Tor
-network is not simulated either: circuits here take milliseconds.
+Calls and files (planned above), routers and NAT, changing networks, a second relay, TURN, long random runs and Android.
+The timing of the real Tor network is not simulated either: circuits here take milliseconds.
