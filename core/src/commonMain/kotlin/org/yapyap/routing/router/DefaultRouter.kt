@@ -470,6 +470,7 @@ internal class DefaultRouter(
         webRtcLinkKeeper.stop()
         pingProvider.stop()
         peerAvailabilityRegistry.stop()
+        ownDeviceService.stopTelling()
         // Bounded: logOff only goes to linked peers, but a stalled stream write
         // must still never burn the shutdown budget (and the UI-thread wait above
         // it) and starve the Tor stop below, orphaning the daemon. Peers expire

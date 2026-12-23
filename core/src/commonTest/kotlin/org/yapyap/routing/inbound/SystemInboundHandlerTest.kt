@@ -53,7 +53,7 @@ class SystemInboundHandlerTest {
         override suspend fun onOwnDeviceState(source: PeerId, state: SystemPayload.OwnDeviceState, sentAt: Instant) =
             error("not used")
 
-        override suspend fun onOwnDeviceLogOff(source: PeerId) = error("not used")
+        override suspend fun onOwnDeviceLogOff(source: PeerId, sentAt: Instant) = error("not used")
     }
 
     /** What reached the own-device service, in order. */
@@ -64,8 +64,8 @@ class SystemInboundHandlerTest {
             heard += Triple(source, state, sentAt)
         }
 
-        override suspend fun onOwnDeviceLogOff(source: PeerId) {
-            heard += source
+        override suspend fun onOwnDeviceLogOff(source: PeerId, sentAt: Instant) {
+            heard += source to sentAt
         }
     }
 
@@ -84,7 +84,7 @@ class SystemInboundHandlerTest {
         handler.handle(systemEnvelope(state))
         handler.handle(systemEnvelope(SystemPayload.LogOff))
 
-        assertEquals(listOf<Any>(Triple(source, state, epochSeconds(10_000L)), source), ownDevices.heard)
+        assertEquals(listOf<Any>(Triple(source, state, epochSeconds(10_000L)), source to epochSeconds(10_000L)), ownDevices.heard)
     }
 
     private fun systemEnvelope(payload: SystemPayload): BinaryEnvelope = BinaryEnvelope(

@@ -20,8 +20,9 @@ interface BackgroundNode {
     fun setWokenByPush(woken: Boolean)
 
     /**
-     * Boots the node unless it is up or on its way; a node still stopping boots again once it has stopped. [wokenByPush] is
-     * [setWokenByPush] for the run this begins or finds.
+     * Boots the node unless it is up or on its way; a node still stopping boots again once it has stopped.
+     * [wokenByPush] is [setWokenByPush] for the run this begins or finds, and has been said when this returns; without
+     * it this waits for nothing.
      */
     suspend fun startIfStopped(wokenByPush: Boolean = false)
 

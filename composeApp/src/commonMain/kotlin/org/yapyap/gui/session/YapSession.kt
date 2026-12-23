@@ -3,6 +3,7 @@ package org.yapyap.gui.session
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -84,7 +85,7 @@ class YapSession(
     private val lifecycle = Mutex()
 
     private val _windowFocused = MutableStateFlow(true)
-    private val wakeNews = WakeNews()
+    private val wakeNews = WakeNews(_windowFocused)
 
     /**
      * Whether the app window has focus (on Android: whether the activity is resumed). Whether somebody is there to
@@ -122,7 +123,7 @@ class YapSession(
 
     /** A push woke this phone, or with false what it was for is over. Ignored while the app is on screen. */
     fun setWokenByPush(woken: Boolean) {
-        if (woken) wakeNews.onWake(windowFocused.value) else wakeNews.onSeen()
+        if (woken) wakeNews.onWake() else wakeNews.onSeen()
     }
 
     private val _roomToOpen = MutableStateFlow<RoomId?>(null)
@@ -233,23 +234,17 @@ class YapSession(
      * same instance: resetApp() and [stopNode] land in Stopped, and core start() is idempotent (it
      * reopens vault.db and re-diagnoses). Call it from the main thread, so that callers racing to
      * create the orchestrator (Android's activity, node service and sync worker) create one.
-     * [wokenByPush] says that a push asked for this boot.
+     * [wokenByPush] says that a push asked for this boot; the returned job is done once that is noted, which waits for a
+     * boot or stop in progress.
      */
-    fun start(wokenByPush: Boolean = false) {
+    fun start(wokenByPush: Boolean = false): Job {
         val orch = orchestrator
             ?: orchestratorFactory.create()
                 .also {
                     _orchestratorFlow.value = it
                     notifyWhileRunning(it)
                 }
-        scope.launch {
-            lifecycle.withLock {
-                noteBoot(orch, wokenByPush)
-                if (runGuarded { orch.start() }.isFailure) {
-                    showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
-                }
-            }
-        }
+        return boot(orch, wokenByPush, onlyIfStopped = false)
     }
 
     /**
@@ -258,24 +253,25 @@ class YapSession(
      * state is read under the lifecycle lock, so a stop still running finishes first and its node
      * then boots again. Call it from the main thread, like [start].
      */
-    fun startIfStopped(wokenByPush: Boolean = false) {
+    fun startIfStopped(wokenByPush: Boolean = false): Job {
         val orch = orchestrator ?: return start(wokenByPush)
+        return boot(orch, wokenByPush, onlyIfStopped = true)
+    }
+
+    private fun boot(orch: Orchestrator, wokenByPush: Boolean, onlyIfStopped: Boolean): Job {
+        val noted = Job(scope.coroutineContext.job)
         scope.launch {
             lifecycle.withLock {
-                noteBoot(orch, wokenByPush)
-                if (orch.state.value != OrchestratorState.Stopped) return@withLock
+                // Under the lock, so that a stop still running has ended the run an earlier wake was for.
+                wakeNews.onBoot(wokenByPush, orch.state.value)
+                noted.complete()
+                if (onlyIfStopped && orch.state.value != OrchestratorState.Stopped) return@withLock
                 if (runGuarded { orch.start() }.isFailure) {
                     showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
                 }
             }
         }
-    }
-
-    /** Under [lifecycle], so that a stop still running has ended the run an earlier wake was for. */
-    private fun noteBoot(orch: Orchestrator, wokenByPush: Boolean) {
-        val state = orch.state.value
-        val up = state != OrchestratorState.Created && state != OrchestratorState.Stopped
-        wakeNews.onBoot(wokenByPush, up, windowFocused.value)
+        return noted
     }
 
     private val beforeStop = MutableStateFlow<List<suspend () -> Unit>>(emptyList())
@@ -318,7 +314,7 @@ class YapSession(
                 coroutineScope {
                     if (onDesktop) {
                         // At once, so that the core takes what the notifier finds.
-                        launch(start = CoroutineStart.UNDISPATCHED) { userAway.collect { runtime.push.setActive(!it) } }
+                        launch(start = CoroutineStart.UNDISPATCHED) { tellActive(userAway, runtime.push) }
                     }
                     // The notifier's own room list: the shell's lives only while a window shows it.
                     val rooms = RoomsController(this, runtime, prefsController).also { it.start() }

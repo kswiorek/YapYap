@@ -1,6 +1,7 @@
 # Push notifications and process management
 
-**Status: redesigned 2026-12-21; phases 0–3 of [Build order](#build-order) are built.** Push was first built in Phases
+**Status: redesigned 2026-12-21; built up to what waits for the owner's tests
+([Build order](#build-order), phase 6).** Push was first built in Phases
 P0–P9 (December 2026). A review found gaps in it, and this document replaces that plan with the design agreed with the
 owner. [What the redesign started from](#what-the-redesign-started-from) lists what existed. Item 1 of [`plan.md`](plan.md).
 
@@ -715,13 +716,15 @@ It asks for no ACK and gets no relay copy. A receiver ignores it from any other 
   it by mistake.
 - Only a desktop counts as active. One whose "Notify my phone" is "always" says it is not, so the phones alert.
 - When a desktop's last link closes, what it said holds for `ownDeviceGrace` more, so a short interruption between two
-  PCs wakes no phone (walkthrough 9). A desktop that logs off no longer counts as active at once; the calls declined
-  there stay declined for the same time.
+  PCs wakes no phone (walkthrough 9). A desktop that logs off no longer counts as active at once.
+- The calls declined on a device that left stay declined for `ownDeviceDeclinesKept`, which is at least the ring window:
+  only a device that is still there takes a decline back.
+- A device stops telling before it logs off, and a state sent before a log-off that comes after it does not count.
 - A state sent over a link that then closed is sent again over the one that is left.
 
 **Declined calls.** Declining stops the ringing on all your devices. Ringing devices are online, so a link is enough. A
 phone still waking up gets the state when it links. It must keep a decline for a call it has not heard of yet, for
-`callRingWindow`; today `DefaultCallService` drops those. If it links to the caller first, it rings briefly.
+`callRingWindow`. If it links to the caller first, it rings briefly.
 
 ### 5.3 Handover
 
@@ -790,6 +793,10 @@ Local mechanics, not shown to users. The values are starting points, to be set b
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
+| `ownDeviceDeclinesKept`                  | 45 s, at least `callRingWindow`  | router        |
+| `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
+| `unwakeableRecheck`                      | 1 min                            | router        |
+| `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
 | `readCatchUpWait`                        | 10 s                             | GUI           |
 | Idle timer / give-up                     | 30 s / 3 min                     | Android shell |
 | `catchUpHintWindow`                      | 2 min                            | GUI           |
@@ -1062,15 +1069,16 @@ each option of "Notify my phone".
 
 **Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows. The second half is still open.
 
-**As built:** `routing/own/OwnDeviceService` (`Router.ownDevices`) carries `OWN_DEVICE_STATE`; `orchestrator/push/PhoneHandover`
-decides; `PushWakes.messagesHandedOver` files the wakes. At a stop the handover comes first and `MessageCarrier.settle`
-waits for the providers' answers within `stopSendWait`. The notifier passes on every new message of a room that may
-notify, whatever has focus and even with desktop notifications off. Messages alerted in an earlier run are not passed
-again. "Declined" covers a call just left too, and only the device it was declined on says so. In the app,
-`InputMonitor` is the interface of §5.1 and the session's `watched` (focus and not away) decides what counts as seen;
-`phoneHoldsBack` is §3.3's rule and `MissingMessagesNotifier` its last point. A phone counts as woken until the app is
-opened or that run ends; in the always-on mode, until the node is idle again. The missing-messages notice keeps quiet
-under the same rule. "Not on the lock screen" replaces the text of a message that comes while the phone is locked or its screen is off.
+**As built:** `routing/own/OwnDeviceService` (`Router.ownDevices`) carries `OWN_DEVICE_STATE`;
+`orchestrator/push/PhoneHandover` decides; `PushWakes.messagesHandedOver` files the wakes. At a stop the handover comes
+first and `MessageCarrier.settle` waits for the providers' answers within `stopSendWait`. The notifier passes on every
+new message of a room that may notify, whatever has focus and even with desktop notifications off. Messages alerted in
+an earlier run are not passed again. "Declined" covers a call just left too, and only the device it was declined on says
+so. In the app, `InputMonitor` is the interface of §5.1 and the session's `watched` (focus and not away) decides what
+counts as seen; `phoneHoldsBack` is §3.3's rule and `MissingMessagesNotifier` its last point. A phone counts as woken
+until the app is opened or that run ends; in the always-on mode, until the node is idle again. The missing-messages
+notice keeps quiet under the same rule. "Not on the lock screen" replaces the text of a message that comes while the
+phone is locked or its screen is off.
 
 ### - [ ] Phase 6: finish (D7, D9, D10)
 
@@ -1078,7 +1086,8 @@ Steps 1 and 3 are done (2026-12-23); 2 and 4 wait for the owner's tests.
 
 1. The accounts nobody can wake, as a `StateFlow` on `runtime.push` read from the wakes already waiting, and the line in
    DMs. **As built:** `DefaultPushWakes.unwakeableAccounts`, up through `Presence` to `PushService`; a provider that took
-   a push without the phone showing up counts as able to wake it, since the phone may just be off.
+   a push without the phone showing up counts as able to wake it, since the phone may just be off. The line stays while a
+   provider is asked, so that it does not blink with every message.
 2. The setup's "join this project" flow, only after the owner's test with two Firebase projects.
 3. The remaining docs: `docs/guide.md` §4 and §6–§8, `docs/gui-api.md`, `docs/gui/05-settings.md`, the standards
    `delivery.md`, `design-constraints.md` and `background-work.md`, `.maister/docs/project/*`, and `plan.md`.

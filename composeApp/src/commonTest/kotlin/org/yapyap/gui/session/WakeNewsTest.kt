@@ -1,15 +1,18 @@
 package org.yapyap.gui.session
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.yapyap.orchestrator.OrchestratorState
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WakeNewsTest {
-    private val news = WakeNews()
+    private val onScreen = MutableStateFlow(false)
+    private val news = WakeNews(onScreen)
 
     @Test
     fun onWake_offScreen_isNewsUntilTheUserSeesIt() {
-        news.onWake(onScreen = false)
+        news.onWake()
         assertTrue(news.woken.value)
         news.onSeen()
         assertFalse(news.woken.value)
@@ -17,30 +20,35 @@ class WakeNewsTest {
 
     @Test
     fun onWake_onScreen_isNoNews() {
-        news.onWake(onScreen = true)
+        onScreen.value = true
+        news.onWake()
         assertFalse(news.woken.value)
     }
 
     @Test
     fun onBoot_newRun_forgetsAnEarlierRunsWake() {
-        news.onWake(onScreen = false)
-        news.onBoot(forWake = false, up = false, onScreen = false)
-        assertFalse(news.woken.value)
+        for (state in listOf(OrchestratorState.Created, OrchestratorState.Stopped)) {
+            news.onWake()
+            news.onBoot(forWake = false, state)
+            assertFalse(news.woken.value)
+        }
     }
 
     @Test
-    fun onBoot_nodeIsUp_keepsTheWakeOfThatRun() {
-        news.onWake(onScreen = false)
-        news.onBoot(forWake = false, up = true, onScreen = false)
-        assertTrue(news.woken.value)
+    fun onBoot_nodeIsUpOrOnItsWay_keepsTheWakeOfThatRun() {
+        news.onWake()
+        for (state in listOf(OrchestratorState.Starting, OrchestratorState.Running)) {
+            news.onBoot(forWake = false, state)
+            assertTrue(news.woken.value)
+        }
     }
 
     @Test
     fun onBoot_forAWake_isNewsWhetherTheNodeWasUpOrNot() {
-        news.onBoot(forWake = true, up = false, onScreen = false)
-        assertTrue(news.woken.value)
-        news.onSeen()
-        news.onBoot(forWake = true, up = true, onScreen = false)
-        assertTrue(news.woken.value)
+        for (state in listOf(OrchestratorState.Stopped, OrchestratorState.Running)) {
+            news.onSeen()
+            news.onBoot(forWake = true, state)
+            assertTrue(news.woken.value)
+        }
     }
 }

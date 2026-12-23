@@ -25,10 +25,10 @@ remaining owner-led
 release sequence. Items already verified in the 2026-12-18 emulator pass are noted under
 [Verification log](#verification-log-2026-12-18).
 
-- [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first
-  build (P0–P9). The design, its phases 0–6 and the real-phone matrix are in
-  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23) and phases 1–6 are built. Left: the
-  test with two Firebase projects (then the "join this project" setup) and the real-phone matrix, both the owner's.
+- [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first build
+  (P0–P9). The design, its phases 0–6 and the real-phone matrix are in [`push-notifications.md`](push-notifications.md).
+  `headless` is merged (phase 0, 2026-12-23) and phases 1–5 and the code of 6 are built. Left: the test with two
+  Firebase projects (then the "join this project" setup) and the real-phone matrix, both the owner's.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.

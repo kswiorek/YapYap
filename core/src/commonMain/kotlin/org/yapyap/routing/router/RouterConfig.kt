@@ -285,11 +285,21 @@ internal data class RouterConfig(
      */
     val pushWakeCallWindow: Duration = 45.seconds,
     /**
-     * How long what another device of the account said (its user is active there, the calls declined there) holds after
-     * its last link closed, so that a short interruption wakes no phone. Also how long after one state an older one
-     * counts as overtaken on the way rather than as sent by a clock that was set back.
+     * How long another desktop of the account whose last link closed still counts as active, so that a short
+     * interruption wakes no phone.
      */
     val ownDeviceGrace: Duration = 30.seconds,
+    /**
+     * How long the calls declined on a device whose last link closed stay declined. At least `ownDeviceGrace` and
+     * `OrchestratorConfig.callRingWindow`, so that a device that quits takes no decline back.
+     */
+    val ownDeviceDeclinesKept: Duration = 45.seconds,
+    /** How long after what a device said something it sent earlier counts as overtaken, not as its clock set back. */
+    val ownDeviceReorderSpan: Duration = 5.seconds,
+    /** How long until a state that couldn't be sent to an own device is tried again, unless something changes first. */
+    val ownDeviceRetryDelay: Duration = 10.seconds,
+    /** How often the accounts nobody can wake are looked at again while a message waits, for what nothing signals. */
+    val unwakeableRecheck: Duration = 1.minutes,
     /** Push provider: a phone pushed to within this window is not pushed to again, whoever asks. */
     val pushGatewayCoalesce: Duration = 5.seconds,
     /** Push provider: how long the push service may take to answer. */
@@ -383,6 +393,10 @@ internal data class RouterConfig(
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
         require(pushWakeCallWindow > Duration.ZERO) { "pushWakeCallWindow must be > 0" }
         require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
+        require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
+        require(ownDeviceReorderSpan >= Duration.ZERO) { "ownDeviceReorderSpan must be >= 0" }
+        require(ownDeviceRetryDelay > Duration.ZERO) { "ownDeviceRetryDelay must be > 0" }
+        require(unwakeableRecheck > Duration.ZERO) { "unwakeableRecheck must be > 0" }
         require(pushGatewayCoalesce >= Duration.ZERO) { "pushGatewayCoalesce must be >= 0" }
         require(pushGatewaySendTimeout > Duration.ZERO) { "pushGatewaySendTimeout must be > 0" }
         require(pushGatewayMaxInFlight > 0) { "pushGatewayMaxInFlight must be > 0" }

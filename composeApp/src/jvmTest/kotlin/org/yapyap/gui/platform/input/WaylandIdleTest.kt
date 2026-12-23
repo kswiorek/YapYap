@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -17,6 +18,7 @@ import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -89,6 +91,7 @@ class WaylandIdleTest {
                     val notification = client.request().body
                     val id = notification.getInt()
                     val timeout = notification.getInt()
+                    client.event(client.request().body.getInt(), 0) { putInt(0) } // the sync after it
                     client.event(id, 0)
                     client.event(id, 1)
                     runCatching { client.request() } // until the other side leaves
@@ -115,5 +118,28 @@ class WaylandIdleTest {
         assertFalse(WaylandIdle(null).available())
         assertFalse(WaylandIdle(socket).available())
         assertTrue(Files.notExists(socket))
+    }
+
+    @Test
+    fun idle_compositorRefusesTheRequest_failsWithoutSayingAnything() = runBlocking {
+        server().use { server ->
+            val serving = async(Dispatchers.IO) {
+                server.accept().use { client ->
+                    client.listGlobals(listOf("wl_seat", "ext_idle_notifier_v1"))
+                    val refused = List(3) { client.request() }.last().objectId
+                    client.event(1, 0) {
+                        putInt(refused)
+                        putInt(0)
+                        text("not for you")
+                    }
+                    runCatching { client.request() }
+                }
+            }
+            val said = mutableListOf<Boolean>()
+            assertFailsWith<IOException> { withTimeout(10.seconds) { WaylandIdle(socket).idle(2.minutes).collect { said += it } } }
+            assertTrue(said.isEmpty())
+            serving.await()
+            Unit
+        }
     }
 }

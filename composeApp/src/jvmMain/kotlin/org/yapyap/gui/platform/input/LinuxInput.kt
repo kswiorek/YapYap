@@ -3,6 +3,7 @@ package org.yapyap.gui.platform.input
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -16,7 +17,6 @@ import org.freedesktop.dbus.types.UInt64
 import org.yapyap.gui.platform.hasService
 import org.yapyap.gui.platform.sessionBus
 import org.yapyap.gui.session.runGuarded
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -115,20 +115,23 @@ internal fun signalledState(
     subscribe: (told: (Boolean) -> Unit) -> AutoCloseable,
     ask: () -> Boolean,
 ): Flow<Boolean> = channelFlow {
-    val signals = AtomicInteger()
+    val lock = Any()
+    var signals = 0
     val subscription = subscribe { state ->
-        signals.incrementAndGet()
-        trySend(state)
+        synchronized(lock) {
+            signals++
+            trySend(state)
+        }
     }
     try {
         while (true) {
-            val before = signals.get()
+            val before = synchronized(lock) { signals }
             val state = ask()
             // A signal meanwhile is newer than the answer.
-            if (signals.get() == before) send(state)
+            synchronized(lock) { if (signals == before) trySend(state) }
             delay(config.retryAfter)
         }
     } finally {
         runGuarded { subscription.close() }
     }
-}
+}.conflate()

@@ -99,8 +99,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
-- Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per
-  account only** (`onlineAccounts`, and `unwakeableAccounts`, whose phones no linked push gateway can wake); which device carries an account stays inside the router.
+- Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per account
+  only** (`onlineAccounts`, and `unwakeableAccounts`, whose phones no linked push gateway can wake); which device
+  carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).
@@ -547,34 +548,32 @@ Not done yet:
   calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
   iOS media is not built, so its call UI is knowingly inert until it is.
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
-  network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message
-  over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
-  session lives in the `Application`, and messages raise notifications that open
-  their room. The user picks the background mode: push (the default for a new install: periodic, and a push wake
-  boots the node too, in an expedited WorkManager job without a notification), periodic (off screen the node runs only
-  until it is idle: 30 seconds without traffic a user would miss, by the runtime's `activity`; WorkManager boots it
-  again every 15 to 45 minutes) or always on (while the node is Running
-  a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an
-  update). Only the push mode registers for push. Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
-  on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system
-  back (Esc on the desktop); on a narrow tablet the rail beside one pane ([`gui/02`](gui/02-layout-and-adaptive.md)
-  §2–3). On touch a long-press opens a message's actions as a sheet, the composer has a send button and stays above
-  the soft keyboard, and the emoji picker is a sheet on a phone. Files are picked, opened and saved through the
-  system's picker, viewers and save dialog, and come in from other apps' share sheets; on touch a long-press on an
-  attachment offers Open and Save a copy, and a tap shows a playing video's controls. Voice calls work on Android,
-  with the phone's echo canceller, the output picked beside the call controls (earpiece, speaker, headset,
-  Bluetooth), a call that goes on with the screen off (the node service records as a `microphone` service), and a
-  ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
-  with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush) and `foss`
-  (UnifiedPush only, no Google services). A version tag builds an APK per flavor and ABI, plus a universal one per
-  flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets
-  the release version. The
-  iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
-  wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No wake has been delivered on a
-  real phone yet. The redesign of December 2026 is
-  built ([`mobile/push-notifications.md`](mobile/push-notifications.md)), but for the setup flow that joins another
-  member's Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
-  (Android first; iOS outlined).
+  network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message over
+  Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The session
+  lives in the `Application`, and messages raise notifications that open their room. The user picks the background mode:
+  push (the default for a new install: periodic, and a push wake boots the node too, in an expedited WorkManager job
+  without a notification), periodic (off screen the node runs only until it is idle: 30 seconds without traffic a user
+  would miss, by the runtime's `activity`; WorkManager boots it again every 15 to 45 minutes) or always on (while the
+  node is Running a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a
+  reboot or an update). Only the push mode registers for push. Phones don't relay for others unless their user turns it
+  on. The shell adapts to the window's width class: on a phone a top bar, bottom navigation, a drawer for the rail,
+  sheets, and the chat as a pushed screen with system back (Esc on the desktop); on a narrow tablet the rail beside one
+  pane ([`gui/02`](gui/02-layout-and-adaptive.md) §2–3). On touch a long-press opens a message's actions as a sheet, the
+  composer has a send button and stays above the soft keyboard, and the emoji picker is a sheet on a phone. Files are
+  picked, opened and saved through the system's picker, viewers and save dialog, and come in from other apps' share
+  sheets; on touch a long-press on an attachment offers Open and Save a copy, and a tap shows a playing video's
+  controls. Voice calls work on Android, with the phone's echo canceller, the output picked beside the call controls
+  (earpiece, speaker, headset, Bluetooth), a call that goes on with the screen off (the node service records as a
+  `microphone` service), and a ringing call notification while the app is off screen. The Android release build is
+  minified by R8 and signed with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush)
+  and `foss` (UnifiedPush only, no Google services). A version tag builds an APK per flavor and ABI, plus a universal
+  one per flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag
+  sets the release version. The iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types,
+  fold, senders, the router's wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No
+  wake has been delivered on a real phone yet. The redesign of December 2026 is built
+  ([`mobile/push-notifications.md`](mobile/push-notifications.md)), but for the setup flow that joins another member's
+  Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what
+  is left are in the single [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
 - Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
   account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get

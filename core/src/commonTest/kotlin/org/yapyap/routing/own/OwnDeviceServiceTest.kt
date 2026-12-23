@@ -30,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /** What the account's devices tell each other over their links (docs/mobile/push-notifications.md §5.2). */
@@ -190,21 +191,23 @@ class OwnDeviceServiceTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true), at = 4_000)
-        world.clock.advanceBy(grace)
+        world.clock.advanceBy(world.config.ownDeviceReorderSpan)
         hear(OWN_DESKTOP_DEVICE, state(false), at = 400)
         assertFalse(service.activeElsewhere.value)
     }
 
     @Test
-    fun logOff_activeDesktop_noLongerCountsAsActive_butItsDeclineHoldsForTheGrace() = runTest {
+    fun logOff_activeDesktop_noLongerCountsAsActive_butItsDeclineHoldsWhileTheCallMayRing() = runTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true, room))
-        service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE)
+        service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE, epochSeconds(101))
         closeLink(OWN_DESKTOP_DEVICE)
         assertFalse(service.activeElsewhere.value)
         assertEquals(setOf(room), service.declinedElsewhere.value)
-        advanceTimeBy(grace + 1.milliseconds)
+        advanceTimeBy(world.config.ownDeviceDeclinesKept - 1.milliseconds)
+        assertEquals(setOf(room), service.declinedElsewhere.value)
+        advanceTimeBy(2.milliseconds)
         assertTrue(service.declinedElsewhere.value.isEmpty())
     }
 
@@ -216,7 +219,7 @@ class OwnDeviceServiceTest {
         service.setActive(true)
         runCurrent()
         service.setActive(false)
-        advanceTimeBy(world.config.candidateRetryDelay + 1.milliseconds)
+        runCurrent()
 
         assertEquals(state(false), sent().last().second)
         assertEquals(2, sent().size, "the state that failed is not sent once it is out of date")
@@ -255,5 +258,59 @@ class OwnDeviceServiceTest {
         val overTor = world.tor.sends.map { SystemPayload.decode(it.second.routingHeader) }
         assertEquals(listOf<SystemPayload>(state(true)), overTor)
         assertTrue(service.activeElsewhere.value)
+    }
+
+    @Test
+    fun setActive_sendFails_andNothingChanges_isSentAgainAfterTheRetryDelay() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        world.webRtc.sendEnvelopeFailure = IllegalStateException("link broke")
+        service.setActive(true)
+        runCurrent()
+        assertEquals(1, sent().size)
+        advanceTimeBy(world.config.ownDeviceRetryDelay + 1.milliseconds)
+        assertEquals(listOf<SystemPayload>(state(true), state(true)), sent().map { it.second })
+    }
+
+    @Test
+    fun stopTelling_aLinkClosesAfterwards_saysNothingMore() = runTest {
+        world.torByPeer[OWN_DESKTOP_DEVICE] = TorEndpoint("owndesktop.onion", 80)
+        world.ctx.torPeers.openSession(OWN_DESKTOP_DEVICE)
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        service.setActive(true)
+        runCurrent()
+
+        service.stopTelling()
+        closeLink(OWN_DESKTOP_DEVICE)
+        runCurrent()
+
+        assertTrue(world.tor.sends.isEmpty())
+    }
+
+    @Test
+    fun logOff_stateSentBeforeItComesLater_doesNotCount() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        hear(OWN_DESKTOP_DEVICE, state(true), at = 100)
+        service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE, epochSeconds(102))
+        hear(OWN_DESKTOP_DEVICE, state(true), at = 101)
+        assertFalse(service.activeElsewhere.value)
+    }
+
+    @Test
+    fun linkDown_twiceInTheGrace_countsFromTheLastOne() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        hear(OWN_DESKTOP_DEVICE, state(true))
+        closeLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace - 5.seconds)
+        world.openLink(OWN_DESKTOP_DEVICE)
+        runCurrent()
+        closeLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace - 1.milliseconds)
+        assertTrue(service.activeElsewhere.value)
+        advanceTimeBy(2.milliseconds)
+        assertFalse(service.activeElsewhere.value)
     }
 }

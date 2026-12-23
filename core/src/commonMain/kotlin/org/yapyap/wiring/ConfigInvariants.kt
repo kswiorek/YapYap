@@ -110,5 +110,13 @@ internal object ConfigInvariants {
                         "(${orchestrator.callRingWindow})",
             )
         }
+
+        // A device that quits must not take back a decline while the call may still ring elsewhere (§5.2 there).
+        if (router.ownDeviceDeclinesKept < orchestrator.callRingWindow) {
+            add(
+                "Declines of a device that left (kept for ${router.ownDeviceDeclinesKept}) must hold for the call ring " +
+                        "window (${orchestrator.callRingWindow})",
+            )
+        }
     }
 }

@@ -528,6 +528,18 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun stop_declinedCall_isNotTakenBackOnTheOtherDevices() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.decline(textRoom)
+        h.settle()
+
+        h.service.stop()
+
+        assertEquals(setOf(textRoom), h.ownDevices.declined)
+    }
+
+    @Test
     fun declinedElsewhere_ringingCall_stopsRingingHere_andIsNotToldOn() = runTest {
         val h = harness(standardRooms())
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))

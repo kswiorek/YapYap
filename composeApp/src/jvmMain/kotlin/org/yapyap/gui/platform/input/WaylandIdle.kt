@@ -33,13 +33,16 @@ internal class WaylandIdle(private val socket: Path?) : IdleSource {
             try {
                 val notifier = checkNotNull(connection.notifier()) { "the compositor has no idle notifications" }
                 val notification = connection.notifyIdle(notifier, after)
-                emit(false)
+                // A compositor that refuses the request says so before it answers this, and then nothing was emitted.
+                val accepted = connection.sync()
                 while (true) {
                     val event = connection.read()
-                    if (event.objectId != notification) continue
-                    when (event.opcode) {
-                        IDLED -> emit(true)
-                        RESUMED -> emit(false)
+                    when (event.objectId) {
+                        accepted -> emit(false)
+                        notification -> when (event.opcode) {
+                            IDLED -> emit(true)
+                            RESUMED -> emit(false)
+                        }
                     }
                 }
             } catch (e: IOException) {
@@ -86,9 +89,8 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
     /** What idle notifications need, or null when the compositor lacks it. Ask once per connection. */
     suspend fun notifier(): IdleGlobals? {
         val registry = nextId++
-        val listed = nextId++
         request(DISPLAY, GET_REGISTRY) { putInt(registry) }
-        request(DISPLAY, SYNC) { putInt(listed) }
+        val listed = sync()
         this.registry = registry
         var seat: Int? = null
         var notifier: Int? = null
@@ -106,6 +108,9 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
     }
 
     private var registry = 0
+
+    /** Has the compositor send one event, for the returned id, once it has handled every request so far. */
+    suspend fun sync(): Int = nextId++.also { id -> request(DISPLAY, SYNC) { putInt(id) } }
 
     /** Asks to be told when there was no input for [after], and when it resumes; returns the notification's id. */
     suspend fun notifyIdle(globals: IdleGlobals, after: Duration): Int {

@@ -7,9 +7,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
@@ -203,6 +205,44 @@ class DefaultPushWakesTest {
         runCurrent()
 
         assertEquals(PROVIDER_A, r.asked.single().target)
+        r.answer()
+        runCurrent()
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_anotherMessageToTheSamePhone_changesNothing() = runTest {
+        val r = rig(PROVIDER_A)
+        val seen = mutableListOf<Set<AccountId>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { r.wakes.unwakeableAccounts.collect { seen += it } }
+        repeat(2) {
+            r.queue(PHONE_DEVICE)
+            runCurrent()
+            r.answer(PacketNackReason.DECLINED)
+            runCurrent()
+        }
+        assertEquals(listOf(emptySet(), setOf(PHONE_ACCOUNT)), seen)
+    }
+
+    @Test
+    fun unwakeableAccounts_messageExpires_theAccountLeaves() = runTest {
+        val r = rig(linked = emptyArray())
+        r.queue(PHONE_DEVICE, lifetime = 2.minutes)
+        runCurrent()
+        assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
+        advanceTimeBy(2.minutes + r.config.unwakeableRecheck)
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_aLinkedDeviceBecomesAProvider_theAccountLeaves() = runTest {
+        val r = rig(PROVIDER_A)
+        r.world.identity.fcmProviders[PROJECT] = listOf(PROVIDER_B)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
+        r.world.identity.fcmProviders[PROJECT] = listOf(PROVIDER_A, PROVIDER_B)
+        advanceTimeBy(r.config.unwakeableRecheck + 1.seconds)
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
     }
 

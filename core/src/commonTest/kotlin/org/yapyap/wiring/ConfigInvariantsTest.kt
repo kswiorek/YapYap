@@ -34,6 +34,14 @@ class ConfigInvariantsTest {
     }
 
     @Test
+    fun ownDeviceDeclines_keptForLessThanTheRingWindow_areReported() {
+        val config = defaults.copy(
+            router = defaults.router.copy(ownDeviceDeclinesKept = defaults.orchestrator.callRingWindow - 1.seconds),
+        )
+        assertBreaksOne(config, "Declines of a device that left")
+    }
+
+    @Test
     fun callPushWakeWindow_equalToTheRingWindow_holds() {
         val config = defaults.copy(
             router = defaults.router.copy(pushWakeCallWindow = defaults.orchestrator.callRingWindow),

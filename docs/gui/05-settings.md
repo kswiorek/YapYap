@@ -100,7 +100,7 @@ No editable fields — changing identity is a network event, not a setting.
 
 The desktop rows show where the session has an `InputMonitor`, the phone rows where `Capabilities.pushNotifications` is
 set. What they do is in [`../mobile/push-notifications.md`](../mobile/push-notifications.md) §3.3 and §5. *Not on the lock
-screen* replaces the text of a message that comes while the phone is locked; one shown before the lock keeps its text
+screen* replaces the text of a message that comes while the phone is locked or its screen is off; one shown before the lock keeps its text
 unless Android hides sensitive content.
 
 **In the background** (`NotificationPrefs.background`, shown where `backgroundModeChoice()` is true: Android) is

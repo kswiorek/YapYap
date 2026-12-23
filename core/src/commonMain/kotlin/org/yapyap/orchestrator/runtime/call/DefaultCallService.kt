@@ -292,7 +292,10 @@ internal class DefaultCallService(
         }
     }
 
-    /** Leaves the current call (best effort: peers expire us anyway) and forgets every call. */
+    /**
+     * Leaves the current call (best effort: peers expire us anyway) and forgets every call. The account's other devices
+     * are not told that the declines are gone: the calls may still ring there.
+     */
     suspend fun stop() {
         guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to leave on stop") { leave() }
         jobs.forEach { it.cancel() }
@@ -303,7 +306,6 @@ internal class DefaultCallService(
             silenced = emptySet()
             canSpeak = true
             declined.clear()
-            ownDevices.setDeclined(emptySet())
             lastSentAt.clear()
             streamsEnabled.clear()
             streamVolumes.clear()

@@ -24,7 +24,8 @@ class SessionBackgroundNode(private val session: YapSession) : BackgroundNode {
 
     /** On the main thread, like every other caller of [YapSession.start]. */
     override suspend fun startIfStopped(wokenByPush: Boolean) {
-        withContext(Dispatchers.Main) { session.startIfStopped(wokenByPush) }
+        val noted = withContext(Dispatchers.Main) { session.startIfStopped(wokenByPush) }
+        if (wokenByPush) noted.join()
     }
 
     override suspend fun stopNode(stopStillWanted: () -> Boolean) {

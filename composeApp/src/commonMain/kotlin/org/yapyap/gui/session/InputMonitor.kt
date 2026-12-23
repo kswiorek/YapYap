@@ -2,11 +2,13 @@ package org.yapyap.gui.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.orchestrator.runtime.push.PushService
 import kotlin.time.Duration
 
 /**
@@ -31,3 +33,7 @@ internal fun userAway(monitor: InputMonitor, prefs: Flow<NotificationPrefs>): Fl
     monitor.locked,
     prefs.map { it.lockCountsAsAway }.distinctUntilChanged(),
 ) { idle, locked, lockCounts -> idle || (locked && lockCounts) }.distinctUntilChanged()
+
+/** Tells the core whether the user is at this desktop: at first, so that a restarted node knows, and at every change. */
+internal suspend fun tellActive(userAway: StateFlow<Boolean>, push: PushService): Nothing =
+    userAway.collect { push.setActive(!it) }

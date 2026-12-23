@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.screens.settings.FakePushService
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
@@ -46,5 +47,22 @@ class InputMonitorTest {
         prefs.value = NotificationPrefs(lockCountsAsAway = false)
         runCurrent()
         assertEquals(false, away)
+    }
+
+    @Test
+    fun tellActive_userAwayWhenTheNodeRestarts_isToldAgain() = runTest {
+        val away = MutableStateFlow(false)
+        val first = FakePushService()
+        val running = backgroundScope.launch { tellActive(away, first) }
+        runCurrent()
+        away.value = true
+        runCurrent()
+        assertEquals(listOf(true, false), first.activity)
+        running.cancel()
+
+        val restarted = FakePushService()
+        backgroundScope.launch { tellActive(away, restarted) }
+        runCurrent()
+        assertEquals(listOf(false), restarted.activity)
     }
 }

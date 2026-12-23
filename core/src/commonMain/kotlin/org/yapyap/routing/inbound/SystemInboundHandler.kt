@@ -142,7 +142,7 @@ internal class SystemInboundHandler(
                 )
 
                 calls.onLogOff(env.source)
-                ownDevices.onOwnDeviceLogOff(env.source)
+                ownDevices.onOwnDeviceLogOff(env.source, sentAt = env.createdAt)
                 InboundHandleResult.Success(
                     listOf(InboundSideEffect.PeerOffline(env.source)),
                 )

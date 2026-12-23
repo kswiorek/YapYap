@@ -85,7 +85,7 @@ internal class PhoneHandover(
         lock.withLock {
             val new = messages.filter { it !in handedOver }
             if (new.isNotEmpty()) waiting.getOrPut(roomId) { mutableSetOf() } += new
-            forgetRead(roomId)
+            guard("Forgetting messages read since") { forgetRead(roomId) }
         }
         if (wanted(situation())) handOver()
     }
