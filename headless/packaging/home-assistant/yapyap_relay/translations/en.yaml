@@ -1,0 +1,18 @@
+configuration:
+  relay_storage_mb:
+    name: Relay storage (MB)
+    description: Space this device lends to hold messages and files for devices that are offline. 100 MB when left out.
+  network_policy_url:
+    name: Network policy file
+    description: An https address of a policy file to use instead of your network's. Leave it out to follow your network.
+  turn_address:
+    name: TURN server address
+    description: >-
+      The public IP address or name of a TURN server to offer the whole network, such as the YapYap TURN add-on's. Add
+      ":port" if it is not 3478. Every member of the network can read it.
+  turn_username:
+    name: TURN username
+    description: The username the TURN server expects.
+  turn_password:
+    name: TURN password
+    description: The password the TURN server expects. Every member of the network can read it.

@@ -546,6 +546,8 @@ internal class InMemoryPacketOutbox : PacketOutbox {
 
     override suspend fun relayCacheBytes(): Long = 0L
 
+    override suspend fun relayCopyCount(): Long = 0L
+
     override suspend fun pruneRelayOverCapacity(maxBytes: Long): Int = 0
 
     /** Currently queued envelopes with their tags, in enqueue order (test inspection). */

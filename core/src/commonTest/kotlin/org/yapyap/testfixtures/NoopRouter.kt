@@ -31,6 +31,7 @@ import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.Router
 import org.yapyap.routing.router.TypingIndicatorEvent
 import kotlin.time.Duration
@@ -64,6 +65,8 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override suspend fun endSync(syncId: SyncId) = Unit
 
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) = Unit
+
+    override suspend fun relayStatus(): RelayStatus = RelayStatus(heldMessages = 0, heldBytes = 0, deliveredMessages = 0)
 }
 
 /** [BootstrapCarrier] that does nothing. */

@@ -1,7 +1,7 @@
 # Home Assistant add-on: the YapYap headless relay (docs/headless/plan.md, H6). Its image is the relay's container
 # image (headless/packaging/Containerfile) with the paths below, built from this folder's Dockerfile.
 name: YapYap relay
-version: "0.4.0"
+version: "0.4.0.2"
 slug: yapyap_relay
 description: An always-on YapYap relay that keeps your network reachable.
 url: https://github.com/kswiorek/YapYap
@@ -12,3 +12,10 @@ startup: services
 boot: auto
 init: false
 # Tor needs no inbound port: peers reach the relay through its onion service.
+# run.sh writes these into the relay's userSettings.toml at every start. Every one may be left out.
+schema:
+  relay_storage_mb: "int(1,)?"
+  network_policy_url: url?
+  turn_address: "match(^ *([A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?)? *$)?"
+  turn_username: str?
+  turn_password: password?

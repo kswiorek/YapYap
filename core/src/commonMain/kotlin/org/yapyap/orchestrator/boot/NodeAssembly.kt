@@ -11,6 +11,7 @@ import org.yapyap.orchestrator.onboarding.LocalSetupPreparer
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.RelayStatus
 
 /**
  * What the orchestrator's lifecycle needs from the composition root. The orchestrator
@@ -70,6 +71,8 @@ internal interface Node {
      * [start] returns, once the ping consumers are subscribed.
      */
     suspend fun announceOnline()
+
+    suspend fun relayStatus(): RelayStatus
 
     suspend fun stop()
 }

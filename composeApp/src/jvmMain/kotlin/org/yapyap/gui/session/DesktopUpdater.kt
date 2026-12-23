@@ -3,6 +3,7 @@ package org.yapyap.gui.session
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.yapyap.config.ReleaseAsset
+import org.yapyap.gui.platform.LAUNCHER_STAGE_VARIABLE
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -19,9 +20,6 @@ private val RPM_DIRECTORY: Path = Path.of("/opt/yapyap")
 /** The app's version among the launcher's options (composeApp/build.gradle.kts). */
 private const val VERSION_PROPERTY = "yapyap.version"
 private const val VERSION_OPTION = "-D$VERSION_PROPERTY="
-
-/** The launcher hands its second stage work through this variable; a child that inherits it starts bare `java`. */
-private const val LAUNCHER_STAGE_VARIABLE = "_JPACKAGE_LAUNCHER"
 
 private const val DOWNLOAD_TIMEOUT_MILLIS = 30_000
 

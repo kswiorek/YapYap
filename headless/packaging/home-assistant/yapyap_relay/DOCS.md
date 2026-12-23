@@ -14,20 +14,23 @@ If the invite expires before it is used, the relay resets itself and prints a ne
 
 ## Settings
 
-The relay reads `userSettings.toml` in `/data/relay` (the add-on's own storage). The relay storage pledge
-(`relayStoragePledgeBytes`) says how much space the network may use on this device.
+The **Configuration** tab has the relay's settings, and all of them may be left out. Restart the add-on to apply a
+change.
 
-If you run a STUN or TURN server (coturn, for example), the relay can offer it to the whole network for calls and
-direct links:
+- **Relay storage:** the space the network may use on this device.
+- **Network policy file:** only to follow another policy file than your network's.
+- **TURN server:** its address, username and password. The relay offers it to the whole network for calls and direct
+  links. The **YapYap TURN** add-on in this repository is one; its documentation says how to set it up. Every member of
+  the network can read all three.
 
-```toml
-[Services]
-iceServerUrls = "turn:turn.example.org:3478 stun:turn.example.org:3478"
-iceServerUsername = "yapyap"
-iceServerCredential = "the-turn-password"
-```
+The add-on writes the relay's `userSettings.toml` from these at every start, so changes made in that file are lost.
 
-Every member of the network can read these, as a TURN server's users must.
+## Is it working?
+
+From version 0.4.1, the **Log** tab has a line for each message the relay takes for another device ("Holding a message
+for another device") and one when that device has it ("Delivered a held message to its device"). To see both, send a message to
+someone whose devices are all offline, and wait for one to come online. A network with several relays may use another
+one.
 
 ## What it keeps
 

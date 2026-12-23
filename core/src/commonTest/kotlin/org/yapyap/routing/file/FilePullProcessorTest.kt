@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.yapyap.crypto.e2ee.testTransportLimits
+import org.yapyap.orchestrator.file.NoFileRequests
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PacketType
@@ -22,6 +23,7 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.file.large.LargeFileService
 import org.yapyap.routing.file.port.FileEvent
+import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.SyncPeerPolicy
@@ -149,6 +151,7 @@ class FilePullProcessorTest {
     private fun harness(
         devices: List<PeerId> = listOf(holderDevice),
         candidates: List<AccountId> = listOf(holderAccount),
+        requests: FileRequestSource? = null,
     ): Harness {
         val clock = FakeClock(now)
         val routerConfig = RouterConfig()
@@ -199,7 +202,7 @@ class FilePullProcessorTest {
             ctx = ctx,
             packets = FilePackets(ctx),
             pullAttempts = attempts,
-            requests = gate,
+            requests = requests ?: gate,
             outboxProcessor = outboxProcessor,
             peerPolicy = policy,
             maxIdlePoll = MutableStateFlow(1.seconds),
@@ -328,6 +331,17 @@ class FilePullProcessorTest {
             largeIds.all { h.attempts.findById(it) != null },
             "LARGE rows stay pending on the fetch path",
         )
+    }
+
+    @Test
+    fun dueRow_relayWantsNoFiles_droppedWithoutOpeningALink() = kotlinx.coroutines.runBlocking {
+        val h = harness(requests = NoFileRequests())
+        h.attempts.start(fileId, FilePullClass.LARGE, now)
+
+        h.runFor()
+
+        assertNull(h.attempts.findById(fileId))
+        assertTrue((h.ctx.webRtcTransport as RecordingWebRtcTransport).openSessionCalls.isEmpty())
     }
 
     @Test

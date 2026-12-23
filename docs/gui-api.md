@@ -127,7 +127,7 @@ picks the backends), and from the `org.yapyap.orchestrator` root package `Orches
 router folds it) and
 `Orchestrator.directLinkStatus` (`DirectLinkStatus`: whether direct WebRTC connections can form on this network; large
 files only travel over direct connections, messages never depend on it). Both are device-local, also available to
-headless relays. Then the `runtime.*` service
+headless relays, as is `Orchestrator.relayStatus()` (`RelayStatus`: messages held for others and delivered since start). Then the `runtime.*` service
 interfaces (`MessagingService` with `Message`/`PickedFile`/`FileSource`/`OutgoingSend`/`OutgoingSendState`/
 `SendMessageResult`/
 `SendRefusal`, `MessageDisplayItem` with `MessageAttachment`/`MediaSize`/`ThreadSummary`/`ReactionSummary`
@@ -149,13 +149,11 @@ The GUI reuses these core types; it does not mirror them in a GUI package. Share
 mean the same to both sides, and a new enum value should break the GUI's `when`. Add a separate API type only
 when the two sides really differ (the GUI needs a value the core doesn't have, or must not see one the core
 has). The GUI never imports from orchestrator sub-packages: a type the GUI needs lives in the root package or
-under `runtime`, or is a lower-layer type used as it is (`org.yapyap.routing.router`: the transport-status types,
-`PeerConnectionState` and `PushGatewayFailure`; `org.yapyap.protocol.envelopes`: `SourceKind`, `MediaSize`,
-`MessageAttachment`, `FcmClientConfig`, `CallChange`; `org.yapyap.protocol`: `Base64Url`;
-also `media`),
+under `runtime`, or is a lower-layer type used as it is (`org.yapyap.routing.router`: the transport-status and
+relay-status types, `PeerConnectionState` and `PushGatewayFailure`; `org.yapyap.protocol.envelopes`: `SourceKind`,
+`MediaSize`, `MessageAttachment`, `FcmClientConfig`, `CallChange`; `org.yapyap.protocol`: `Base64Url`; also `media`),
 not a copy of it in the orchestrator. Nothing in the list names a transport except the dev-only `LoopbackTransport`,
-which the
-composition root consumes.
+which the composition root consumes.
 
 Notes:
 

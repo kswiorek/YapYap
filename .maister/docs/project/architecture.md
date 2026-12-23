@@ -190,7 +190,9 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 - Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability, as `.deb`/`.rpm` packages that
   update themselves from the project's repositories, or as a container image
 - Updates (`docs/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
-  `OrchestratorRuntime.updates`; dnf updates the Fedora desktop, the app itself runs the Windows MSI, and macOS and
+  `OrchestratorRuntime.updates`; dnf updates the Fedora desktop from a repository that splits the release's RPM into
+  three packages (`tools/pages/split-rpm.sh`), so an update downloads only what changed; the app itself runs the Windows
+  MSI, and macOS and
   Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile

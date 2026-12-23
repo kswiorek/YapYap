@@ -118,4 +118,7 @@ internal interface MessageCarrier {
      * room): if every candidate device has declined, that account's devices are asked again.
      */
     suspend fun reopenSync(syncId: SyncId, account: AccountId)
+
+    /** The messages this device relays for others: held now, and delivered since the start. */
+    suspend fun relayStatus(): RelayStatus
 }

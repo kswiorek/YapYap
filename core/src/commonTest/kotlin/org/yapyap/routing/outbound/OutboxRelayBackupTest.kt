@@ -12,11 +12,13 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
+import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.router.outboxProcessorUnderTest
@@ -110,6 +112,23 @@ class OutboxRelayBackupTest {
         content = ByteArray(0),
         signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
     )
+
+    @Test
+    fun relayStatus_heldCopy_countsUntilItsTargetConfirms() = runTest {
+        val h = harness(linked = false)
+        val confirmed = message()
+        val refused = message()
+        for (copy in listOf(confirmed, refused)) {
+            assertTrue(h.processor.enqueueRelayCopyAndWake(copy, h.clock.now(), budgetBytes = Long.MAX_VALUE))
+        }
+        h.enqueue(message())
+        assertEquals(2, h.processor.relayStatus().heldMessages, "our own message is not relayed")
+
+        h.processor.onDisposition(confirmed.packetId)
+        h.processor.onDisposition(refused.packetId, PacketNackReason.DECLINED)
+
+        assertEquals(RelayStatus(heldMessages = 0, heldBytes = 0, deliveredMessages = 1), h.processor.relayStatus())
+    }
 
     @Test
     fun acknowledgedInTime_relaysCarryNothing() = runTest {

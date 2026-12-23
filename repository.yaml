@@ -1,5 +1,5 @@
-# Makes this repository a Home Assistant add-on repository: add its address in Home Assistant's add-on store. The add-on
-# is headless/packaging/home-assistant/yapyap_relay.
+# Makes this repository a Home Assistant add-on repository: add its address in Home Assistant's add-on store. The add-ons
+# are in headless/packaging/home-assistant: the relay and a TURN server.
 name: YapYap
 url: https://github.com/kswiorek/YapYap
 maintainer: YapYap

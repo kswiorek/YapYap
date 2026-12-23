@@ -98,6 +98,8 @@ only filters devices:
   projector, `DefaultMessagingService`, `CallLogWriter`, `DefaultRoomHistoryPush`, `DefaultSyncCoordinator`.
 - **Always `USERS`, with no parameter:** typing indicators, call presence, file seals (attachments and profile media),
   space offers, and the WebRTC link keeper's targets.
+- **No file requests:** a relay fetches and serves no files of its own (`NoFileRequests`), profile media included. App
+  versions before 0.4.0 know no audiences and send relays every room message, whose attachments it must not fetch.
 - **Frontiers:** `FrontierSnapshotProvider.latestRoomFrontiers(account, role)` — the router passes the role of the
   device it pings; for `RELAY` the orchestrator answers with GLOBAL only. Without this, a relay would see every room of
   its account, create provisional rows and sync them all.
@@ -188,7 +190,8 @@ line, and also prints every line to the console.
   the settings list the network's providers. A relay registers from a `[deviceServices]` section of its config file: a
   small `DeviceServicesPublisher` in `NodeGraph` (every mode) publishes `SetDeviceServices` at boot and whenever the
   section changes, if the committed list differs. The coturn install itself is separate and optional (distribution
-  package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it.
+  package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it. On Home Assistant
+  it is an add-on of its own (`home-assistant/yapyap_turn`): it needs the host's network, which the relay does not.
 
 ### 9.3 The push gateway as a device service
 
@@ -210,8 +213,9 @@ control socket.
     - `run` — start the node. On `SetupRequired` it starts the add-device onboarding at once and logs the invite.
     - `invite` — while onboarding is pending, print the invite as a terminal QR (half-block characters over
       `QRCodeProcessor`, quiet zone, error correction M as the GUI uses) and as text, for the sponsor to scan or paste.
-    - `status` — orchestrator and onboarding state, Tor status, the account it belongs to, last seen per account, pledge
-      use (files and messages).
+    - `status` — orchestrator and onboarding state, Tor status, the messages held for others and those delivered since
+      the start (`Orchestrator.relayStatus`; each is also one INFO log line, `RELAY_MESSAGE_HELD` and
+      `RELAY_MESSAGE_DELIVERED`). Not built: the account it belongs to, last seen per account, files in the pledge.
     - `stop` — stop the node cleanly.
     - `reset --yes` — the orchestrator's reset; the node then waits for setup again.
 - Everything else is configuration (`userSettings.toml` plus the relay's launcher options); no interactive prompts.
@@ -259,6 +263,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   runtime of `java.base`, `java.management`, `java.naming`, `java.sql`, `jdk.crypto.ec`, `jdk.unsupported` with a CDS
   archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
   (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
+  The add-on's `run.sh` writes `userSettings.toml` whole from its options (storage, policy file, TURN server) at every
+  start.
   `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
   `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an
   auto-created AppCDS archive in the state directory. `jdeps`: `java.desktop` came only from qrcode-kotlin's unused

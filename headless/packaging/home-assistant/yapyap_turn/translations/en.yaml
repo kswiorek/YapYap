@@ -1,0 +1,11 @@
+configuration:
+  public_ip:
+    name: Public IP address
+    description: Your home's public IPv4 address. It must be a fixed one.
+  username:
+    name: Username
+    description: The name devices sign in to the server with.
+  password:
+    name: Password
+    description: >-
+      At least 12 characters. Every member of your network can read it, so use it for nothing else.

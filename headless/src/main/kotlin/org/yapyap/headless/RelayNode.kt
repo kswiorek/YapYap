@@ -107,10 +107,14 @@ internal class RelayNode(
             terminalQr(code) + code + "\n"
     }
 
-    private fun statusText(): String = buildString {
+    private suspend fun statusText(): String = buildString {
         appendLine("state: ${orchestrator.state.value}")
         appendLine("onboarding: ${orchestrator.onboardingState.value}")
         appendLine("tor: ${orchestrator.transportStatus.value}")
         appendLine("boot: ${orchestrator.bootProgress.value}")
+        orchestrator.relayStatus()?.let {
+            appendLine("messages held for others: ${it.heldMessages} (${it.heldBytes / 1024} KB)")
+            appendLine("messages delivered since start: ${it.deliveredMessages}")
+        }
     }
 }

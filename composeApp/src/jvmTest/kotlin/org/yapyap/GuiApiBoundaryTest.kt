@@ -32,6 +32,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.routing.router.LocalTransportStatus",
         "org.yapyap.routing.router.DirectLinkStatus",
         "org.yapyap.routing.router.NodeActivity",
+        "org.yapyap.routing.router.RelayStatus",
         "org.yapyap.routing.router.TransportProblem",
         "org.yapyap.routing.router.TransportProblemKind",
         "org.yapyap.routing.router.RecoveryAction",

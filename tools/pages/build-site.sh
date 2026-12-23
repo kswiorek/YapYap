@@ -3,7 +3,7 @@
 # complete release its feed and the package repositories (docs/updates.md §2.1, §4). A deployment replaces the whole
 # site, so this always builds all of it, from the repository and the releases alone.
 # Needs gh (GH_TOKEN, GITHUB_REPOSITORY), jq, and for the repositories PACKAGE_SIGNING_KEY, gpg, rpm, createrepo_c and
-# apt-ftparchive.
+# apt-ftparchive; split-rpm.sh names what splitting the RPM needs.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -47,11 +47,15 @@ if ! rpmkeys --dbpath "$work/rpmdb" --define '_pkgverify_level signature' --chec
 fi
 mv "$work/yapyap.asc" "$site/yapyap.asc"
 
-# dnf: only the metadata is on the site; the packages stay the release's own files.
-mkdir "$work/rpm" "$site/rpm"
-mv "$packages"/*.rpm "$work/rpm/"
-createrepo_c --quiet --baseurl "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" \
-  --outputdir "$site/rpm" "$work/rpm"
+# dnf: the desktop app is split into packages that are on the site, so that an update downloads only what changed. The
+# relay's packages stay the release's own files, with only their metadata on the site.
+mkdir "$work/relay" "$work/desktop" "$work/merged" "$site/rpm"
+"$here/split-rpm.sh" "$packages"/yapyap-[0-9]*.rpm "$site_url/rpm" "$site/rpm"
+mv "$packages"/yapyap-relay-*.rpm "$work/relay/"
+createrepo_c --quiet --baseurl "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" "$work/relay"
+createrepo_c --quiet --baseurl "$site_url/rpm/" --outputdir "$work/desktop" "$site/rpm"
+mergerepo_c --all --repo "$work/relay" --repo "$work/desktop" --outputdir "$work/merged"
+mv "$work/merged/repodata" "$site/rpm/repodata"
 gpg --batch --armor --local-user "$SIGNING_KEY_ID" --detach-sign "$site/rpm/repodata/repomd.xml"
 cat > "$site/yapyap.repo" <<REPO
 [yapyap]

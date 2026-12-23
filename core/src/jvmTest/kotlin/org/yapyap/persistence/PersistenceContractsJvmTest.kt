@@ -524,6 +524,8 @@ class PersistenceContractsJvmTest {
         ).encode().size.toLong()
 
         assertEquals(relayEnvelopeSize, outbox.relayCacheBytes())
+        assertEquals(1, outbox.relayCopyCount())
+        assertEquals(1, outbox.listAllForTarget(FixtureDevicePeerId).count { it.isRelayCopy })
     }
 
     @Test
