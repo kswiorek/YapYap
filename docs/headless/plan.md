@@ -98,6 +98,8 @@ only filters devices:
   projector, `DefaultMessagingService`, `CallLogWriter`, `DefaultRoomHistoryPush`, `DefaultSyncCoordinator`.
 - **Always `USERS`, with no parameter:** typing indicators, call presence, file seals (attachments and profile media),
   space offers, and the WebRTC link keeper's targets.
+- **No file requests:** a relay fetches and serves no files of its own (`NoFileRequests`), profile media included. App
+  versions before 0.4.0 know no audiences and send relays every room message, whose attachments it must not fetch.
 - **Frontiers:** `FrontierSnapshotProvider.latestRoomFrontiers(account, role)` — the router passes the role of the
   device it pings; for `RELAY` the orchestrator answers with GLOBAL only. Without this, a relay would see every room of
   its account, create provisional rows and sync them all.
@@ -218,8 +220,9 @@ control socket.
     - `run` — start the node. On `SetupRequired` it starts the add-device onboarding at once and logs the invite.
     - `invite` — while onboarding is pending, print the invite as a terminal QR (half-block characters over
       `QRCodeProcessor`, quiet zone, error correction M as the GUI uses) and as text, for the sponsor to scan or paste.
-    - `status` — orchestrator and onboarding state, Tor status, the account it belongs to, last seen per account, pledge
-      use (files and messages).
+    - `status` — orchestrator and onboarding state, Tor status, the messages held for others and those delivered since
+      the start (`Orchestrator.relayStatus`; each is also one INFO log line, `RELAY_MESSAGE_HELD` and
+      `RELAY_MESSAGE_DELIVERED`). Not built: the account it belongs to, last seen per account, files in the pledge.
     - `stop` — stop the node cleanly.
     - `reset --yes` — the orchestrator's reset; the node then waits for setup again.
 - Everything else is configuration (`userSettings.toml` plus the relay's launcher options); no interactive prompts.

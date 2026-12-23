@@ -24,6 +24,7 @@ import org.yapyap.orchestrator.boot.readDataDirLockHolder
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.RelayStatus
 
 /**
  * The orchestrator's lifecycle: boot diagnosis, setup, start/stop, self-ban and reset. Every
@@ -239,6 +240,9 @@ internal class DefaultOrchestrator(
         // reopen the directory (it recreates the schema and re-diagnoses into SetupRequired).
         _state.value = OrchestratorState.Stopped
     }
+
+    override suspend fun relayStatus(): RelayStatus? =
+        if (_state.value is OrchestratorState.Running) session?.node?.relayStatus() else null
 
     override fun runtime(): OrchestratorRuntime {
         check(bootConfig.mode == NodeMode.FULL_CLIENT) { "runtime() requires FULL_CLIENT mode" }

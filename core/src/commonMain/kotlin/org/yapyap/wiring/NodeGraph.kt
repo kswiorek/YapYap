@@ -41,6 +41,7 @@ import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultOutgoingAttachments
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.MediaPush
+import org.yapyap.orchestrator.file.NoFileRequests
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
@@ -83,6 +84,7 @@ import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.DefaultDeviceRouteStore
 import org.yapyap.routing.store.DefaultFileIncomingStore
@@ -118,7 +120,7 @@ internal class DataLayout(val dataDirectory: Path) {
  */
 internal class NodeGraph(
     vault: VaultGraph,
-    bootConfig: BootConfig,
+    private val bootConfig: BootConfig,
     platform: Platform,
     loopback: LoopbackTransport,
     layout: DataLayout,
@@ -212,16 +214,20 @@ internal class NodeGraph(
         fileStore = fileStore,
         clock = clock,
     )
-    private val fileRequestSource = DefaultFileRequestSource(
-        messages = messageRepository,
-        visibility = roomVisibility,
-        receives = fileReceiveStore,
-        descriptors = fileDescriptorStore,
-        localIdentity = localIdentity,
-        coverage = fileReceiveEngine,
-        media = metadataRepository,
-        rooms = roomRepository,
-    )
+    private val fileRequestSource = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
+        NoFileRequests()
+    } else {
+        DefaultFileRequestSource(
+            messages = messageRepository,
+            visibility = roomVisibility,
+            receives = fileReceiveStore,
+            descriptors = fileDescriptorStore,
+            localIdentity = localIdentity,
+            coverage = fileReceiveEngine,
+            media = metadataRepository,
+            rooms = roomRepository,
+        )
+    }
 
     // Crypto and envelope protection
     private val cryptoPeerLocks = CryptoPeerLocks()
@@ -582,7 +588,8 @@ internal class NodeGraph(
         )
         pipeline.start(scope)
         syncCoordinator.start(scope)
-        filePullCoordinator.start(scope)
+        // A relay fetches no files: nobody looks at them there.
+        if (bootConfig.mode == NodeMode.FULL_CLIENT) filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
         deviceServicesPublisher.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
@@ -599,6 +606,8 @@ internal class NodeGraph(
     }
 
     override suspend fun announceOnline() = router.presence.announceOnline()
+
+    override suspend fun relayStatus(): RelayStatus = router.messages.relayStatus()
 
     override suspend fun stop() {
         try {

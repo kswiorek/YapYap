@@ -17,6 +17,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.yapyap.routing.router.RelayStatus
 
 class RelayNodeTest {
     private val invite = byteArrayOf(1, 2, 3, 4, 5)
@@ -30,6 +31,9 @@ class RelayNodeTest {
         override val transportStatus: StateFlow<LocalTransportStatus> =
             MutableStateFlow(LocalTransportStatus.Connecting(progress = 0, problem = null))
         override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNAVAILABLE)
+
+        override suspend fun relayStatus(): RelayStatus? =
+            RelayStatus(heldMessages = 3, heldBytes = 5_000, deliveredMessages = 7).takeIf { state.value == OrchestratorState.Running }
 
         var startFailure: Exception? = null
 
@@ -128,6 +132,8 @@ class RelayNodeTest {
 
         assertTrue(status.contains("state: Running"))
         assertTrue(status.contains("onboarding: IDLE"))
+        assertTrue(status.contains("messages held for others: 3 (4 KB)"))
+        assertTrue(status.contains("messages delivered since start: 7"))
     }
 
     @Test

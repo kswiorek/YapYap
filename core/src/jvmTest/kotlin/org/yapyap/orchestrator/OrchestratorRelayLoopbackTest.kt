@@ -53,6 +53,7 @@ class OrchestratorRelayLoopbackTest {
 
                 assertIs<SponsorOutcome.Sponsored>(client.runtime().onboarding.sponsorNewcomer(invite))
                 relay.onboardingState.first { it == OnboardingState.COMPLETE }
+                assertEquals(0, relay.relayStatus()?.heldMessages)
                 assertEquals(DirectLinkStatus.UNAVAILABLE, relay.directLinkStatus.value)
             }
         } finally {

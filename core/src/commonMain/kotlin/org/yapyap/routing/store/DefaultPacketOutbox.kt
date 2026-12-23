@@ -292,6 +292,11 @@ internal class DefaultPacketOutbox(
             queries.getCacheSize().executeAsOne()
         }
 
+    override suspend fun relayCopyCount(): Long =
+        withContext(dbDispatcher) {
+            queries.countRelayCopies().executeAsOne()
+        }
+
     override suspend fun pruneRelayOverCapacity(maxBytes: Long): Int =
         withContext(dbDispatcher) {
             database.transactionWithResult { evictRelayCopiesTo(maxBytes) }
@@ -326,6 +331,7 @@ internal class DefaultPacketOutbox(
             tag = OutboxTag.fromColumns(row.tag_kind, row.tag_id),
             retryClass = RetryClass.fromCode(row.retry_class),
             relayBackup = RelayBackup.entries.first { it.code == row.relay_backup },
+            isRelayCopy = row.is_relay,
         )
     }
 }

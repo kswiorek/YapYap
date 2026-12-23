@@ -25,6 +25,13 @@ change.
 
 The add-on writes the relay's `userSettings.toml` from these at every start, so changes made in that file are lost.
 
+## Is it working?
+
+From version 0.4.1, the **Log** tab has a line for each message the relay takes for another device ("Holding a message
+for another device") and one when that device has it ("Delivered a held message to its device"). To see both, send a message to
+someone whose devices are all offline, and wait for one to come online. A network with several relays may use another
+one.
+
 ## What it keeps
 
 `/data/relay` holds the encrypted database and the Tor state; `/data/keys/keyring` holds the device's keys. Both are

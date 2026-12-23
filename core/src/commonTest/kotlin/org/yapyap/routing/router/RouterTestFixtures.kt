@@ -1139,6 +1139,9 @@ internal class TrackingPacketOutbox : PacketOutbox {
             entries.values.filter { it.relayMessage }.sumOf { it.blobSize }
         }
 
+    override suspend fun relayCopyCount(): Long =
+        synchronized(lock) { entries.values.count { it.relayMessage }.toLong() }
+
     override suspend fun pruneRelayOverCapacity(maxBytes: Long): Int {
         var evicted = 0
         while (relayCacheBytes() > maxBytes) {
@@ -1169,6 +1172,7 @@ internal class TrackingPacketOutbox : PacketOutbox {
             tag = tag,
             retryClass = retryClass,
             relayBackup = relayBackup,
+            isRelayCopy = relayMessage,
         )
 }
 

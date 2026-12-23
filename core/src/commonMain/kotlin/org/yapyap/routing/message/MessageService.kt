@@ -32,6 +32,7 @@ import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.OutcomeConsumer
 import org.yapyap.routing.router.OutcomeMailbox
 import org.yapyap.routing.router.PingFrontiers
+import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -173,6 +174,8 @@ internal class MessageService(
         )
         return if (stored) InboundHandleResult.Success() else InboundHandleResult.Rejected(PacketNackReason.DECLINED)
     }
+
+    override suspend fun relayStatus(): RelayStatus = outboxProcessor.relayStatus()
 
     // --- kernel seams -------------------------------------------------------------------
 

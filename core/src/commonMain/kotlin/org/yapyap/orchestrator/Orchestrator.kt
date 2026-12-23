@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.RelayStatus
 
 
 public interface Orchestrator {
@@ -39,6 +40,9 @@ public interface Orchestrator {
      * headless relays.
      */
     public val directLinkStatus: StateFlow<DirectLinkStatus>
+
+    /** The messages this device relays for others; null unless [state] is `Running`. Also available to headless relays. */
+    public suspend fun relayStatus(): RelayStatus?
 
     /** Boot recovery → start router → start domain loops. */
     public suspend fun start()

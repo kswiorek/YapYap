@@ -85,6 +85,7 @@ internal interface PacketOutbox {
     /** Earliest retry time strictly after [after], ignoring entries already due. */
     suspend fun earliestPendingRetryAfter(after: Instant): Instant?
     suspend fun relayCacheBytes(): Long
+    suspend fun relayCopyCount(): Long
 
     /** Evicts relay copies, soonest to expire first, until they fit [maxBytes] (a pledge lowered since they came). */
     suspend fun pruneRelayOverCapacity(maxBytes: Long): Int
@@ -117,6 +118,8 @@ internal data class OutboxEntry(
     val retryClass: RetryClass = RetryClass.STANDARD,
     /** The row's backup state when loaded; [PacketOutbox.claimRelayBackup] stays the gate. */
     val relayBackup: RelayBackup = RelayBackup.NONE,
+    /** Held for another device ([PacketOutbox.enqueueRelayCopy]). */
+    val isRelayCopy: Boolean = false,
 )
 
 /** A due outbox row without its envelope blob: id, target, attempt count, tag and retry class. */

@@ -31,6 +31,7 @@ import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.OutboxOutcome
+import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxEntry
@@ -79,6 +80,9 @@ internal class OutboxProcessor(
      * Untagged entries have nobody waiting and are not reported.
      */
     val outcomes: SharedFlow<OutboxOutcome> = outcomeFlow.asSharedFlow()
+
+    /** Relay copies their target confirmed since the start. */
+    private val deliveredRelayCopies = MutableStateFlow(0L)
 
     /**
      * Dispatches in progress (packet id → target). There is no processing round
@@ -150,6 +154,7 @@ internal class OutboxProcessor(
      */
     suspend fun onDisposition(packetId: Uuid, nackReason: PacketNackReason? = null) {
         packetOutbox.remove(packetId)?.let { entry ->
+            if (entry.isRelayCopy && nackReason == null) noteRelayDelivered(entry.envelope)
             report(entry) { tag, target ->
                 if (nackReason == null) OutboxOutcome.Acked(tag, target, packetId) else OutboxOutcome.Nacked(
                     tag,
@@ -189,9 +194,31 @@ internal class OutboxProcessor(
     /** Stores a relay copy held to [budgetBytes] ([PacketOutbox.enqueueRelayCopy]); false when it does not fit. */
     suspend fun enqueueRelayCopyAndWake(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean {
         if (!packetOutbox.enqueueRelayCopy(envelope, nextRetryAt, budgetBytes)) return false
+        AppLog.info(
+            component = LogComponent.ROUTER,
+            event = LogEvent.RELAY_MESSAGE_HELD,
+            message = "Holding a message for another device",
+            fields = mapOf("target" to envelope.target, "packetId" to envelope.packetId),
+        )
         wake()
         return true
     }
+
+    private fun noteRelayDelivered(envelope: BinaryEnvelope) {
+        deliveredRelayCopies.update { it + 1 }
+        AppLog.info(
+            component = LogComponent.ROUTER,
+            event = LogEvent.RELAY_MESSAGE_DELIVERED,
+            message = "Delivered a held message to its device",
+            fields = mapOf("target" to envelope.target, "packetId" to envelope.packetId),
+        )
+    }
+
+    suspend fun relayStatus(): RelayStatus = RelayStatus(
+        heldMessages = packetOutbox.relayCopyCount(),
+        heldBytes = packetOutbox.relayCacheBytes(),
+        deliveredMessages = deliveredRelayCopies.value,
+    )
 
     /**
      * Makes the relay copies of the direct message [envelope] if they are still owed

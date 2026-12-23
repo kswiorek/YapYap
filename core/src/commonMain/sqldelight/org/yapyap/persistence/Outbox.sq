@@ -134,6 +134,11 @@ SELECT COALESCE(SUM(blob_size), 0)
 FROM outbox
 WHERE is_relay;
 
+countRelayCopies:
+SELECT COUNT(*)
+FROM outbox
+WHERE is_relay;
+
 getEarliestRetryAt:
 SELECT next_retry_at
 FROM outbox

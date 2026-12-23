@@ -125,7 +125,7 @@ picks the backends), and from the `org.yapyap.orchestrator` root package `Orches
 router folds it) and
 `Orchestrator.directLinkStatus` (`DirectLinkStatus`: whether direct WebRTC connections can form on this network; large
 files only travel over direct connections, messages never depend on it). Both are device-local, also available to
-headless relays. Then the `runtime.*` service
+headless relays, as is `Orchestrator.relayStatus()` (`RelayStatus`: messages held for others and delivered since start). Then the `runtime.*` service
 interfaces (`MessagingService` with `Message`/`PickedFile`/`FileSource`/`OutgoingSend`/`OutgoingSendState`/
 `SendMessageResult`/
 `SendRefusal`, `MarkResult`, `MessageDisplayItem` with `MessageAttachment`/`MediaSize`/`ThreadSummary`/`ReactionSummary`
