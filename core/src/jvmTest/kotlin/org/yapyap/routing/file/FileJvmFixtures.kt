@@ -386,6 +386,7 @@ internal fun jvmRouterUnderTest(
     syncPayloadProvider = EmptySyncPayload(),
     frontierSnapshotProvider = EmptyFrontiers(),
     spaceOffers = null,
+    readStates = null,
     callPresenceSnapshotProvider = NoopCallPresence(),
     fileIngest = ingest,
     fileRequests = requests,

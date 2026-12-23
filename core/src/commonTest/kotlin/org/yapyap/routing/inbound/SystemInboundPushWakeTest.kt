@@ -6,6 +6,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.SystemPayload
@@ -31,6 +32,8 @@ class SystemInboundPushWakeTest {
 
         override suspend fun onSpaceOffer(offer: SpaceOfferPayload.Offer, sourceDevice: PeerId): InboundHandleResult =
             error("not used")
+
+        override suspend fun onReadState(state: ReadStatePayload, sourceDevice: PeerId): InboundHandleResult = error("not used")
 
         override suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult = error("not used")
 

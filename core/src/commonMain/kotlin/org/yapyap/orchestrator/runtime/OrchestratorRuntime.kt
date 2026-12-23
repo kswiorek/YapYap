@@ -26,6 +26,7 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.push.PushGatewaySetup
+import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
@@ -161,6 +162,7 @@ internal class DefaultOrchestratorRuntime(
     smallFileMaxBytes: StateFlow<Long>,
     pushGatewaySetup: PushGatewaySetup,
     pushGateway: LocalPushGateway,
+    readTracker: ReadTracker,
 ) : OrchestratorRuntime {
 
     override val activity: StateFlow<NodeActivity> = presence.activity
@@ -200,6 +202,7 @@ internal class DefaultOrchestratorRuntime(
         outgoingAttachments = outgoingAttachments,
         localCallNodes = callLog.appended,
         roomEvents = roomEventProjector,
+        readTracker = readTracker,
     )
 
     override val files = DefaultFileTransferService(

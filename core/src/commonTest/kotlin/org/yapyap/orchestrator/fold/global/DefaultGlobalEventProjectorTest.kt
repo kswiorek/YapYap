@@ -58,6 +58,7 @@ import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
@@ -83,7 +84,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.DeviceRole
 
 private class TestAccount(
     val accountId: AccountId,
@@ -509,6 +509,21 @@ class DefaultGlobalEventProjectorTest {
         for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
             assertEquals(VerificationState.VERIFIED, row.verificationState)
         }
+    }
+
+    @Test
+    fun deviceAddedAt_isTheTimeOfItsAddDevice() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        runCurrent()
+        assertNull(h.projector.deviceAddedAt(h.oldPhone.deviceId))
+
+        h.genesis()
+        runCurrent()
+
+        val added = h.messageRepo.findAllInRoom(RoomId.GLOBAL).map { it.payload as DagPayload.GlobalEvent }
+            .single { it.decodeEvent() is GlobalEventPayload.AddDevice }
+        assertEquals(added.createdAt, h.projector.deviceAddedAt(h.oldPhone.deviceId))
     }
 
     @Test

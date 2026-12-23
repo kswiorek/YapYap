@@ -35,6 +35,7 @@ import org.yapyap.routing.inbound.SystemInboundHandler
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.message.MessageService
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
+import org.yapyap.routing.message.port.ReadStateIntake
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.EnvelopeDispatcher
@@ -94,6 +95,7 @@ internal class DefaultRouter(
     private val frontierSnapshotProvider: FrontierSnapshotProvider,
     // Where received space offers are stored; null on a node that takes none (headless), which declines them.
     spaceOffers: SpaceOfferIntake?,
+    readStates: ReadStateIntake?,
     // This device's own call presence, sent to a device when a link to it comes up.
     callPresenceSnapshotProvider: CallPresenceSnapshotProvider,
     // File orchestrator ports (content out, content in, request/serve policy).
@@ -244,6 +246,7 @@ internal class DefaultRouter(
         syncAttemptStore = syncAttemptStore,
         syncProvider = syncPayloadProvider,
         spaceOffers = spaceOffers,
+        readStates = readStates,
         peerPolicy = peerPolicy,
         maxIdlePoll = retryLoopMaxIdlePollSeconds,
         torLinkKeeper = torLinkKeeper,

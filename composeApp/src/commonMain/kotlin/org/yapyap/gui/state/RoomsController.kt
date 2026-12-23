@@ -83,16 +83,13 @@ fun roomListItem(
     preview: RoomPreview?,
     title: String,
     localId: AccountId?,
-    lastReadAt: Map<String, Long>,
+    unread: Boolean,
     pinned: List<String>,
     muted: List<String>,
     hidden: List<String>,
     placement: RoomPlacement,
 ): RoomListItem {
     val key = roomKey(details.roomId)
-    val lastRead = lastReadAt[key] ?: 0L
-    val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
-    val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
     val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
     val mentionDot = previewText != null && localId != null &&
             preview.senderAccountId != localId &&
@@ -132,11 +129,12 @@ class RoomsController(
                 runtime.identity.localAccount,
                 prefs.prefs,
                 // The previews are read again on a tick; the placement follows the relations.
-                combine(previewTick, runtime.friends.relations) { _, relations -> relations },
-            ) { rooms, accounts, local, p, relations ->
+                combine(previewTick, runtime.friends.relations, runtime.messaging.unread) { _, relations, unread ->
+                    relations to unread.orEmpty().keys
+                },
+            ) { rooms, accounts, local, p, (relations, unread) ->
                 buildItems(
-                    rooms, accounts, local?.accountId, relations,
-                    p.lastReadAt, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+                    rooms, accounts, local?.accountId, relations, unread, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
                 )
             }.collect { _items.value = it }
         }
@@ -156,8 +154,8 @@ class RoomsController(
         val p = prefs.prefs.value
         val title = roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
         return roomListItem(
-            details, readPreview(runtime.messaging, details), title, localId, p.lastReadAt, p.pinnedRooms,
-            p.mutedRooms, p.hiddenRooms, placementOf(details, runtime.friends.relations.value, localId),
+            details, readPreview(runtime.messaging, details), title, localId,
+            details.roomId in runtime.messaging.unread.value.orEmpty(), p.pinnedRooms, p.mutedRooms, p.hiddenRooms, placementOf(details, runtime.friends.relations.value, localId),
         )
     }
 
@@ -166,7 +164,7 @@ class RoomsController(
         accounts: List<AccountView>,
         localId: AccountId?,
         relations: Relations,
-        lastReadAt: Map<String, Long>,
+        unread: Set<RoomId>,
         pinned: List<String>,
         muted: List<String>,
         hidden: List<String>,
@@ -181,7 +179,7 @@ class RoomsController(
         return rooms.zip(previews) { details, preview ->
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
             roomListItem(
-                details, preview, title, localId, lastReadAt, pinned, muted, hidden,
+                details, preview, title, localId, details.roomId in unread, pinned, muted, hidden,
                 placementOf(details, relations, localId),
             )
         }.sortedWith(

@@ -402,6 +402,7 @@ class DefaultRouterLiveIntegrationTest {
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
             spaceOffers = null,
+            readStates = null,
             callPresenceSnapshotProvider = callPresence,
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),

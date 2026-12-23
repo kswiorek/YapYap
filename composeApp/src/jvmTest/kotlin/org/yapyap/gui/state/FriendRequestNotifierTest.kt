@@ -50,7 +50,13 @@ class FriendRequestNotifierTest {
             prefs = prefs,
             windowFocused = focused,
             directRoom = { dm },
-            sink = NotificationSink { room, title, body, _ -> shown.trySend(Triple(room, title, body)) },
+            sink = object : NotificationSink {
+                override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+                    shown.trySend(Triple(roomId, title, body))
+                }
+
+                override fun clear(roomId: RoomId) = Unit
+            },
             sound = NotificationSound { sounds++ },
         ).start()
         runCurrent()

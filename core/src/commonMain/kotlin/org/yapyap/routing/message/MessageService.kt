@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import org.yapyap.logging.LogComponent
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -14,9 +16,11 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.message.port.ReadStateIntake
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SpaceOfferVerdict
 import org.yapyap.routing.message.port.SyncPayloadProvider
@@ -60,6 +64,7 @@ internal class MessageService(
     private val syncProvider: SyncPayloadProvider,
     /** Null on a node that takes no offers (no runtime): its offers are declined. */
     private val spaceOffers: SpaceOfferIntake?,
+    private val readStates: ReadStateIntake?,
     private val peerPolicy: SyncPeerPolicy,
     private val maxIdlePoll: StateFlow<Duration>,
     torLinkKeeper: LinkKeeper,
@@ -113,6 +118,17 @@ internal class MessageService(
         return outboundMessenger.sendSpaceOffer(target, offer)
     }
 
+    override val ownDeviceLinks: Flow<Unit> = ctx.peerLinks.linkUps
+        .filter { it.peer in outboundMessenger.ownDevices() }
+        .map { }
+
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) {
+        lifecycle.requireStarted("sending read state")
+        outboundMessenger.sendReadState(state, linkedOnly)
+    }
+
+    override suspend fun settle() = outboxProcessor.settle()
+
     override suspend fun sendTypingIndicator(
         targets: Collection<AccountId>,
         roomId: RoomId,
@@ -156,6 +172,15 @@ internal class MessageService(
             SpaceOfferVerdict.Processed -> InboundHandleResult.Success()
             SpaceOfferVerdict.NotReady -> InboundHandleResult.Deferred()
         }
+    }
+
+    override suspend fun onReadState(state: ReadStatePayload, sourceDevice: PeerId): InboundHandleResult {
+        val intake = readStates ?: return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
+        if (ctx.devices.getAccountIdForDevice(sourceDevice) != ctx.localIdentity.getLocalAccountId()) {
+            return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
+        }
+        intake.receive(state)
+        return InboundHandleResult.Success()
     }
 
     override suspend fun onSyncRequested(

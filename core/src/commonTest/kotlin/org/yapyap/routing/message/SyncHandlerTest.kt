@@ -72,6 +72,7 @@ class SyncHandlerTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncProvider = provider,
             spaceOffers = null,
+            readStates = null,
             peerPolicy = DefaultSyncPeerPolicy(stack.ctx),
             maxIdlePoll = MutableStateFlow(1.seconds),
             torLinkKeeper = stack.torLinkKeeper,

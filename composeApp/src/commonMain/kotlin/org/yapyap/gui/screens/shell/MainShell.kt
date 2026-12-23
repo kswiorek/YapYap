@@ -89,7 +89,6 @@ import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PinnedController
 import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
-import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
@@ -129,7 +128,6 @@ import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
 import yapyap.composeapp.generated.resources.toast_room_copied
 import yapyap.composeapp.generated.resources.update_failed
 import kotlin.math.roundToInt
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 private val ROOM_PANE_WIDTH = 300.dp
@@ -242,7 +240,9 @@ private fun ShellContent(
     val members = remember(runtime) {
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
-    val store = remember(session) { ReadStateStore(session) }
+    val shellFocused by session.windowFocused.collectAsState()
+    val unread by runtime.messaging.unread.collectAsState()
+    val missingNewest by runtime.messaging.missingNewest.collectAsState()
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
@@ -549,10 +549,6 @@ private fun ShellContent(
     val unavailableMsg = stringResource(Res.string.chat_message_unavailable)
     var inboxOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selected, selectedItem?.preview?.timestamp) {
-        selected?.let { store.markRead(it, Clock.System.now().toEpochMilliseconds()) }
-    }
-
     val newcomerState by runtime.onboarding.newcomerState.collectAsState()
     val cancelledMsg = stringResource(Res.string.toast_onboarding_cancelled)
     val cancelFailedMsg = stringResource(Res.string.toast_onboarding_cancel_failed)
@@ -595,8 +591,8 @@ private fun ShellContent(
             ShellShortcut.PreviousRoom -> openAdjacentRoom(-1)
             ShellShortcut.NextRoom -> openAdjacentRoom(1)
             ShellShortcut.MarkAllRead -> {
-                val now = Clock.System.now().toEpochMilliseconds()
-                allItems.forEach { store.markRead(it.details.roomId, now) }
+                val rooms = unread.orEmpty().keys
+                scope.launch { rooms.forEach { runGuarded { runtime.messaging.markRead(it) } } }
             }
         }
     }
@@ -873,7 +869,9 @@ private fun ShellContent(
                     keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
                     onError = { session.showToast(it, ToastKind.Error) },
                     onNotice = { session.showToast(it, ToastKind.Info) },
-                    lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
+                    unread = unread.orEmpty()[roomId],
+                    windowFocused = shellFocused,
+                    missingNewest = roomId in missingNewest,
                     onRoomRef = ::select,
                     activePanel = panel.takeIf { showRight },
                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },
@@ -915,13 +913,10 @@ private fun ShellContent(
                     placement = item.placement,
                     blockedAccount = blockedAccount,
                     onUnblock = friendsController::unblock,
-                    onMarkRead = {
-                        store.markRead(
-                            roomId,
-                            Clock.System.now().toEpochMilliseconds()
-                        )
+                    onMarkRead = { scope.launch { runGuarded { runtime.messaging.markRead(roomId) } } },
+                    persistDraft = { text ->
+                        session.prefsController.update { it.copy(drafts = it.drafts + (roomKey(roomId) to text)) }
                     },
-                    persistDraft = { store.saveDraft(roomId, it) },
                     share = shareFor?.takeIf { it.first == roomId }?.second,
                     onShareTaken = { shareFor = null },
                     callStrip = if (voice && (roomCall != null || roomType == RoomType.VOICE_CHANNEL)) {

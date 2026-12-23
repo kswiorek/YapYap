@@ -37,6 +37,7 @@ import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
@@ -81,6 +82,7 @@ internal class DefaultMessagingService(
     /** `Call` nodes this device appended; peers' arrive through the pipeline. */
     private val localCallNodes: Flow<DagPayload.Call>,
     private val roomEvents: RoomEventProjector,
+    private val readTracker: ReadTracker,
 ) : MessagingService {
 
     private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
@@ -95,6 +97,14 @@ internal class DefaultMessagingService(
 
     override suspend fun deliveredTo(messageId: MessageId): Set<AccountId> = deliveryTracker.deliveredTo(messageId)
 
+    override val unread: StateFlow<Map<RoomId, RoomUnread>?> get() = readTracker.unread
+
+    override suspend fun markRead(roomId: RoomId) = readTracker.markRead(roomId)
+
+    override suspend fun unreadMessages(roomId: RoomId, beyond: ReadPosition): UnreadMessages =
+        readTracker.unreadMessages(roomId, beyond)
+
+    override val missingNewest: StateFlow<Set<RoomId>> get() = readTracker.missingNewest
 
     override val maxThreadNameChars: Int get() = MAX_THREAD_NAME_CHARS
 
@@ -143,6 +153,7 @@ internal class DefaultMessagingService(
         check(subscriptionJob == null) { "MessagingService already started" }
         serviceScope = scope
         deliveryJobs = deliveryTracker.start(scope)
+        readTracker.start(scope)
         subscriptionJob = scope.launch {
             pipeline.ingestResults.collect { result ->
                 // A REJECTED message is never shown: skip both the window insert and any notification.
@@ -213,6 +224,7 @@ internal class DefaultMessagingService(
     }
 
     suspend fun stop() {
+        readTracker.stop()
         deliveryJobs.forEach { it.cancel() }
         deliveryJobs = emptyList()
         subscriptionJob?.cancel()

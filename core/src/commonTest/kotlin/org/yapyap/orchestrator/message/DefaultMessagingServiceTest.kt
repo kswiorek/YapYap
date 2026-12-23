@@ -80,6 +80,7 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -92,6 +93,7 @@ import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.readTracker
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,7 +108,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Pure-Kotlin contract tests for [org.yapyap.orchestrator.runtime.message.DefaultMessagingService] backed by fake in-memory repos.
@@ -186,6 +187,7 @@ class DefaultMessagingServiceTest {
             outgoingAttachments = outgoingAttachments,
             localCallNodes = localCallNodes,
             roomEvents = roomEvents,
+            readTracker = readTracker(messageRepo, roomMembershipRepo, identityResolver, pipeline = pipeline, dagEngine = dagEngine),
         )
     }
 

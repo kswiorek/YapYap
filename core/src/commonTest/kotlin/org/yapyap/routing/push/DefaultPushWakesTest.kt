@@ -1,5 +1,6 @@
 package org.yapyap.routing.push
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -726,6 +727,26 @@ class DefaultPushWakesTest {
         r.ack(sent)
 
         assertFalse(r.processor.awaitingFirstAck.first())
+    }
+
+    @Test
+    fun settle_waitsForTheAckOfWhatItSent() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+        val sent = r.queue(PHONE_DEVICE)
+
+        val settled = async { r.processor.settle() }
+        runCurrent()
+        assertFalse(settled.isCompleted)
+        r.ack(sent)
+        runCurrent()
+
+        assertTrue(settled.isCompleted)
+    }
+
+    @Test
+    fun settle_nothingToSend_returnsAtOnce() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+        r.processor.settle()
     }
 
     @Test

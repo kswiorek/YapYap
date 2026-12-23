@@ -510,6 +510,17 @@ WHERE m.room_id = :roomId
       AND c.message_id NOT IN (SELECT id FROM excluded)
   );
 
+-- The held messages no other held message of the room follows, whatever their state: where a walk over everything held
+-- starts. Unlike the frontier it includes orphans and messages not verified yet.
+selectHeldTips:
+SELECT * FROM messages m
+WHERE m.room_id = :roomId
+  AND NOT EXISTS (
+    SELECT 1 FROM message_parents mp
+    JOIN messages c ON c.message_id = mp.message_id
+    WHERE mp.parent_id = m.message_id AND c.room_id = m.room_id
+  );
+
 updateMessageVerificationState:
 UPDATE messages SET verification_state = ? WHERE message_id = ?;
 

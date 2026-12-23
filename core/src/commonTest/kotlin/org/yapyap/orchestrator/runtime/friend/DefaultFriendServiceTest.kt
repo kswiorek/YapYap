@@ -1,12 +1,11 @@
 package org.yapyap.orchestrator.runtime.friend
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -16,6 +15,7 @@ import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.dag.RoomIds
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.DirectRelationWrite
@@ -712,6 +712,7 @@ class DefaultFriendServiceTest {
 private class NoopGlobalEventProjector(
     override val stateChanges: Flow<IdentityStateChange>,
 ) : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     override fun start(scope: CoroutineScope) = Unit
     override suspend fun stop() = Unit
     override suspend fun publishGenesisAccount(

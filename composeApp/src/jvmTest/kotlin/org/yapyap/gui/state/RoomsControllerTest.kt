@@ -181,27 +181,21 @@ class RoomsControllerTest {
     }
 
     @Test
-    fun items_previewFromOthersNewerThanLastRead_isUnread() = runTest {
-        val messaging = PreviewMessaging(
-            mapOf(roomA.roomId to preview(alice, 200, "hi"), roomB.roomId to preview(me, 200, "mine")),
+    fun items_unread_followsTheCoresReadState() = runTest {
+        val messaging = FakeMessagingService()
+        val message = MessageId(Uuid.random())
+        messaging.arrive(
+            roomA.roomId,
+            MessageDisplayItem.Text(message, alice, Instant.fromEpochMilliseconds(200), "hi", emptyList()),
         )
-        val controller = items(listOf(roomA, roomB), messaging) { prefs ->
-            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomB.roomId) to 0L)) }
-        }
+        val controller = items(listOf(roomA, roomB), messaging)
         awaitItems(controller)
-        val byTitle = controller.items.value.associateBy { it.title }
-        assertTrue(byTitle.getValue("Alpha").unread)
-        assertFalse(byTitle.getValue("Beta").unread)
-    }
+        assertEquals(listOf("Alpha"), controller.items.value.filter { it.unread }.map { it.title })
 
-    @Test
-    fun items_previewAtOrBeforeLastRead_isRead() = runTest {
-        val messaging = PreviewMessaging(mapOf(roomA.roomId to preview(alice, 200, "hi")))
-        val controller = items(listOf(roomA), messaging) { prefs ->
-            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomA.roomId) to 200L)) }
+        messaging.markRead(roomA.roomId)
+        withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { controller.items.first { rows -> rows.none { it.unread } } }
         }
-        awaitItems(controller)
-        assertFalse(controller.items.value.single().unread)
     }
 
     @Test

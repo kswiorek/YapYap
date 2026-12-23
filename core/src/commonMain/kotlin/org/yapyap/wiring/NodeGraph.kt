@@ -53,6 +53,10 @@ import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.push.DefaultPushGatewaySetup
+import org.yapyap.orchestrator.read.DefaultReadTipStore
+import org.yapyap.orchestrator.read.ReadPositions
+import org.yapyap.orchestrator.read.ReadTracker
+import org.yapyap.orchestrator.read.UnreadWalk
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
@@ -293,6 +297,10 @@ internal class NodeGraph(
         clock = clock,
     )
 
+    // Built before the router too, which stores the read state of the account's other devices through them.
+    private val unreadWalk = UnreadWalk(messageRepository, config.orchestratorConfig)
+    private val readPositions = ReadPositions(DefaultReadTipStore(database), unreadWalk)
+
     private val router = DefaultRouter(
         ctx = routingContext,
         routes = deviceRoutes,
@@ -313,6 +321,7 @@ internal class NodeGraph(
             localDeviceId,
         ),
         spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
+        readStates = readPositions.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
         callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
         fileRequests = fileRequestSource,
@@ -584,6 +593,21 @@ internal class NodeGraph(
             smallFileMaxBytes = config.smallFileMaxBytes,
             pushGatewaySetup = pushGatewaySetup,
             pushGateway = router.pushGateway,
+            readTracker = ReadTracker(
+                positions = readPositions,
+                walk = unreadWalk,
+                messages = messageRepository,
+                rooms = roomRepository,
+                pendingSyncs = pendingSyncRepository,
+                pipeline = pipeline,
+                dagEngine = dagEngine,
+                roomEvents = roomEventProjector,
+                globalEvents = globalEventProjector,
+                syncCoordinator = syncCoordinator,
+                messageCarrier = router.messages,
+                localIdentity = localIdentity,
+                config = config.orchestratorConfig,
+            ),
         )
 
     override val onboardingState: StateFlow<OnboardingState> get() = onboardingProvider.state

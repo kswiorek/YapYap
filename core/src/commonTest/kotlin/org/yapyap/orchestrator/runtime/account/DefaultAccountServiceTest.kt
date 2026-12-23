@@ -1,11 +1,10 @@
 package org.yapyap.orchestrator.runtime.account
 
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
@@ -19,6 +18,7 @@ import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
@@ -55,8 +55,10 @@ import org.yapyap.testfixtures.testFileAccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 private class RecordingProjector : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     override val stateChanges: Flow<IdentityStateChange> = emptyFlow()
     val removedDevices = mutableListOf<PeerId>()
     val removedAccounts = mutableListOf<AccountId>()

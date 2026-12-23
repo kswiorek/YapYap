@@ -36,6 +36,7 @@ import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.RecordingLocalPushGateway
+import kotlin.time.Instant
 
 internal val LOCAL_ACCOUNT = AccountId("local-account")
 internal val LOCAL_DEVICE = PeerId("local-device")
@@ -70,6 +71,7 @@ internal class FakeGlobalEventProjector(
     private val store: InMemoryIdentityStore,
     private val local: PeerId = LOCAL_DEVICE,
 ) : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     private val changes = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<IdentityStateChange> = changes.asSharedFlow()
 

@@ -1,22 +1,22 @@
 package org.yapyap.orchestrator.runtime.identity
 
-import org.yapyap.crypto.keys.KeySlot
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.identity.buildAttestedDeviceIdentity
+import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.identity.IdentityWriter
 import org.yapyap.orchestrator.push.FakePushGatewayKeys
 import org.yapyap.orchestrator.push.serviceAccount
@@ -40,12 +40,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** Records each publish and commits it to [store] for [local], as the real projector's fold would. */
 private class CommittingServicesProjector(
     private val store: IdentityWriter,
     private val local: () -> PeerId,
 ) : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     val changes = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 8)
     override val stateChanges: Flow<IdentityStateChange> = changes
     val published = mutableListOf<List<DeviceService>>()

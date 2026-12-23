@@ -142,6 +142,12 @@ internal interface MessageRepository {
      */
     suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId? = null): List<StoredMessage>
 
+    /**
+     * The held messages of the room that no other held message of it references as a parent, orphans and unverified
+     * ones included: every held message is one of these or an ancestor of one.
+     */
+    suspend fun findHeldTips(roomId: RoomId): List<StoredMessage>
+
     /** [messageId] and every stored message descending from it; empty when [messageId] is not stored. */
     suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId>
 
@@ -489,6 +495,11 @@ internal class DefaultMessageRepository(
                 ),
             )
             rows
+        }
+
+    override suspend fun findHeldTips(roomId: RoomId): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectHeldTips(roomId).executeAsList().map { it.toRow() }
         }
 
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> =

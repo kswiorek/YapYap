@@ -10,14 +10,17 @@ import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.message.ReadPosition
+import org.yapyap.protocol.MessageId
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.uuid.Uuid
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
- * 06-yapyap-mapping.md §3): read state, pins, mutes, drafts, embed dismissals.
+ * 06-yapyap-mapping.md §3): alerts, pins, mutes, drafts, embed dismissals.
  * Honest UI: two devices will disagree — that is expected, not a bug.
  */
 @Serializable
@@ -29,9 +32,11 @@ data class UiPreferences(
     val embeds: EmbedPrefs = EmbedPrefs(),
     val files: FilePrefs = FilePrefs(),
     val voice: VoicePrefs = VoicePrefs(),
-    /** roomId-as-string → epoch millis of last read. RoomId has no stable string form in the
-     *  API surface, so the GUI keys by [org.yapyap.protocol.RoomId.value] string. */
-    val lastReadAt: Map<String, Long> = emptyMap(),
+    /**
+     * How far this device has alerted in each room with unread messages, so a notification the user dismissed does not
+     * come back at the next start. Keyed by the room's id string, as every per-room preference is.
+     */
+    val alerted: Map<String, AlertedPosition> = emptyMap(),
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
     /** Space rooms the local account keeps out of the sidebar; a space's room is hidden here, never left. */
@@ -420,4 +425,19 @@ enum class CameraQuality(val format: VideoFormat) {
 
     @SerialName("hd")
     HD(VideoFormat.CAMERA_720P),
+}
+
+/** A [ReadPosition] in the preferences file, its message ids as strings. */
+@Serializable
+data class AlertedPosition(val tips: List<String>, val single: List<String>) {
+    fun toPosition(): ReadPosition = ReadPosition(tips.map(::messageId).toSet(), single.map(::messageId).toSet())
+
+    private fun messageId(text: String) = MessageId(Uuid.parse(text))
+
+    companion object {
+        fun of(position: ReadPosition): AlertedPosition = AlertedPosition(
+            tips = position.tips.map { it.value.toString() },
+            single = position.single.map { it.value.toString() },
+        )
+    }
 }

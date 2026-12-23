@@ -15,6 +15,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
@@ -48,6 +49,19 @@ internal class OutboundMessenger(
         target: AccountId,
         offer: SpaceOfferPayload.Offer,
     ): AccountPushReport = pushToAccount(target, offer, tag = null, Audience.USERS, wakeOnOffline = false)
+
+    /** The account's other devices that a user works on. */
+    suspend fun ownDevices(): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccount(ctx.localIdentity.getLocalAccountId(), Audience.USERS)
+            .filter { it != ctx.localDeviceId }
+
+    /** Each device gets it on its own: a failure for one is logged there and doesn't hold the others back. */
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) {
+        for (device in ownDevices()) {
+            if (linkedOnly && ctx.peerLinks.linksOf(device).isEmpty()) continue
+            sendToPeer(device, state, tag = null, supplementRelays = !linkedOnly, wake = false)
+        }
+    }
 
     private suspend fun pushToAccount(
         target: AccountId,

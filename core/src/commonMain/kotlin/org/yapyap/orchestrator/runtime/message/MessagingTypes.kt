@@ -134,6 +134,27 @@ public sealed interface MessageDisplayItem {
 }
 
 /**
+ * How far something has gone through a room's history: [tips] cover those messages and everything before them,
+ * [single] messages only themselves, because part of their history was missing. A tip may name a message this device
+ * does not hold yet. Positions come from [MessagingService.unreadMessages]; a caller stores one as it is.
+ */
+public data class ReadPosition(val tips: Set<MessageId>, val single: Set<MessageId>) {
+    public companion object {
+        /** Covers nothing. */
+        public val NOTHING: ReadPosition = ReadPosition(emptySet(), emptySet())
+    }
+}
+
+/**
+ * The unread messages of a room: how many, thread replies included, and the [first] one in the main chat (null when
+ * all are in threads).
+ */
+public data class RoomUnread(val count: Int, val first: MessageId?)
+
+/** Unread [messages], oldest first, and the [position] that covers them. */
+public data class UnreadMessages(val messages: List<MessageDisplayItem>, val position: ReadPosition)
+
+/**
  * One reaction key on a message: who reacted with it, in the order they did, and whether the local account
  * is among them.
  */

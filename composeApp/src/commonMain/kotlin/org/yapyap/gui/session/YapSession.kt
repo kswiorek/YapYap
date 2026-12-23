@@ -249,6 +249,8 @@ class YapSession(
             if (stillWanted()) {
                 runBeforeStop()
                 runGuarded { orchestrator?.stop() }
+                // The process may be frozen or killed once the node is down.
+                runGuarded { prefsController.flush() }
             }
         }
     }

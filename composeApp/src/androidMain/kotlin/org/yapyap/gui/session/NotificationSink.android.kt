@@ -52,6 +52,9 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .build()
         manager.notify(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID, notification)
     }
+
+    override fun clear(roomId: RoomId) =
+        manager.cancel(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID)
 }
 
 /**

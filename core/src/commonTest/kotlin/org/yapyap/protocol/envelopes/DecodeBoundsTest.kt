@@ -339,6 +339,18 @@ class DecodeBoundsTest {
         assertFailsWith<IllegalArgumentException> { AccessBits.decode(ByteReader(bytes)) }
     }
 
+    // --- read state
+
+    private fun readState() = ReadStatePayload(listOf(ReadStatePayload.RoomTips(RoomId(Uuid.random()), listOf(id()))))
+
+    @Test
+    fun readStateDecode_roomCountOutOfBounds_fails() =
+        assertEveryBadCountFails(readState().encode(), countOffset = 1) { ReadStatePayload.decode(it) }
+
+    @Test
+    fun readStateDecode_tipCountOutOfBounds_fails() =
+        assertEveryBadCountFails(readState().encode(), countOffset = 1 + 4 + 16) { ReadStatePayload.decode(it) }
+
     // --- space offer
 
     private fun spaceOffer() = SpaceOfferPayload.Offer(

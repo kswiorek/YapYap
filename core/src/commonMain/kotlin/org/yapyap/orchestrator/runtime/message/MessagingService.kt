@@ -141,4 +141,22 @@ public interface MessagingService {
      * periodic heartbeats, so there is no explicit "stopped typing" wire message.
      */
     public suspend fun setTyping(roomId: RoomId, isTyping: Boolean)
+
+    /**
+     * The rooms with unread messages: messages other accounts sent that the account has not seen on any of its devices.
+     * Null until they were counted after the start.
+     */
+    public val unread: StateFlow<Map<RoomId, RoomUnread>?>
+
+    /** Marks everything [roomId] holds now as read, and tells the account's other devices. */
+    public suspend fun markRead(roomId: RoomId)
+
+    /** The messages of [roomId] that are unread and that [beyond] does not cover either. */
+    public suspend fun unreadMessages(roomId: RoomId, beyond: ReadPosition = ReadPosition.NOTHING): UnreadMessages
+
+    /**
+     * The rooms whose newest messages this device knows of and is still fetching. A room that only misses older ones
+     * is not listed: its chat shows a [MessageDisplayItem.Gap] there.
+     */
+    public val missingNewest: StateFlow<Set<RoomId>>
 }

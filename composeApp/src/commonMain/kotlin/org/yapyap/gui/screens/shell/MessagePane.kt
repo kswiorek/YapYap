@@ -152,7 +152,6 @@ internal fun MessageWindowScrollEffects(
     onScrolled: () -> Unit,
     key: Any? = Unit,
     followable: Boolean = true,
-    onFollowed: () -> Unit = {},
     targetRow: (List<ChatGroup>, MessageId) -> Int? = { groups, target ->
         groups.indexOfFirst { group -> group.items.any { it.messageId == target } }.takeIf { it >= 0 }
     },
@@ -160,7 +159,6 @@ internal fun MessageWindowScrollEffects(
     // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
     LaunchedEffect(followKey, atPresent) {
         if (pinned.pinnedToEnd && atPresent && scrollTarget == null && followable) listState.scrollToEnd()
-        onFollowed()
     }
     LaunchedEffect(listState, key) {
         snapshotFlow {

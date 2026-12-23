@@ -162,6 +162,7 @@ class UnknownDevicePolicyTest {
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
             spaceOffers = null,
+            readStates = null,
             callPresenceSnapshotProvider = NoopCallPresence(),
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),

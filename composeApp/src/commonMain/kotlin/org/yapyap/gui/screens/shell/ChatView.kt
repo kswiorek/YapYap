@@ -41,6 +41,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowDown
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Undo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
@@ -68,9 +69,11 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import yapyap.composeapp.generated.resources.chat_loading_new
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_unblock
 import yapyap.composeapp.generated.resources.chat_dismiss
@@ -85,6 +88,7 @@ import yapyap.composeapp.generated.resources.chat_typing_one
 import yapyap.composeapp.generated.resources.chat_typing_two
 import yapyap.composeapp.generated.resources.chat_unblock_to_message
 import yapyap.composeapp.generated.resources.drop_to_attach
+import kotlin.time.Duration.Companion.minutes
 
 /** Asks the chat view to bring a message of the room into view; a new instance is a new request, even for the same id. */
 class MessageJump(val messageId: MessageId)
@@ -114,6 +118,7 @@ fun ChatView(
     /** Leaves the room; null where it cannot be left (a room of a space). */
     onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
+    /** The user has seen everything the room holds. */
     onMarkRead: () -> Unit,
     /** Publishes the room's reactions and pins. */
     marks: MarkController,
@@ -136,8 +141,12 @@ fun ChatView(
     onOpenThread: (rootId: MessageId, createName: String?, anchor: MessageId?) -> Unit = { _, _, _ -> },
     /** Shows a neutral toast. */
     onNotice: (String) -> Unit = {},
-    /** When the room was last read, in epoch milliseconds, as it was when it opened; messages after it are NEW. */
-    lastReadAt: Long = 0L,
+    /** What the user has not read in this room; null when there is nothing. */
+    unread: RoomUnread? = null,
+    /** Whether the user can be looking at the chat: only then is it read. */
+    windowFocused: Boolean = true,
+    /** Whether the room's newest messages are still being fetched. */
+    missingNewest: Boolean = false,
     /** Brings the message of the newest request into view, wherever it is in the room's history. */
     jumpTo: MessageJump? = null,
     mentionMembers: List<MentionCandidate> = emptyList(),
@@ -199,16 +208,11 @@ fun ChatView(
         onShareTaken()
     }
 
-    // The NEW divider stays where the room opened until it is closed: marking the room read moves lastReadAt on.
-    val openedReadAt = remember(roomId) { lastReadAt }
-    var firstUnread by remember(roomId) { mutableStateOf<MessageId?>(null) }
-    var unreadResolved by remember(roomId) { mutableStateOf(false) }
-    LaunchedEffect(ui.items) {
-        if (!unreadResolved && ui.items.isNotEmpty()) {
-            firstUnread = firstUnreadId(ui.items, openedReadAt, localId)
-            unreadResolved = true
-        }
-    }
+    // The NEW divider stays where it was when the room opened until it is closed, though reading clears the mark.
+    val firstUnread = remember(roomId) { unread?.first }
+    // Read only what the user can have seen: the newest messages on screen, in a window that has the focus.
+    val seen = windowFocused && atPresent && pinned.pinnedToEnd && ui.items.isNotEmpty()
+    LaunchedEffect(roomId, seen, unread) { if (seen && unread != null) onMarkRead() }
     val calls = remember(ui.calls, localId, callLive, callLines) {
         if (callLines) CallLogReader.read(ui.calls, localId, callLive) else emptyMap()
     }
@@ -226,7 +230,6 @@ fun ChatView(
         onLoadOlder = controller::loadOlder,
         onLoadNewer = controller::loadNewer,
         onScrolled = controller::scrolled,
-        onFollowed = onMarkRead,
     )
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
@@ -337,6 +340,7 @@ fun ChatView(
             // exactly where the composer begins, so the panel's bottom edge clears it with no measurement.
             overlay = trailingOverlay,
             bottom = {
+                LoadingNewMessages(roomId, missingNewest)
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 if (placement == RoomPlacement.MAIN) TypingIndicator(ui.typingNames)
@@ -389,6 +393,29 @@ fun ChatView(
             modifier = Modifier.fillMaxSize(),
         )
         if (dropHovered) DropOverlay()
+    }
+}
+
+/** How long a chat says that it is still fetching its newest messages; the fetching goes on after it. */
+private val CATCH_UP_HINT_WINDOW = 2.minutes
+
+/** Tells that the newest messages of [roomId] are on their way, for the first [CATCH_UP_HINT_WINDOW] of [missing]. */
+@Composable
+private fun LoadingNewMessages(roomId: RoomId, missing: Boolean) {
+    var shown by remember(roomId) { mutableStateOf(missing) }
+    LaunchedEffect(roomId, missing) {
+        shown = missing
+        if (missing) {
+            delay(CATCH_UP_HINT_WINDOW)
+            shown = false
+        }
+    }
+    if (shown) {
+        BasicText(
+            stringResource(Res.string.chat_loading_new),
+            style = yapType.bodyXs.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
     }
 }
 

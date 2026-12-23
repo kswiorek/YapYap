@@ -6,6 +6,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -51,6 +52,21 @@ internal interface MessageCarrier {
      * relay backup included. An offer is a hint: nothing about it is retried beyond the outbox's own schedule.
      */
     suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport
+
+    /** Another device of the local account that a user works on became reachable over a link; once per link. */
+    val ownDeviceLinks: Flow<Unit>
+
+    /**
+     * Sends [state] to the account's other devices through the same outbox path as [sendMessage]: to all of them, relay
+     * backup included, or with [linkedOnly] only to those with an open link, without relay copies.
+     */
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean)
+
+    /**
+     * Sends what is due over the open links and returns once each packet is on its way and each first send is
+     * confirmed or given to relays. For a node about to stop; the caller bounds the wait.
+     */
+    suspend fun settle()
 
     /**
      * Push-path ACKs, resolved to the acknowledging account: a message pushed by [sendMessage]

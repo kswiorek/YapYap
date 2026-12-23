@@ -110,7 +110,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Presence (online/offline/unknown)     | **READY**           | Real                                                              | —                                    | `AvailabilityLabel`             |
 | Idle / DND / custom status / activity | **STUB**            | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
 | Typing                                | **READY**           | Real                                                              | —                                    | —                               |
-| Unread / read state                   | **STUB** (local)    | Local `lastReadAt`, dot only                                      | —                                    | `ReadStateStore` → remote later |
+| Unread / read state | **READY** | `MessagingService.unread` / `markRead`, shared by the account's devices; dot only | — | — |
 | Mention badges                        | **STUB**            | Badge slot exists, always 0                                       | —                                    | `RoomRow(mentionCount)`         |
 | Friends                               | **STUB**            | Rail/menu entry opens W24                                         | Stub page with the real 4 tabs       | `FriendsService`                |
 | Add friend / requests                 | **STUB**            | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |

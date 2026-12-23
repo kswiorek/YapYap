@@ -11,8 +11,9 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.port.SpaceOfferIntake
@@ -61,6 +62,7 @@ class SpaceOfferInboundTest {
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncProvider = RecordingSyncPayloadProvider(),
         spaceOffers = spaceOffers,
+        readStates = null,
         peerPolicy = DefaultSyncPeerPolicy(local.ctx),
         maxIdlePoll = MutableStateFlow(1.seconds),
         torLinkKeeper = local.torLinkKeeper,
@@ -81,6 +83,8 @@ class SpaceOfferInboundTest {
 
         override suspend fun onSyncRequested(request: SyncPayload.Request, sourceDevice: PeerId): InboundHandleResult =
             error("not used")
+        override suspend fun onReadState(state: ReadStatePayload, sourceDevice: PeerId): InboundHandleResult = error("not used")
+
         override suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult = error("not used")
     }
 
@@ -177,6 +181,7 @@ class SpaceOfferInboundTest {
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncProvider = RecordingSyncPayloadProvider(),
         spaceOffers = null,
+        readStates = null,
         peerPolicy = DefaultSyncPeerPolicy(remote.ctx),
         maxIdlePoll = MutableStateFlow(1.seconds),
         torLinkKeeper = remote.torLinkKeeper,

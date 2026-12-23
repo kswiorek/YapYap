@@ -31,6 +31,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
@@ -51,6 +52,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
@@ -72,6 +74,8 @@ class DatabaseInitializerJvmTest {
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
         exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
+        exec("CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL)")
+        exec("CREATE TABLE message_parents (message_id TEXT NOT NULL, parent_id TEXT NOT NULL)")
         exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
         exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
         exec(
@@ -112,6 +116,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
@@ -140,6 +145,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
@@ -158,6 +164,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         revertDeviceServices()
         insertDevice()
@@ -177,6 +184,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
         initializer.initialize(driver)
+        revertReadTips()
         revertPushTargets()
         insertDevice()
         exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('d', 1, x'00')")
@@ -190,6 +198,34 @@ class DatabaseInitializerJvmTest {
         assertEquals(0L, count("SELECT count(push_wake) FROM outbox"))
         exec("INSERT INTO device_push_targets (device_id, target_kind, token_or_endpoint) VALUES ('d', 1, 'token')")
         assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
+    }
+
+    @Test
+    fun initialize_storeBeforeReadTips_countsEverythingHeldAsRead() {
+        initializer.initialize(driver)
+        revertReadTips()
+        exec("INSERT INTO rooms (room_id, type, name) VALUES ('r', 'TEXT_CHANNEL', 'R')")
+        for ((id, room, parents) in listOf(
+            Triple("first", "r", emptyList()),
+            Triple("left", "r", listOf("first")),
+            Triple("right", "r", listOf("first")),
+            Triple("orphan", "r", listOf("missing")),
+            Triple("global", GLOBAL_ROOM, emptyList<String>()),
+        )) {
+            exec(
+                "INSERT INTO messages (message_id, room_id, sender_account_id, author_device_id, verification_state, " +
+                        "created_at_epoch_seconds, payload_type, message_payload, is_orphaned, ancestry_complete) " +
+                        "VALUES ('$id', '$room', 'a', 'd', 'VERIFIED', 1, 'TEXT', x'00', 0, 1)",
+            )
+            parents.forEach { exec("INSERT INTO message_parents (message_id, parent_id) VALUES ('$id', '$it')") }
+        }
+        exec("PRAGMA user_version = 10")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(3L, count("SELECT count(*) FROM read_tips WHERE covers_ancestry = 1 AND baseline_known = 1"))
+        assertEquals(3L, count("SELECT count(*) FROM read_tips WHERE message_id IN ('left', 'right', 'orphan')"))
     }
 
     @Test
@@ -209,6 +245,11 @@ class DatabaseInitializerJvmTest {
                     "signing_pub_key, encryption_pub_key, status) " +
                     "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
         )
+    }
+
+    /** Undoes migration 10 on a current store: the read tips go. */
+    private fun revertReadTips() {
+        exec("DROP TABLE read_tips")
     }
 
     /** Undoes migration 9 on a current store: the push target table and the outbox's wake mark go. */
@@ -325,4 +366,8 @@ class DatabaseInitializerJvmTest {
         parameters = 0,
         binders = null,
     ).value
+
+    private companion object {
+        const val GLOBAL_ROOM = "00000000000000000000000000000000"
+    }
 }

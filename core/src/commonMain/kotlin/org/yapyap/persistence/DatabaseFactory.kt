@@ -208,6 +208,10 @@ internal class DatabaseFactory(
                     next_retry_atAdapter = InstantEpochSecondsAdapter,
                     tag_idAdapter = UuidAdapter(),
                 ),
+                read_tipsAdapter = Read_tips.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    message_idAdapter = MessageIdAdapter,
+                ),
                 pending_syncsAdapter = Pending_syncs.Adapter(
                     sync_idAdapter = SyncIdAdapter,
                     room_idAdapter = RoomIdAdapter(),

@@ -98,7 +98,7 @@ honest in the UI (no fake server-side semantics).
 
 | Thing                 | Where it lives       | Consequence                                       |
 |-----------------------|----------------------|---------------------------------------------------|
-| `lastReadAt` per room | UI prefs             | Unread dots are per-device. Two devices disagree. |
+| `alerted` per room | UI prefs | How far this device has notified, so a dismissed notification stays away. Unread itself is the core's (`MessagingService.unread`) and shared by the account's devices. |
 | Pinned rooms          | UI prefs             | Rail pins are per-device.                         |
 | Muted rooms           | UI prefs             | No push suppression server-side — only visual.    |
 | Draft text per room   | UI prefs (debounced) | Nice-to-have; Discord has it.                     |

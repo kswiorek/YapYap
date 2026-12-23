@@ -151,6 +151,12 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> =
         frontierWithout(roomId, excluding?.let { findDescendantsOrSelf(it) }.orEmpty())
 
+    override suspend fun findHeldTips(roomId: RoomId): List<StoredMessage> {
+        val inRoom = byId.values.filter { it.payload.roomId == roomId }
+        val followed = inRoom.flatMap { it.payload.prevIds }.toSet()
+        return inRoom.filter { it.payload.messageId !in followed }
+    }
+
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> {
         if (messageId !in byId) return emptySet()
         val found = linkedSetOf(messageId)

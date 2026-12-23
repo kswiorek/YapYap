@@ -1,16 +1,17 @@
 package org.yapyap.orchestrator.fold.global
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +63,7 @@ import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.MessageCarrier
+import kotlin.time.Instant
 
 /**
  * Committed fold diff of the global control room. Consumers: the onboarding provider
@@ -130,6 +132,12 @@ internal interface GlobalEventProjector {
 
     /** The network's policy file from the last committed fold; [NetworkPolicySource.Unfolded] before the first. */
     val networkPolicySource: StateFlow<NetworkPolicySource>
+
+    /**
+     * When [deviceId] joined the network, by its `AddDevice` node; null while the fold doesn't know the device. Waits
+     * for the boot fold.
+     */
+    suspend fun deviceAddedAt(deviceId: PeerId): Instant?
 
     fun start(scope: CoroutineScope)
     suspend fun stop()
@@ -254,6 +262,15 @@ internal class DefaultGlobalEventProjector(
     /** Devices of the last committed fold, backing [activeDevicesAddedBy]. */
     private var lastFoldDevices: Map<PeerId, FoldDevice> = emptyMap()
 
+    /** Completes when the boot fold ended, or failed. */
+    private val bootFolded = CompletableDeferred<Unit>()
+
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? {
+        bootFolded.await()
+        val device = foldMutex.withLock { lastFoldDevices[deviceId] } ?: return null
+        return messageRepository.findById(device.nodeId)?.payload?.createdAt
+    }
+
     private var collectJob: Job? = null
     private var reverifyJob: Job? = null
     private var scope: CoroutineScope? = null
@@ -262,7 +279,13 @@ internal class DefaultGlobalEventProjector(
         this.scope = scope
         // Boot fold: commits whatever global history is already stored (idempotent full re-fold).
         // The GLOBAL room itself is seeded by the schema (docs/global events.md §9).
-        scope.launch { foldAndCommit("boot") }
+        scope.launch {
+            try {
+                foldAndCommit("boot")
+            } finally {
+                bootFolded.complete(Unit)
+            }
+        }
         if (collectJob?.isActive == true) return
         // Chat messages wait PENDING on authors we can't resolve yet: a newly committed device
         // may resolve them (docs/room events.md §10), and the boot sweep re-checks them all.

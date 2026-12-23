@@ -1,0 +1,30 @@
+import kotlin.Boolean;
+import org.yapyap.protocol.MessageId;
+import org.yapyap.protocol.RoomId;
+
+-- What the account has read (docs/mobile/push-notifications.md §4), per room. Orchestrator-owned.
+-- A row with covers_ancestry = 1 is a read tip: its message and everything before it are read. Tips travel between
+-- the account's devices, so one may name a message this device doesn't hold yet.
+-- A row with covers_ancestry = 0 is one message read here while part of its history was missing: it covers itself
+-- only, so an earlier message that arrives late still counts as new. It stays on this device.
+-- baseline_known is 1 on a room's tips once it is known what the account had read there before this device existed:
+-- another device has said so, or this device held it all when read tips came.
+CREATE TABLE read_tips (
+    room_id TEXT AS RoomId NOT NULL,
+    message_id TEXT AS MessageId NOT NULL,
+    covers_ancestry INTEGER AS Boolean NOT NULL,
+    baseline_known INTEGER AS Boolean NOT NULL,
+    PRIMARY KEY (room_id, message_id)
+);
+
+selectReadTips:
+SELECT * FROM read_tips WHERE room_id = ?;
+
+selectAllReadTips:
+SELECT * FROM read_tips;
+
+insertReadTip:
+INSERT INTO read_tips (room_id, message_id, covers_ancestry, baseline_known) VALUES (?, ?, ?, ?);
+
+deleteReadTips:
+DELETE FROM read_tips WHERE room_id = ?;

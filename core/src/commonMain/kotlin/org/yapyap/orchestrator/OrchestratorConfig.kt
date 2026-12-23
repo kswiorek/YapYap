@@ -114,8 +114,14 @@ internal data class OrchestratorConfig(
     val deliveryMaxPendingChecked: Int = 200,
     /** Delivery tracking: messages visited per ping and room when walking down from the peer's tips. */
     val deliveryMaxWalk: Int = 5_000,
-    /** Delivery tracking: the walk goes this much further back than the oldest pending message, for clock skew. */
+    /** Delivery tracking and read state: a walk goes this much further back than the oldest message it is about, for clock skew. */
     val deliveryClockSkewSlack: Duration = 10.minutes,
+    /** Read state: messages visited when working out what is unread in a room; everything further down counts as unread. */
+    val unreadMaxWalk: Int = 5_000,
+    /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
+    val readStateSendDelay: Duration = 2.seconds,
+    /** How long a stopping node waits for the read state it just sent to leave; the shutdown has other work to fit in. */
+    val stopSendWait: Duration = 3.seconds,
     /**
      * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
      * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
@@ -175,6 +181,9 @@ internal data class OrchestratorConfig(
         require(deliveryMaxPendingChecked > 0) { "deliveryMaxPendingChecked must be > 0" }
         require(deliveryMaxWalk > 0) { "deliveryMaxWalk must be > 0" }
         require(deliveryClockSkewSlack >= Duration.ZERO) { "deliveryClockSkewSlack must be >= 0" }
+        require(unreadMaxWalk > 0) { "unreadMaxWalk must be > 0" }
+        require(readStateSendDelay >= Duration.ZERO) { "readStateSendDelay must be >= 0" }
+        require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }

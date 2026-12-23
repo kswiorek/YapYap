@@ -77,7 +77,7 @@ org.yapyap.gui
                 + Voyager screens
   session/      YapSession, orchestrator-state mapping
   state/        RoomsController, ChatController, SetupController, SettingsController,
-                ReadStateStore (lastReadAt / pins / mutes / drafts)
+                UiPreferences (alerted positions / pins / mutes / drafts)
   prefs/        UiPreferences @Serializable + UiPreferencesController
                 (debounced 250 ms JSON in dataDirectory/ui-prefs.json, unknown-key survival,
                 schemaVersion + migration hook)
@@ -110,7 +110,7 @@ org.yapyap.gui
   key + offset after prepend).
 - Room list ordering per `03-ux-patterns.md` §2.1: local pins → `roomPreview.timestamp`
   desc → name; re-pull on every `incomingMessageEvents` and on room open.
-- Read state is local (`ReadStateStore`) — per-device, no fake server semantics.
+- Read state is the core's (`MessagingService.unread`, `markRead`), shared by the account's devices.
 - Every destructive/admin flow uses `ConfirmDialog` (type-to-confirm where docs demand:
   remove account, remove last device, reset); refusal values → `RefusalText`; infra throws →
   toast + preserved input.
@@ -227,7 +227,7 @@ Wire format in plain message text (backend never interprets it):
   toggle) — real on desktop; taskbar/dock badge where supported (best-effort); NEW-messages
   divider (red bar + label) + jump-to-present integration.
 - **Counting mechanics** (honest): incremental from `incomingMessageEvents` while running;
-  recomputed from the loaded window vs `lastReadAt` on room open; after cold start, for
+  recomputed from the core's unread state on room open; after cold start, for
   never-opened rooms the preview exposes only the latest message → render a **dot (count
   unknown)** when that message mentions me. Never fabricate numbers.
 - **Mobile push**: deferred — a real pipeline needs the backend to let a woken app fetch and

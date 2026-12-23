@@ -642,6 +642,10 @@ replaces the GUI's `lastReadAt` time and lives in the core's database, orchestra
 - The core computes unread with the same kind of bounded walk `DeliveryTracker` does.
 - Two frontiers merge by union, dropping tips that are ancestors of others. Merging is idempotent and order-free.
 - Thread replies count as read with their room, as today.
+- A message held without part of its history cannot be a tip, since that would cover earlier messages nobody has seen.
+  It is marked read alone until its history is complete. Such marks stay on the device; only tips travel.
+- A new device stores, per room, whether another device has said what was read there. Until then, or while a tip it was
+  told of is still on its way, what is older than the device counts as read.
 
 **Marking read** saves the room's current chainable frontier, and only when all of these hold: the room is open, the
 window is focused, the user is active (§5.1), and the view is at the bottom. Today an open room is marked read with
@@ -985,7 +989,7 @@ would keep it up. `IdleTimer` applies §3.2, with `IdleTimes` as its config: a c
 the 30 seconds again, but only traffic, a link or a wake starts the 3 minutes again. An active call needs no job, since
 `NodeService` runs through it. In the always-on mode a wake still starts the service.
 
-### - [ ] Phase 4: read state (D20, D22–D26, U8, U9)
+### - [x] Phase 4: read state (D20, D22–D26, U8, U9)
 
 Standards: `backend/persistence.md`, `backend/migrations.md`, `protocol/envelope.md`, `frontend/gui-boundary.md`.
 
@@ -1005,8 +1009,8 @@ Standards: `backend/persistence.md`, `backend/migrations.md`, `protocol/envelope
 7. The starting points of §4.1, once each: at the upgrade, on joining a room, on a new device.
 8. The core exposes the rooms that miss messages, read from `pending_syncs`; no new stored state and no flag on
    `RoomMessageWindow`. `ChatView` shows the line and times it (§4.3).
-9. The alerted position per room goes into `UiPreferences` in place of `lastReadAt`, starting at what the device holds
-   at the upgrade. Make sure it is written before the node stops. Clear a room's notification when it is read elsewhere.
+9. The alerted position per room goes into `UiPreferences` in place of `lastReadAt`. It needs no starting point: the
+   upgrade counts everything held as read, and a room keeps a position only while it has unread messages. Make sure it is written before the node stops. Clear a room's notification when it is read elsewhere.
 
 **Tests that must exist:** a late message with an old timestamp is unread; merging in either order gives the same
 result; an unknown tip; concurrent branches; read state from another account is refused; an upgrade raises no alerts;

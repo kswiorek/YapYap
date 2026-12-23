@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -111,6 +113,9 @@ internal class OutboxProcessor(
      */
     private val inFlight = HashMap<Uuid, PeerId>()
     private val inFlightLock = Mutex()
+
+    /** How many claimed sends have not finished; for [settle]. */
+    private val dispatching = MutableStateFlow(0)
 
     /** Where sends run while [runIn] is active; null otherwise (sends then run inline, see [processDue]). */
     @Volatile
@@ -377,12 +382,22 @@ internal class OutboxProcessor(
         }
         if (parked.isNotEmpty()) park(parked, now)
         if (claimed.isEmpty()) return
+        dispatching.update { it + claimed.size }
         val scope = dispatchScope
         if (scope != null) {
             claimed.forEach { dispatch -> scope.launch { send(dispatch) } }
         } else {
             coroutineScope { claimed.map { dispatch -> async { send(dispatch) } }.awaitAll() }
         }
+    }
+
+    /**
+     * Sends what is due now and returns once those sends have ended and every message sent for the first time was
+     * confirmed or handed to relays ([awaitingFirstAck]).
+     */
+    suspend fun settle() {
+        processDue()
+        combine(dispatching, awaitingFirstAck) { sending, unconfirmed -> sending == 0 && !unconfirmed }.first { it }
     }
 
     /**
@@ -536,6 +551,7 @@ internal class OutboxProcessor(
             withContext(NonCancellable) {
                 inFlightLock.withLock { inFlight.remove(envelope.packetId) }
             }
+            dispatching.update { it - 1 }
             // A slot freed: entries held back by a cap (or made due meanwhile) go now.
             wake()
         }

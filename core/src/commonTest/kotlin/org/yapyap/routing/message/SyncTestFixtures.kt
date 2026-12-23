@@ -80,6 +80,11 @@ internal class FakePendingSyncRepository(
     private val rows = linkedMapOf<SyncId, PendingSync>()
     private val mutex = Mutex()
 
+    /** What [roomsMissingNewest] answers; the fake holds no messages to tell. */
+    var missingNewest: Set<RoomId> = emptySet()
+    override val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    override suspend fun roomsMissingNewest(): Set<RoomId> = missingNewest
+
     // Test-only concurrency: multithreaded tests (Dispatchers.Default
     // background loops racing the test thread) must not CME on iteration.
     // (Mutex import kept for the withLock calls below.)

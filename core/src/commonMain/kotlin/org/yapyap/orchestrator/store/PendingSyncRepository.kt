@@ -1,6 +1,10 @@
 package org.yapyap.orchestrator.store
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import org.yapyap.persistence.Pending_syncs
 import org.yapyap.persistence.YapYapDatabase
@@ -24,6 +28,15 @@ internal data class PendingSync(
  * Asking for them (which device, when) is the router's ([SyncAttemptStore]).
  */
 internal interface PendingSyncRepository {
+
+    /** A pending sync came or went: what [roomsMissingNewest] returns may differ now. */
+    val changes: Flow<Unit>
+
+    /**
+     * The rooms whose newest messages are missing: ones that hold nothing after a message that is asked for. A missing
+     * message before held ones is an older hole and doesn't list its room.
+     */
+    suspend fun roomsMissingNewest(): Set<RoomId>
 
     /**
      * Inserts a new pending sync for [targetMessageId] with its candidate accounts.
@@ -83,6 +96,14 @@ internal class DefaultPendingSyncRepository(
 
     private val queries = database.syncQueries
 
+    private val changeFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val changes: Flow<Unit> = changeFlow.asSharedFlow()
+
+    override suspend fun roomsMissingNewest(): Set<RoomId> =
+        withContext(dbDispatcher) {
+            queries.selectRoomsMissingNewest().executeAsList().toSet()
+        }
+
     override suspend fun insertSync(
         syncId: SyncId,
         roomId: RoomId,
@@ -99,12 +120,14 @@ internal class DefaultPendingSyncRepository(
                 queries.insertPendingSyncCandidateAccount(sync_id = syncId, account_id = accountId)
             }
         }
+        changeFlow.tryEmit(Unit)
     }
 
     override suspend fun deleteSync(syncId: SyncId) {
         withContext(dbDispatcher) {
             queries.deleteSync(syncId)
         }
+        changeFlow.tryEmit(Unit)
     }
 
     override suspend fun buildSyncRequest(syncId: SyncId): SyncPayload.Request? =

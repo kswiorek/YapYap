@@ -12,6 +12,7 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BootstrapPayload
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.router.AccountPushReport
@@ -51,6 +52,10 @@ internal open class NoopMessageCarrier : MessageCarrier {
         wakeOnOffline: Boolean,
     ): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
+
+    override val ownDeviceLinks: Flow<Unit> = emptyFlow()
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) = Unit
+    override suspend fun settle() = Unit
 
     override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) = Unit
 

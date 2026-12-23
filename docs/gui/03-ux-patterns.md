@@ -92,7 +92,7 @@ The concrete rule is in §8: **a stub always has the finished layout and never f
 - **Date divider** before the first message of a day: 1 px line + centred 12 px semibold label (`27 October 2026`), line
   is `#97979f` @ 12 %.
 - **New-messages divider** **[L]**: red/brand line + 12 px semibold label, inserted at the first
-  message newer than the stored last-read timestamp. Persist per room.
+  message that was unread when the room opened (`MessagingService.unread`).
 - **Jump to present**: pill bottom-right of the scroller when the user is scrolled up and new
   messages arrive; click scrolls to bottom and clears unread.
 
@@ -176,8 +176,10 @@ room is opened.
 | Muted **[L]** | name `#abacb2`, no dot                                                        |
 | Typing        | preview line replaced with `typing…` in brand-ish colour                      |
 
-Read state is **local**: store `lastReadAt` per room in UI preferences, compare against
-`roomPreview.timestamp`. There is no server-side read receipt **[L]**.
+Read state belongs to the **account**: the core keeps it and exchanges it between the account's own devices
+(`MessagingService.unread` and `markRead`, [`push-notifications.md`](../mobile/push-notifications.md) §4). A room is
+marked read only while it is open, the window has the focus and its newest messages are in view. Other accounts get no
+read receipt **[L]**.
 
 ### 2.3 Row layout
 
