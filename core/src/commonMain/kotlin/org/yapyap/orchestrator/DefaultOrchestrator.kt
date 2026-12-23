@@ -209,7 +209,7 @@ internal class DefaultOrchestrator(
         runCatching { current.scope.cancel() }
     }
 
-    override suspend fun resetApp() {
+    override suspend fun resetApp(keepOwnerFiles: Boolean) {
         check(
             _state.value is OrchestratorState.ResetRequired ||
                     _state.value is OrchestratorState.Stopped ||
@@ -227,7 +227,7 @@ internal class DefaultOrchestrator(
         // The log file is open and the wipe deletes it (Windows refuses to delete an open file): close the logger first.
         AppLog.reset()
         // The wipe closes the database itself, after reading the key refs it still holds.
-        assembler.storeReset(current?.vault).wipe()
+        assembler.storeReset(current?.vault, keepOwnerFiles).wipe()
         session = null
         // The wipe leaves the lock file (held open throughout); release it now and forget
         // the handle so the next start() re-acquires.

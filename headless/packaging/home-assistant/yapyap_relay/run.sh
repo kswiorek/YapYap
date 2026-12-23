@@ -13,46 +13,69 @@ jq -r '
 ' /data/options.json > /data/relay/userSettings.toml.new
 mv /data/relay/userSettings.toml.new /data/relay/userSettings.toml
 
-# A service is written only once all it needs is there: the relay reads the file whole or not at all.
-jq -r '
-  def set: . != null and . != "";
-  # Pasted values often bring a space along.
-  (.turn_address, .turn_username) |= (if . == null then null else gsub("^ +| +$"; "") end) |
-  # The four public identifiers out of google-services.json: those of the YapYap app, or of the first one in it.
-  (.firebase_google_services // "" | try fromjson catch null | objects // {}) as $services |
-  ([$services | .client[]?] | (map(select(.client_info?.android_client_info?.package_name? == "org.yapyap")) + .)[0])
-    as $client |
-  {
-    projectId: $services.project_info?.project_id?,
-    applicationId: $client.client_info?.mobilesdk_app_id?,
-    apiKey: $client.api_key?[0]?.current_key?,
-    senderId: $services.project_info?.project_number?,
-    serviceAccount: .firebase_service_account
-  } as $gateway |
-  (if (.turn_address | set) and (.turn_username | set) and (.turn_password | set) then
-    (.turn_address | if test(":") then . else . + ":3478" end) as $server |
-    "[iceServer]",
-    "urls = \(["stun:\($server)", "turn:\($server)", "turn:\($server)?transport=tcp"] | @json)",
-    "username = \(.turn_username | @json)",
-    "credential = \(.turn_password | @json)"
-  else empty end),
-  (if [$gateway[] | set] | all then
-    "[pushGateway]",
-    ($gateway | to_entries[] | "\(.key) = \(.value | tostring | @json)")
-  else empty end)
-' /data/options.json > /data/relay/services.toml.new
-mv /data/relay/services.toml.new /data/relay/services.toml
+# The relay reads services.toml whole or not at all, so a service with something wrong in its options is left out, for the
+# other one to work. $1 says what to print: the services' tables, or what is wrong.
+services() {
+  jq -r --arg print "$1" '
+    def set: . != null and . != "";
+    def text: type == "string" and test("[^ \t\r\n]");
+    def json: . // "" | try fromjson catch null | objects // {};
+    # Pasted values often bring a space along.
+    (.turn_address, .turn_username) |= (if . == null then null else gsub("^ +| +$"; "") end) |
 
-# Says $3 when one of the options that $2 names is set and services.toml has no table $1.
-incomplete() {
-  if ! grep -qxF "[$1]" /data/relay/services.toml &&
-    jq -e --arg names "$2" '[.[$names | split(" ")[]] | . != null and . != ""] | any' /data/options.json > /dev/null; then
-    echo "$3"
-  fi
+    (if .turn_address | set | not then null
+    elif .turn_address | test("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$") | not then
+      "turn_address is not a name or an IP address, with \":port\" after it if need be"
+    elif .turn_address | test(":") and (split(":")[1] | tonumber | . < 1 or . > 65535) then
+      "the port in turn_address is not one from 1 to 65535"
+    elif [.turn_username, .turn_password | set] | all | not then
+      "it needs turn_username and turn_password too"
+    elif [.turn_username, .turn_password | utf8bytelength <= 256] | all | not then
+      "turn_username or turn_password is longer than 256 bytes"
+    else "" end) as $turn_problem |
+
+    # The four public identifiers out of google-services.json: those of the YapYap app, or of the first one in it.
+    (.firebase_google_services | json) as $app |
+    ([$app | .client[]?] | (map(select(.client_info?.android_client_info?.package_name? == "org.yapyap")) + .)[0])
+      as $client |
+    {
+      projectId: ($app.project_info?.project_id? // null),
+      applicationId: ($client.client_info?.mobilesdk_app_id? // null),
+      apiKey: ($client.api_key?[0]?.current_key? // null),
+      senderId: ($app.project_info?.project_number? // null | if . == null then . else tostring end)
+    } as $identifiers |
+    (.firebase_service_account | json) as $key |
+    (if [.firebase_google_services, .firebase_service_account | set] | any | not then null
+    elif [$identifiers[] | text and utf8bytelength <= 256] | all | not then
+      "firebase_google_services is not the whole google-services.json of a project with an Android app"
+    elif $key.type != "service_account"
+        or ([$key.project_id, $key.client_email, $key.token_uri, $key.private_key | text] | all | not)
+        or ($key.token_uri | startswith("https://") | not)
+        or ($key.private_key | test("^\\s*-----BEGIN PRIVATE KEY-----[^-]+-----END PRIVATE KEY-----\\s*$") | not) then
+      "firebase_service_account is not the whole private key file (JSON) of a service account"
+    else "" end) as $firebase_problem |
+
+    if $print == "problems" then
+      ($turn_problem | if set then "The TURN server is not offered: \(.)." else empty end),
+      ($firebase_problem | if set then "Firebase is not set up: \(.)." else empty end)
+    else
+      (if $turn_problem == "" then
+        (.turn_address | if test(":") then . else . + ":3478" end) as $server |
+          "[iceServer]",
+          "urls = \(["stun:\($server)", "turn:\($server)", "turn:\($server)?transport=tcp"] | @json)",
+          "username = \(.turn_username | @json)",
+          "credential = \(.turn_password | @json)"
+      else empty end),
+      (if $firebase_problem == "" then
+        "[pushGateway]",
+        ($identifiers | to_entries[] | "\(.key) = \(.value | @json)"),
+        "serviceAccount = \(.firebase_service_account | @json)"
+      else empty end)
+    end
+  ' /data/options.json
 }
-incomplete iceServer "turn_address" \
-  "The TURN server is not offered: it needs turn_username and turn_password too."
-incomplete pushGateway "firebase_google_services firebase_service_account" \
-  "Firebase is not set up: it needs the whole google-services.json and the whole service account key file."
+services tables > /data/relay/services.toml.new
+mv /data/relay/services.toml.new /data/relay/services.toml
+services problems
 
 exec yapyap-relay run --data-dir /data/relay --key-file /data/keys/keyring

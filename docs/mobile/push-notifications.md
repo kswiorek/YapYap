@@ -611,8 +611,9 @@ serviceAccount = '''
 
 - **One path.** `HostedServicesStore` reads and watches the file, `DeviceServicesPublisher` publishes the four identifiers
   from it, and the sender takes its key from it. The desktop's form asks Google about the key and then writes the file.
-- **A file edited by hand has no form to say what is wrong.** So every key the file brings is asked about once
-  (`PushGatewayKeyCheck`), and the answer is logged. It changes nothing: a new key or role can take a while to count.
+- **A file edited by hand has no form to say what is wrong.** So Google is asked about every key the file
+  brings (`PushGatewayKeyCheck`), again and less and less often until it lets the key in, since a new key or role takes a
+  while to count. New answers are logged; nothing else depends on them.
 - **A file that can't be read changes nothing** until it is mended: the gateway stays on the chain. After a restart it has
   no key until then, and answers `UNAVAILABLE`.
 - **The key is in the file in plain text,** like a TURN server's credential, and readable by the user alone. A relay's

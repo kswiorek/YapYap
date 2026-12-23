@@ -5,6 +5,9 @@ package org.yapyap.routing.push.port
  * composition root implements this port.
  */
 internal interface PushGatewayCredentialsProvider {
-    /** The Firebase service-account key file, JSON, as it is now; null when this device has none. */
+    /**
+     * The Firebase service-account key file, JSON, as it is now; null when this device has none, or its
+     * owner's file has not been read since start.
+     */
     fun fcmServiceAccountJson(): String?
 }

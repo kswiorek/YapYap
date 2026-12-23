@@ -2,12 +2,15 @@ package org.yapyap.headless
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
+import org.yapyap.orchestrator.ResetReason
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.SetupResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -56,9 +59,12 @@ class RelayNodeTest {
             return SetupResult(inviteBytes = invite, recoveryKey = null)
         }
 
-        override suspend fun resetApp() {
+        var keptOwnerFiles: Boolean? = null
+
+        override suspend fun resetApp(keepOwnerFiles: Boolean) {
             check(state.value !is OrchestratorState.Running) { "resetApp() refuses a running node" }
             resets++
+            keptOwnerFiles = keepOwnerFiles
             state.value = OrchestratorState.Stopped
         }
 
@@ -105,6 +111,7 @@ class RelayNodeTest {
         val reply = node.handle("reset")
 
         assertEquals(1, orchestrator.resets)
+        assertEquals(false, orchestrator.keptOwnerFiles)
         assertEquals(1, rebinds)
         assertEquals(1, orchestrator.setups.size)
         assertTrue(reply.contains(Base64.encode(invite)))
@@ -134,6 +141,19 @@ class RelayNodeTest {
         assertTrue(status.contains("onboarding: IDLE"))
         assertTrue(status.contains("messages held for others: 3 (4 KB)"))
         assertTrue(status.contains("messages delivered since start: 7"))
+    }
+
+    @Test
+    fun state_inviteExpired_resetsByItself_andKeepsTheOwnersFiles() = runTest {
+        val orchestrator = FakeOrchestrator(fresh = false)
+        val node = node(orchestrator)
+        backgroundScope.launch { node.resetWhenRequired() }
+
+        orchestrator.state.value = OrchestratorState.ResetRequired(ResetReason.ONBOARDING_EXPIRED)
+        runCurrent()
+
+        assertEquals(1, orchestrator.resets)
+        assertEquals(true, orchestrator.keptOwnerFiles)
     }
 
     @Test

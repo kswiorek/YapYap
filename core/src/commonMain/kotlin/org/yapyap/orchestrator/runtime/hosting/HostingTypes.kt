@@ -11,7 +11,10 @@ public data class HostedServicesView(val iceServer: HostedIceServer?, val pushGa
  * A STUN or TURN server: its `stun:`, `turn:` or `turns:` [urls], and the username and credential a TURN server needs.
  * Every member of the network can read all of it.
  */
-public data class HostedIceServer(val urls: List<String>, val username: String?, val credential: String?)
+public data class HostedIceServer(val urls: List<String>, val username: String?, val credential: String?) {
+    /** Leaves out the credential. */
+    override fun toString(): String = "HostedIceServer(urls=$urls)"
+}
 
 /** Why a service was not set up or removed. */
 public sealed interface HostingRefusal {

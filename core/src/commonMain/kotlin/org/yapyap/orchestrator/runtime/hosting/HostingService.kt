@@ -13,8 +13,14 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
  * failures throw.
  */
 public interface HostingService {
-    /** What is set up now, without the secrets that stay on this device; null while the file can't be read. */
+    /**
+     * What is set up, without the push gateway's key; null until the file has been read. While it can't be read, this is
+     * what it last said, and what the network is still offered.
+     */
     public val services: StateFlow<HostedServicesView?>
+
+    /** False while the file can't be read, which refuses every change ([HostingRefusal.FileUnreadable]). */
+    public val fileReadable: StateFlow<Boolean>
 
     /** Offers [server] to the network, in place of the one offered before. */
     public suspend fun setIceServer(server: HostedIceServer): Outcome<HostingRefusal>

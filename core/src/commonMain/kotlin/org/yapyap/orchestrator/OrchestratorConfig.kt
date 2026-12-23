@@ -130,8 +130,16 @@ internal data class OrchestratorConfig(
     val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
     /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
     val handOverOnQuit: Boolean = false,
+    /** Wait before Google is asked again about a push gateway key it hasn't let in, doubling per attempt. */
+    val pushGatewayKeyCheckDelay: Duration = 1.minutes,
+    /** Cap on [pushGatewayKeyCheckDelay]'s doubling. */
+    val pushGatewayKeyCheckMaxDelay: Duration = 1.hours,
 ) {
     init {
+        require(pushGatewayKeyCheckDelay > Duration.ZERO) { "pushGatewayKeyCheckDelay must be > 0" }
+        require(pushGatewayKeyCheckMaxDelay >= pushGatewayKeyCheckDelay) {
+            "pushGatewayKeyCheckMaxDelay must be >= pushGatewayKeyCheckDelay"
+        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
@@ -167,6 +175,10 @@ internal data class OrchestratorConfig(
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
+
+    /** The wait after Google was asked [attempts] times more about the same push gateway key. */
+    fun pushGatewayKeyCheckDelayAfter(attempts: Int): Duration =
+        (pushGatewayKeyCheckDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(pushGatewayKeyCheckMaxDelay)
 }
 
 /** When a desktop hands the messages it received over to the user's phones. */

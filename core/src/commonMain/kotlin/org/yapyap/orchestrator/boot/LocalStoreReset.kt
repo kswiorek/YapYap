@@ -10,7 +10,7 @@ import org.yapyap.crypto.store.KeyStore
  * Terminal offline wipe: enumerates prekey key slots (`spk-*`/`opk-*` IDs from
  * the DB, which the OS keyring cannot list), closes the DB, clears the keyring
  * ([KeyStore.deleteAll] for well-known slots + each enumerated slot), then deletes
- * everything under [dataDirectory] except the lock file (PoC: `vault.db*`, `tor/`,
+ * everything under [dataDirectory] except [keepFileNames] (PoC: `vault.db*`, `tor/`,
  * `state.toml`, `userSettings.toml`, `services.toml`, `logs/` — the user copies out anything worth
  * keeping beforehand). Next `start()` recreates the directories and reopens the
  * database, landing in `SetupRequired` via the boot diagnoser: wiped and
@@ -33,7 +33,8 @@ internal class LocalStoreReset(
     private val collectKeySlots: suspend () -> List<KeySlot> = { emptyList() },
     /**
      * Top-level entries left in place. The data-directory lock file is held open by the
-     * caller during the wipe, and Windows refuses to delete an open file; it holds only a PID.
+     * caller during the wipe, and Windows refuses to delete an open file; it holds only a PID. A
+     * reset nobody asked for also keeps the files the user wrote.
      */
     private val keepFileNames: Set<String> = setOf(DATA_DIR_LOCK_FILE),
 ) {

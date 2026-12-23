@@ -1,14 +1,10 @@
 package org.yapyap.crypto
 
+import org.yapyap.config.replaceOwnerOnlyFile
 import org.yapyap.crypto.store.KeyringSession
 import org.yapyap.crypto.store.KeyringSessionFactory
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * A headless relay's keyring (docs/headless/plan.md §6): one plain file of `(service, account) → secret` entries,
@@ -59,21 +55,10 @@ internal class FileKeyringSessionFactory(private val file: Path) : KeyringSessio
     }
 
     private fun write(entries: Map<Entry, String>) {
-        val directory = file.toAbsolutePath().parent
-        Files.createDirectories(directory)
+        Files.createDirectories(file.toAbsolutePath().parent)
         val text = entries.entries.joinToString("") { (entry, secret) ->
             listOf(entry.service, entry.account, secret).joinToString(" ") { it.toByteArray(Charsets.UTF_8).toHexString() } + "\n"
         }
-        val temporary = Files.createTempFile(directory, ".keyring", ".tmp")
-        try {
-            runCatching { Files.setPosixFilePermissions(temporary, PosixFilePermissions.fromString("rw-------")) }
-            FileChannel.open(temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { channel ->
-                channel.write(ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)))
-                channel.force(true)
-            }
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
+        replaceOwnerOnlyFile(file, text)
     }
 }

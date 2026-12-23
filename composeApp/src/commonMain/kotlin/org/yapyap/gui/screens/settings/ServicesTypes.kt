@@ -85,6 +85,9 @@ data class IceServerForm(
 
     /** An address is given. */
     val complete: Boolean get() = toServer().urls.isNotEmpty()
+
+    /** Leaves out the credential. */
+    override fun toString(): String = "IceServerForm(addresses=$addresses)"
 }
 
 /** How a change the pane started ended, for it to tell the user. */

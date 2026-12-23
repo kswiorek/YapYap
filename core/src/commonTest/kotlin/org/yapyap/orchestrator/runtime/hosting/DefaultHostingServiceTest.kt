@@ -13,7 +13,7 @@ import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.testfixtures.FakeHostedServicesStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DefaultHostingServiceTest {
@@ -74,13 +74,13 @@ class DefaultHostingServiceTest {
 
     @Test
     fun changes_unreadableFile_areRefused() = runTest {
-        store.services.value = null
+        store.fileReadable.value = false
         val refused = Outcome.Refused(HostingRefusal.FileUnreadable)
 
         assertEquals(refused, service.setIceServer(turn))
         assertEquals(refused, service.setPushGateway(FCM_CONFIG, serviceAccount()))
         assertEquals(refused, service.removePushGateway())
-        assertNull(store.services.value)
+        assertEquals(HostedServices(), store.services.value)
     }
 
     @Test
@@ -90,13 +90,16 @@ class DefaultHostingServiceTest {
         runCurrent()
         assertEquals(HostedServicesView(turn, FCM_CONFIG), service.services.value)
 
-        store.services.value = null
+        store.fileReadable.value = false
         runCurrent()
-        assertNull(service.services.value)
+        assertFalse(service.fileReadable.value)
+        assertEquals(HostedServicesView(turn, FCM_CONFIG), service.services.value)
     }
 
     @Test
-    fun hostedPushGateway_toString_leavesTheKeyOut() {
+    fun toString_leavesTheSecretsOut() {
         assertTrue("key-1" !in HostedServices(pushGateway = gateway).toString())
+        assertTrue("secret" !in HostedServices(iceServer = hostedTurn).toString())
+        assertTrue("secret" !in HostedServicesView(turn, null).toString())
     }
 }

@@ -276,7 +276,7 @@ internal class NodeGraph(
     // What this device hosts for the network (docs/headless/plan.md §9.2).
     private val hostedServices =
         DefaultHostedServicesStore(layout.servicesFile, platform.configFileWatcher(layout.servicesFile))
-    private val pushGatewayKeyCheck = PushGatewayKeyCheck(hostedServices, pushGatewayKeys)
+    private val pushGatewayKeyCheck = PushGatewayKeyCheck(hostedServices, pushGatewayKeys, config.orchestratorConfig)
 
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,

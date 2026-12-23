@@ -479,7 +479,8 @@ desktop of the account says its user is active.
   missing record rather than returning a partial one.
 - Private keys and the database master key live in the OS keyring, outside the data directory. Deleting the data
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
-  them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`.
+  them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`; one a
+  relay does by itself also keeps the owner's `userSettings.toml` and `services.toml`.
 - The database is encrypted with the keyring-held master key.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.

@@ -33,7 +33,7 @@ internal interface NodeAssembler {
     suspend fun openVault(scope: CoroutineScope): Vault
 
     /** The wipe for [resetApp][org.yapyap.orchestrator.Orchestrator.resetApp]; [vault] is null when none opened. */
-    fun storeReset(vault: Vault?): LocalStoreReset
+    fun storeReset(vault: Vault?, keepOwnerFiles: Boolean): LocalStoreReset
 }
 
 internal interface Vault {

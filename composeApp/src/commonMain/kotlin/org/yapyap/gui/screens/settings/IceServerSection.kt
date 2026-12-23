@@ -1,7 +1,7 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation

@@ -2,7 +2,7 @@
 <resources>
     <!-- Settings → Services (desktop): docs/headless/plan.md §9.2. The push gateway's own strings are in strings_push.xml. -->
     <string name="settings_nav_services">Services</string>
-    <string name="services_intro">What this device runs for everyone in your network. It suits a device that stays on. The settings are kept in services.toml in the data folder.</string>
+    <string name="services_intro">What this device runs for everyone in your network. It suits a device that stays on. It is kept in services.toml in the data folder; saving here drops comments written into that file.</string>
     <string name="services_push_gateway">Push gateway</string>
     <string name="services_ice_server">TURN server</string>
     <string name="ice_server_intro">Calls and direct links go from device to device. Where a router blocks that, a TURN server carries them. YapYap has none of its own: run one, such as coturn, and enter it here for your whole network.</string>
@@ -14,8 +14,8 @@
     <string name="ice_server_remove_desc">Withdraws the server from your network. The server itself keeps running.</string>
     <string name="ice_server_remove_title">Stop offering this server?</string>
     <string name="ice_server_remove_body">Calls and direct links in your network won't use it any more. The server itself keeps running.</string>
-    <string name="ice_server_toast_configured">Your network now gets this server</string>
-    <string name="ice_server_toast_removed">The server is no longer offered</string>
+    <string name="ice_server_toast_configured">Saved. Your network hears of the server once this device is online</string>
+    <string name="ice_server_toast_removed">Saved. Your network hears of it once this device is online</string>
     <string name="ice_server_setup_title">Offer a TURN server</string>
     <string name="ice_server_setup_addresses">Addresses</string>
     <string name="ice_server_setup_addresses_note">Such as turn:relay.example:3478. Several are separated by spaces, and stun: and turns: addresses work too.</string>

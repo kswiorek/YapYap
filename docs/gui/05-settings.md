@@ -225,8 +225,8 @@ Split into three sub-pages:
 1. **Members** — admin roster (see `04` S9).
 2. **Devices** — self-service devices/account.
 3. **Services** — desktop only (`Capabilities.hostsServices`): what this device hosts for its network, kept in
-   `services.toml` in the data directory (`runtime.hosting`). While that file can't be read the pane says so and offers no
-   change.
+   `services.toml` in the data directory (`runtime.hosting`). While that file can't be read the pane says so, shows what it last
+   said and offers no change.
    - *Push gateway:* whether this device wakes the network's phones through Firebase, what it forwarded and its last
      failure; set up through a form (the four public identifiers, filled in by hand or from `google-services.json`, and
      the service-account key, pasted or picked), which Google checks on saving. Forwarding UnifiedPush is the "Wake

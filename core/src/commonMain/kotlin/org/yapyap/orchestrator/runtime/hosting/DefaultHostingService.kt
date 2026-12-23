@@ -24,6 +24,8 @@ internal class DefaultHostingService(
     private val _services = MutableStateFlow<HostedServicesView?>(null)
     override val services: StateFlow<HostedServicesView?> = _services.asStateFlow()
 
+    override val fileReadable: StateFlow<Boolean> get() = store.fileReadable
+
     fun start(scope: CoroutineScope): Job = scope.launch {
         store.services.collect { hosted -> _services.value = hosted?.let { viewOf(it) } }
     }

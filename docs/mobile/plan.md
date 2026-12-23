@@ -342,7 +342,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - **Design choices from finish C–G:** apostrophe/quote checks and plain `'`/`"`; notification burst window 2 s;
   `qrcode-kotlin` 4.5.0; CameraX 1.5.3 + ZXing 3.5.3; self-managed Telecom; QR slot 280 dp (docs updated).
 - **Push (redesigned 2026-12-21, item 1):** members run push providers with their own Firebase projects, their keys
-  kept in their keyring; UnifiedPush for GrapheneOS / F-Droid; iOS push deferred. Decisions and phases are in
+  kept on the provider; UnifiedPush for GrapheneOS / F-Droid; iOS push deferred. Decisions and phases are in
   [`push-notifications.md`](push-notifications.md). The oldest Android version expected is 13; `minSdk` is 31.
   - A gateway is announced as a device service. `SetDeviceServices` is one global event that lists everything a
     device offers the network: push gateways now, STUN/TURN servers later.

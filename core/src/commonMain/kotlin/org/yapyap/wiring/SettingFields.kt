@@ -330,11 +330,12 @@ internal fun refusalOf(
 internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfig {
     val derivation = deriveChecked(overrides, defaults)
     for ((id, reason) in derivation.rejected) {
+        val secret = FIELDS.any { it.id == id && it is TextField && it.isSecret }
         AppLog.warn(
             component = LogComponent.CONFIG,
             event = LogEvent.CONFIG_INVALID_OVERRIDE,
             message = "Invalid override for $id: $reason",
-            fields = mapOf("override" to overrides[id]),
+            fields = mapOf("override" to if (secret) "(secret)" else overrides[id]),
         )
     }
     return derivation.config

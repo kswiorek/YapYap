@@ -12,6 +12,9 @@ internal data class HostedServices(
     /** What the network is told: [pushGateway] without its key. Ordered by kind, as the chain's list is read back. */
     val offered: List<DeviceService>
         get() = listOfNotNull(iceServer, pushGateway?.let { DeviceService.PushGateway(it.fcm) })
+
+    /** Leaves out the secrets. */
+    override fun toString(): String = "HostedServices(iceServer=${iceServer?.urls}, pushGateway=$pushGateway)"
 }
 
 /**
@@ -34,6 +37,9 @@ internal interface HostedServicesStore {
      * what its owner wants: the last good services stay, and null stands for a file not read since start.
      */
     val services: StateFlow<HostedServices?>
+
+    /** False while the file can't be read, and [services] may be older than it. */
+    val fileReadable: StateFlow<Boolean>
 
     /**
      * Writes what [change] makes of the services in the file now, and returns true. False when that file can't be

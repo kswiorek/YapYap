@@ -23,6 +23,7 @@ sealed interface HostingCall {
  */
 class FakeHostingService : HostingService {
     override val services = MutableStateFlow<HostedServicesView?>(HostedServicesView(null, null))
+    override val fileReadable = MutableStateFlow(true)
 
     val calls = mutableListOf<HostingCall>()
     var refusal: HostingRefusal? = null

@@ -53,27 +53,30 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
     val services by runtime.hosting.services.collectAsState()
     val gatewayStatus by runtime.push.localGatewayStatus.collectAsState()
     val prefs by session.prefsController.prefs.collectAsState()
-    val hosted = services
-    // While the file can't be read the core refuses every change, and nothing is known to show.
-    val editable = !LocalReadOnly.current && hosted != null
+    val readable by runtime.hosting.fileReadable.collectAsState()
+    // The core refuses every change of a file it can't read.
+    val editable = !LocalReadOnly.current && readable
 
     PaneTitle(stringResource(Res.string.settings_nav_services))
     BasicText(
         stringResource(Res.string.services_intro),
         style = yapType.bodySm.copy(color = yapColors.textMuted),
     )
-    if (hosted == null) InlineError(RefusalText.hostingText(HostingRefusal.FileUnreadable))
-    SectionLabel(stringResource(Res.string.services_push_gateway))
-    PushGatewaySection(
-        configured = hosted?.pushGateway,
-        status = gatewayStatus,
-        timestamps24h = prefs.chat.timestamps24h,
-        busy = state.busy,
-        editable = editable,
-        controller = controller,
-    )
-    SectionLabel(stringResource(Res.string.services_ice_server))
-    IceServerSection(hosted?.iceServer, state.busy, editable, controller)
+    if (!readable) InlineError(RefusalText.hostingText(HostingRefusal.FileUnreadable))
+    // Null until the file has been read: nothing is known to show.
+    services?.let { hosted ->
+        SectionLabel(stringResource(Res.string.services_push_gateway))
+        PushGatewaySection(
+            configured = hosted.pushGateway,
+            status = gatewayStatus,
+            timestamps24h = prefs.chat.timestamps24h,
+            busy = state.busy,
+            editable = editable,
+            controller = controller,
+        )
+        SectionLabel(stringResource(Res.string.services_ice_server))
+        IceServerSection(hosted.iceServer, state.busy, editable, controller)
+    }
 
     state.gatewayForm?.let { form ->
         SettingsDialog { GatewaySetupDialog(form, state.busy, controller, session, scope) }

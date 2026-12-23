@@ -1,13 +1,19 @@
 package org.yapyap.wiring
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
+import org.yapyap.config.JvmConfigFileWatcher
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.AppLogger
 import org.yapyap.logging.LogComponent
@@ -21,6 +27,7 @@ import org.yapyap.transport.push.serviceAccountJson
 import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -28,6 +35,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class DefaultHostedServicesStoreTest {
 
@@ -47,7 +56,7 @@ class DefaultHostedServicesStoreTest {
     private fun store() = DefaultHostedServicesStore(
         Path(file.path),
         object : ConfigFileWatcher {
-            override fun changes(): Flow<Unit> = edits.receiveAsFlow()
+            override fun changes(): Flow<Unit> = edits.receiveAsFlow().onStart { emit(Unit) }
         },
     )
 
@@ -135,12 +144,50 @@ class DefaultHostedServicesStoreTest {
         file.writeText("[iceServer\nurls = []")
         edits.send(Unit)
         assertFalse(store.update { HostedServices() })
+        assertFalse(store.fileReadable.value)
         assertEquals("[iceServer\nurls = []", file.readText())
         assertEquals(HostedServices(iceServer = stun), store.services.value)
 
         file.writeText("")
         edits.send(Unit)
         store.services.first { it == HostedServices() }
+        assertTrue(store.fileReadable.value)
+    }
+
+    @Test
+    fun edit_stillBeingCopied_takesNoServiceDown() = runTest {
+        val whole = "[iceServer]\nurls = [\"stun:relay.example\"]"
+        file.writeText(whole)
+        val store = started()
+        val seen = mutableListOf<HostedServices?>()
+        backgroundScope.launch { store.services.collect { seen += it } }
+        store.services.first { it != null }
+
+        file.writeText("")
+        edits.send(Unit)
+        delay(500.milliseconds)
+        file.writeText(whole)
+        edits.send(Unit)
+        delay(10.seconds)
+
+        assertTrue(HostedServices() !in seen)
+        assertEquals(HostedServices(iceServer = stun), store.services.value)
+    }
+
+    @Test
+    fun start_withTheSystemsWatcher_seesAnEditAndAReplacement() = runBlocking {
+        val store = DefaultHostedServicesStore(Path(file.path), JvmConfigFileWatcher(Path(file.path)))
+        val watching = store.start(this)
+        withTimeout(20.seconds) {
+            store.services.first { it == HostedServices() }
+            file.writeText("[iceServer]\nurls = [\"stun:relay.example\"]")
+            store.services.first { it == HostedServices(iceServer = stun) }
+
+            val other = File(dir, "other.toml").apply { writeText("") }
+            Files.move(other.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            store.services.first { it == HostedServices() }
+        }
+        watching.cancel()
     }
 
     @Test
@@ -168,6 +215,7 @@ class DefaultHostedServicesStoreTest {
             gatewayTable(key.replace("private_key\"", "private_kex\"")),
             gatewayTable(key).replace("'''", "\""),
             "[somethingNew]\na = 1",
+            "[iceServer]\nurls = [\"stun:relay.example\"]\ncredential = \"TOP-SECRET\\u12\"",
         )
         try {
             for (mistake in mistakes) {

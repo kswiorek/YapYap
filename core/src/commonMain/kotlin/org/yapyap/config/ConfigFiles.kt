@@ -4,7 +4,6 @@ import kotlinx.io.Buffer
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
-import kotlinx.io.writeString
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -29,23 +28,11 @@ internal fun readConfigFile(file: Path): String? {
 
 /**
  * Replaces [file] whole: a power cut in the middle leaves the old file, not an empty one. What is written may be a
- * secret, so only the user who runs YapYap can read it.
+ * secret, so only the user who runs YapYap can read it, from the first byte on.
+ *
+ * @throws Exception when it can't be written; [file] is as it was then.
  */
-internal fun replaceConfigFile(file: Path, text: String) {
-    val temporary = Path("$file.tmp")
-    SystemFileSystem.sink(temporary).close()
-    restrictToOwner(temporary)
-    val buffer = Buffer()
-    buffer.writeString(text)
-    SystemFileSystem.sink(temporary).use { sink ->
-        sink.write(buffer, buffer.size)
-        sink.flush()
-    }
-    SystemFileSystem.atomicMove(temporary, file)
-}
-
-/** Takes other users' access to [file] away, where the system's files have such rights. */
-internal expect fun restrictToOwner(file: Path)
+internal expect fun replaceConfigFile(file: Path, text: String)
 
 internal fun logConfigReadError(file: Path, error: Exception) {
     AppLog.error(

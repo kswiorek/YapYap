@@ -26,7 +26,7 @@
     <string name="push_gateway_disable_desc">Withdraws the gateway from your network and deletes its key from this device.</string>
     <string name="push_gateway_disable_title">Turn off the push gateway?</string>
     <string name="push_gateway_disable_body">It is withdrawn from your network and its key is deleted from this device. Phones that use its Firebase project are woken by another device that has it, or only by their own sync.</string>
-    <string name="push_gateway_toast_configured">The push gateway is set up with Firebase</string>
+    <string name="push_gateway_toast_configured">Google accepted the key, and the push gateway is saved</string>
     <string name="push_gateway_toast_disabled">The push gateway is off</string>
     <string name="push_gateway_setup_title">Set up Firebase</string>
     <string name="push_gateway_setup_help">In the Firebase console, add an Android app with the package %1$s to your project and download its google-services.json. The key is under Project settings → Service accounts → Generate new private key.</string>

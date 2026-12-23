@@ -49,7 +49,7 @@ class FakeOrchestrator : Orchestrator {
 
     override suspend fun completeSetup(intent: SetupIntent): SetupResult = error("not used by the background runner")
 
-    override suspend fun resetApp() {
+    override suspend fun resetApp(keepOwnerFiles: Boolean) {
         error("not used by the background runner")
     }
 

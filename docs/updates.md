@@ -177,6 +177,7 @@ Two rules shape the N list beyond tuning:
 | `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
 | `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay`, `stopSendWait` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
+| `pushGatewayKeyCheckDelay`, `pushGatewayKeyCheckMaxDelay` | — | I | how often this device asks Google again about its push gateway's key |
 | `notifyMyPhone`, `handOverOnQuit` | **U** (new) | U | when this desktop gets the user's own phones woken ([push-notifications.md](mobile/push-notifications.md) §5.3); shown in Notifications on a desktop |
 
 ### CryptoSessionConfig

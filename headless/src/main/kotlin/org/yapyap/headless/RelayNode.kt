@@ -14,7 +14,7 @@ import kotlin.io.encoding.Base64
  * The relay's lifecycle around its [orchestrator] (docs/headless/plan.md §10): it starts the node and, while it has
  * no account, sets it up at once as a device to be added to its owner's account, [announce]-ing the invite; it answers
  * the control socket's verbs; and it resets itself when the node can only go on from scratch (an invite that expired,
- * a relay removed from its account). [onReset] runs after a reset wiped the data directory; [onStop] when a client
+ * a relay removed from its account), which keeps the settings and services its owner wrote. [onReset] runs after a reset wiped the data directory; [onStop] when a client
  * asks the node to stop; [onFailed] when the node could not come back from a reset, and only a new process can help.
  */
 internal class RelayNode(
@@ -39,7 +39,7 @@ internal class RelayNode(
         }
 
         ControlVerb.RESET -> lock.withLock {
-            resetLocked()
+            resetLocked(keepOwnerFiles = false)
             when (val state = orchestrator.state.value) {
                 is OrchestratorState.Failed -> "error: the relay did not start after the reset: ${state.cause.message}\n"
                 else -> "Reset done. ${inviteText()}"
@@ -59,7 +59,7 @@ internal class RelayNode(
                 when (state.reason) {
                     ResetReason.ONBOARDING_EXPIRED, ResetReason.SELF_BANNED -> {
                         announce("The node needs a reset (${state.reason}); resetting.")
-                        lock.withLock { resetLocked() }
+                        lock.withLock { resetLocked(keepOwnerFiles = true) }
                     }
 
                     ResetReason.INCONSISTENT_STORAGE ->
@@ -85,11 +85,11 @@ internal class RelayNode(
         }
     }
 
-    private suspend fun resetLocked() {
+    private suspend fun resetLocked(keepOwnerFiles: Boolean) {
         // A running node refuses the wipe; stop() is a no-op in the states that already allow it.
         orchestrator.stop()
         try {
-            orchestrator.resetApp()
+            orchestrator.resetApp(keepOwnerFiles)
             invite = null
             onReset()
             startLocked()

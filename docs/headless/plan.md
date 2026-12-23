@@ -210,9 +210,14 @@ line, and also prints every line to the console.
       `SetDeviceServices` whenever the committed list differs from it, in every mode. Only the writer differs: the desktop's
       Settings → Services (`HostingService`), a relay's owner with an editor, or the Home Assistant add-on's `run.sh`.
     - **Whole or not at all:** a mistake anywhere in the file, an unknown name included, is logged, and nothing is published
-      or withdrawn until it is mended. A missing file means no services.
+      or withdrawn until it is mended. A missing file means no services. The file is taken
+      only once it has stayed the same for a second, so one that is still being copied withdraws nothing.
     - **Secrets are in it in plain text.** The app and the add-on write it readable by the user alone; an owner who
-      creates it by hand does the same (`chmod 600`).
+      puts it there by hand does the same, and makes it the relay's user's own:
+      `sudo install -o yapyap -g yapyap -m 600 services.toml /var/lib/yapyap/data/`.
+    - **Saving in the form writes the file anew,** without the comments in it.
+    - **A reset the relay does by itself** (an expired invite, removal from its account) keeps this file and
+      `userSettings.toml`; `reset --yes` and the app's reset delete them.
     - The settings of v0.4.0 (`[Services]` in `userSettings.toml`) are not read any more: enter the server once again. The
       add-on's options stayed, so a Home Assistant relay carries on by itself.
 - The coturn install itself is separate and optional (distribution package plus a config template in the `:headless`
@@ -234,7 +239,7 @@ control socket.
 
 - **Socket:** a Unix domain socket in the data directory (`control.sock`, mode 0600), through the JDK's
   `UnixDomainSocketAddress` with `ServerSocketChannel`/`SocketChannel` (no new library). Line-oriented text commands and
-  replies. Recreated after a reset (a reset wipes the data directory except `app.lock`).
+  replies. Recreated after a reset (a reset wipes the data directory except `app.lock`, and the owner's files on one the relay does by itself).
 - **Verbs:**
     - `run` — start the node. On `SetupRequired` it starts the add-device onboarding at once and logs the invite.
     - `invite` — while onboarding is pending, print the invite as a terminal QR (half-block characters over
@@ -290,7 +295,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
   (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
   The add-on's `run.sh` writes `userSettings.toml` (storage, policy file) and `services.toml` (TURN server, Firebase)
-  whole from its options at every start.
+  whole from its options at every start, leaving out a service with something wrong in its options. The add-on's Dockerfile
+  has to name an image that reads `services.toml` (the first release after 0.4.0) once this is on `master`.
   `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
   `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an
   auto-created AppCDS archive in the state directory. `jdeps`: `java.desktop` came only from qrcode-kotlin's unused
