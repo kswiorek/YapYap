@@ -26,6 +26,7 @@ import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.testfixtures.FakeOwnDevices
+import org.yapyap.testfixtures.NoopPresence
 import org.yapyap.testfixtures.quietReadTracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +47,7 @@ class DefaultPushServiceTest {
             onboardingState = onboarding,
             pushGatewaySetup = world.setup,
             pushGateway = world.gateway,
+            presence = NoopPresence(),
             ownDevices = ownDevices,
             phoneHandover = PhoneHandover(ownDevices, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
         )

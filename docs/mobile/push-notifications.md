@@ -523,7 +523,8 @@ device can serve. What changes:
 
 ### 1.5 When nobody can wake them
 
-If a message's wake has no linked provider to ask, the core lists the account in a `StateFlow` on `runtime.push`. The
+If a message's wake has no linked provider to ask, or all that are linked have declined, the core lists the account in a
+`StateFlow` on `runtime.push` (`unwakeableAccounts`), unless another phone of the account needs no wake. The
 GUI shows one quiet line in that DM ("Their phone can't be notified right now. They'll get this when it next syncs.").
 It shows in DMs only and clears by itself.
 
@@ -1073,8 +1074,11 @@ under the same rule. "Not on the lock screen" replaces the text of a message tha
 
 ### - [ ] Phase 6: finish (D7, D9, D10)
 
+Steps 1 and 3 are done (2026-12-23); 2 and 4 wait for the owner's tests.
+
 1. The accounts nobody can wake, as a `StateFlow` on `runtime.push` read from the wakes already waiting, and the line in
-   DMs.
+   DMs. **As built:** `DefaultPushWakes.unwakeableAccounts`, up through `Presence` to `PushService`; a provider that took
+   a push without the phone showing up counts as able to wake it, since the phone may just be off.
 2. The setup's "join this project" flow, only after the owner's test with two Firebase projects.
 3. The remaining docs: `docs/guide.md` §4 and §6–§8, `docs/gui-api.md`, `docs/gui/05-settings.md`, the standards
    `delivery.md`, `design-constraints.md` and `background-work.md`, `.maister/docs/project/*`, and `plan.md`.

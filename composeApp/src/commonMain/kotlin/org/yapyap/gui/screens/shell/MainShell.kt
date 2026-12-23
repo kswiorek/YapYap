@@ -246,6 +246,7 @@ private fun ShellContent(
     val ringsHere by remember(runtime) { session.ringsHere(runtime) }.collectAsState(false)
     val hintWindow = prefs.chat.catchUpHintWindow
     val loadingNewest by remember(runtime, hintWindow) { catchingUp(runtime.messaging.missingNewest, hintWindow) }.collectAsState(emptySet())
+    val unwakeable by runtime.push.unwakeableAccounts.collectAsState()
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
@@ -877,6 +878,7 @@ private fun ShellContent(
                     inView = shellWatched && !overlayOpen && fullView == null && pendingOpen == null &&
                             !(compact && showRight),
                     loadingNewest = roomId in loadingNewest,
+                    unwakeable = item.details.type == RoomType.DIRECT && item.details.directAccount in unwakeable,
                     onRoomRef = ::select,
                     activePanel = panel.takeIf { showRight },
                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },

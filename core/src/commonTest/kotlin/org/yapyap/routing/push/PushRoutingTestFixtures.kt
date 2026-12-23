@@ -42,6 +42,9 @@ internal val OWN_PHONE_DEVICE = PeerId("pushownphonedevice")
 internal val OWN_DESKTOP_DEVICE = PeerId("pushowndesktopdevice")
 internal val STRANGER_DEVICE = PeerId("pushstrangerdevice")
 
+/** The account of [PHONE_DEVICE] and its other phones, desktop and relay. */
+internal val PHONE_ACCOUNT = AccountId("push-phone-account")
+
 internal val OTHER_GATEWAY_ENDPOINT = TorEndpoint(onionAddress = "othergateway.onion", port = 80)
 
 /** A WebPush key pair's public point and auth secret in the right shapes; nothing decrypts with them here. */
@@ -79,7 +82,7 @@ internal class PushTestWorld(
         peersByAccount = mapOf(
             AccountId("push-local-account") to listOf(LOCAL_DEVICE, OWN_PHONE_DEVICE, OWN_DESKTOP_DEVICE),
             AccountId("push-sender-account") to listOf(SENDER_DEVICE),
-            AccountId("push-phone-account") to listOf(
+            PHONE_ACCOUNT to listOf(
                 PHONE_DEVICE, SECOND_PHONE_DEVICE, THIRD_PHONE_DEVICE, DESKTOP_DEVICE, RELAY_DEVICE,
             ),
             AccountId("push-gateway-account") to listOf(OTHER_GATEWAY_DEVICE),

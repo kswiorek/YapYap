@@ -271,6 +271,7 @@ internal class DefaultRouter(
         pingProvider = pingProvider,
         syncing = messageService.syncing,
         delivering = combine(outboxProcessor.awaitingFirstAck, pushWakes.busy) { unconfirmed, waking -> unconfirmed || waking },
+        unwakeableAccounts = pushWakes.unwakeableAccounts,
     )
 
     private val fileService = FileService(

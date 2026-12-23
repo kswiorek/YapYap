@@ -43,6 +43,7 @@ internal class PresenceService(
     /** The message pull path's share, and the outbox's with the push wakes', of [activity]. */
     private val syncing: Flow<Boolean>,
     private val delivering: Flow<Boolean>,
+    override val unwakeableAccounts: StateFlow<Set<AccountId>>,
 ) : Presence, RouterService {
 
     // Account-level by design: the resolver maps each online device to its account here, so

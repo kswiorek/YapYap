@@ -331,6 +331,7 @@ internal class DefaultOrchestratorRuntime(
         onboardingState = onboardingProvider.state,
         pushGatewaySetup = pushGatewaySetup,
         pushGateway = pushGateway,
+        presence = presence,
         ownDevices = ownDevices,
         phoneHandover = PhoneHandover(ownDevices, readTracker, orchestratorConfig),
     )

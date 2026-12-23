@@ -37,8 +37,8 @@
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
   platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
   for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are in progress
-  (`docs/mobile/plan.md` item 1: built as P0–P9, reviewed, and redesigned 2026-12-21; the redesign's phases 0–6 in
-  `docs/mobile/push-notifications.md` are not implemented yet), then the owner-led real-phone session, battery and first
+  (`docs/mobile/plan.md` item 1: built as P0–P9, reviewed, redesigned 2026-12-21 and rebuilt by 2026-12-23; left are the
+  owner's real-phone runs and the "join this project" setup in `docs/mobile/push-notifications.md` Phase 6), then the owner-led real-phone session, battery and first
   tagged release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
@@ -66,9 +66,8 @@
   fixes, speaking ring, invite QR + Android QR scanner, self-managed Telecom calls and the post-merge cleanup/spaces
   phone work; `core:connectedAndroidDeviceTest` passed 18/18 and the Compact emulator walkthrough was recorded
   (2026-12-18). Phase H done 2026-12-18: owner set the four release secrets, CI built the signed APKs and the app
-  installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (in
-  progress: core side P1–P5, Android reception P6, the push background mode P7, the settings P8 and P9's docs
-  done; P9's real-phone matrix and Stage 2 decision are the owner's)**, then the owner-led real-phone session,
+  installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (the
+  redesign is built; its real-phone matrix and the test with two Firebase projects are the owner's)**, then the owner-led real-phone session,
   battery measurement and first tagged release/F-Droid (old android-finish/follow-ups docs were consolidated into
   it).
 

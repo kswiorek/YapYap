@@ -47,7 +47,8 @@ periodic sync (guide.md §6). There is no YapYap push server either. Any member 
 push gateway with a Firebase project; desktops and relays forward UnifiedPush without setup. The service-account key
 stays in that node's keyring, and the chain carries only public identifiers (`SetDeviceServices`). Gateways that can
 reach a phone are interchangeable: a phone publishes where it is woken, never by whom, so no gateway is a single point of
-failure. A network may have several, or none.
+failure. A network may have several, or none. While none that reaches a phone is linked, the sender sees so in the DM and
+nothing fails.
 
 The two push paths trade differently, and the user picks (both in the `play` build, UnifiedPush only in `foss`):
 
@@ -65,6 +66,7 @@ Evidence:
 
 - guide.md §6: a wake that reaches nobody "is a latency problem, never a loss".
 - push-notifications.md §2.1: "The phone publishes its project, not a provider."
+- push-notifications.md §1.5: "The GUI shows one quiet line in that DM"; D9 rejects an error on send.
 - push-notifications.md §2.2: VAPID is removed; a gateway posts only to `https` URLs that resolve to a public address.
 - guide.md §7: `KeySlot.PushGatewayFcmServiceAccount` is "never in the database, the settings or the chain".
 - push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or

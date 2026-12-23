@@ -1,6 +1,6 @@
 # Mobile — consolidated plan, state and remaining work
 
-Status updated 2026-12-21. This is the **single mobile document** (apart from push notification details in
+Status updated 2026-12-23. This is the **single mobile document** (apart from push notification details in
 [`push-notifications.md`](push-notifications.md)): it replaces the former `plan.md`,
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` (merged here and removed 2026-12-18).
 
@@ -8,8 +8,8 @@ Status updated 2026-12-21. This is the **single mobile document** (apart from pu
   follow-up pragmatic reviews), spaces-on-a-phone gaps. Phase H was completed by the owner 2026-12-18: GitHub
   secrets set, CI built the signed release APKs and the app installs fine; master's tag-driven versioning is merged.
 - **Next:** push notifications + proper process management, so the app does not have to run in the background all the
-  time. Built once (P0–P9), then reviewed and **redesigned 2026-12-21**; the new design is built up to
-  phase 4 (see [What is left](#what-is-left), item 1).
+  time. Built once (P0–P9), then reviewed and **redesigned 2026-12-21**; the new design is built,
+  but for what needs the owner's tests (see [What is left](#what-is-left), item 1).
 - **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
   10–13 are outlined for later on a Mac.
 
@@ -27,7 +27,8 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 
 - [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first
   build (P0–P9). The design, its phases 0–6 and the real-phone matrix are in
-  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23) and phases 1–5 are built. Next: phase 6.
+  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23) and phases 1–6 are built. Left: the
+  test with two Firebase projects (then the "join this project" setup) and the real-phone matrix, both the owner's.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -36,7 +37,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
-### 1. Push notifications and proper process management — IN PROGRESS (redesigned, phases 1–5 built)
+### 1. Push notifications and proper process management — IN PROGRESS (redesigned and built; owner's tests left)
 
 A phone sleeps until a push wakes it. Volunteers run push providers with their own Firebase project, and UnifiedPush
 serves phones without Google services. Wakes are retried across providers on the core's existing asking loop, a desktop

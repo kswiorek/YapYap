@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -139,6 +140,14 @@ internal class DefaultPushWakes(
 
     private val busyFlow = MutableStateFlow(false)
 
+    private val _unwakeableAccounts = MutableStateFlow<Set<AccountId>>(emptySet())
+
+    /** [org.yapyap.routing.router.Presence.unwakeableAccounts]. */
+    val unwakeableAccounts: StateFlow<Set<AccountId>> = _unwakeableAccounts.asStateFlow()
+
+    /** Something [unwakeableAccounts] depends on changed. */
+    private val unwakeableStale = Channel<Unit>(Channel.CONFLATED)
+
     /** Whether a wake waits for its first try or for a provider's answer; written with [busy]. */
     private val asking = MutableStateFlow(false)
 
@@ -203,6 +212,16 @@ internal class DefaultPushWakes(
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 ctx.peerLinks.linkUps.collect { post(Event.LinkUp(it.peer)) }
             },
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                merge(ctx.peerLinks.linkUps, ctx.peerLinks.linkDowns).collect { unwakeableStale.trySend(Unit) }
+            },
+            scope.launch {
+                for (signal in unwakeableStale) {
+                    guarded(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Accounts nobody can wake not found", level = LogLevel.WARN) {
+                        _unwakeableAccounts.value = findUnwakeableAccounts()
+                    }
+                }
+            },
             scope.launch { outbox.doubtfulDeliveries.collect { post(Event.Doubtful(it)) } },
             scope.launch {
                 for (event in events) {
@@ -210,6 +229,7 @@ internal class DefaultPushWakes(
                         handle(event, groupScope)
                     }
                     unhandled.update { it - 1 }
+                    unwakeableStale.trySend(Unit)
                 }
             },
         )
@@ -289,12 +309,23 @@ internal class DefaultPushWakes(
         }
     }
 
+    /** The accounts of phones a message waits for, when none of the account's phones that take pushes can be woken now. */
+    private suspend fun findUnwakeableAccounts(): Set<AccountId> {
+        val waiting = lock.withLock { wakes.keys.filter { it.kind == WakeKind.MESSAGE } }
+        val unwakeable = waiting.filter { strategy.nobodyToAsk(it) }.map { it.phone }.toSet()
+        return unwakeable.mapNotNull { ctx.devices.getAccountIdForDevice(it) }.toSet().filterTo(mutableSetOf()) { account ->
+            ctx.devices.getAllPeerDevicesForAccount(account, Audience.USERS)
+                .all { it in unwakeable || ctx.devices.getPushTarget(it) == null }
+        }
+    }
+
     /** Runs [block] under [lock], and then sets [busy] and [asking] by what it left. */
     private suspend fun <T> changing(block: () -> T): T = lock.withLock {
         block().also {
             asking.value = wakes.values.any { !it.tried || it.attempt in attempts }
             busyFlow.value = asking.value || awaitingDesktop.isNotEmpty() || deferredAwaitingDesktop.isNotEmpty() ||
                 wakes.values.any { it.arriving }
+            unwakeableStale.trySend(Unit)
         }
     }
 
@@ -414,6 +445,11 @@ internal class DefaultPushWakes(
                 }
             }
 
+            override suspend fun addDeclined(id: WakeKey, device: PeerId) {
+                rowsInMemory.addDeclined(id, device)
+                unwakeableStale.trySend(Unit)
+            }
+
             override suspend fun setWaiting(id: WakeKey, device: PeerId, until: Instant) {
                 rowsInMemory.setWaiting(id, device, until)
                 // Looked at when the wait ends, not when the backoff does.
@@ -449,6 +485,20 @@ internal class DefaultPushWakes(
             if (hasPoint(id)) return true
             // Unless it was filed again while this was being decided.
             return lock.withLock { wakes[id]?.let { it.ended = it.filedAt == filedAt; !it.ended } == true }
+        }
+
+        /**
+         * Whether [id] still has a point and was tried, but no provider that can reach the phone is linked or all that
+         * are have declined. One that took a push without the phone showing up counts as able to: the phone may be off.
+         */
+        suspend fun nobodyToAsk(id: WakeKey): Boolean {
+            val stuck = lock.withLock {
+                wakes[id]?.let { it.tried && !it.arriving && it.attempt !in attempts && it.withoutResult.isEmpty() } == true
+            }
+            if (!stuck || !hasPoint(id)) return false
+            val declined = ledger.declinedDevices(id)
+            if (ctx.localDeviceId !in declined && canServeHere(id)) return false
+            return candidateDevices(id).none { it !in declined && ctx.peerLinks.linksOf(it).isNotEmpty() }
         }
 
         private suspend fun hasPoint(id: WakeKey): Boolean {

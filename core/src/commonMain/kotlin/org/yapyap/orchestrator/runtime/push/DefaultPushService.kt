@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.push.PushGatewayGate
 import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DeviceService
@@ -27,6 +28,7 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.OwnDevices
+import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.PushGatewayStats
 
 /**
@@ -41,6 +43,7 @@ internal class DefaultPushService(
     private val onboardingState: StateFlow<OnboardingState>,
     private val pushGatewaySetup: PushGatewaySetup,
     private val pushGateway: LocalPushGateway,
+    private val presence: Presence,
     private val ownDevices: OwnDevices,
     private val phoneHandover: PhoneHandover,
 ) : PushService {
@@ -79,6 +82,8 @@ internal class DefaultPushService(
         collectJob = null
         phoneHandover.stop()
     }
+
+    override val unwakeableAccounts: StateFlow<Set<AccountId>> get() = presence.unwakeableAccounts
 
     override val activeElsewhere: StateFlow<Boolean> get() = ownDevices.activeElsewhere
 

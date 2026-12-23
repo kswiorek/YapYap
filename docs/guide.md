@@ -82,6 +82,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
 - Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
   there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
+- Keeps what the account has read (`orchestrator/read`, §4 there) and exchanges it with the account's other devices, so
+  that a phone woken for a message read elsewhere stays quiet.
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
 
 ### Router — "get this payload there"
@@ -91,12 +93,14 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
   call presence, handed up per sending device under an opaque handle, never a `PeerId` to address; and which
   local media sources go to which handles, kept applied on the WebRTC sessions), plus `pushGateway`
-  (`LocalPushGateway`: this device's push-gateway stats and a credential reload, for the gateway setup).
+  (`LocalPushGateway`: this device's push-gateway stats and a credential reload, for the gateway setup) and `ownDevices`
+  (`OwnDevices`: whether the user is active on another desktop of the account, the calls declined there, and waking the
+  account's own phones).
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
 - Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per
-  account only** (`onlineAccounts`); which device carries an account stays inside the router.
+  account only** (`onlineAccounts`, and `unwakeableAccounts`, whose phones no linked push gateway can wake); which device carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).
@@ -337,7 +341,13 @@ account, a call starting to ring); the orchestrator decides that, and the router
 A wake is owed once a message could not be handed to the phone directly, unless a desktop of the same account confirms
 it (`outbox.push_wake`, so it survives a restart). It ends when the phone links. Until then the gateways that can reach
 the phone are asked in turn: one that declines, stays silent, or whose push brought no phone in time makes way for the
-next, and one whose push the service took is not asked again until something new is owed.
+next, and one whose push the service took is not asked again until something new is owed. While no gateway that reaches
+the phone is linked, the account shows in `Presence.unwakeableAccounts`, and the GUI says so in its DM.
+
+A desktop that confirms a message takes responsibility for it, so nobody wakes the account's phones for it. When its
+user is away, or leaves with the message unread, the desktop has the phones woken itself, by the user's "Notify my
+phone" setting, through the same `PushWakes`. A phone woken by push alerts; one that synced by itself stays quiet while a
+desktop of the account says its user is active.
 
 - Sync is split along the same line as everything else. The orchestrator owns **what** is missing, which
   accounts may hold it, and what may be served to whom (`pending_syncs`, the serve gate). The router owns **asking**:
@@ -441,7 +451,8 @@ next, and one whose push the service took is not asked again until something new
   on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads. The rule
   covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
   takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing
-  indicator and call presence go only over an open link, or not at all. An ACK or NACK answers over the link
+  indicator, call presence and what the account's own devices tell each other (`OWN_DEVICE_STATE`) go only over an open
+  link, or not at all. An ACK or NACK answers over the link
   the packet came in on.
 - Unknown devices: an ACK/NACK from a device with no row is accepted only when it refers to a bootstrap packet
   in our outbox addressed to exactly that device (a recovering device can't verify its sponsor's hop signature yet;
@@ -560,8 +571,9 @@ Not done yet:
   the release version. The
   iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
   wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No wake has been delivered on a
-  real phone yet. A redesign (December 2026) is landing phase by phase; sending wakes follows it, and
-  [`mobile/push-notifications.md`](mobile/push-notifications.md) says what is still the first build. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  real phone yet. The redesign of December 2026 is
+  built ([`mobile/push-notifications.md`](mobile/push-notifications.md)), but for the setup flow that joins another
+  member's Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's

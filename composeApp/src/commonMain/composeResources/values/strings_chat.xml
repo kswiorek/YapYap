@@ -8,6 +8,7 @@
     <string name="chat_load_newer_failed">Couldn't load newer messages.</string>
     <string name="chat_message_unavailable">That message is not available.</string>
     <string name="chat_loading_new">Loading new messages…</string>
+    <string name="chat_unwakeable">Their phone can't be notified right now. They'll get this when it next syncs.</string>
     <string name="chat_gap_not_loaded">messages not loaded</string>
     <string name="chat_unreadable_message">Message from a newer version of YapYap</string>
     <string name="mention_unknown_name">unknown</string>

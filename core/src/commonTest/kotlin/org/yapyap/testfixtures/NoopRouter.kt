@@ -81,6 +81,7 @@ internal open class NoopBootstrapCarrier : BootstrapCarrier {
 
 /** [Presence] with nobody online. */
 internal open class NoopPresence : Presence {
+    override val unwakeableAccounts: StateFlow<Set<AccountId>> = MutableStateFlow(emptySet())
     override val onlineAccounts: Flow<Set<AccountId>> = emptyFlow()
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
         MutableStateFlow(LocalTransportStatus.WarmingUp)

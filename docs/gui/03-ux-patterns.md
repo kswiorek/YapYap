@@ -140,6 +140,10 @@ Above the composer, 12 px muted, height 24, fades in/out:
 
 Source: `messaging.typingState[roomId]` minus the local account.
 
+Two more muted lines share this place above the composer, each while it holds: `Loading new messages…`
+(`messaging.missingNewest`, for the first minutes), and in a DM `Their phone can't be notified right now. They'll get
+this when it next syncs.` (`push.unwakeableAccounts`).
+
 ### 1.9 Scrolling
 
 - Stick to bottom when the user is within 40 px of it.

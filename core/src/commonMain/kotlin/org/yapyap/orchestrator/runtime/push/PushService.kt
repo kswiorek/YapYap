@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime.push
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -25,6 +26,13 @@ public interface PushService {
 
     /** Where this device is woken. */
     public val localTarget: StateFlow<LocalPushTargetView>
+
+    /**
+     * The accounts a message of this device waits for whose phones nobody can wake right now: no provider that reaches
+     * them is linked. They get it when they next sync. An account leaves the set by itself, once a provider links or
+     * the message has arrived.
+     */
+    public val unwakeableAccounts: StateFlow<Set<AccountId>>
 
     /** This device as an FCM provider. */
     public val localGatewayStatus: StateFlow<LocalPushGatewayStatus>

@@ -80,7 +80,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
   onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `push/` sets this device up as a
   push gateway (the keyring key plus its `SetDeviceServices` entry, which `DeviceServicesPublisher` keeps in step with
-  the keyring)
+  the keyring) and hands messages over to the user's phones when they are away (`PhoneHandover`); `read/` keeps what the
+  account has read, shared between its devices
 - **Key files**: `OrchestratorRuntime.kt`, `DagEngine.kt`, `fold/`, `pipeline/`, `onboarding/`, `sync/`, `runtime/`
 
 ### Router (`org.yapyap.routing.*`)

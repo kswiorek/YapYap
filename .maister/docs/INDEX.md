@@ -28,8 +28,8 @@ The GUI file-transfer surface and link embeds are built on the desktop (`docs/gu
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
-notifications and proper process management: built as P0–P9, then reviewed and redesigned 2026-12-21; the design and
-its phases 0–6 are in `docs/mobile/push-notifications.md`, 0–3 of them built; then owner-led real-phone
+notifications and proper process management: built, reviewed, redesigned 2026-12-21 and rebuilt; the design,
+its phases and the owner's tests left are in `docs/mobile/push-notifications.md`; then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -51,7 +51,7 @@ Where the project stands and what's next: working features (Tor/WebRTC transport
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
 version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
-build/install done; push/process redesign under way, then owner real-phone/battery/tagged-release
+build/install done; push/process redesign built, then owner real-phone/battery/tagged-release
 checks); medium priorities (E2EE backlog, docs drift fixes; desktop release ProGuard done 2026-12-18);
 technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A and B; three Tor gaps after a peer
 restarts or re-publishes, found in their soaks); future considerations (AV/media, hardening).
@@ -150,8 +150,8 @@ Effectively-once delivery rests on the pull path, sync split (orchestrator owns 
 outcomes reported once by tag, only push-path ACKs reported per account, relay backup is a message mechanism only,
 two-valued protection verdicts (PERMANENT/DEFER), silent DEFER (never NACK a DEFER), ACK means processed, hop signature
 before dedup, no inbound hold queue, NACK semantics as a pure function of reason, outbox sends never open connections
-(fire-and-forget SYSTEM packets — ping, log-off, push wake — may let Tor dial; typing and call presence go only over
-an open link),
+(fire-and-forget SYSTEM packets — ping, log-off — may let Tor dial; typing, call presence and own-device state go only
+over an open link),
 hop-level dedup keyed by (source, packetId).
 
 #### Envelope (`standards/protocol/envelope.md`)
@@ -451,7 +451,10 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle
+**Last Updated**: 2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the
+handover to their phones (`orchestrator/push/PhoneHandover`, `routing/own`), and `Presence.unwakeableAccounts` with its
+line in a DM. Guide, GUI API, delivery and design-constraints standards, architecture and roadmap updated.
+2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle
 (`runtime.activity`, `IdleTimer`), minSdk 31 (architecture, tech-stack, background-work, guide §8, `docs/mobile/`).
 2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
 on the candidate loop, `outbox.push_wake`, targets that name a Firebase project instead of a gateway, late gateway

@@ -193,6 +193,72 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun unwakeableAccounts_noProviderLinked_namesTheAccount_untilOneLinks() = runTest {
+        val r = rig(linked = emptyArray())
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
+
+        r.world.openLink(PROVIDER_A)
+        runCurrent()
+
+        assertEquals(PROVIDER_A, r.asked.single().target)
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_everyLinkedProviderDeclines_namesTheAccount() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+        r.answer(PacketNackReason.DECLINED)
+        runCurrent()
+        assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
+    }
+
+    @Test
+    fun unwakeableAccounts_pushTakenButThePhoneStaysAway_doesNotNameTheAccount() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.answer()
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait + 5.minutes)
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_theDesktopConfirmsAfterAll_nobodyIsNamed() = runTest {
+        val r = rig(linked = emptyArray())
+        val message = MessageId(Uuid.random())
+        r.queue(PHONE_DEVICE, message)
+        runCurrent()
+        assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
+
+        r.wakes.messageConfirmed(DESKTOP_DEVICE, message)
+        runCurrent()
+
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_anotherPhoneOfTheAccountNeedsNoWake_doesNotNameTheAccount() = runTest {
+        val r = rig(linked = emptyArray())
+        r.world.identity.pushTargets[SECOND_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "second")
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun unwakeableAccounts_aCallOnly_namesNobody() = runTest {
+        val r = rig(linked = emptyArray())
+        r.wakes.callRinging(listOf(PHONE_DEVICE))
+        runCurrent()
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
     fun awaitAsked_waitsForTheProvidersAnswer_notForThePhone() = runTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")

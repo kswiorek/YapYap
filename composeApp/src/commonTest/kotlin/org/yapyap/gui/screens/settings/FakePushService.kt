@@ -11,6 +11,7 @@ import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -48,6 +49,7 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
     override val localGatewayStatus = MutableStateFlow<LocalPushGatewayStatus>(LocalPushGatewayStatus.Disabled)
 
     override val activeElsewhere = MutableStateFlow(false)
+    override val unwakeableAccounts = MutableStateFlow<Set<AccountId>>(emptySet())
 
     override fun setActive(active: Boolean) = error("only the session says so")
 

@@ -198,9 +198,10 @@ endpoint (Tor dials a stream on demand) and large-file fetches (a dedicated WebR
 outbox, the envelope pipeline or Tor payloads).
 
 The rule covers outbox entries, a `PushWake` to a gateway among them: it is a candidate-loop request, answered by an ACK
-or NACK. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing indicator and
-call presence go only over an open link, or not at all. An ACK or NACK answers over the link the packet came in on. A
-new SYSTEM packet picks one of these on purpose; it never queues in the outbox to wait for a link.
+or NACK. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off takes an open link to its target,
+and with none Tor dials a stream on demand (`SystemSender`). A typing indicator, call presence and own-device state go
+only over an open link, or not at all. An ACK or NACK answers over the link the packet came in on. A new SYSTEM packet
+picks one of these on purpose; it never queues in the outbox to wait for a link.
 
 Sources: docs (guide.md §6); code (`routing/outbound/SystemSender.kt`); push phase P4
 (docs/mobile/push-notifications.md, Phase P4 Status), owner-approved 2026-12-19 · confidence 89.

@@ -90,6 +90,7 @@ import yapyap.composeapp.generated.resources.chat_typing_many
 import yapyap.composeapp.generated.resources.chat_typing_one
 import yapyap.composeapp.generated.resources.chat_typing_two
 import yapyap.composeapp.generated.resources.chat_unblock_to_message
+import yapyap.composeapp.generated.resources.chat_unwakeable
 import yapyap.composeapp.generated.resources.drop_to_attach
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -152,6 +153,8 @@ fun ChatView(
     inView: Boolean = true,
     /** Whether to say that the room's newest messages are still being fetched. */
     loadingNewest: Boolean = false,
+    /** Whether to say that nobody can notify the other member's phone of the message waiting for it (DMs only). */
+    unwakeable: Boolean = false,
     /** Brings the message of the newest request into view, wherever it is in the room's history. */
     jumpTo: MessageJump? = null,
     mentionMembers: List<MentionCandidate> = emptyList(),
@@ -372,7 +375,8 @@ fun ChatView(
             // exactly where the composer begins, so the panel's bottom edge clears it with no measurement.
             overlay = trailingOverlay,
             bottom = {
-                if (loadingNewest) LoadingNewMessages()
+                if (loadingNewest) QuietLine(stringResource(Res.string.chat_loading_new))
+                if (unwakeable) QuietLine(stringResource(Res.string.chat_unwakeable))
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 if (placement == RoomPlacement.MAIN) TypingIndicator(ui.typingNames)
@@ -431,11 +435,11 @@ fun ChatView(
 /** How long the newest messages are on screen before they count as read; a room only passed through stays unread. */
 private val SEEN_AFTER = 500.milliseconds
 
-/** Tells that the room's newest messages are on their way. */
+/** A muted line above the composer that says how things stand. */
 @Composable
-private fun LoadingNewMessages() {
+private fun QuietLine(text: String) {
     BasicText(
-        stringResource(Res.string.chat_loading_new),
+        text,
         style = yapType.bodyXs.copy(color = yapColors.textMuted),
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
