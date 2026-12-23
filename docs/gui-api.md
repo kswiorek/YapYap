@@ -145,8 +145,9 @@ The GUI reuses these core types; it does not mirror them in a GUI package. Share
 mean the same to both sides, and a new enum value should break the GUI's `when`. Add a separate API type only
 when the two sides really differ (the GUI needs a value the core doesn't have, or must not see one the core
 has). The GUI never imports from orchestrator sub-packages: a type the GUI needs lives in the root package or
-under `runtime`, or is a lower-layer type used as it is (`org.yapyap.routing.router`: the transport-status types and
-`PeerConnectionState`; `org.yapyap.protocol.envelopes`: `SourceKind`, `MediaSize`, `MessageAttachment`, `CallChange`;
+under `runtime`, or is a lower-layer type used as it is (`org.yapyap.routing.router`: the transport-status and
+relay-status types and `PeerConnectionState`; `org.yapyap.protocol.envelopes`: `SourceKind`, `MediaSize`,
+`MessageAttachment`, `CallChange`;
 also `media`),
 not a copy of it in the orchestrator. Nothing in the list names a transport except the dev-only `LoopbackTransport`,
 which the
