@@ -141,8 +141,8 @@ class PeerAvailabilityRegistryTest {
         time.advanceTo(epochSeconds(2_000L))
         registry.sweep()
 
-        // No ping sent and no recent traffic: we cannot judge the peer, so keep the score untouched.
-        assertNull(registry.reliabilityScore(peer("a")))
+        // No ping sent and no recent traffic: we cannot judge the peer, so it stays neutral.
+        assertEquals(0.5, registry.reliabilityScore(peer("a")))
     }
 
     @Test
@@ -259,6 +259,18 @@ class PeerAvailabilityRegistryTest {
             registry.sweep()
         }
         return registry.reliabilityScore(peer("a"))!!
+    }
+
+    @Test
+    fun reliabilityScore_seenButNotYetMeasured_isNeutral() = runTest {
+        val registry = registry(FakeClock(epochSeconds(1_000L)), sweepInterval = 60.seconds, halfLife = 3_600.seconds)
+        assertNull(registry.reliabilityScore(peer("a")), "never seen")
+
+        registry.markReachable(peer("a"), epochSeconds(1_000L))
+        assertEquals(0.5, registry.reliabilityScore(peer("a")), "usable as a relay before the first sweep")
+
+        registry.noteSelfReported(peer("a"), 0.0)
+        assertEquals(0.0, registry.reliabilityScore(peer("a")), "opted out of relaying")
     }
 
     @Test

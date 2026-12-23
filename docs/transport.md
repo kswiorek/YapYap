@@ -21,8 +21,10 @@ kept open in the background, and sends only use connections that are already ope
   system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries.
 - Relays (store-and-forward copies of a message, so delivery doesn't need sender and recipient online at the
   same time) are used only when the direct path looks doubtful: no open link when the message is sent or when
-  it comes due, no ACK within `relayBackupAfter` of a send over a link, or a retry. Each outbox entry records
-  its backup state (`relay_backup`), so copies are made at most once, across restarts too. While a link
+  it comes due, no ACK within `relayBackupAfter` of a send over a link, a retry, or the router stopping with the
+  message unconfirmed (a dead link can look open for minutes). Each outbox entry records
+  its backup state (`relay_backup`), so copies are made at most once, across restarts too; with no relay to use
+  the backup stays owed. A peer just met counts with a neutral reliability until it is measured. While a link
   delivers, relays carry nothing.
 - `LinkKeeper` keeps links open to a target set over any session transport, with per-peer exponential
   backoff, capped concurrent opens, prompt reopen when a link drops, and a readiness gate. The router runs two:

@@ -37,7 +37,12 @@ internal data class PeerAvailability(
     val reliabilityScore: Double,
     /** [Instant.DISTANT_PAST] when the peer was never seen. */
     val lastSeen: Instant,
-)
+) {
+    companion object {
+        /** Neutral starting reliability score (between 0 and 1) for a device never measured. */
+        const val DEFAULT_RELIABILITY: Double = 0.5
+    }
+}
 
 /**
  * The router's `device_routes` table: endpoints it proved and availability it measured. The
@@ -47,7 +52,7 @@ internal data class PeerAvailability(
 internal class DefaultDeviceRouteStore(
     private val database: YapYapDatabase,
     private val directory: DeviceDirectory,
-    private val defaultReliability: Double = DEFAULT_RELIABILITY,
+    private val defaultReliability: Double = PeerAvailability.DEFAULT_RELIABILITY,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
 ) : DeviceRouteStore, PeerAvailabilityStore {
 
@@ -112,10 +117,5 @@ internal class DefaultDeviceRouteStore(
             reliabilityScore = reliability_score ?: defaultReliability,
             lastSeen = last_seen_timestamp ?: Instant.DISTANT_PAST,
         )
-    }
-
-    companion object {
-        /** Neutral starting reliability score (between 0 and 1) for a device never measured. */
-        const val DEFAULT_RELIABILITY: Double = 0.5
     }
 }

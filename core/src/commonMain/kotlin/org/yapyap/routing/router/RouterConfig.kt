@@ -85,6 +85,12 @@ internal data class RouterConfig(
      * so this rarely fires while the peer is really there.
      */
     val relayBackupAfter: Duration = 30.seconds,
+    /**
+     * How long closing waits for relays to confirm messages nobody has confirmed yet; past it the rest goes at the
+     * next start. A healthy relay answers in about a second. With the log-off after it (8 seconds) it has to leave
+     * the transports time to stop within the 20 seconds the desktop app gives a close.
+     */
+    val closingHandOverBudget: Duration = 6.seconds,
     /** Tor links (kept open to every active peer): wait after the first failed open, doubling per failure. */
     val torLinkRetryDelay: Duration = 15.seconds,
     /** Tor links: cap on the wait between opens to a peer that keeps failing. */

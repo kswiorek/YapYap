@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -85,6 +86,12 @@ internal class OutboxProcessor(
     private val deliveredRelayCopies = MutableStateFlow(0L)
 
     /**
+     * Our messages whose relay copies no relay has confirmed yet: the message's packet id → its copies still
+     * unanswered (packet id → relay). Only for [handOverToRelays], so copies queued before a restart are not in it.
+     */
+    private val unconfirmedBackups = MutableStateFlow<Map<Uuid, Map<Uuid, PeerId>>>(emptyMap())
+
+    /**
      * Dispatches in progress (packet id → target). There is no processing round
      * to wait for: each due entry is claimed and sent on its own, so one slow
      * send (an offline peer can hold Tor for its whole budget) never delays
@@ -153,6 +160,7 @@ internal class OutboxProcessor(
      * entry and reports its outcome.
      */
     suspend fun onDisposition(packetId: Uuid, nackReason: PacketNackReason? = null) {
+        noteLeftOutbox(packetId, confirmed = nackReason == null)
         packetOutbox.remove(packetId)?.let { entry ->
             if (entry.isRelayCopy && nackReason == null) noteRelayDelivered(entry.envelope)
             report(entry) { tag, target ->
@@ -165,6 +173,16 @@ internal class OutboxProcessor(
             }
         }
         wake()
+    }
+
+    /** Keeps [unconfirmedBackups]: one confirmed copy, or any end of the message itself, settles the message. */
+    private fun noteLeftOutbox(packetId: Uuid, confirmed: Boolean) = unconfirmedBackups.update { backups ->
+        val message = backups.entries.firstOrNull { packetId in it.value }?.key
+        when {
+            message == null -> backups - packetId
+            confirmed || backups.getValue(message).size == 1 -> backups - message
+            else -> backups + (message to backups.getValue(message) - packetId)
+        }
     }
 
     private suspend fun report(entry: OutboxEntry, outcome: (OutboxTag, PeerId) -> OutboxOutcome) {
@@ -224,15 +242,16 @@ internal class OutboxProcessor(
      * Makes the relay copies of the direct message [envelope] if they are still owed
      * ([RelayBackup.PENDING]: at most once per message, also across restarts); returns how
      * many. A message is backed up only once the direct path looks doubtful: no link to its
-     * peer, no ACK within `relayBackupAfter` of a send, or a retry (the earlier attempt went
-     * unacknowledged). While a link delivers, relays carry nothing.
+     * peer, no ACK within `relayBackupAfter` of a send, a retry (the earlier attempt went
+     * unacknowledged), or we are closing. While a link delivers, relays carry nothing. With no
+     * relay to use the backup stays owed, for the next of these occasions.
      */
     suspend fun backUpToRelays(envelope: BinaryEnvelope, reason: String): Int {
-        if (!packetOutbox.claimRelayBackup(envelope.packetId)) return 0
         val copies = try {
-            relayCopies(envelope).onEach { copy ->
-                packetOutbox.enqueue(copy, ctx.clock.now())
-            }.size
+            val made = relayCopies(envelope)
+            if (made.isEmpty() || !packetOutbox.claimRelayBackup(envelope.packetId)) return 0
+            unconfirmedBackups.update { it + (envelope.packetId to made.associate { copy -> copy.packetId to copy.target }) }
+            made.onEach { copy -> packetOutbox.enqueue(copy, ctx.clock.now()) }.size
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -257,6 +276,19 @@ internal class OutboxProcessor(
             ),
         )
         return copies
+    }
+
+    /**
+     * For closing: gives the relays every message nobody has confirmed, however recent (a link may only look open),
+     * and returns once each is confirmed by its recipient or by one relay. Copies whose relay has no open link are not
+     * waited for; they go at the next start. A link that is dead without our knowing keeps this waiting, so the caller
+     * bounds it.
+     */
+    suspend fun handOverToRelays() {
+        packetOutbox.listPendingRelayBackups().forEach { backUpToRelays(it.envelope, reason = "closing") }
+        unconfirmedBackups.first { backups ->
+            backups.values.none { copies -> copies.values.any { ctx.peerLinks.linksOf(it).isNotEmpty() } }
+        }
     }
 
     /**
@@ -311,6 +343,7 @@ internal class OutboxProcessor(
         val config = ctx.routerConfig.value
         val pruned = packetOutbox.pruneExpired(now)
         pruned.forEach { entry ->
+            noteLeftOutbox(entry.packetId, confirmed = false)
             report(entry) { tag, target ->
                 OutboxOutcome.Expired(
                     tag,

@@ -73,6 +73,10 @@ UPDATE outbox
 SET relay_backup = 2
 WHERE packet_id = ? AND relay_backup = 1;
 
+listPendingRelayBackups:
+SELECT * FROM outbox
+WHERE relay_backup = 1;
+
 updateAttempt:
 UPDATE outbox
 SET last_attempt_at = ?, retry_count = retry_count + 1, next_retry_at = ?

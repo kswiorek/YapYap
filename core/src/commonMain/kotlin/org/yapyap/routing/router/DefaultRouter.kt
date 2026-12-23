@@ -425,6 +425,7 @@ internal class DefaultRouter(
 
     override suspend fun stop() {
         if (!started) return
+        handOverUnconfirmedMessages()
         val lastEndpoint = ctx.torTransport.localTorEndpoint
         lifecycle.markStopped()
         inboundEnvelopeProcessor.stopDispositions()
@@ -489,6 +490,30 @@ internal class DefaultRouter(
             fields = mapOf("torEndpoint" to lastEndpoint.toString()),
         )
         started = false
+    }
+
+    /** First on a stop, while links, their keepers and inbound ACKs still work. */
+    private suspend fun handOverUnconfirmedMessages() {
+        val finished = try {
+            withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) { outboxProcessor.handOverToRelays() } != null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_PROCESS_FAILED,
+                message = "Handing messages over to relays failed; stopping anyway",
+                fields = mapOf("error" to e.toString()),
+            )
+            return
+        }
+        if (!finished) {
+            AppLog.info(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_PROCESSED,
+                message = "Stopping with messages no relay has confirmed; they go at the next start",
+            )
+        }
     }
 
     override fun isRunning(): Boolean = lifecycle.isRunning
