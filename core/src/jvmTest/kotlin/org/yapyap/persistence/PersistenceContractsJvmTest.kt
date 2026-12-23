@@ -1,6 +1,7 @@
 package org.yapyap.persistence
 
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.identity.DefaultIdentityProvisioning
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
@@ -24,6 +25,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.store.DefaultDeviceRouteStore
 import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
@@ -180,7 +182,7 @@ class PersistenceContractsJvmTest {
         assertEquals(EncryptionPublicKey(byteArrayOf(0x31)), repo.getDeviceIdentity(deviceA)!!.encryptionKey)
 
         // The router's observed endpoint overrides the declared one.
-        val routes = DefaultDeviceRouteStore(db, repo)
+        val routes = DefaultDeviceRouteStore(db, repo, MutableStateFlow(RouterConfig()))
         val torBefore = requireNotNull(routes.resolveTorEndpointForDevice(deviceA))
         assertTrue(torBefore.onionAddress.endsWith(".onion"))
 

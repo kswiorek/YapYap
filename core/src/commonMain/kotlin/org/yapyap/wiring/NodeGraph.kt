@@ -181,7 +181,7 @@ internal class NodeGraph(
     private val roomRepository = DefaultRoomRepository(database)
     private val spaceRepository = DefaultSpaceRepository(database)
     private val pendingSyncRepository = DefaultPendingSyncRepository(database)
-    private val deviceRoutes = DefaultDeviceRouteStore(database, identityStore)
+    private val deviceRoutes = DefaultDeviceRouteStore(database, identityStore, config.routerConfig)
     private val fileSealStore = DefaultFileSealStore(database)
     private val fileTransferStore = DefaultFileTransferStore(database)
     private val fileIncomingStore = DefaultFileIncomingStore(database)

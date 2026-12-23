@@ -53,7 +53,7 @@ class FriendRequestNotifier(
             var known: Set<AccountId>? = null
             relations.collect { current ->
                 val before = known
-                val shown = shownIncoming(current, clock.now())
+                val shown = shownIncoming(current, clock.now(), prefs.value.friendRequestCooldown)
                 known = shown.keys
                 if (before == null) return@collect
                 shown.filterKeys { it !in before }.forEach { (account, sentAt) ->

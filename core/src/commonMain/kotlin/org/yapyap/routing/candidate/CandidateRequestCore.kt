@@ -30,7 +30,6 @@ import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -204,7 +203,8 @@ internal class CandidateRequestCore<K>(
 
     private suspend fun processDue(loopScope: CoroutineScope) {
         val now = ctx.clock.now()
-        val dueRows = strategy.ledger.findDue(now, limit = DUE_PAGE)
+        val page = ctx.routerConfig.value.candidateDuePage
+        val dueRows = strategy.ledger.findDue(now, limit = page)
         if (dueRows.isNotEmpty()) {
             AppLog.debug(
                 component = LogComponent.ROUTER,
@@ -220,7 +220,7 @@ internal class CandidateRequestCore<K>(
         }
         // Every processed row was moved forward (attempted, postponed or dropped), so only a
         // full page can leave more due rows behind. Waking unconditionally made the loop spin.
-        if (dueRows.size == DUE_PAGE) wake()
+        if (dueRows.size == page) wake()
     }
 
     private suspend fun processDueRow(row: CandidateEntry<K>, now: Instant, loopScope: CoroutineScope) {
@@ -229,7 +229,7 @@ internal class CandidateRequestCore<K>(
             forget(row.id)
             return
         }
-        val nextAttemptAt = now + computeBackoff(row.attempts).seconds
+        val nextAttemptAt = now + ctx.routerConfig.value.candidateRetryDelayAfter(row.attempts)
         // A running Call owns its row until the call ends. Postpone rather than skip: a row
         // left due would make the loop wake at once, over and over, for the whole call.
         if (executor is AttemptExecutor.Call<K> && runningLock.withLock { row.id in running }) {
@@ -441,15 +441,7 @@ internal class CandidateRequestCore<K>(
             .distinct()
 
     private companion object {
-        /** Due rows per pass; a full page means more may be due right away. */
-        const val DUE_PAGE = 10
-
         /** NACK reasons meaning "this device won't serve it", as opposed to "didn't get through". */
         val DECLINES = setOf(PacketNackReason.DECLINED, PacketNackReason.UNSUPPORTED_TYPE)
-
-        fun computeBackoff(attempts: Int): Long {
-            // Capped shift: an inert id keeps counting attempts, and a shift past 63 wraps.
-            return (30L * (1L shl attempts.coerceIn(0, 7))).coerceAtMost(3600L)
-        }
     }
 }

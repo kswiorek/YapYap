@@ -48,6 +48,8 @@ internal data class RouterConfig(
      * deliberately coarser than the old poll quantum.
      */
     val sessionAwaitReopenDelay: Duration = 5.seconds,
+    /** How long a WebRTC signal stays valid from its send; one that arrives later is dropped. */
+    val signalLifetime: Duration = 10.minutes,
     /** How often call media statistics (audio levels) are read while a call carries media: about 4× a second. */
     val callStatsInterval: Duration = 250.milliseconds,
     /** How often our microphone's level is read while the loudness gate needs it: 20× a second. */
@@ -81,6 +83,15 @@ internal data class RouterConfig(
      * asked. Over an open link a request is answered within seconds.
      */
     val syncAttemptTimeout: Duration = 90.seconds,
+    /**
+     * Candidate requests (syncs and file requests): wait before an id is looked at again, doubling per attempt up to
+     * [candidateMaxRetryDelay]. A candidate's link coming up asks at once, whatever the wait.
+     */
+    val candidateRetryDelay: Duration = 30.seconds,
+    /** Candidate requests: cap on [candidateRetryDelay]'s doubling; how often an id nobody can serve is looked at. */
+    val candidateMaxRetryDelay: Duration = 1.hours,
+    /** Candidate requests: due ids looked at per pass; a full page starts the next pass at once. */
+    val candidateDuePage: Int = 10,
     /**
      * A message sent over a link but not ACKed within this long gets its relay copies, and a
      * file OFFER its deposit (the link may only look open). Healthy links ACK in about a second,
@@ -118,6 +129,12 @@ internal data class RouterConfig(
      */
     val dispositionSendBudget: Duration = 30.seconds,
 
+    /**
+     * How long stopping the router waits for the log-off to reach the linked peers. Best-effort: a stalled stream must
+     * not use up the shutdown, and peers notice our absence anyway.
+     */
+    val logOffTimeout: Duration = 8.seconds,
+
     val pingInterval: Duration = 5.minutes,
     /**
      * How often [org.yapyap.routing.presence.PeerAvailabilityRegistry]'s sweep samples peer availability: for each peer it
@@ -134,6 +151,8 @@ internal data class RouterConfig(
      */
     val reliabilityHalfLife: Duration = 24.hours,
     val maxBillableGap: Duration = 30.days,
+    /** Neutral starting reliability score (between 0 and 1) for a device never measured. */
+    val initialReliability: Double = 0.5,
     /**
      * Outbound bootstrap envelope lifetime (wire TTL): how long a queued intro /
      * recovery-request ciphertext stays deliverable in the outbox. Short enough
@@ -160,10 +179,12 @@ internal data class RouterConfig(
     val filePullDelay: Duration = 60.seconds,
     /**
      * Cadence of the routing file sweeps (the seal registry's, the relay forwards' and the target
-     * side's); each transfer session ticks three times per interval. Distinct from the orchestrator's
+     * side's); each transfer session ticks [transferTicksPerSweep] times per interval. Distinct from the orchestrator's
      * `fileSweepInterval`, which paces the request-trigger sweep.
      */
     val fileSweepInterval: Duration = 45.seconds,
+    /** Session ticks per [fileSweepInterval]: a transfer's expiry, gone checks and OFFER re-arms run this often. */
+    val transferTicksPerSweep: Int = 3,
     /**
      * A seal's lifetime: every transfer of it, at every hop, and every relay copy expire with it.
      * Must stay below crypto's superseded-session retention (checked in `wiring/ConfigInvariants`),
@@ -299,6 +320,13 @@ internal data class RouterConfig(
         require(linkPreference.isNotEmpty()) { "linkPreference must not be empty" }
         require(noLinkRecheckDelay > Duration.ZERO) { "noLinkRecheckDelay must be > 0" }
         require(syncAttemptTimeout > Duration.ZERO) { "syncAttemptTimeout must be > 0" }
+        require(candidateRetryDelay > Duration.ZERO) { "candidateRetryDelay must be > 0" }
+        require(candidateMaxRetryDelay >= candidateRetryDelay) {
+            "candidateMaxRetryDelay must be >= candidateRetryDelay"
+        }
+        require(candidateDuePage > 0) { "candidateDuePage must be > 0" }
+        require(signalLifetime > Duration.ZERO) { "signalLifetime must be > 0" }
+        require(logOffTimeout > Duration.ZERO) { "logOffTimeout must be > 0" }
         require(torLinkRetryDelay > Duration.ZERO) { "torLinkRetryDelay must be > 0" }
         require(torLinkMaxRetryDelay >= torLinkRetryDelay) { "torLinkMaxRetryDelay must be >= torLinkRetryDelay" }
         require(torLinkMaxConcurrentOpens > 0) { "torLinkMaxConcurrentOpens must be > 0" }
@@ -314,6 +342,7 @@ internal data class RouterConfig(
         require(sweepInterval > Duration.ZERO) { "sweepInterval must be > 0" }
         require(reliabilityHalfLife > Duration.ZERO) { "reliabilityHalfLife must be > 0" }
         require(maxBillableGap > Duration.ZERO) { "maxBillableGap must be > 0" }
+        require(initialReliability in 0.0..1.0) { "initialReliability must be in [0,1]" }
         require(bootstrapIntroLifetime > Duration.ZERO) { "bootstrapIntroLifetime must be > 0" }
         require(relayTargetSuccessProbability in 0.0..1.0) { "relayTargetSuccessProbability must be in [0,1]" }
         require(maxRelays > 0) { "maxRelays must be > 0" }
@@ -321,6 +350,7 @@ internal data class RouterConfig(
         require(smallFileMaxBytes > 0) { "smallFileMaxBytes must be > 0" }
         require(filePullDelay >= Duration.ZERO) { "filePullDelay must be >= 0" }
         require(fileSweepInterval > Duration.ZERO) { "fileSweepInterval must be > 0" }
+        require(transferTicksPerSweep > 0) { "transferTicksPerSweep must be > 0" }
         require(fileTransferTtl > Duration.ZERO) { "fileTransferTtl must be > 0" }
         require(maxInFlightChunks > 0) { "maxInFlightChunks must be > 0" }
         require(fileChunkRetryDelay > Duration.ZERO) { "fileChunkRetryDelay must be > 0" }
@@ -347,6 +377,11 @@ internal data class RouterConfig(
         require(pushGatewayMaxInFlight > 0) { "pushGatewayMaxInFlight must be > 0" }
         require(pushWakeCallTtl > Duration.ZERO) { "pushWakeCallTtl must be > 0" }
     }
+
+    /** The wait before a candidate request asked [attempts] times is looked at again (see [candidateRetryDelay]). */
+    fun candidateRetryDelayAfter(attempts: Int): Duration =
+        // Capped shift: an id nobody can serve keeps counting attempts, and an Int shift past 30 overflows.
+        (candidateRetryDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(candidateMaxRetryDelay)
 
     /** The sender's wake window for [urgency]: [pushWakeMessageCoalesce] or [pushWakeCallCoalesce]. */
     fun pushWakeCoalesce(urgency: PushWakeUrgency): Duration = when (urgency) {

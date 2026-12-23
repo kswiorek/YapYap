@@ -64,8 +64,16 @@ internal data class OrchestratorConfig(
      * the router's bootstrap envelope TTL (checked in `wiring/ConfigInvariants`).
      */
     val onboardingSessionLifetime: Duration = 40.minutes,
-    /** Refresh cadence of this device's call presence while in a call; receivers expire it at ~2.5x this. */
+    /**
+     * Refresh cadence of this device's call presence while in a call; receivers expire it at
+     * [callPresenceExpiryFactor] times this.
+     */
     val callPresenceInterval: Duration = 15.seconds,
+    /**
+     * A participant's call presence expires this many of its refresh intervals after it was last heard: above 2, so one
+     * lost refresh does not drop anyone.
+     */
+    val callPresenceExpiryFactor: Double = 2.5,
     /** A call rings while every participant joined less than this long ago (docs/av/design.md §5). */
     val callRingWindow: Duration = 45.seconds,
     /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
@@ -102,6 +110,12 @@ internal data class OrchestratorConfig(
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
+    /** Delivery tracking: newest undelivered messages checked per ping and room; older ones wait for later pings. */
+    val deliveryMaxPendingChecked: Int = 200,
+    /** Delivery tracking: messages visited per ping and room when walking down from the peer's tips. */
+    val deliveryMaxWalk: Int = 5_000,
+    /** Delivery tracking: the walk goes this much further back than the oldest pending message, for clock skew. */
+    val deliveryClockSkewSlack: Duration = 10.minutes,
     /**
      * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
      * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
@@ -150,6 +164,7 @@ internal data class OrchestratorConfig(
         require(removalRePushBackoff > Duration.ZERO) { "removalRePushBackoff must be > 0" }
         require(onboardingSessionLifetime > Duration.ZERO) { "onboardingSessionLifetime must be > 0" }
         require(callPresenceInterval > Duration.ZERO) { "callPresenceInterval must be > 0" }
+        require(callPresenceExpiryFactor > 2.0) { "callPresenceExpiryFactor must be > 2" }
         require(callRingWindow > Duration.ZERO) { "callRingWindow must be > 0" }
         require(metadataBudgetBytes > 0) { "metadataBudgetBytes must be > 0" }
         require(reconcileGrace >= Duration.ZERO) { "reconcileGrace must be >= 0" }
@@ -157,6 +172,9 @@ internal data class OrchestratorConfig(
         require(spaceOfferLifetime > Duration.ZERO) { "spaceOfferLifetime must be > 0" }
         require(maxSpaceOffersPerInviter > 0) { "maxSpaceOffersPerInviter must be > 0" }
         require(historyPushMax > 0) { "historyPushMax must be > 0" }
+        require(deliveryMaxPendingChecked > 0) { "deliveryMaxPendingChecked must be > 0" }
+        require(deliveryMaxWalk > 0) { "deliveryMaxWalk must be > 0" }
+        require(deliveryClockSkewSlack >= Duration.ZERO) { "deliveryClockSkewSlack must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }

@@ -601,7 +601,7 @@ rule that replaced items 2–3 above:
   crosses into it. Identity resolution (`getAccountIdForDevice`) happens in the
   handlers, following the `TypingIndicator` precedent.
 - **Prune TODO — decided: backoff, never age-prune.** An all-NACK row wakes on
-  `computeBackoff` (exponential, 1h cap — one cheap query per interval) and is
+  `RouterConfig.candidateRetryDelay` (exponential, 1h cap — one cheap query per interval) and is
   pruned only structurally (stale target). Age-based pruning would not cause a
   rediscovery loop (there is no timer-based rediscovery — only new traffic
   referencing the id re-mints rows) but silent chase-loss: the orphan and its

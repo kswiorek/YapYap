@@ -129,7 +129,8 @@ internal class OutgoingTransferSession(
         // A fixed cadence, independent of traffic: each tick is due one interval after the last.
         val ticker = launch {
             while (true) {
-                delay(ctx.routerConfig.value.fileSweepInterval / TICKS_PER_SWEEP)
+                val config = ctx.routerConfig.value
+                delay(config.fileSweepInterval / config.transferTicksPerSweep)
                 ticks.trySend(SessionMsg.Tick)
             }
         }
@@ -333,9 +334,4 @@ internal class OutgoingTransferSession(
     }
 
     private fun tag() = OutboxTag.FileTransfer(transfer.transferId)
-
-    private companion object {
-        /** Session ticks per file sweep interval: expiry, gone checks and OFFER re-arms run this often. */
-        const val TICKS_PER_SWEEP = 3
-    }
 }

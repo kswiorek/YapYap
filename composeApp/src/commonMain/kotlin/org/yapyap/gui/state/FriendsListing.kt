@@ -6,14 +6,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
-
-/**
- * How long after the local account declines an account's request a further request of that account is held back
- * (docs/friends/friends.md §4.4); it shows once this has passed.
- */
-val FRIEND_REQUEST_COOLDOWN: Duration = 30.days
 
 /** A friend request to the local account, with when it was sent. */
 data class IncomingRequest(val account: AccountView, val sentAt: Instant)
@@ -43,22 +36,28 @@ data class FriendsListing(
 }
 
 /**
- * The incoming requests shown at [now]: one from an account the local account declined less than
- * [FRIEND_REQUEST_COOLDOWN] ago is held back until then.
+ * The incoming requests shown at [now]: one from an account the local account declined less than [cooldown] ago
+ * (`UiPreferences.friendRequestCooldown`) is held back until then.
  */
-fun shownIncoming(relations: Relations, now: Instant): Map<AccountId, Instant> =
+fun shownIncoming(relations: Relations, now: Instant, cooldown: Duration): Map<AccountId, Instant> =
     relations.incoming.filterKeys { account ->
-        relations.declined[account]?.let { now < it + FRIEND_REQUEST_COOLDOWN } != true
+        relations.declined[account]?.let { now < it + cooldown } != true
     }
 
 /** What the friends home lists at [now] for [relations] and [accounts]. */
-fun friendsListing(relations: Relations, accounts: List<AccountView>, now: Instant): FriendsListing {
+fun friendsListing(
+    relations: Relations,
+    accounts: List<AccountView>,
+    now: Instant,
+    cooldown: Duration,
+): FriendsListing {
     val shown = accounts.filter { it.status == IdentityStatus.ACTIVE && !it.isLocal }.associateBy { it.accountId }
     val byName = compareBy<AccountView> { it.displayName.lowercase() }
     fun listed(ids: Set<AccountId>) = ids.mapNotNull(shown::get).sortedWith(byName)
     return FriendsListing(
         friends = listed(relations.friends),
-        incoming = shownIncoming(relations, now).mapNotNull { (id, sentAt) -> shown[id]?.let { IncomingRequest(it, sentAt) } }
+        incoming = shownIncoming(relations, now, cooldown)
+            .mapNotNull { (id, sentAt) -> shown[id]?.let { IncomingRequest(it, sentAt) } }
             .sortedByDescending { it.sentAt },
         outgoing = listed(relations.outgoing),
         rejected = relations.rejected.mapNotNull { (id, at) -> shown[id]?.let { RejectedRequest(it, at) } }
@@ -87,10 +86,15 @@ sealed interface RelationOption {
  * The relation action offered for [account] at [now]; null for a blocked account, which only offers Unblock. A request
  * held back by the cooldown offers Add friend, which accepts it.
  */
-fun relationOption(relations: Relations, account: AccountId, now: Instant): RelationOption? = when {
+fun relationOption(
+    relations: Relations,
+    account: AccountId,
+    now: Instant,
+    cooldown: Duration,
+): RelationOption? = when {
     account in relations.blocked -> null
     account in relations.friends -> RelationOption.RemoveFriend
-    account in shownIncoming(relations, now) -> RelationOption.Accept
+    account in shownIncoming(relations, now, cooldown) -> RelationOption.Accept
     account in relations.outgoing -> RelationOption.Withdraw
     else -> RelationOption.AddFriend
 }

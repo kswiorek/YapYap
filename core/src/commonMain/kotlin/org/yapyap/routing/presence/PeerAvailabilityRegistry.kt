@@ -52,7 +52,7 @@ internal class PeerAvailabilityRegistry(
     private val onlineEventsFlow = MutableSharedFlow<PeerId>(extraBufferCapacity = 64)
 
     private var localDeviceId: PeerId? = null
-    private var selfScore: Double = 0.5
+    private var selfScore: Double = routerConfig.value.initialReliability
     private var lastSelfActiveAt: Instant = Instant.DISTANT_PAST
     private var lastSelfSweepAt: Instant = Instant.DISTANT_PAST
 
@@ -294,7 +294,7 @@ internal class PeerAvailabilityRegistry(
             val lastSeen = synchronized(lock) { lastSeen[peer] }
             val pingedAt = synchronized(lock) { lastPingAt[peer] } ?: Instant.DISTANT_PAST
 
-            val score = synchronized(lock) { reliability[peer] } ?: 0.5
+            val score = synchronized(lock) { reliability[peer] } ?: config.initialReliability
             val hadScore = synchronized(lock) { reliability.containsKey(peer) }
 
             val sawTraffic = lastSeen != null && lastSeen >= now - window

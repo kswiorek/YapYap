@@ -310,7 +310,7 @@ class SyncRetryProcessorTest {
         h.runFor()
 
         // attempts=1 → 30 * 2^1 = 60s; the inert sync gets cheaper per round,
-        // capped at an hour by computeBackoff.
+        // capped at an hour by RouterConfig.candidateMaxRetryDelay.
         assertTrue(h.stack.outbox.enqueued.isEmpty())
         assertEquals(now + 60L.seconds, h.attempts.nextAttemptAt(syncId))
         assertEquals(2, h.attempts.attemptsOf(syncId))

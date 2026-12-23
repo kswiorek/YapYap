@@ -782,15 +782,16 @@ Local mechanics, not shown to users. The values are starting points, to be set b
 Rule (owner, 2026-12-21): **an invented value is not a constant.** A number stays one when a format, an algorithm or an
 outside specification fixes it, or when every device must agree on it, such as the longest reaction or file name.
 
-| To                             | Values                                                                                                                                                                                    |
-|--------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `RouterConfig`                 | `CandidateRequestCore.computeBackoff` (30 s–1 h), `WebRtcSignaler.SIGNAL_LIFETIME` (600 s), the log-off wait in `DefaultRouter` (8 s), `TICKS_PER_SWEEP` (3), `DEFAULT_RELIABILITY` (0.5) |
-| `OrchestratorConfig`           | `DeliveryTracker`'s `MAX_PENDING_CHECKED` (200), `MAX_WALK` (5,000) and `CLOCK_SKEW_SLACK` (10 min); `DefaultCallService.EXPIRY_FACTOR` (2.5)                                             |
-| `TorBackendConfig`             | `SOCKS_REOPEN_TIMEOUT` (10 s), `FETCH_STALL_POLL` (1 s), `TIMEOUTS_BEFORE_REFRESH` (2), `RECHECK_ATTEMPTS` (3)                                                                            |
-| `WebRtcBackendConfig`          | `EVENT_BUFFER` (256), `FileChannelInbox.RECHECK` (250 ms), `MIN_BUDGET_SHARE_BPS` (100,000)                                                                                               |
-| A small network-monitor config | `PollingNetworkMonitor`'s `POLL_INTERVAL` (2 s) and `WAKE_GAP` (30 s)                                                                                                                     |
-| An Android background config   | `BackgroundRunner`'s `LINGER` and `SYNC_WINDOW`, replaced by §3.2                                                                                                                         |
-| `UiPreferences`                | `FRIEND_REQUEST_COOLDOWN` (30 days)                                                                                                                                                       |
+Phase 1 moved these. `BackgroundRunner`'s `LINGER` and `SYNC_WINDOW` wait for phase 3, where §3.2 replaces them.
+
+| Config                 | Fields                                                                                                                                                                                                        |
+|------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RouterConfig`         | `candidateRetryDelay` and `candidateMaxRetryDelay` (30 s doubling to 1 h), `candidateDuePage` (10), `signalLifetime` (10 min), `logOffTimeout` (8 s), `transferTicksPerSweep` (3), `initialReliability` (0.5) |
+| `OrchestratorConfig`   | `deliveryMaxPendingChecked` (200), `deliveryMaxWalk` (5,000), `deliveryClockSkewSlack` (10 min), `callPresenceExpiryFactor` (2.5)                                                                             |
+| `TorBackendConfig`     | `socksReopenTimeout` (10 s), `socksReopenPoll` (150 ms), `descriptorFetchStallPoll` (1 s), `probeTimeoutsBeforeRefresh` (2), `reachabilityRecheckAttempts` (3)                                                |
+| `WebRtcBackendConfig`  | `eventReplayDepth` (256), `bufferedAmountRecheck` (250 ms), `minBudgetShareBps` (100,000)                                                                                                                     |
+| `NetworkMonitorConfig` | `pollInterval` (2 s), `settlePolls` (2), `wakeGap` (30 s)                                                                                                                                                     |
+| `UiPreferences`        | `friendRequestCooldownDays` (30)                                                                                                                                                                              |
 
 Purely visual numbers may stay beside their screens.
 
@@ -845,19 +846,15 @@ Left for phase 2: `DeviceServicesPublisher` takes over the reconcile step of `Pu
 and H8 in `docs/headless/plan.md` closes with it. **Kinds 11 and 12, entry kind 1 and migration 8 are released: don't
 change them.** Not checked yet: a real relay and a desktop reading each other's services.
 
-### - [ ] Phase 1: constants to config (D30)
+### - [x] Phase 1: constants to config (D30), done 2026-12-23
 
-Move the values listed in [Constants to move first](#constants-to-move-first). No behaviour changes and no new user
-settings.
+The values and their fields are in [Constants to move first](#constants-to-move-first). No behaviour changed, and none
+became a setting. `wakeGap` must exceed `pollInterval`: `NetworkMonitorConfig` checks that itself, since
+`ConfigInvariants` holds relations between two layers. The rule is in the `config-and-limits.md` standard.
 
-1. Each value becomes a field with its current default and a short comment. None joins `FIELDS` in `wiring/Settings.kt`.
-2. Read it where it is used, from the layer's config flow, as its neighbours do.
-3. Add an invariant to `wiring/ConfigInvariants` only for a real dependency: `WAKE_GAP` must exceed `POLL_INTERVAL`.
-4. Leave `LINGER` and `SYNC_WINDOW` to phase 3. The ratchet's `MAX_SKIP` and `MAX_SKIPPED_KEYS_COUNT` belong to a
-   separate fix.
-5. Add the rule to the `config-and-limits.md` standard.
-
-**Done when:** no listed constant is left, and existing tests pass without changed assertions.
+**Open for the owner:** by the later rule for network values (`docs/updates.md` §3), `candidateRetryDelay`,
+`candidateMaxRetryDelay`, `signalLifetime` and `initialReliability` would be settings the network's policy can set. They
+are plain fields until decided.
 
 ### - [ ] Phase 2: sending (D4–D8, D10–D13, D32, U4–U7)
 

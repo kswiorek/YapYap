@@ -12,6 +12,8 @@ import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -42,8 +44,16 @@ data class UiPreferences(
      * accounts whose request is still incoming are kept.
      */
     val seenFriendRequests: Map<String, Long> = emptyMap(),
+    /**
+     * Days after the local account declines an account's request that a further request of that account is held back
+     * (docs/friends/friends.md §4.4); it shows once they have passed.
+     */
+    val friendRequestCooldownDays: Int = 30,
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
+    /** [friendRequestCooldownDays] as a duration; none for a negative number of days. */
+    val friendRequestCooldown: Duration get() = friendRequestCooldownDays.coerceAtLeast(0).days
+
     fun encode(): String = json.encodeToString(serializer(), this)
 
     /**

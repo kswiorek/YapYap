@@ -19,7 +19,7 @@ class ReachabilityProbeIntegrationTest {
     fun reachabilityProbe_findsHostCandidates() = runBlocking {
         val engine = testWebRtcEngine()
         try {
-            val result = probeReachability(engine, iceServers = emptyList(), timeout = 10.seconds)
+            val result = probeReachability(engine, iceServers = emptyList(), timeout = 10.seconds, candidateReplay = 256)
             assertTrue(result.host, "expected host candidates, got $result")
             assertEquals(false, result.reflexive, "no STUN server was given")
         } finally {

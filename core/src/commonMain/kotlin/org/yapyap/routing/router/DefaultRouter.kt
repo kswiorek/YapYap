@@ -66,7 +66,6 @@ import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The routing layer's composition root and lifecycle. Builds the shared kernel (links, outbox,
@@ -458,7 +457,7 @@ internal class DefaultRouter(
         // it) and starve the Tor stop below, orphaning the daemon. Peers expire
         // us via sweep regardless.
         runCatching {
-            withTimeoutOrNull(8.seconds) { pingProvider.logOff() }
+            withTimeoutOrNull(ctx.routerConfig.value.logOffTimeout) { pingProvider.logOff() }
         }
 
         // Best-effort per transport: a failing WebRTC stop must never skip the

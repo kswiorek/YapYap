@@ -1,6 +1,7 @@
 package org.yapyap.routing.store
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import org.yapyap.persistence.Device_routes
 import org.yapyap.persistence.YapYapDatabase
@@ -9,6 +10,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
+import org.yapyap.routing.router.RouterConfig
 import kotlin.time.Instant
 
 /**
@@ -47,7 +49,7 @@ internal data class PeerAvailability(
 internal class DefaultDeviceRouteStore(
     private val database: YapYapDatabase,
     private val directory: DeviceDirectory,
-    private val defaultReliability: Double = DEFAULT_RELIABILITY,
+    private val config: StateFlow<RouterConfig>,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
 ) : DeviceRouteStore, PeerAvailabilityStore {
 
@@ -109,13 +111,8 @@ internal class DefaultDeviceRouteStore(
         if (reliability_score == null && last_seen_timestamp == null) return null
         return PeerAvailability(
             deviceId = device_id,
-            reliabilityScore = reliability_score ?: defaultReliability,
+            reliabilityScore = reliability_score ?: config.value.initialReliability,
             lastSeen = last_seen_timestamp ?: Instant.DISTANT_PAST,
         )
-    }
-
-    companion object {
-        /** Neutral starting reliability score (between 0 and 1) for a device never measured. */
-        const val DEFAULT_RELIABILITY: Double = 0.5
     }
 }

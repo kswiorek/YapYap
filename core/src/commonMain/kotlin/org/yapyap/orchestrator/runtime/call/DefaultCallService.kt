@@ -63,7 +63,8 @@ import kotlin.time.Instant
  * [LocalCallState], which the router's link-up snapshot reads too. Everything is in memory: presence is live
  * and rebuilt from announcements after a restart.
  *
- * A one-second tick ([OrchestratorConfig.callExpiryTick]) expires silent participants (~2.5x their announced
+ * A one-second tick ([OrchestratorConfig.callExpiryTick]) expires silent participants
+ * ([OrchestratorConfig.callPresenceExpiryFactor] times their announced
  * cadence) and ends ringing windows; a presence refresh ticker re-announces this device's presence while it
  * stays in a call; every change also recomputes the public views at once.
  *
@@ -589,7 +590,7 @@ internal class DefaultCallService(
         // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins. One
         // older by more than it lives was not overtaken: the sender's clock went back, and it counts.
         val sentAt = presence.sentAt
-        val lifetime = (presence.intervalMillis * EXPIRY_FACTOR).milliseconds
+        val lifetime = presence.intervalMillis.milliseconds * config.value.callPresenceExpiryFactor
         val stale = mutex.withLock {
             val last = lastSentAt[event.handle]
             (last != null && sentAt < last && last - sentAt < lifetime)
@@ -627,7 +628,7 @@ internal class DefaultCallService(
             joinedAt = event.receivedAt - presence.joinedAgoMillis.milliseconds,
             flags = presence.flags,
             watching = presence.watching,
-            expiresAt = event.receivedAt + presence.intervalMillis.milliseconds * EXPIRY_FACTOR,
+            expiresAt = event.receivedAt + lifetime,
         )
         mutex.withLock {
             roomTypes[roomId] = room.type
@@ -872,8 +873,4 @@ internal class DefaultCallService(
         WatchedSource.entries.associate { source ->
             source.kind to devices.filter { isWatching(it.watching, account, source) }.map { it.account }.toSet()
         }.filterValues { it.isNotEmpty() }
-
-    private companion object {
-        const val EXPIRY_FACTOR = 2.5
-    }
 }

@@ -3,6 +3,7 @@ package org.yapyap.transport.webrtc.backend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
@@ -10,7 +11,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Inbound side of the backend's file channels (design §6.6): one queue per channel, drained by one
@@ -24,6 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 internal class FileChannelInbox(
     private val scope: CoroutineScope,
+    private val config: StateFlow<WebRtcBackendConfig>,
     private val emitFrame: suspend (WebRtcFileFrame) -> Unit,
 ) {
     private class Inbound(val queue: Channel<ByteArray>, val buffered: MutableStateFlow<Long>)
@@ -66,8 +67,8 @@ internal class FileChannelInbox(
      * [liveAmount] reads the channel's current amount (null once the channel is gone). The
      * data channel's low-threshold event reports only decreases, and only when the amount crosses
      * the threshold, so a value read before an event can be stale: the wait wakes on every event
-     * and also re-reads the live amount every [RECHECK], so a drain that happened between our read and our wait is
-     * never missed.
+     * and also re-reads the live amount every [WebRtcBackendConfig.bufferedAmountRecheck], so a
+     * drain that happened between our read and our wait is never missed.
      */
     suspend fun awaitBufferedBelow(id: FileChannelId, threshold: Long, liveAmount: suspend () -> Long?) {
         val inbound = channels.value[id] ?: return
@@ -76,7 +77,7 @@ internal class FileChannelInbox(
             if (live <= threshold) return
             // Seed the flow with the fresh read, so only a later low-threshold event (or close) can wake us.
             inbound.buffered.compareAndSet(inbound.buffered.value.takeIf { it != CLOSED } ?: return, live)
-            val woke = withTimeoutOrNull(RECHECK) {
+            val woke = withTimeoutOrNull(config.value.bufferedAmountRecheck) {
                 inbound.buffered.first { it == CLOSED || it <= threshold }
             }
             if (woke != null) return
@@ -100,8 +101,5 @@ internal class FileChannelInbox(
     private companion object {
         /** Buffered-amount sentinel for a closed channel: every waiter returns. */
         const val CLOSED = -1L
-
-        /** How often a backpressure wait re-reads the live amount between events. */
-        val RECHECK = 250.milliseconds
     }
 }

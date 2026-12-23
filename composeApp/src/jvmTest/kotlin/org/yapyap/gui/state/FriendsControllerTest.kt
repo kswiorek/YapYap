@@ -117,7 +117,7 @@ class FriendsControllerTest {
         runCurrent()
         assertEquals(emptyList(), controller.listing.value.incoming)
 
-        now = declined + FRIEND_REQUEST_COOLDOWN
+        now = declined + prefs.prefs.value.friendRequestCooldown
         service.relations.value = Relations.EMPTY.copy(incoming = mapOf(alice to at(2001)), declined = mapOf(alice to declined))
         runCurrent()
         assertEquals(listOf(alice), controller.listing.value.incoming.map { it.account.accountId })

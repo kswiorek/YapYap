@@ -89,7 +89,7 @@ internal class DefaultMessagingService(
     override val pinsChanged = pinsChangedFlow.asSharedFlow()
 
     private val deliveryTracker =
-        DeliveryTracker(messageCarrier, messageRepository, deliveryRepository, localIdentity)
+        DeliveryTracker(messageCarrier, messageRepository, deliveryRepository, localIdentity, orchestratorConfig)
     private var deliveryJobs: List<Job> = emptyList()
     override val deliveryUpdates: Flow<MessageDelivery> = deliveryTracker.updates
 
