@@ -163,15 +163,17 @@ internal class CandidateRequestCore<K>(
     }
 
     /**
-     * Asks the next candidate now if there is one that hasn't declined or gone unanswered;
-     * otherwise the backoff decides, so a linked device that stays silent isn't asked every
-     * attempt timeout forever.
+     * Asks the next candidate now if one with an open link hasn't declined or gone unanswered;
+     * otherwise the backoff decides, so the only linked device isn't asked again as fast as it
+     * fails. A candidate without a link is asked when its link comes up ([onLinkUp]).
      */
     private suspend fun onUnanswered(id: K, deviceId: PeerId) {
         noteSilent(id, deviceId)
         val silent = unansweredLock.withLock { unanswered[id]?.toSet().orEmpty() }
         val declined = strategy.ledger.declinedDevices(id)
-        val untried = candidateDevices(id).any { it !in declined && it !in silent }
+        val untried = candidateDevices(id).any {
+            it !in declined && it !in silent && ctx.peerLinks.linksOf(it).isNotEmpty()
+        }
         if (!untried) return
         strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
         wake()

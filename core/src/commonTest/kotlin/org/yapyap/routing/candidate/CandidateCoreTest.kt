@@ -165,6 +165,7 @@ class CandidateCoreTest {
         val configFlow = MutableStateFlow(routerConfig)
         val tor = RecordingTorTransport()
         val webRtc = RecordingWebRtcTransport()
+        holderDevices.forEach(webRtc::simulateEnvelopeChannelOpen)
         val ctx = RoutingContext(
             localIdentity = identity,
             localDeviceId = localDevice,
@@ -264,7 +265,7 @@ class CandidateCoreTest {
     }
 
     @Test
-    fun unanswered_withUntriedCandidate_retriesImmediatelyNotAfterBackoff() = runBlocking {
+    fun unanswered_withLinkedUntriedCandidate_retriesImmediatelyNotAfterBackoff() = runBlocking {
         val secondDevice = PeerId("candidate-holder-device2-cccccccccccccccccccccccccccc")
         var runs = 0
         val h = coreHarness(holderDevices = listOf(holderDevice, secondDevice)) { _, _ ->

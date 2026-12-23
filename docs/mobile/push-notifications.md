@@ -1,9 +1,9 @@
 # Push notifications and process management
 
-**Status: redesigned 2026-12-21, not implemented yet.** Push was first built in Phases P0–P9 (December 2026). A review
-found gaps in it, and this document replaces that plan with the design agreed with the owner. The code still works the
-old way until the phases in [Build order](#build-order) are done; [What is built today](#what-is-built-today) lists what
-exists. Item 1 of [`plan.md`](plan.md).
+**Status: redesigned 2026-12-21; phases 0–2 of [Build order](#build-order) are built.** Push was first built in Phases
+P0–P9 (December 2026). A review found gaps in it, and this document replaces that plan with the design agreed with the
+owner. Until the remaining phases are done, the phone's own side still works the old way;
+[What the redesign started from](#what-the-redesign-started-from) lists what existed. Item 1 of [`plan.md`](plan.md).
 
 Comments in the code that cite "P1"–"P9", "Settled Decision n" or a "P<n> Status" mean the previous version of this
 file, at commit `ad67682a`. Each phase below rewrites the comments of the code it touches.
@@ -928,7 +928,7 @@ Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layerin
    message's push is failing.
 2. `DefaultFcmClient` posts to the target's project, not the key's. Remove the `ProjectIdMismatch` refusal in
    `DefaultPushGatewaySetup` and the matching check in its reconcile.
-3. Remove `VapidKeyPair`, `PushWakeMarker`'s urgency, `KeySlot.PushGatewayVapidPrivate` (delete a stored one once),
+3. Remove `VapidKeyPair`, `PushWakeMarker`'s urgency, `KeySlot.PushGatewayVapidPrivate`,
    `enableVapidOnlyGateway`, and the import (`PushGatewayImportSource`, `PushGatewayImportTypes`,
    `DefaultPushGatewayImportSource` and the import half of `PushGatewayBootstrap`).
 4. `RouterConfig.forwardUnifiedPush`, a `USER` toggle, on for desktops and headless devices through
@@ -948,7 +948,8 @@ device's and a relay's do not; a call while a message entry waits; a phone that 
 **Done when:** walkthroughs 1, 2, 7 and 10 (without the GUI line) pass as router tests.
 
 **As built:** `PushWakes` (`routing/push/`) files the entries and holds the strategy; `DefaultPushWakesTest` has the
-walkthroughs. The gateway answers late through `InboundHandleResult.Later`. The public-address check needs OkHttp, since
+walkthroughs. A VAPID key stored by an old `mobile` build is not cleaned up: none was released, and those installs start
+over anyway, as migrations 8 and 9 changed. The gateway answers late through `InboundHandleResult.Later`. The public-address check needs OkHttp, since
 Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. **Open:** §2.4 names no setting
 for a relay's Firebase key, so a relay forwards UnifiedPush only.
 
@@ -1101,9 +1102,9 @@ publisher could run a provider. `PushTarget` can gain an APNs kind.
 
 ---
 
-## What is built today
+## What the redesign started from
 
-From P0–P9, on `mobile` at `ad67682a`, plus phase 0's merge. It works in tests and on emulators; no wake has reached a real phone.
+P0–P9, on `mobile` at `ad67682a`. It worked in tests and on emulators; no wake had reached a real phone.
 
 | Part                                                                              | Fate                                  |
 |-----------------------------------------------------------------------------------|---------------------------------------|

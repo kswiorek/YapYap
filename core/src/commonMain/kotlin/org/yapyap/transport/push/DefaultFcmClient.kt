@@ -1,13 +1,18 @@
 package org.yapyap.transport.push
 
-import io.ktor.client.*
-import io.ktor.client.request.*
-import io.ktor.client.request.forms.*
-import io.ktor.http.*
+import io.ktor.client.HttpClient
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.client.request.header
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
 import io.ktor.http.HttpStatusCode.Companion.TooManyRequests
 import io.ktor.http.HttpStatusCode.Companion.Unauthorized
-import io.ktor.http.content.*
+import io.ktor.http.Parameters
+import io.ktor.http.content.TextContent
+import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -89,8 +94,8 @@ internal class DefaultFcmClient(
             is TokenOutcome.Ready -> outcome.token
             is TokenOutcome.Failed -> return Attempt.Done(outcome.result)
         }
-        val exchange = pushHttpExchange {
-            http.post(sendUrl(projectId)) {
+        val exchange = pushHttpExchange(MAX_ANSWER_BYTES) {
+            http.preparePost(sendUrl(projectId)) {
                 header(HttpHeaders.Authorization, "Bearer ${token.value}")
                 setBody(TextContent(message, ContentType.Application.Json))
             }
@@ -133,7 +138,9 @@ internal class DefaultFcmClient(
             append("grant_type", JWT_BEARER_GRANT)
             append("assertion", assertion)
         }
-        val exchange = pushHttpExchange { http.post(account.tokenUri) { setBody(FormDataContent(form)) } }
+        val exchange = pushHttpExchange(MAX_ANSWER_BYTES) {
+            http.preparePost(account.tokenUri) { setBody(FormDataContent(form)) }
+        }
         val answer = when (exchange) {
             is PushHttpExchange.Failed -> return TokenOutcome.Failed(exchange.result)
             is PushHttpExchange.Answered -> exchange
@@ -197,6 +204,9 @@ internal class DefaultFcmClient(
         private const val FCM_ERROR_TYPE = "google.firebase.fcm.v1.FcmError"
         private const val SENDER_ID_MISMATCH = "SENDER_ID_MISMATCH"
         private const val MALFORMED_TOKEN_RESPONSE = "MALFORMED_TOKEN_RESPONSE"
+
+        /** Far above Google's answers, which are a few kilobytes. */
+        private const val MAX_ANSWER_BYTES = 64L * 1024
         private val ERROR_CODE = Regex("[A-Z_]+")
 
         /** Google's longest assertion lifetime: `exp` at most an hour after `iat`. */

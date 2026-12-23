@@ -2,13 +2,14 @@ package org.yapyap.routing.inbound
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -67,9 +68,12 @@ internal class InboundEnvelopeProcessor(
         dispositionScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     }
 
-    fun stopDispositions() {
-        dispositionScope?.cancel()
+    /** Cancels what is under way, and returns the job to join once the transports it may be writing to are stopped. */
+    fun stopDispositions(): Job? {
+        val job = dispositionScope?.coroutineContext?.get(Job)
         dispositionScope = null
+        job?.cancel()
+        return job
     }
 
     suspend fun handleTorInbound(inbound: TorIncomingEnvelope) {
@@ -325,7 +329,15 @@ internal class InboundEnvelopeProcessor(
                     fields = mapOf("packetId" to inbound.packetId, "packetType" to inbound.packetType),
                 ) { later.answer() } ?: InboundHandleResult.Deferred()
                 check(result !is InboundHandleResult.Later) { "an answer can't be put off twice" }
+                // Before the packet leaves [beingAnswered]: a repeat is answered from this record.
+                if (result is InboundHandleResult.Rejected) {
+                    packetDeduplicator.markNacked(inbound.packetId, inbound.source, result.reason)
+                }
                 answer(inbound, result, transport, provenSourceEndpoint, arrivalLink)
+            } catch (e: CancellationException) {
+                // Stopped before the answer: a repeat must not find it handled.
+                withContext(NonCancellable) { packetDeduplicator.clearPacket(inbound.packetId, inbound.source) }
+                throw e
             } finally {
                 beingAnswered.update { it - packet }
             }

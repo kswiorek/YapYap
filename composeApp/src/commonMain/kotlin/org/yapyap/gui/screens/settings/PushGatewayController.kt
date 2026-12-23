@@ -15,8 +15,7 @@ import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
  * The push gateway pane's actions (docs/mobile/push-notifications.md §2): the Firebase setup form with its checks
- * before anything is sent, turning the gateway to WebPush only, and turning it off, each of the last two after the
- * user confirms. One call at a time. A refused setup keeps the form open with the refusal in it; every other outcome
+ * before anything is sent, and turning the gateway off once the user confirms. One call at a time. A refused setup keeps the form open with the refusal in it; every other outcome
  * goes to [onNotice].
  */
 class PushGatewayController(

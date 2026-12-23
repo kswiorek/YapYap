@@ -4,49 +4,62 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.post
 import kotlinx.coroutines.runBlocking
 import java.net.InetSocketAddress
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.AfterTest
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 
-/** The WebPush client against a server on this machine, which stands for anything inside a member's network. */
+/** The WebPush client against servers on this machine, which stand for anything inside a member's network. */
 class WebPushHttpJvmTest {
 
-    private val requests = AtomicInteger()
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        createContext("/") { exchange ->
-            requests.incrementAndGet()
-            exchange.sendResponseHeaders(201, -1)
-            exchange.close()
+    private fun refusesWithoutConnecting(host: String) = ServerSocket(0).use { server ->
+        server.soTimeout = 200
+        webPushHttpClient().use { client ->
+            assertFailsWith<NonPublicAddressException> {
+                runBlocking { client.post("http://$host:${server.localPort}/up") }
+            }
         }
-        start()
-    }
-    private val client = webPushHttpClient()
-
-    @AfterTest
-    fun close() {
-        client.close()
-        server.stop(0)
-    }
-
-    private fun refuses(host: String) = runBlocking {
-        assertFails { client.post("http://$host:${server.address.port}/up") }
-        assertEquals(0, requests.get(), "nothing reaches the server")
+        assertFailsWith<SocketTimeoutException>("nothing connects") { server.accept() }
     }
 
     @Test
-    fun post_loopbackName_isRefused() = refuses("localhost")
+    fun post_loopbackName_isRefused() {
+        refusesWithoutConnecting("localhost")
+    }
 
     @Test
-    fun post_loopbackAddressInTheUrl_isRefused() = refuses("127.0.0.1")
+    fun post_loopbackAddressInTheUrl_isRefused() {
+        refusesWithoutConnecting("127.0.0.1")
+    }
 
     @Test
-    fun post_mappedLoopbackAddressInTheUrl_isRefused() = refuses("[::ffff:127.0.0.1]")
+    fun post_mappedLoopbackAddressInTheUrl_isRefused() {
+        refusesWithoutConnecting("[::ffff:127.0.0.1]")
+    }
 
     @Test
-    fun server_isReachableByAnOrdinaryClient() = runBlocking {
-        pushHttpClient().use { it.post("http://127.0.0.1:${server.address.port}/up") }
-        assertEquals(1, requests.get())
+    fun post_answeredWithARedirect_isNotFollowed() {
+        val paths = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                paths += exchange.requestURI.path
+                exchange.responseHeaders.add("Location", "/inside")
+                exchange.sendResponseHeaders(307, -1)
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            webPushHttpClient { it.isLoopbackAddress }.use { client ->
+                val answer = runBlocking { client.post("http://127.0.0.1:${server.address.port}/up") }
+
+                assertEquals(307, answer.status.value)
+                assertEquals(listOf("/up"), paths)
+            }
+        } finally {
+            server.stop(0)
+        }
     }
 }

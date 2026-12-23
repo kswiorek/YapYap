@@ -37,7 +37,7 @@ class DefaultPushGatewayServiceTest {
         val stats: PushGatewayStats get() = service.stats.value
 
         suspend fun ask(phone: PeerId = PHONE_DEVICE, source: PeerId = SENDER_DEVICE): WakeAnswer =
-            service.forward(source, phone)
+            service.forward(source, phone, until = world.clock.now() + world.config.pushWakeMessageAttemptTimeout)
     }
 
     private suspend fun gateway(
@@ -191,6 +191,22 @@ class DefaultPushGatewayServiceTest {
         assertEquals(WakeAnswer.UNAVAILABLE, message.await())
         assertEquals(WakeAnswer.ACCEPTED, call.await())
         assertEquals(2, g.fcm.wakes.size)
+    }
+
+    @Test
+    fun forward_stillInLineWhenItsAskerGaveUp_pushesNothing() = runTest {
+        val first = CompletableDeferred<PushSendResult>()
+        val g = gateway(fcm = RecordingFcmClient(answer = { first.await() }))
+
+        val sent = async { g.ask() }
+        settleUntil { g.fcm.wakes.isNotEmpty() }
+        val inLine = async { g.ask() }
+        runCurrent()
+        g.world.clock.advanceBy(g.world.config.pushWakeMessageAttemptTimeout)
+        first.complete(PushSendResult.TransientFailure(503, null))
+
+        assertEquals(listOf(WakeAnswer.UNAVAILABLE, WakeAnswer.UNAVAILABLE), listOf(sent, inLine).awaitAll())
+        assertEquals(1, g.fcm.wakes.size)
     }
 
     @Test

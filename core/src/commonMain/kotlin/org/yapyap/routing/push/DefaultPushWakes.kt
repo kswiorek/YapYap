@@ -3,6 +3,7 @@ package org.yapyap.routing.push
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
@@ -77,7 +79,7 @@ internal class DefaultPushWakes(
     private sealed interface Event {
         data object Started : Event
         class Doubtful(val delivery: DoubtfulDelivery) : Event
-        class DesktopSilent(val packetId: Uuid, val phone: PeerId) : Event
+        class DesktopSilent(val delivery: DoubtfulDelivery) : Event
         class Deferred(val phone: PeerId, val messageId: MessageId) : Event
         class DeferredStillOwed(val phone: PeerId, val messageId: MessageId) : Event
         class Confirmed(val device: PeerId, val messageId: MessageId) : Event
@@ -94,13 +96,19 @@ internal class DefaultPushWakes(
 
         /** [attempt] is under way: queued, or being made here. Its outcome comes, so until then nobody else is asked. */
         var underWay = false
+
+        /** It has ended, and is dropped unless it is filed again first. */
+        var ended = false
     }
 
     private val events = Channel<Event>(Channel.UNLIMITED)
     private val outcomes = OutcomeMailbox()
 
-    /** Guards [wakes], [deferred], [attempts] and [awaitingDesktop]. */
+    /** Guards [wakes], [deferred], [attempts], [awaitingDesktop] and [confirmed]. */
     private val lock = Mutex()
+
+    /** Held while a wake is filed or dropped, with the marks of its rows; taken before [lock]. */
+    private val filing = Mutex()
     private val wakes = HashMap<WakeKey, Wake>()
 
     /** Messages without an outbox row that a phone is owed a wake for, until they expire. */
@@ -111,6 +119,12 @@ internal class DefaultPushWakes(
 
     /** Rows whose account's desktops still have time to confirm. */
     private val awaitingDesktop = HashSet<Uuid>()
+
+    /**
+     * Messages a desktop of the account confirmed lately, until when that counts: its confirmation may come before
+     * the phone's own row or deferral is there to be cleared.
+     */
+    private val confirmed = HashMap<Pair<AccountId, MessageId>, Instant>()
 
     /** Providers whose last accepted push had no result. */
     private val doubted = MutableStateFlow<Set<PeerId>>(emptySet())
@@ -143,9 +157,13 @@ internal class DefaultPushWakes(
     }
 
     override fun runIn(scope: CoroutineScope): List<Job> {
-        this.scope = scope
+        // One job owns the pushes made here and the waits, so stopping stops them too.
+        val group = SupervisorJob(scope.coroutineContext[Job])
+        val groupScope = CoroutineScope(scope.coroutineContext + group)
+        this.scope = groupScope
         post(Event.Started)
         return listOf(
+            group,
             core.runIn(scope),
             outcomes.runIn(scope, LogComponent.ROUTER) { core.onAttemptOutcome(it) },
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -155,7 +173,7 @@ internal class DefaultPushWakes(
             scope.launch {
                 for (event in events) {
                     guarded(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push wake not handled", level = LogLevel.WARN) {
-                        handle(event, scope)
+                        handle(event, groupScope)
                     }
                 }
             },
@@ -167,14 +185,14 @@ internal class DefaultPushWakes(
             Event.Started -> rows.targetsOwedWakes().forEach { file(WakeKey(it, WakeKind.MESSAGE), Instant.DISTANT_FUTURE) }
             is Event.Doubtful -> onDoubtful(event.delivery, scope)
             is Event.DesktopSilent -> {
-                lock.withLock { awaitingDesktop.remove(event.packetId) }
-                owe(event.packetId, event.phone)
+                lock.withLock { awaitingDesktop.remove(event.delivery.packetId) }
+                if (!isAwake(event.delivery.target)) owe(event.delivery)
             }
 
             is Event.Deferred -> onDeferred(event.phone, event.messageId, scope)
             is Event.DeferredStillOwed -> {
                 val owed = lock.withLock { deferred[event.phone]?.containsKey(event.messageId) == true }
-                if (owed) file(WakeKey(event.phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
+                if (owed && !isAwake(event.phone)) file(WakeKey(event.phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
             }
 
             is Event.Confirmed -> onConfirmed(event.device, event.messageId)
@@ -184,26 +202,24 @@ internal class DefaultPushWakes(
                     .forEach { file(WakeKey(it, WakeKind.CALL), until) }
             }
 
-            is Event.RingingEnded -> event.devices.forEach { core.forgetExternal(WakeKey(it, WakeKind.CALL)) }
+            is Event.RingingEnded -> event.devices.forEach { end(WakeKey(it, WakeKind.CALL)) }
             is Event.LinkUp -> onPhoneArrived(event.device)
         }
     }
 
     private suspend fun onDoubtful(delivery: DoubtfulDelivery, scope: CoroutineScope) {
         val phone = delivery.target
-        // Its link is open and it was heard from since the send: it is awake, whatever keeps the ACK.
-        val heardSince = ctx.clock.now() - ctx.routerConfig.value.relayBackupAfter
-        if (ctx.peerLinks.linksOf(phone).isNotEmpty() && (availability.lastSeen(phone) ?: Instant.DISTANT_PAST) > heardSince) return
-        if (linkedDesktopsOf(phone).isEmpty()) return owe(delivery.packetId, phone)
+        if (isAwake(phone)) return
+        if (linkedDesktopsOf(phone).isEmpty()) return owe(delivery)
         if (!lock.withLock { awaitingDesktop.add(delivery.packetId) }) return
         scope.launch {
             delay(ctx.routerConfig.value.pushDesktopAckWait)
-            post(Event.DesktopSilent(delivery.packetId, phone))
+            post(Event.DesktopSilent(delivery))
         }
     }
 
     private suspend fun onDeferred(phone: PeerId, messageId: MessageId, scope: CoroutineScope) {
-        if (ctx.devices.getPushTarget(phone) == null) return
+        if (ctx.devices.getPushTarget(phone) == null || isAwake(phone) || isConfirmed(phone, messageId)) return
         val expiresAt = ctx.clock.now() + ctx.routerConfig.value.binaryEnvelopeLifetime
         lock.withLock { deferred.getOrPut(phone) { HashMap() }[messageId] = expiresAt }
         val wait = if (linkedDesktopsOf(phone).isEmpty()) Duration.ZERO else ctx.routerConfig.value.pushDesktopAckWait
@@ -213,16 +229,42 @@ internal class DefaultPushWakes(
         }
     }
 
+    /** [phone]'s link is open and it was heard from lately: it is awake, whatever keeps an ACK or a session. */
+    private fun isAwake(phone: PeerId): Boolean {
+        val heardSince = ctx.clock.now() - ctx.routerConfig.value.relayBackupAfter
+        return ctx.peerLinks.linksOf(phone).isNotEmpty() && (availability.lastSeen(phone) ?: Instant.DISTANT_PAST) > heardSince
+    }
+
     /** Owes the wake unless the row is gone, or a desktop confirmed its message meanwhile. */
-    private suspend fun owe(packetId: Uuid, phone: PeerId) {
-        if (rows.markWakeOwed(packetId)) file(WakeKey(phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
+    private suspend fun owe(delivery: DoubtfulDelivery) {
+        val message = (delivery.tag as? OutboxTag.Message)?.messageId
+        if (message != null && isConfirmed(delivery.target, message)) return
+        filing.withLock {
+            if (rows.markWakeOwed(delivery.packetId)) {
+                fileLocked(WakeKey(delivery.target, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
+            }
+        }
     }
 
     private suspend fun onConfirmed(device: PeerId, messageId: MessageId) {
         if (ctx.devices.getDeviceType(device) != DeviceType.DESKTOP) return
+        val account = ctx.devices.getAccountIdForDevice(device) ?: return
         val others = devicesOfSameAccount(device)
         rows.clearWakes(OutboxTag.Message(messageId), others)
-        lock.withLock { others.forEach { deferred[it]?.remove(messageId) } }
+        val now = ctx.clock.now()
+        // A row turns doubtful within relayBackupAfter and then waits for the desktops.
+        val until = now + ctx.routerConfig.value.relayBackupAfter + ctx.routerConfig.value.pushDesktopAckWait
+        lock.withLock {
+            others.forEach { deferred[it]?.remove(messageId) }
+            confirmed.entries.removeAll { it.value <= now }
+            confirmed[account to messageId] = until
+        }
+    }
+
+    private suspend fun isConfirmed(phone: PeerId, messageId: MessageId): Boolean {
+        val account = ctx.devices.getAccountIdForDevice(phone) ?: return false
+        val now = ctx.clock.now()
+        return lock.withLock { confirmed[account to messageId]?.let { now < it } == true }
     }
 
     private suspend fun linkedDesktopsOf(phone: PeerId): List<PeerId> = devicesOfSameAccount(phone).filter {
@@ -235,7 +277,9 @@ internal class DefaultPushWakes(
     }
 
     /** Starts waking [key]'s phone, or goes on with a wake under way: what is new may ask every provider again. */
-    private suspend fun file(key: WakeKey, until: Instant) {
+    private suspend fun file(key: WakeKey, until: Instant) = filing.withLock { fileLocked(key, until) }
+
+    private suspend fun fileLocked(key: WakeKey, until: Instant) {
         val now = ctx.clock.now()
         val new = lock.withLock {
             val current = wakes[key]
@@ -245,21 +289,29 @@ internal class DefaultPushWakes(
                 current.filedAt = now
                 current.until = maxOf(current.until, until)
                 current.withoutResult.clear()
+                current.ended = false
             }
             current == null
         }
         if (new) core.start(key, now) else core.askAgain(key)
     }
 
+    /** Ends [key]'s wake, if there is one. */
+    private suspend fun end(key: WakeKey) {
+        lock.withLock { wakes[key]?.ended = true }
+        core.forgetExternal(key)
+    }
+
     /** [device]'s link came up. When it is a phone being woken, the provider that got it there works. */
     private suspend fun onPhoneArrived(device: PeerId) {
+        lock.withLock { deferred.remove(device) }
         for (kind in WakeKind.entries) {
             val key = WakeKey(device, kind)
             val withoutResult = lock.withLock { wakes[key]?.withoutResult?.toSet() } ?: continue
             // The push service holds a push for a phone that was off, so an earlier provider may have done it.
             val woke = strategy.waitingFor(key)?.let(::setOf) ?: withoutResult
             doubted.update { it - woke }
-            core.forgetExternal(key)
+            end(key)
         }
     }
 
@@ -268,12 +320,16 @@ internal class DefaultPushWakes(
 
         /** Whatever ends a wake drops its row, and what this class keeps for it goes too. */
         override val ledger: CandidateLedger<WakeKey> = object : CandidateLedger<WakeKey> by rowsInMemory {
-            override suspend fun drop(id: WakeKey) {
-                rowsInMemory.drop(id)
+            override suspend fun drop(id: WakeKey) = filing.withLock {
                 val known = lock.withLock {
+                    val wake = wakes[id]
+                    // Filed again since it was found to have ended.
+                    if (wake != null && !wake.ended) return@withLock null
                     if (id.kind == WakeKind.MESSAGE) deferred.remove(id.phone)
+                    wake?.attempt?.let { attempts.remove(it) }
                     wakes.remove(id) != null
-                }
+                } ?: return@withLock
+                rowsInMemory.drop(id)
                 // A row still waiting for its ACK may come to owe a wake again.
                 if (known && id.kind == WakeKind.MESSAGE) rows.resetOwedWakes(id.phone)
             }
@@ -296,6 +352,13 @@ internal class DefaultPushWakes(
         }
 
         override suspend fun isWanted(id: WakeKey): Boolean {
+            val filedAt = lock.withLock { wakes[id]?.filedAt } ?: return false
+            if (hasPoint(id)) return true
+            // Unless it was filed again while this was being decided.
+            return lock.withLock { wakes[id]?.let { it.ended = it.filedAt == filedAt; !it.ended } == true }
+        }
+
+        private suspend fun hasPoint(id: WakeKey): Boolean {
             val now = ctx.clock.now()
             val (filedAt, until, owedInMemory) = lock.withLock {
                 val wake = wakes[id] ?: return false
@@ -309,19 +372,19 @@ internal class DefaultPushWakes(
         }
 
         override suspend fun buildAttempt(id: WakeKey, device: PeerId, now: Instant): BuiltAttempt? {
-            val config = ctx.routerConfig.value
-            val timeout = when (id.kind) {
-                WakeKind.MESSAGE -> config.pushWakeMessageAttemptTimeout
-                WakeKind.CALL -> config.pushWakeCallAttemptTimeout
-            }
             val envelope = ctx.envelope(
                 packetType = PacketType.SYSTEM,
                 target = device,
                 routingHeader = SystemPayload.PushWake(id.phone).encode(),
-                expiresAt = now + timeout,
+                expiresAt = now + attemptTimeout(id.kind),
                 dispositionRequested = true,
             )
             return if (begin(id, envelope.packetId)) BuiltAttempt(envelope, OutboxTag.PushWake) else null
+        }
+
+        private fun attemptTimeout(kind: WakeKind): Duration = when (kind) {
+            WakeKind.MESSAGE -> ctx.routerConfig.value.pushWakeMessageAttemptTimeout
+            WakeKind.CALL -> ctx.routerConfig.value.pushWakeCallAttemptTimeout
         }
 
         override suspend fun canServeHere(id: WakeKey): Boolean =
@@ -332,13 +395,14 @@ internal class DefaultPushWakes(
             val attempt = Uuid.random()
             if (!begin(id, attempt)) return
             lock.withLock { wakes[id]?.underWay = true }
+            val until = ctx.clock.now() + attemptTimeout(id.kind)
             checkNotNull(scope) { "wakes are sent only while running" }.launch {
                 val answer = guarded(
                     LogComponent.ROUTER,
                     LogEvent.PUSH_WAKE_FAILED,
                     "Push wake not sent by this device",
                     level = LogLevel.WARN,
-                ) { ownGateway.forward(ctx.localDeviceId, id.phone) } ?: WakeAnswer.UNAVAILABLE
+                ) { ownGateway.forward(ctx.localDeviceId, id.phone, until) } ?: WakeAnswer.UNAVAILABLE
                 core.onAttemptOutcome(outcomeOf(answer, attempt))
             }
         }

@@ -454,7 +454,7 @@ internal class DefaultRouter(
         if (!started) return
         val lastEndpoint = ctx.torTransport.localTorEndpoint
         lifecycle.markStopped()
-        inboundEnvelopeProcessor.stopDispositions()
+        val dispositions = inboundEnvelopeProcessor.stopDispositions()
 
         torLinkKeeper.stop()
         webRtcLinkKeeper.stop()
@@ -496,6 +496,7 @@ internal class DefaultRouter(
             webRtcLinkKeeperJob,
             outboxRetryJob,
             outboxOutcomeJob,
+            dispositions,
         ).plus(serviceJobs).plus(presenceJobs).forEach { it.cancelAndJoin() }
 
         torIncomingJob = null

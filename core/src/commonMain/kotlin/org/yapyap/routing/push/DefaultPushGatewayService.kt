@@ -66,7 +66,7 @@ internal class DefaultPushGatewayService(
         is PushTarget.Unknown -> false
     }
 
-    override suspend fun forward(source: PeerId, phone: PeerId): WakeAnswer {
+    override suspend fun forward(source: PeerId, phone: PeerId, until: Instant): WakeAnswer {
         if (!ctx.devices.isActive(source)) return decline(source, phone, "source is not an active device")
         if (!ctx.devices.isActive(phone)) return decline(source, phone, "target is not an active device")
         val target = ctx.devices.getPushTarget(phone) ?: return decline(source, phone, "target has no push target")
@@ -80,6 +80,7 @@ internal class DefaultPushGatewayService(
             if (last != null && last <= now && now - last < ctx.routerConfig.value.pushGatewayCoalesce) {
                 return@withLock WakeAnswer.ACCEPTED
             }
+            if (now >= until) return@withLock WakeAnswer.UNAVAILABLE
             val result = withTimeoutOrNull(ctx.routerConfig.value.pushGatewaySendTimeout) {
                 inFlight.withPermit { push(target) }
             } ?: PushSendResult.TransientFailure(statusCode = null, detail = "timeout")

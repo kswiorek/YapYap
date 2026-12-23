@@ -16,7 +16,8 @@ internal sealed interface PushSendResult {
     /**
      * The target cannot be pushed with this token or endpoint again, until the device publishes a new one:
      * FCM `UNREGISTERED` (404), or `SENDER_ID_MISMATCH` (403, the token belongs to another Firebase project), and a
-     * WebPush 404 or 410.
+     * WebPush 404 or 410. Also a WebPush endpoint that never works from here: not a URL, not on the public internet,
+     * or with a key that is no point on the curve.
      */
     data object TokenUnregistered : PushSendResult
 
@@ -41,7 +42,7 @@ internal sealed interface PushSendResult {
 internal sealed interface PushHttpExchange {
     class Answered(val status: Int, val body: String) : PushHttpExchange
 
-    class Failed(val result: PushSendResult.TransientFailure) : PushHttpExchange
+    class Failed(val result: PushSendResult) : PushHttpExchange
 }
 
 /**

@@ -287,6 +287,34 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun provider_unavailableWhileTheOtherHasNoLink_isAskedAgainAfterTheBackoffOnly() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+
+        r.answer(PacketNackReason.UNAVAILABLE)
+        advanceTimeBy(r.config.candidateRetryDelay - 1.seconds)
+        assertEquals(1, r.asked.size)
+        advanceTimeBy(2.seconds)
+
+        assertEquals(listOf(PROVIDER_A, PROVIDER_A), r.providersAsked)
+    }
+
+    @Test
+    fun provider_answersAfterThePhoneArrived_doesNotCountForTheNextWake() = runTest {
+        val r = rig()
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.phoneArrives()
+        advanceTimeBy(r.config.pushWakeMessageAttemptTimeout + 1.seconds)
+
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        runCurrent()
+
+        assertEquals(listOf(PROVIDER_A, PROVIDER_A), r.providersAsked)
+    }
+
+    @Test
     fun provider_staysSilent_theNextIsAskedWhenTheRequestExpires() = runTest {
         val r = rig()
         r.queue(PHONE_DEVICE)
@@ -448,6 +476,44 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun deferredMessage_phoneLinkedAndJustHeardFrom_wakesNobody() = runTest {
+        val r = rig()
+        r.phoneArrives()
+        runCurrent()
+
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        advanceTimeBy(1.minutes)
+
+        assertTrue(r.asked.isEmpty())
+    }
+
+    @Test
+    fun deferredMessage_phoneArrivesWhileADesktopMayStillConfirm_wakesNobody() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        advanceTimeBy(r.config.pushDesktopAckWait / 2)
+
+        r.phoneArrives()
+        advanceTimeBy(r.config.pushDesktopAckWait)
+
+        assertTrue(r.asked.isEmpty())
+    }
+
+    @Test
+    fun desktopConfirms_beforeThePhonesRowIsThere_leavesThePhoneAsleep() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        val message = MessageId(Uuid.random())
+
+        r.wakes.messageConfirmed(DESKTOP_DEVICE, message)
+        runCurrent()
+        r.queue(PHONE_DEVICE, message)
+        r.wakes.messageDeferred(PHONE_DEVICE, message)
+        advanceTimeBy(1.minutes)
+
+        assertTrue(r.asked.isEmpty())
+    }
+
+    @Test
     fun call_wakesThePhoneAtOnce_whateverIsLinked() = runTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE, DESKTOP_DEVICE)
 
@@ -522,6 +588,20 @@ class DefaultPushWakesTest {
 
         assertEquals(1, r.ownGateway.forwarded.size)
         assertEquals(listOf(PROVIDER_A), r.providersAsked)
+    }
+
+    @Test
+    fun ownGateway_failsAndNobodyElseIsLinked_isTriedAgainAfterTheBackoffOnly() = runTest {
+        val r = rig(linked = emptyArray())
+        r.ownGateway.served = setOf(PHONE_DEVICE)
+        r.ownGateway.answer = { WakeAnswer.UNAVAILABLE }
+
+        r.queue(PHONE_DEVICE)
+        advanceTimeBy(r.config.candidateRetryDelay - 1.seconds)
+        assertEquals(1, r.ownGateway.forwarded.size)
+        advanceTimeBy(2.seconds)
+
+        assertEquals(2, r.ownGateway.forwarded.size)
     }
 
     @Test

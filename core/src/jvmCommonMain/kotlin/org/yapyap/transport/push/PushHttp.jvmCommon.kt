@@ -3,16 +3,19 @@ package org.yapyap.transport.push
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import okhttp3.Dns
-import okhttp3.Interceptor
-import okhttp3.Response
-import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
-import java.net.UnknownHostException
+import java.net.Socket
+import java.net.SocketAddress
+import javax.net.SocketFactory
 
 internal actual fun pushHttpClient(): HttpClient = HttpClient(OkHttp)
 
-internal actual fun webPushHttpClient(): HttpClient = HttpClient(OkHttp) {
+internal actual fun webPushHttpClient(): HttpClient = webPushHttpClient { isPublicAddress(it.address) }
+
+/** [webPushHttpClient] connecting to the addresses [mayConnect] allows. */
+internal fun webPushHttpClient(mayConnect: (InetAddress) -> Boolean): HttpClient = HttpClient(OkHttp) {
     followRedirects = false
     engine {
         config {
@@ -20,24 +23,37 @@ internal actual fun webPushHttpClient(): HttpClient = HttpClient(OkHttp) {
             followSslRedirects(false)
             // A proxy would connect in our place, past both checks below.
             proxy(Proxy.NO_PROXY)
-            dns(PublicDns)
-            addNetworkInterceptor(PublicPeerOnly)
+            dns(AllowedDns(mayConnect))
+            socketFactory(AllowedSockets(mayConnect))
         }
     }
 }
 
-/** Resolves a name to its public addresses only, so nothing else is ever connected to. */
-private object PublicDns : Dns {
+/** Resolves a name to its allowed addresses only, so one that has both kinds is still reached. */
+private class AllowedDns(private val mayConnect: (InetAddress) -> Boolean) : Dns {
     override fun lookup(hostname: String): List<InetAddress> =
-        Dns.SYSTEM.lookup(hostname).filter { isPublicAddress(it.address) }
-            .ifEmpty { throw UnknownHostException("the host has no public address") }
+        Dns.SYSTEM.lookup(hostname).filter(mayConnect).ifEmpty { throw NonPublicAddressException() }
 }
 
-/** Refuses the peer of a URL that names an address itself, which is never looked up, before anything is sent to it. */
-private object PublicPeerOnly : Interceptor {
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val peer = chain.connection()?.route()?.socketAddress?.address
-        if (peer == null || !isPublicAddress(peer.address)) throw IOException("the host is not a public address")
-        return chain.proceed(chain.request())
+/**
+ * Sockets that refuse any other address before connecting. This is the check that holds for every connection: a URL
+ * that names an address is never looked up.
+ */
+private class AllowedSockets(private val mayConnect: (InetAddress) -> Boolean) : SocketFactory() {
+    override fun createSocket(): Socket = object : Socket() {
+        override fun connect(endpoint: SocketAddress, timeout: Int) {
+            val address = (endpoint as? InetSocketAddress)?.address
+            if (address == null || !mayConnect(address)) throw NonPublicAddressException()
+            super.connect(endpoint, timeout)
+        }
     }
+
+    // OkHttp creates its sockets unconnected; the forms that connect at once would pass the check by.
+    override fun createSocket(host: String, port: Int): Socket = unsupported()
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket = unsupported()
+    override fun createSocket(host: InetAddress, port: Int): Socket = unsupported()
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        unsupported()
+
+    private fun unsupported(): Nothing = throw UnsupportedOperationException("sockets are created unconnected")
 }

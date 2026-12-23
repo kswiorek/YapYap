@@ -638,7 +638,7 @@ internal class NodeGraph(
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.
             media?.stop()
-            // After the router too, whose push sends it cancelled and joined.
+            // After the router too, which has ended every push under way.
             pushHttp.close()
             webPushHttp.close()
         }

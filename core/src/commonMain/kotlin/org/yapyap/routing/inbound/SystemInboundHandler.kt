@@ -161,7 +161,7 @@ internal class SystemInboundHandler(
 
             is SystemPayload.PushWake -> {
                 InboundHandleResult.Later {
-                    nackReasonOf(pushGateway.forward(env.source, payload.targetDeviceId))
+                    nackReasonOf(pushGateway.forward(env.source, payload.targetDeviceId, until = env.expiresAt))
                         ?.let { InboundHandleResult.Rejected(it) }
                         ?: InboundHandleResult.Success()
                 }

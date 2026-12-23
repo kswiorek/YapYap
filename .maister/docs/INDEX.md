@@ -29,7 +29,7 @@ WebRTC health (session repair, reachability probe, flap backoff) is described in
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
 notifications and proper process management: built as P0–P9, then reviewed and redesigned 2026-12-21; the design and
-its phases 0–6 are in `docs/mobile/push-notifications.md`, not implemented yet; then owner-led real-phone
+its phases 0–6 are in `docs/mobile/push-notifications.md`, 0–2 of them built; then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -51,7 +51,7 @@ Where the project stands and what's next: working features (Tor/WebRTC transport
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
 version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
-build/install done; push/process redesign is the next planning round, then owner real-phone/battery/tagged-release
+build/install done; push/process redesign under way, then owner real-phone/battery/tagged-release
 checks); medium priorities (E2EE backlog, docs drift fixes; desktop release ProGuard done 2026-12-18);
 technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A and B; three Tor gaps after a peer
 restarts or re-publishes, found in their soaks); future considerations (AV/media, hardening).

@@ -35,8 +35,8 @@ internal interface MessageCarrier {
      * target (own-account sends reach the account's other devices only); an
      * own-account send with no other devices is a normal, quiet outcome.
      *
-     * With [wakeOnOffline], each device of [target] that has no open link is woken by push
-     * (docs/mobile/push-notifications.md). Only for what that account's user is notified of: a push service
+     * With [wakeOnOffline], a phone of [target] that the message doesn't reach soon is woken by push, unless a
+     * desktop of the account confirms the message (docs/mobile/push-notifications.md §1.2). Only for what that account's user is notified of: a push service
      * deprioritizes high-priority wakes that lead to no notification.
      */
     suspend fun sendMessage(

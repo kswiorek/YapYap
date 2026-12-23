@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 
 /** WebPush to a UnifiedPush endpoint: the encrypted wake, its headers and the status map. */
@@ -93,6 +94,21 @@ class WebPushClientTest {
     @Test
     fun sendWake_serverError_returnsTransientFailure() = runTest {
         assertEquals(PushSendResult.TransientFailure(502, null), resultFor(HttpStatusCode.BadGateway))
+    }
+
+    @Test
+    fun sendWake_endpointNotOnThePublicInternet_returnsTokenUnregistered() = runTest {
+        failure = NonPublicAddressException()
+
+        assertEquals(PushSendResult.TokenUnregistered, sendWake())
+    }
+
+    @Test
+    fun sendWake_keyNotOnTheCurve_returnsTokenUnregistered_andSendsNothing() = runTest {
+        val target = PushTarget.UnifiedPush(endpoint, ByteArray(65) { if (it == 0) 4 else 1 }, ByteArray(16))
+
+        assertEquals(PushSendResult.TokenUnregistered, client.sendWake(target, 1.hours))
+        assertTrue(requests.isEmpty())
     }
 
     @Test

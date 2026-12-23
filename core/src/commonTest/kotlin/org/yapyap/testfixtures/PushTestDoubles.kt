@@ -21,6 +21,7 @@ import org.yapyap.transport.push.FcmServiceAccount
 import org.yapyap.transport.push.PushSendResult
 import org.yapyap.transport.push.WebPushClient
 import kotlin.time.Duration
+import kotlin.time.Instant
 
 /** Push wakes that record what was asked for and wake nobody. */
 internal class RecordingPushWakes : PushWakes {
@@ -53,7 +54,7 @@ internal class FakePushGatewayService(
 
     override suspend fun serves(phone: PeerId): Boolean = phone in served
 
-    override suspend fun forward(source: PeerId, phone: PeerId): WakeAnswer {
+    override suspend fun forward(source: PeerId, phone: PeerId, until: Instant): WakeAnswer {
         synchronized(lock) { recorded += source to phone }
         return answer()
     }

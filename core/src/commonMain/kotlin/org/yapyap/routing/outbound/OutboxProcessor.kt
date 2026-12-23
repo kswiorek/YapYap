@@ -249,7 +249,7 @@ internal class OutboxProcessor(
     /** Delivery of [entry] looks doubtful: makes the relay copies and reports the phone, where the row wants them. */
     private suspend fun onDoubtful(entry: OutboxEntry, reason: String) {
         if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, reason)
-        if (entry.pushWake == PushWakeMark.WANTED) doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target))
+        if (entry.pushWake == PushWakeMark.WANTED) doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target, entry.tag))
     }
 
     /**
@@ -556,5 +556,5 @@ internal class OutboxProcessor(
     }
 }
 
-/** A message to the phone [target] whose delivery looks doubtful; [packetId] is its outbox row. */
-internal data class DoubtfulDelivery(val packetId: Uuid, val target: PeerId)
+/** A message to the phone [target] whose delivery looks doubtful; [packetId] is its outbox row, [tag] what it carries. */
+internal data class DoubtfulDelivery(val packetId: Uuid, val target: PeerId, val tag: OutboxTag?)

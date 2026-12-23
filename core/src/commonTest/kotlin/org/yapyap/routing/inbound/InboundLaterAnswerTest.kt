@@ -51,65 +51,11 @@ class InboundLaterAnswerTest {
     private val remoteAccount = AccountId("later-remote-account")
     private val now = epochSeconds(10_000L)
 
-    @Test
-    fun laterResult_isAnsweredWhenTheWorkEnds_andARepeatMeanwhileIsNot() = runTest {
-        val clock = FakeClock(now)
-        val local = DeviceIdentity(
-            localDevice,
-            SigningPublicKey(byteArrayOf(1)),
-            EncryptionPublicKey(byteArrayOf(2)),
-        )
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = local,
-            peersByAccount = mapOf(remoteAccount to listOf(remoteDevice)),
-            torByPeer = mutableMapOf(remoteDevice to TorEndpoint("remote.onion", 80)),
-        )
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        val config = MutableStateFlow(RouterConfig())
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = localDevice,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = config,
-        )
-        val dedup = InMemoryPacketDeduplicator()
-        val dispatcher = EnvelopeDispatcher(ctx)
-        val policy = LinkPreferencePolicy(config)
-        val outboxProcessor = outboxProcessorUnderTest(
-            tor = tor,
-            webRtc = webRtc,
-            identity = identity,
-            clock = clock,
-            routerConfig = config.value,
-        )
-        val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
+    /** The processor over [work], which a [InboundHandleResult.Later] waits for. */
+    private inner class Rig {
         val work = CompletableDeferred<InboundHandleResult>()
-        val handler = InboundEnvelopeHandler { InboundHandleResult.Later { work.await() } }
-        val availability = PeerAvailabilityRegistry(clock, config, FakePeerAvailabilityStore())
-        val processor = InboundEnvelopeProcessor(
-            ctx = ctx,
-            systemSender = systemSender,
-            routes = identity,
-            packetDeduplicator = dedup,
-            handlers = mapOf(PacketType.MESSAGE to handler),
-            outboxProcessor = outboxProcessor,
-            peerAvailabilityRegistry = availability,
-            pingProvider = PingProvider(
-                ctx,
-                config,
-                FakeFrontierSnapshotProvider(),
-                systemSender,
-                availability,
-            ),
-        )
+        private val tor = RecordingTorTransport()
+        val processor: InboundEnvelopeProcessor
         val inbound = BinaryEnvelope(
             packetId = Uuid.random(),
             packetType = PacketType.MESSAGE,
@@ -122,22 +68,102 @@ class InboundLaterAnswerTest {
             content = ByteArray(0),
             signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
         )
+
+        init {
+            val clock = FakeClock(now)
+            val local = DeviceIdentity(
+                localDevice,
+                SigningPublicKey(byteArrayOf(1)),
+                EncryptionPublicKey(byteArrayOf(2)),
+            )
+            val identity = FakeIdentityResolverForRouter(
+                localDevice = local,
+                peersByAccount = mapOf(remoteAccount to listOf(remoteDevice)),
+                torByPeer = mutableMapOf(remoteDevice to TorEndpoint("remote.onion", 80)),
+            )
+            val webRtc = RecordingWebRtcTransport()
+            val config = MutableStateFlow(RouterConfig())
+            val ctx = RoutingContext(
+                localIdentity = identity,
+                localDeviceId = localDevice,
+                devices = identity,
+                torTransport = tor,
+                webRtcTransport = webRtc,
+                torPeers = testTorPeers(identity, tor),
+                transportLimits = testTransportLimits(),
+                fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
+                envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
+                clock = clock,
+                routerConfig = config,
+            )
+            val dedup = InMemoryPacketDeduplicator()
+            val dispatcher = EnvelopeDispatcher(ctx)
+            val policy = LinkPreferencePolicy(config)
+            val outboxProcessor = outboxProcessorUnderTest(
+                tor = tor,
+                webRtc = webRtc,
+                identity = identity,
+                clock = clock,
+                routerConfig = config.value,
+            )
+            val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
+            val handler = InboundEnvelopeHandler { InboundHandleResult.Later { work.await() } }
+            val availability = PeerAvailabilityRegistry(clock, config, FakePeerAvailabilityStore())
+            processor = InboundEnvelopeProcessor(
+                ctx = ctx,
+                systemSender = systemSender,
+                routes = identity,
+                packetDeduplicator = dedup,
+                handlers = mapOf(PacketType.MESSAGE to handler),
+                outboxProcessor = outboxProcessor,
+                peerAvailabilityRegistry = availability,
+                pingProvider = PingProvider(
+                    ctx,
+                    config,
+                    FakeFrontierSnapshotProvider(),
+                    systemSender,
+                    availability,
+                ),
+            )
+        }
+
         fun answers() = tor.sendsExcludingHeartbeat().map { SystemPayload.decode(it.second.routingHeader) }
-        processor.startDispositions(backgroundScope)
+    }
+
+    @Test
+    fun laterResult_isAnsweredWhenTheWorkEnds_andARepeatMeanwhileIsNot() = runTest {
+        val r = Rig()
+        r.processor.startDispositions(backgroundScope)
 
         // Returns although the work isn't done.
-        processor.handle(inbound, RouterTransport.TOR)
-        processor.handle(inbound, RouterTransport.TOR)
+        r.processor.handle(r.inbound, RouterTransport.TOR)
+        r.processor.handle(r.inbound, RouterTransport.TOR)
         runCurrent()
-        assertTrue(answers().isEmpty(), "${answers()}")
+        assertTrue(r.answers().isEmpty(), "${r.answers()}")
 
-        work.complete(InboundHandleResult.Rejected(PacketNackReason.UNAVAILABLE))
+        r.work.complete(InboundHandleResult.Rejected(PacketNackReason.UNAVAILABLE))
         runCurrent()
-        assertEquals(PacketNackReason.UNAVAILABLE, assertIs<SystemPayload.PacketNack>(answers().single()).reason)
+        assertEquals(PacketNackReason.UNAVAILABLE, assertIs<SystemPayload.PacketNack>(r.answers().single()).reason)
 
-        processor.handle(inbound, RouterTransport.TOR)
+        r.processor.handle(r.inbound, RouterTransport.TOR)
         runCurrent()
-        assertEquals(2, answers().size, "a repeat after the answer is answered the same")
-        assertIs<SystemPayload.PacketNack>(answers().last())
+        assertEquals(2, r.answers().size, "a repeat after the answer is answered the same")
+        assertIs<SystemPayload.PacketNack>(r.answers().last())
+    }
+
+    @Test
+    fun laterResult_stoppedBeforeTheAnswer_aRepeatIsHandledAfresh() = runTest {
+        val r = Rig()
+        r.processor.startDispositions(backgroundScope)
+        r.processor.handle(r.inbound, RouterTransport.TOR)
+        runCurrent()
+
+        r.processor.stopDispositions()?.join()
+        r.processor.startDispositions(backgroundScope)
+        r.work.complete(InboundHandleResult.Rejected(PacketNackReason.UNAVAILABLE))
+        r.processor.handle(r.inbound, RouterTransport.TOR)
+        runCurrent()
+
+        assertIs<SystemPayload.PacketNack>(r.answers().single(), "not acknowledged as a repeat")
     }
 }

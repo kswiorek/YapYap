@@ -1,11 +1,15 @@
 package org.yapyap.transport.push
 
-import io.ktor.client.*
-import io.ktor.client.request.*
-import io.ktor.http.*
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.preparePost
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode.Companion.Gone
 import io.ktor.http.HttpStatusCode.Companion.NotFound
-import io.ktor.http.content.*
+import io.ktor.http.Url
+import io.ktor.http.content.ByteArrayContent
 import kotlinx.coroutines.CancellationException
 import org.yapyap.protocol.envelopes.PushTarget
 import kotlin.time.Duration
@@ -31,13 +35,20 @@ internal class DefaultWebPushClient(
         } catch (_: Exception) {
             return PushSendResult.TokenUnregistered
         }
-        val body = encryption.encrypt(
-            plaintext = PushWakeMarker.json.toString().encodeToByteArray(),
-            receiverPublicKey = target.p256dhPublicKey,
-            authSecret = target.authSecret,
-        )
-        val exchange = pushHttpExchange {
-            http.post(endpoint) {
+        val body = try {
+            encryption.encrypt(
+                plaintext = PushWakeMarker.json.toString().encodeToByteArray(),
+                receiverPublicKey = target.p256dhPublicKey,
+                authSecret = target.authSecret,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return PushSendResult.TokenUnregistered
+        }
+        // Only the status matters, and the endpoint's server is a member's choice.
+        val exchange = pushHttpExchange(maxBodyBytes = 0) {
+            http.preparePost(endpoint) {
                 header(HttpHeaders.ContentEncoding, CONTENT_ENCODING)
                 header(TTL_HEADER, ttl.inWholeSeconds.toString())
                 header(URGENCY_HEADER, URGENCY_HIGH)
