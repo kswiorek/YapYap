@@ -62,7 +62,7 @@ internal class AndroidPlatform(
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 
     // Nobody edits the settings file by hand on a phone; the GUI's changes apply without a watcher.
-    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
+    override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = AndroidFileAccess(context.contentResolver)
 }

@@ -8,19 +8,15 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.push.FCM_CONFIG
-import org.yapyap.orchestrator.push.FakePushGatewayKeys
 import org.yapyap.orchestrator.push.GATEWAY_ACCOUNT
 import org.yapyap.orchestrator.push.GATEWAY_DEVICE
 import org.yapyap.orchestrator.push.LOCAL_DEVICE
 import org.yapyap.orchestrator.push.OTHER_GATEWAY_DEVICE
-import org.yapyap.orchestrator.push.PLAIN_DEVICE
 import org.yapyap.orchestrator.push.PROJECT_ID
 import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.push.PushSetupWorld
-import org.yapyap.orchestrator.push.serviceAccount
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.PushGatewayFailure
@@ -45,7 +41,6 @@ class DefaultPushServiceTest {
             projector = world.projector,
             localIdentity = world.localIdentity,
             onboardingState = onboarding,
-            pushGatewaySetup = world.setup,
             pushGateway = world.gateway,
             presence = NoopPresence(),
             ownDevices = ownDevices,
@@ -244,7 +239,7 @@ class DefaultPushServiceTest {
         val f = fixture()
         assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
 
-        f.service.configureFcmGateway(FCM_CONFIG, serviceAccount())
+        f.world.projector.publishSetDeviceServices(listOf(DeviceService.PushGateway(FCM_CONFIG)))
         val at = Instant.fromEpochSeconds(1_800_000_000)
         f.world.gateway.statsFlow.value = PushGatewayStats(4, PushGatewayFailure.QUOTA_EXCEEDED, at)
         runCurrent()
@@ -259,31 +254,9 @@ class DefaultPushServiceTest {
             f.service.localGatewayStatus.value,
         )
         assertTrue(f.service.gateways.value.any { it.deviceId == LOCAL_DEVICE })
-    }
 
-    @Test
-    fun disableGateway_runningGateway_turnsTheStatusOff() = runTest {
-        val f = fixture()
-        f.service.configureFcmGateway(FCM_CONFIG, serviceAccount())
+        f.world.projector.publishSetDeviceServices(emptyList())
         runCurrent()
-
-        val outcome = f.service.disableGateway()
-        runCurrent()
-
-        assertEquals(Outcome.Published, outcome)
         assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
-    }
-
-    @Test
-    fun gatewayChanges_whileOnboarding_areRefusedBeforeTheSetup() = runTest {
-        val f = fixture()
-        f.onboarding.value = OnboardingState.AWAITING_INTRO
-
-        assertEquals(
-            Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded),
-            f.service.configureFcmGateway(FCM_CONFIG, serviceAccount()),
-        )
-        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), f.service.disableGateway())
-        assertTrue(f.world.projector.publishedServices.isEmpty())
     }
 }

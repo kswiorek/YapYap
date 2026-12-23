@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings → Services (desktop): docs/headless/plan.md §9.2. The push gateway's own strings are in strings_push.xml. -->
+    <string name="settings_nav_services">Services</string>
+    <string name="services_intro">What this device runs for everyone in your network. It suits a device that stays on. The settings are kept in services.toml in the data folder.</string>
+    <string name="services_push_gateway">Push gateway</string>
+    <string name="services_ice_server">TURN server</string>
+    <string name="ice_server_intro">Calls and direct links go from device to device. Where a router blocks that, a TURN server carries them. YapYap has none of its own: run one, such as coturn, and enter it here for your whole network.</string>
+    <string name="ice_server_address">Address</string>
+    <string name="ice_server_none">None: this device offers no server.</string>
+    <string name="ice_server_set_up">Set up</string>
+    <string name="ice_server_change">Change</string>
+    <string name="ice_server_remove">Stop offering</string>
+    <string name="ice_server_remove_desc">Withdraws the server from your network. The server itself keeps running.</string>
+    <string name="ice_server_remove_title">Stop offering this server?</string>
+    <string name="ice_server_remove_body">Calls and direct links in your network won't use it any more. The server itself keeps running.</string>
+    <string name="ice_server_toast_configured">Your network now gets this server</string>
+    <string name="ice_server_toast_removed">The server is no longer offered</string>
+    <string name="ice_server_setup_title">Offer a TURN server</string>
+    <string name="ice_server_setup_addresses">Addresses</string>
+    <string name="ice_server_setup_addresses_note">Such as turn:relay.example:3478. Several are separated by spaces, and stun: and turns: addresses work too.</string>
+    <string name="ice_server_setup_username">Username</string>
+    <string name="ice_server_setup_credential">Password</string>
+    <string name="ice_server_setup_public_note">Every member of your network can read all of this, since their devices use the server.</string>
+    <string name="ice_server_setup_confirm">Save</string>
+</resources>

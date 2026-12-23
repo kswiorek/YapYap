@@ -45,7 +45,7 @@ Waking a phone takes a push service the core does not run: Google's FCM, or the 
 carries no content, is only a latency optimization, and a lost or refused one is made up by the pull path and the
 periodic sync (guide.md §6). There is no YapYap push server either. Any member running an always-on node may make it a
 push gateway with a Firebase project; desktops and relays forward UnifiedPush without setup. The service-account key
-stays in that node's keyring, and the chain carries only public identifiers (`SetDeviceServices`). Gateways that can
+stays on that node, in its `services.toml`, and the chain carries only public identifiers (`SetDeviceServices`). Gateways that can
 reach a phone are interchangeable: a phone publishes where it is woken, never by whom, so no gateway is a single point of
 failure. A network may have several, or none. While none that reaches a phone is linked, the sender sees so in the DM and
 nothing fails.
@@ -68,8 +68,7 @@ Evidence:
 - push-notifications.md §2.1: "The phone publishes its project, not a provider."
 - push-notifications.md §1.5: "The GUI shows one quiet line in that DM"; D9 rejects an error on send.
 - push-notifications.md §2.2: VAPID is removed; a gateway posts only to `https` URLs that resolve to a public address.
-- guide.md §7: `KeySlot.PushGatewayFcmServiceAccount` is "never in the database, the chain or a log"; a relay's owner
-  writes it into that relay's settings file, since it has no form.
+- guide.md §7: the key is in `services.toml`, "never in the database, the chain or a log".
 - push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or
   distributed to end-user clients"; the four Firebase client fields are public identifiers.
 - push-notifications.md (Spike Findings): an FCM high-priority wake started the foreground service in deep Doze

@@ -93,7 +93,7 @@ internal sealed interface DeviceService {
 
     /**
      * A push provider: it pushes through FCM to the phones registered under the Firebase project [fcm] names, whose
-     * own service-account key or one that project's owner let in never leaves its keyring.
+     * own service-account key or one that project's owner let in never leaves it.
      */
     data class PushGateway(
         val fcm: FcmClientConfig,

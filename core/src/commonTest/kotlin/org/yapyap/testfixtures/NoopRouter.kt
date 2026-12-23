@@ -102,7 +102,7 @@ internal open class NoopRouter(
     override val presence: Presence = NoopPresence(),
     override val files: FileCarrier = NoopFileCarrier(),
     override val calls: CallCarrier = NoopCallCarrier(),
-    override val pushGateway: LocalPushGateway = RecordingLocalPushGateway(),
+    override val pushGateway: LocalPushGateway = FakeLocalPushGateway(),
     override val ownDevices: OwnDevices = FakeOwnDevices(),
 ) : Router {
     override suspend fun start() = Unit

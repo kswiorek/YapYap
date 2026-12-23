@@ -26,10 +26,11 @@ change.
   the Firebase console, so open the file, copy everything and paste it. In the console, create a project, add an
   Android app with the package name `org.yapyap` and download its `google-services.json`. Then, under **Project
   settings**, **Service accounts**, generate a new private key. The relay checks the key with Google when it starts, and
-  the **Log** tab says "Push gateway configured", or why not. Clearing both fields turns it off. Without them the relay
+  the **Log** tab says "The push gateway's key works", or why not. Clearing both fields turns it off. Without them the relay
   still wakes phones that use UnifiedPush.
 
-The add-on writes the relay's `userSettings.toml` from these at every start, so changes made in that file are lost.
+The add-on writes the relay's `userSettings.toml` and `services.toml` from these at every start, so changes made in those
+files are lost.
 
 ## Is it working?
 

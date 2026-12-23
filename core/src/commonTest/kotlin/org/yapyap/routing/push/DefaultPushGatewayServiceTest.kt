@@ -50,7 +50,7 @@ class DefaultPushGatewayServiceTest {
         val world = PushTestWorld(deviceStatuses, routerConfig)
         world.identity.fcmProviders[PROJECT] = listOf(LOCAL_DEVICE)
         world.identity.pushTargets[PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "token-one")
-        val slots = credentials ?: FakePushGatewayCredentials(fcmSlot = serviceAccountJson().encodeToByteArray())
+        val slots = credentials ?: FakePushGatewayCredentials(fcmKey = serviceAccountJson())
         return Gateway(world, fcm, webPush, slots, DefaultPushGatewayService(world.ctx, fcm, webPush, slots))
     }
 
@@ -112,36 +112,34 @@ class DefaultPushGatewayServiceTest {
 
     @Test
     fun forward_noUsableKey_isUnavailable_andTheKeyIsReadAgainNextTime() = runTest {
-        val g = gateway(credentials = FakePushGatewayCredentials(fcmSlot = null))
+        val g = gateway(credentials = FakePushGatewayCredentials(fcmKey = null))
 
         assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
-        g.credentials.fcmSlot = "not a key".encodeToByteArray()
+        g.credentials.fcmKey = "not a key"
         assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
         assertEquals(PushGatewayFailure.AUTH_FAILED, g.stats.lastFailure)
-        g.credentials.fcmSlot = serviceAccountJson().encodeToByteArray()
+        g.credentials.fcmKey = serviceAccountJson()
 
         assertEquals(WakeAnswer.ACCEPTED, g.ask())
     }
 
     @Test
-    fun forward_twice_readsTheKeyOnce_andSharesOneParsedAccount() = runTest {
+    fun forward_twice_sharesOneParsedAccount() = runTest {
         val g = gateway()
 
         g.ask()
         g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce)
         g.ask()
 
-        assertEquals(1, g.credentials.fcmReads)
         assertSame(g.fcm.wakes[0].account, g.fcm.wakes[1].account)
     }
 
     @Test
-    fun reloadCredentials_afterTheKeyIsReplaced_theNextPushSignsWithTheNewKey() = runTest {
+    fun forward_afterTheKeyIsReplaced_signsWithTheNewKey() = runTest {
         val g = gateway()
         g.ask()
 
-        g.credentials.fcmSlot = serviceAccountJson("client_email" to "other@push").encodeToByteArray()
-        g.service.reloadCredentials()
+        g.credentials.fcmKey = serviceAccountJson("client_email" to "other@push")
         g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce)
         g.ask()
 

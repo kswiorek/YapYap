@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * A push gateway's Firebase service account: the key JSON Google issues for it, which the gateway keeps in its
- * keyring (`KeySlot.PushGatewayFcmServiceAccount`) and never shares. [parse] reads the four fields the FCM sender
+ * services file and never shares. [parse] reads the four fields the FCM sender
  * uses and decodes the private key, so an unusable file is refused before anything is stored or sent.
  *
  * The private key never leaves this object: [sign] uses it, and [toString] names only the project and the account.

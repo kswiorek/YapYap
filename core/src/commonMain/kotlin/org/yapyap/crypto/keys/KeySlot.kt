@@ -26,12 +26,6 @@ internal sealed class KeySlot(val keyringName: String) {
     /** This node's own onboarding session (secret + deadline), see `BootstrapSessionStore`. */
     data object BootstrapSession : KeySlot("bootstrap_secret:yapyap:bootstrap:secret:private")
 
-    /**
-     * The Firebase service-account JSON of the push gateway this device runs: the gateway's FCM secret. Never in
-     * the database or on the chain; only a relay's owner writes it into settings (docs/mobile/push-notifications.md §2.4).
-     */
-    data object PushGatewayFcmServiceAccount : KeySlot("push:yapyap:gateway:fcm:service_account")
-
     data class SignedPreKeyPrivate(val id: SignedPreKeyId) : KeySlot("encryption:${id.value}:private")
 
     data class OneTimePreKeyPrivate(val id: OneTimePreKeyId) : KeySlot("encryption:${id.value}:private")
@@ -56,7 +50,7 @@ internal sealed class KeySlot(val keyringName: String) {
          * harmless, as fresh provisioning mints new ids and the master-key wipe retires the old DB.
          */
         val wellKnown: List<KeySlot>
-            get() = listOf(DatabaseMasterKey) + localIdentity + PushGatewayFcmServiceAccount
+            get() = listOf(DatabaseMasterKey) + localIdentity
     }
 }
 

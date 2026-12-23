@@ -29,7 +29,7 @@ internal const val WEB_PUSH_AUTH_SECRET_BYTES: Int = 16
 /**
  * The public identifiers of a push gateway's Firebase project, which a phone needs to register for FCM under
  * that project. Google treats them as public client configuration: the gateway's service-account key, the
- * secret, never leaves the gateway's keyring.
+ * secret, never leaves the gateway.
  */
 public data class FcmClientConfig(
     val projectId: String,

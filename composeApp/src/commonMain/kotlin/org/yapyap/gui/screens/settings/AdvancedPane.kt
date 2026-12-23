@@ -41,7 +41,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     if (settings.isEmpty()) {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }
-    val grouped = remember(settings) { settings.filter { it.group !in SHOWN_ELSEWHERE }.groupBy { it.group } }
+    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE }.groupBy { it.group } }
     grouped.forEach { (group, rows) ->
         BasicText(
             group.uppercase(),
@@ -62,9 +62,6 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
         icon = FontAwesomeIcons.Solid.TrashAlt,
     )
 }
-
-/** The groups with a pane of their own: "My phone" in Notifications, and the push gateway has a form. */
-private val SHOWN_ELSEWHERE = setOf(SettingGroups.MY_PHONE, SettingGroups.PUSH_GATEWAY)
 
 /** The STUN/TURN servers the network's devices offer (docs/headless/plan.md §9.2), whose they are. */
 @Composable

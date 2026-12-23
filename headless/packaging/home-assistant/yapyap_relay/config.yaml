@@ -12,7 +12,7 @@ startup: services
 boot: auto
 init: false
 # Tor needs no inbound port: peers reach the relay through its onion service.
-# run.sh writes these into the relay's userSettings.toml at every start. Every one may be left out.
+# run.sh writes these into the relay's userSettings.toml and services.toml at every start. Every one may be left out.
 schema:
   relay_storage_mb: "int(1,)?"
   network_policy_url: url?

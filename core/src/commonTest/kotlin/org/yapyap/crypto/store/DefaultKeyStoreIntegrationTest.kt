@@ -51,19 +51,6 @@ class DefaultKeyStoreIntegrationTest {
     }
 
     @Test
-    fun deleteAll_pushGatewaySecret_removedUnderItsKeyringName() = runTest {
-        val backing = mutableMapOf<Pair<String, String>, String>()
-        val store = defaultStore(serviceName = "yapyap.test.push", backing = backing)
-        store.putKey(KeySlot.PushGatewayFcmServiceAccount, byteArrayOf(0x01))
-        // Pins the keyring account name a push provider looks its key up by.
-        assertEquals(setOf("push:yapyap:gateway:fcm:service_account"), backing.keys.map { it.second }.toSet())
-
-        store.deleteAll()
-
-        assertEquals(emptyMap(), backing)
-    }
-
-    @Test
     fun masterKeyProvider_secondCall_returnsSameMaterial() = runTest {
         val backing = mutableMapOf<Pair<String, String>, String>()
         val store = defaultStore(serviceName = "yapyap.test.mk", backing = backing)

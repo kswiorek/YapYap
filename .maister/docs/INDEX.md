@@ -327,7 +327,8 @@ structure. Generic database guidance (models, queries, migrations) is retained f
 #### Identity (`standards/backend/identity.md`)
 
 Account signing key exists only on the first device, private keys via LocalKeys / peers' public keys via PeerKeys (throw
-on missing), keys live in the OS keyring never in the data directory.
+on missing), keys live in the OS keyring never in the data directory (a hosted service's secrets, in `services.toml`, are the
+one exception).
 
 #### Persistence (`standards/backend/persistence.md`)
 
@@ -451,7 +452,10 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the
+**Last Updated**: 2026-12-23 — hosted services: a device's TURN server and push gateway moved out of the settings and the
+keyring into `services.toml` (`orchestrator/hosting`, `runtime.hosting`, Settings → Services); guide §2/§7, gui-api, updates §3,
+`docs/headless/plan.md` §9.2, push-notifications §2.4, identity and design-constraints standards, architecture.
+2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the
 handover to their phones (`orchestrator/push/PhoneHandover`, `routing/own`), and `Presence.unwakeableAccounts` with its
 line in a DM. Guide, GUI API, delivery and design-constraints standards, architecture and roadmap updated.
 2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle

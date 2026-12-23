@@ -42,7 +42,7 @@ internal const val RELAY_USAGE = """Usage: yapyap-relay <verb> [options]
 Options:
   --data-dir DIR  data directory (default /var/lib/yapyap/data)
   --key-file FILE key file, outside the data directory (default /var/lib/yapyap-keys/keyring)
-Settings live in DIR/userSettings.toml."""
+Settings live in DIR/userSettings.toml, and the services it offers the network in DIR/services.toml."""
 
 /** Parses [args]; throws [IllegalArgumentException] with the reason on anything it does not take. */
 internal fun parseRelayArgs(args: List<String>): RelayCommand {

@@ -1,10 +1,13 @@
 package org.yapyap.gui.screens.settings
 
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
+import org.yapyap.orchestrator.runtime.hosting.HostedIceServer
+import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The push gateway pane's vocabulary (docs/mobile/push-notifications.md §2).
+// The services pane's vocabulary (docs/headless/plan.md §9, docs/mobile/push-notifications.md §2).
+
+/** What this device can host for its network. */
+enum class HostedService { PushGateway, IceServer }
 
 /** What a pasted or picked service-account key file is, as far as the form can tell before sending it. */
 sealed interface ServiceAccountCheck {
@@ -17,8 +20,8 @@ sealed interface ServiceAccountCheck {
 }
 
 /**
- * The Firebase setup form: the project's four public identifiers and its service account's key file, which the
- * gateway keeps in this device's keyring.
+ * The Firebase setup form: the project's four public identifiers and its service account's key file, which
+ * stays on this device.
  *
  * @property googleServicesUnreadable the `google-services.json` picked last held no Firebase Android app.
  * @property refusal why the core refused the last submit.
@@ -30,7 +33,7 @@ data class GatewayForm(
     val gcmSenderId: String = "",
     val serviceAccountJson: String = "",
     val googleServicesUnreadable: Boolean = false,
-    val refusal: PushGatewayConfigRefusal? = null,
+    val refusal: HostingRefusal? = null,
 ) {
     val keyCheck: ServiceAccountCheck get() = FirebaseFiles.checkServiceAccount(serviceAccountJson)
 
@@ -61,26 +64,52 @@ data class GatewayForm(
     override fun toString(): String = "GatewayForm(projectId=$projectId)"
 }
 
-/** How a gateway change the pane started ended, for it to tell the user. */
-sealed interface GatewayNotice {
-    /** The Firebase setup was saved: a new gateway, another project, or a new key of the same one. */
-    data object Configured : GatewayNotice
+/**
+ * The STUN or TURN server form.
+ *
+ * @property addresses the `stun:`, `turn:` and `turns:` urls, separated by spaces or commas.
+ * @property refusal why the core refused the last submit.
+ */
+data class IceServerForm(
+    val addresses: String = "",
+    val username: String = "",
+    val credential: String = "",
+    val refusal: HostingRefusal? = null,
+) {
+    /** The server as the core takes it, which checks the rest. */
+    fun toServer(): HostedIceServer = HostedIceServer(
+        urls = addresses.split(' ', ',', '\n').filter { it.isNotBlank() },
+        username = username.trim().ifEmpty { null },
+        credential = credential.trim().ifEmpty { null },
+    )
 
-    data object Disabled : GatewayNotice
+    /** An address is given. */
+    val complete: Boolean get() = toServer().urls.isNotEmpty()
+}
 
-    data class PublishRefused(val reason: GlobalEventRefusal) : GatewayNotice
+/** How a change the pane started ended, for it to tell the user. */
+sealed interface ServicesNotice {
+    /** The service was set up, or changed. */
+    data class Saved(val service: HostedService) : ServicesNotice
+
+    data class Removed(val service: HostedService) : ServicesNotice
+
+    /** A removal was refused; a refused form shows it itself. */
+    data class Refused(val reason: HostingRefusal) : ServicesNotice
 
     /** The call threw: an infrastructure failure, with its message or the fallback text. */
-    data class Failed(val message: String) : GatewayNotice
+    data class Failed(val message: String) : ServicesNotice
 }
 
 /**
- * @property form the Firebase setup dialog, open while not null.
- * @property confirmingDisable the confirmation to turn the gateway off is shown.
- * @property busy a gateway call is under way; the pane and the form take no other until it ends.
+ * @property gatewayForm the Firebase setup dialog, open while not null.
+ * @property iceServerForm the STUN or TURN server dialog, open while not null.
+ * @property confirmingRemoval the service whose removal the user is asked to confirm.
+ * @property busy a call is under way; the pane and the forms take no other until it ends.
  */
-data class PushGatewayUiState(
-    val form: GatewayForm? = null,
-    val confirmingDisable: Boolean = false,
+data class ServicesUiState(
+    val gatewayForm: GatewayForm? = null,
+    val iceServerForm: IceServerForm? = null,
+    val confirmingRemoval: HostedService? = null,
     val busy: Boolean = false,
 )

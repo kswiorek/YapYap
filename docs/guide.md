@@ -75,11 +75,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
   intro or recovery request is sent to a device id plus an out-of-band `TorEndpoint`.
 - Fans out per room; the router fans out per account. Whoever authors a room or global event reads the room's
   members after the fold commits, so a just-added member is included and a removed one is not.
-- Sets this device up as a push gateway (`orchestrator/push`): it writes the Firebase service-account key to the
-  keyring and changes only the push-gateway entry of the device's `SetDeviceServices` list, through
-  `DeviceServicesPublisher`, the list's only publisher, which at start makes the committed entry match the keyring.
-  The app's form and, on a relay, the settings (`ConfiguredPushGateway`) both go through `PushGatewaySetup`.
-  `runtime.push` exposes the gateways and this device's push target and gateway
+- Hosts services for the network (`orchestrator/hosting`): a TURN server, a push gateway. They live in `services.toml` in
+  the data directory, a file its owner may edit. `HostedServicesStore` is the one place that reads it; the app's form
+  (`runtime.hosting`) and Home Assistant's start script only write it. `DeviceServicesPublisher`, the only publisher of
+  the device's `SetDeviceServices` list, publishes what the file says, and nothing while it can't be read
+  ([`headless/plan.md`](headless/plan.md) §9.2). `runtime.push` exposes the gateways and this device's push target
   ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
 - Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
   there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
@@ -483,10 +483,10 @@ desktop of the account says its user is active.
 - The database is encrypted with the keyring-held master key.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.
-- A push gateway's one secret, the Firebase service-account key, is a keyring slot
-  (`KeySlot.PushGatewayFcmServiceAccount`), never in the database, the chain or a log. A relay has no form to enter it
-  in, so its owner writes it into the relay's `userSettings.toml` (`fcmServiceAccount`), which holds it next to the
-  keyring's copy; the app never writes it there. The chain carries only the project's four public identifiers, in the gateway device's `SetDeviceServices` entry. A push target's FCM token, or its WebPush endpoint with
+- The secrets of a service this device hosts, such as a push gateway's Firebase service-account key, are in
+  `services.toml` in the data directory (owner decision, 2026-12-23): its owner may write it by hand, and a relay's keyring
+  is a file too. The app writes it readable by its user only. The key is never in the database, the chain or a log; the
+  chain carries only the project's four public identifiers. A push target's FCM token, or its WebPush endpoint with
   the `auth` secret, lets anyone push to the device, so it is never printed.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 

@@ -40,6 +40,10 @@ can't own any of them, so boot deletes them and goes to setup. A reset deletes e
 the held `app.lock`. GUI-facing statement: key material lives in the OS keyring under service `org.yapyap` (suffixed per
 `keyringNamespace`) — never in the data directory.
 
+This is about YapYap's own keys. The secrets of a service the device hosts for its network (a TURN credential, a push
+gateway's Firebase key) are its owner's, who may write them by hand, so they live in `services.toml` in the data directory,
+readable by its user only (owner decision, 2026-12-23). No other secret goes into a file there.
+
 Sources: docs (guide.md §7; gui-api.md) · confidence 91.
 Evidence:
 

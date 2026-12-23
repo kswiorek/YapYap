@@ -37,9 +37,6 @@ public sealed interface Setting {
 public object SettingGroups {
     /** What a desktop does for the user's phones; a phone has no use for it. */
     public const val MY_PHONE: String = "My phone"
-
-    /** A relay's push gateway. Only a relay reads these from its settings file; the app sets its own up in a form. */
-    public const val PUSH_GATEWAY: String = "PushGateway"
 }
 
 /** What a [NumberSetting]'s number counts, so the GUI can take and show it in a fitting form. */

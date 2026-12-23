@@ -8,9 +8,9 @@ import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
 import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
-import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
@@ -29,6 +29,11 @@ import yapyap.composeapp.generated.resources.refusal_global_recovery_key_require
 import yapyap.composeapp.generated.resources.refusal_global_self_service_required
 import yapyap.composeapp.generated.resources.refusal_global_target_not_eligible
 import yapyap.composeapp.generated.resources.refusal_global_target_not_found
+import yapyap.composeapp.generated.resources.refusal_hosting_access_denied
+import yapyap.composeapp.generated.resources.refusal_hosting_access_not_checked
+import yapyap.composeapp.generated.resources.refusal_hosting_file_unreadable
+import yapyap.composeapp.generated.resources.refusal_hosting_invalid_ice_server
+import yapyap.composeapp.generated.resources.refusal_hosting_invalid_key
 import yapyap.composeapp.generated.resources.refusal_invalid_successor
 import yapyap.composeapp.generated.resources.refusal_not_admin
 import yapyap.composeapp.generated.resources.refusal_not_ready
@@ -39,11 +44,6 @@ import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
 import yapyap.composeapp.generated.resources.refusal_profile_no_space
-import yapyap.composeapp.generated.resources.refusal_push_gateway_access_denied
-import yapyap.composeapp.generated.resources.refusal_push_gateway_access_not_checked
-import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_key
-import yapyap.composeapp.generated.resources.refusal_push_gateway_keyring_unavailable
-import yapyap.composeapp.generated.resources.refusal_push_gateway_not_onboarded
 import yapyap.composeapp.generated.resources.refusal_role_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_member
@@ -76,7 +76,7 @@ private enum class ImageSubject { PROFILE_PICTURE, SPACE_PICTURE }
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
  * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
- * for use in coroutines; [sendText], [globalText] and [pushGatewayText] are the composable twins for views that render
+ * for use in coroutines; [sendText], [globalText] and [hostingText] are the composable twins for views that render
  * a refusal.
  */
 object RefusalText {
@@ -146,11 +146,11 @@ object RefusalText {
     @Composable
     fun globalText(r: GlobalEventRefusal): String = stringResource(globalResource(r))
 
-    suspend fun pushGateway(r: PushGatewayConfigRefusal): String = getString(pushGatewayResource(r))
+    suspend fun hosting(r: HostingRefusal): String = getString(hostingResource(r))
 
-    /** [pushGateway]'s composable twin, for the push gateway's setup form. */
+    /** [hosting]'s composable twin, for the services pane. */
     @Composable
-    fun pushGatewayText(r: PushGatewayConfigRefusal): String = stringResource(pushGatewayResource(r))
+    fun hostingText(r: HostingRefusal): String = stringResource(hostingResource(r))
 
     suspend fun profile(r: ProfileUpdateRefusal): String = getString(profileResource(r))
 
@@ -176,13 +176,12 @@ object RefusalText {
         GlobalEventRefusal.InvalidPolicyUrl -> Res.string.refusal_global_invalid_policy_url
     }
 
-    private fun pushGatewayResource(r: PushGatewayConfigRefusal): StringResource = when (r) {
-        PushGatewayConfigRefusal.NotOnboarded -> Res.string.refusal_push_gateway_not_onboarded
-        PushGatewayConfigRefusal.InvalidServiceAccountJson -> Res.string.refusal_push_gateway_invalid_key
-        PushGatewayConfigRefusal.AccessDenied -> Res.string.refusal_push_gateway_access_denied
-        PushGatewayConfigRefusal.AccessNotChecked -> Res.string.refusal_push_gateway_access_not_checked
-        PushGatewayConfigRefusal.KeyringUnavailable -> Res.string.refusal_push_gateway_keyring_unavailable
-        is PushGatewayConfigRefusal.PublishFailed -> globalResource(r.reason)
+    private fun hostingResource(r: HostingRefusal): StringResource = when (r) {
+        HostingRefusal.FileUnreadable -> Res.string.refusal_hosting_file_unreadable
+        HostingRefusal.InvalidIceServer -> Res.string.refusal_hosting_invalid_ice_server
+        HostingRefusal.InvalidServiceAccountJson -> Res.string.refusal_hosting_invalid_key
+        HostingRefusal.AccessDenied -> Res.string.refusal_hosting_access_denied
+        HostingRefusal.AccessNotChecked -> Res.string.refusal_hosting_access_not_checked
     }
 
     private fun profileResource(r: ProfileUpdateRefusal): StringResource = when (r) {

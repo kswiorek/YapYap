@@ -69,19 +69,10 @@ internal class FakePushGatewayService(
     }
 }
 
-/** This device's push gateway as the orchestrator sees it: [stats] are set by the test, reloads are counted. */
-internal class RecordingLocalPushGateway : LocalPushGateway {
+/** This device's push gateway as the orchestrator sees it: [stats] are set by the test. */
+internal class FakeLocalPushGateway : LocalPushGateway {
     val statsFlow = MutableStateFlow(PushGatewayStats())
-
-    /** How often [reloadCredentials] was called. */
-    var reloads: Int = 0
-        private set
-
     override val stats: StateFlow<PushGatewayStats> = statsFlow
-
-    override suspend fun reloadCredentials() {
-        reloads++
-    }
 }
 
 /** One FCM wake as [RecordingFcmClient] received it. */
@@ -142,15 +133,7 @@ internal class RecordingWebPushClient(
     }
 }
 
-/** The push gateway's keyring slots as the test sets them; an empty slot reads null. Counts the reads. */
-internal class FakePushGatewayCredentials(
-    var fcmSlot: ByteArray? = null,
-) : PushGatewayCredentialsProvider {
-    var fcmReads = 0
-        private set
-
-    override suspend fun fcmServiceAccountJson(): ByteArray? {
-        fcmReads++
-        return fcmSlot
-    }
+/** The push gateway's key as the test sets it; null is none. */
+internal class FakePushGatewayCredentials(var fcmKey: String? = null) : PushGatewayCredentialsProvider {
+    override fun fcmServiceAccountJson(): String? = fcmKey
 }

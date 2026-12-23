@@ -66,7 +66,7 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
       ([`headless/plan.md`](headless/plan.md) §9).
     - **2, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
       application id, API key, sender id). Several devices may offer one project.
-    - Every member reads every entry: the gateway's service-account key stays in its keyring, while a TURN credential is
+    - Every member reads every entry: the gateway's service-account key stays on it, while a TURN credential is
       shared with the whole network by design.
 - `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
     - **1, `Fcm`:** the Firebase project ID the phone registered with, and its token there.

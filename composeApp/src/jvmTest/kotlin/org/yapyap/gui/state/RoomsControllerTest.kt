@@ -23,6 +23,7 @@ import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.FriendService
 import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -153,6 +154,7 @@ class RoomsControllerTest {
             override val friends = friends
             override val media: Media get() = error(UNUSED)
             override val push: PushService get() = error(UNUSED)
+            override val hosting: HostingService get() = error(UNUSED)
             override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
             override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
         }

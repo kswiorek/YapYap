@@ -108,7 +108,7 @@ internal class DefaultRouter(
     fileTransferStore: FileTransferStore,
     fileIncomingStore: FileIncomingStore,
     filePullAttemptStore: FilePullAttemptStore,
-    // Push (docs/mobile/push-notifications.md): the HTTP senders, and the gateway's secrets from the keyring.
+    // Push (docs/mobile/push-notifications.md): the HTTP senders, and the gateway's secret.
     fcm: FcmClient,
     webPush: WebPushClient,
     pushGatewayCredentials: PushGatewayCredentialsProvider,

@@ -51,9 +51,9 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/mobile/push-notifications.md`)
   keeps this device's push target in step with `OrchestratorRuntime.push.gateways`, the push prefs and what FCM and
   the distributor gave the app. Its settings (P8) are the Notifications pane's `PushWakeRows`, an `expect`
-  composable whose Android actual reads the manager (the desktop and iOS draw nothing); the desktop's own gateway
-  is Settings → Push gateway (`PushGatewayPane`, `PushGatewayController`, in common code), each gated on
-  `Capabilities` (`pushNotifications`, `pushGateway`). `YapYapApplication` is abstract: each of `androidApp`'s `play` and `foss` flavors
+  composable whose Android actual reads the manager (the desktop and iOS draw nothing); what a desktop
+  hosts is Settings → Services (`ServicesPane`, `ServicesController`, in common code), each gated on
+  `Capabilities` (`pushNotifications`, `hostsServices`). `YapYapApplication` is abstract: each of `androidApp`'s `play` and `foss` flavors
   subclasses it as `FlavorApplication` with its FCM bridge (`PlayFcmBridge` and `YapFirebaseMessagingService` in
   `androidApp/src/play`; none in foss). Each entry point builds its
   platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
@@ -74,13 +74,13 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/`
-- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 14 services (messaging, config, updates,
-  onboarding, identity, rooms, files, admin, account, calls, spaces, friends, push, media); `DagEngine` keeps per-room
+- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 15 services (messaging, config, updates,
+  onboarding, identity, rooms, files, admin, account, calls, spaces, friends, push, hosting, media); `DagEngine` keeps per-room
   DAGs (all messages flow through them);
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
-  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `push/` sets this device up as a
-  push gateway (the keyring key plus its `SetDeviceServices` entry, which `DeviceServicesPublisher` keeps in step with
-  the keyring) and hands messages over to the user's phones when they are away (`PhoneHandover`); `read/` keeps what the
+  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `hosting/` is what this
+  device runs for the network (a TURN server, a push gateway), read from `services.toml` and published by
+  `DeviceServicesPublisher`; `push/` hands messages over to the user's phones when they are away (`PhoneHandover`); `read/` keeps what the
   account has read, shared between its devices
 - **Key files**: `OrchestratorRuntime.kt`, `DagEngine.kt`, `fold/`, `pipeline/`, `onboarding/`, `sync/`, `runtime/`
 

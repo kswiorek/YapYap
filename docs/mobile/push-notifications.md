@@ -229,6 +229,9 @@ endpoint is published only inside the network, and the phone ignores what is not
 > "About the setup file, I think we can remove that completely, the gui gets the settings, the headless relay will get
 > its toml config as usual"
 
+*Changed 2026-12-23:* that removed the import file, which was read once and moved into the keyring. The setup now lives in
+`services.toml`, which stays and is the only place it is kept, on a desktop too (§2.4).
+
 ### The phone
 
 **D14. A wake shows no "running in the background" notification.** *Owner.*
@@ -579,41 +582,43 @@ arriving late does no harm: the phone syncs and shows a missed call. `PushWake` 
 Its `sealedPayload` is **future-proofing**: kept on purpose, always null and read by nobody until
 [Stage 2](#stage-2-undecided) is decided.
 
-### 2.4 Setup without a GUI
+### 2.4 Where the setup lives
 
-`push-gateway-import.toml` and its importer are removed. A desktop uses its settings; a headless relay uses its own
-configuration. The start-up step that keeps the keyring and the published entry in step stays.
+*Owner (2026-12-23), on a first version that gave a relay its key through the settings and the desktop through its keyring:*
 
-*Owner (2026-12-23):*
+> "It would be nice to have it like the turn server, but then the desktop side uses a different path, I don't like those
+> weird exceptions that almost everything works the same, but this one thing uses a completely different separate
+> structure. What can we do about that? Maybe in general, keeping the service data inside the settings is a bad idea and
+> it should get a separate file instead?"
 
-> "The relays do need the Firebase keys, can we have that as a part of the user config and a home assistant package
-> configuration? Would that work without creating a whole mess in the code (adding a completely separate path for this
-> one key?)"
+> "Yes, this is a good idea, I think it is fine if the key stays in a file since relays most often won't get a proper
+> keyring on a headless linux on a raspberry pi."
 
-A relay's `userSettings.toml` takes five `USER` fields. The first four are in the Android app's `google-services.json`,
-the last is the service account's whole key file, between TOML's literal quotes:
+So a provider's setup is the `[pushGateway]` table of `services.toml` in the data directory, beside the TURN server's
+([`../headless/plan.md`](../headless/plan.md) §9.2), on a desktop and a relay alike. The first four values are in the
+Android app's `google-services.json`, the last is the service account's whole key file, between TOML's literal quotes:
 
 ```toml
-[PushGateway]
-fcmProjectId = "…"        # project_info.project_id
-fcmSenderId = "…"         # project_info.project_number
-fcmApplicationId = "…"    # client_info.mobilesdk_app_id of the org.yapyap client
-fcmApiKey = "…"           # api_key.current_key of the same client
-fcmServiceAccount = '''
+[pushGateway]
+projectId = "…"        # project_info.project_id
+senderId = "…"         # project_info.project_number
+applicationId = "…"    # client_info.mobilesdk_app_id of the org.yapyap client
+apiKey = "…"           # api_key.current_key of the same client
+serviceAccount = '''
 { … }
 '''
 ```
 
-- **No second path.** `ConfiguredPushGateway` only reads the settings and calls the `PushGatewaySetup` that the desktop's
-  form calls. The check with Google, the keyring, the entry on the chain and the sending are the same code. It runs at
-  start and on every edit of the file, and tries again, less and less often, while Google or the keyring doesn't answer,
-  Google denies the key (a new one takes a while to count) or the relay is still being set up. A refused key is logged
-  and leaves the gateway as it was, and so does a settings file that can't be read.
-- **The settings are the whole truth on a relay:** emptying them withdraws the gateway and deletes the key. A desktop
-  ignores them and doesn't list them, since its form keeps the key in the keyring alone.
-- **The key is in the file in plain text,** like a TURN server's credential, so the file should be readable by the
-  relay's user only (`chmod 600`). A relay's keyring is a file too, so this exposes no more than that does.
-- **Home Assistant:** the add-on's two options take the two files' whole contents, and `run.sh` picks the identifiers out.
+- **One path.** `HostedServicesStore` reads and watches the file, `DeviceServicesPublisher` publishes the four identifiers
+  from it, and the sender takes its key from it. The desktop's form asks Google about the key and then writes the file.
+- **A file edited by hand has no form to say what is wrong.** So every key the file brings is asked about once
+  (`PushGatewayKeyCheck`), and the answer is logged. It changes nothing: a new key or role can take a while to count.
+- **A file that can't be read changes nothing** until it is mended: the gateway stays on the chain. After a restart it has
+  no key until then, and answers `UNAVAILABLE`.
+- **The key is in the file in plain text,** like a TURN server's credential, and readable by the user alone. A relay's
+  keyring is a file too, so this exposes no more than that does.
+- **Home Assistant:** the add-on's two options take the two files' whole contents, and `run.sh` picks the identifiers out
+  and writes the table once all five values are there.
 
 ---
 
@@ -865,7 +870,7 @@ Purely visual numbers may stay beside their screens.
 | Other members        | Every phone's token or endpoint, from the chain, as today. Not whether anyone is active                         |
 
 Accepted: relays and providers may guess when someone leaves their PC, because read state and handovers are sent then.
-Secrets stay in the provider's keyring, and tokens and endpoints are never printed.
+Secrets stay on the provider, and tokens and endpoints are never printed.
 
 ---
 
@@ -1143,8 +1148,9 @@ Steps 1 and 3 are done (2026-12-23); 2 and 4 wait for the owner's tests.
    debug builds should get pushes; whether an entry can carry both application IDs is open).
 2. Take the four public identifiers from its `google-services.json`. They go on the chain.
 3. Project settings → Service accounts → Generate new private key. This file is the secret. It never leaves the
-   provider's keyring once entered, so move it only over a channel you trust.
-4. Enter both in the desktop's Settings → Push gateway, or the relay's configuration.
+   provider once entered, so move it only over a channel you trust.
+4. Enter both in the desktop's Settings → Services, the Home Assistant add-on's options, or a relay's `services.toml`
+   (§2.4).
 
 ### Real-phone matrix
 

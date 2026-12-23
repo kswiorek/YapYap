@@ -1,10 +1,6 @@
 package org.yapyap.orchestrator
 
-import org.yapyap.orchestrator.push.PushGatewaySettings
-import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.FcmClientConfig
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -134,67 +130,8 @@ internal data class OrchestratorConfig(
     val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
     /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
     val handOverOnQuit: Boolean = false,
-    /**
-     * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
-     * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
-     */
-    val iceServerUrls: List<String> = emptyList(),
-    val iceServerUsername: String = "",
-    val iceServerCredential: String = "",
-    /**
-     * A relay's own Firebase project, which it pushes to phones for (docs/mobile/push-notifications.md §2.4): the four
-     * public identifiers and the service account's key file, JSON, which is a secret. All empty for none. Only a
-     * relay reads them; the app has a form.
-     */
-    val fcmProjectId: String = "",
-    val fcmApplicationId: String = "",
-    val fcmApiKey: String = "",
-    val fcmSenderId: String = "",
-    val fcmServiceAccount: String = "",
-    /** Wait before a relay's push gateway settings that couldn't be applied are tried again, doubling per attempt. */
-    val pushGatewaySetupRetryDelay: Duration = 1.minutes,
-    /** Cap on [pushGatewaySetupRetryDelay]'s doubling. */
-    val pushGatewaySetupMaxRetryDelay: Duration = 1.hours,
 ) {
-    /**
-     * The services this device offers the network, built from the fields above: the ICE server when it has urls.
-     * Built with the config, so a server the wire would refuse makes the config itself invalid. A TURN server without
-     * its username and credential is not offered yet: the three are set one at a time.
-     */
-    val offeredServices: List<DeviceService> =
-        if (iceServerUrls.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(
-                DeviceService.IceServer(
-                    urls = iceServerUrls,
-                    username = iceServerUsername.ifEmpty { null },
-                    credential = iceServerCredential.ifEmpty { null },
-                ),
-            ).filter { it.usable }
-        }
-
-    /** The fields above as a whole. Built with the config, so an identifier the wire would refuse makes it invalid. */
-    val pushGateway: PushGatewaySettings = run {
-        val values = listOf(fcmProjectId, fcmApplicationId, fcmApiKey, fcmSenderId, fcmServiceAccount)
-        when {
-            values.all { it.isEmpty() } -> PushGatewaySettings.None
-            values.any { it.isEmpty() } -> PushGatewaySettings.Incomplete
-            else -> PushGatewaySettings.Fcm(
-                FcmClientConfig(fcmProjectId, fcmApplicationId, fcmApiKey, fcmSenderId),
-                fcmServiceAccount,
-            )
-        }
-    }
-
     init {
-        iceServerUrls.forEach { url ->
-            require(DeviceService.IceServer.isValidUrl(url)) { "'$url' is not a stun:, turn: or turns: url" }
-        }
-        require(pushGatewaySetupRetryDelay > Duration.ZERO) { "pushGatewaySetupRetryDelay must be > 0" }
-        require(pushGatewaySetupMaxRetryDelay >= pushGatewaySetupRetryDelay) {
-            "pushGatewaySetupMaxRetryDelay must be >= pushGatewaySetupRetryDelay"
-        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
@@ -230,13 +167,6 @@ internal data class OrchestratorConfig(
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
-
-    /** The wait after [attempts] earlier tries to apply a relay's push gateway settings. */
-    fun pushGatewaySetupRetryDelayAfter(attempts: Int): Duration =
-        (pushGatewaySetupRetryDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(pushGatewaySetupMaxRetryDelay)
-
-    /** Leaves the values out: [iceServerCredential] and [fcmServiceAccount] are secrets. */
-    override fun toString(): String = "OrchestratorConfig"
 }
 
 /** When a desktop hands the messages it received over to the user's phones. */

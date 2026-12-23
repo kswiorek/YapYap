@@ -3,10 +3,10 @@ package org.yapyap.gui.copy
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.InviteDefect
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
-import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
@@ -97,18 +97,14 @@ class RefusalTextTest {
     }
 
     @Test
-    fun pushGateway_everyRefusal_hasText_aPublishRefusalTheGlobalOne() = runTest {
+    fun hosting_everyRefusal_hasText() = runTest {
         listOf(
-            PushGatewayConfigRefusal.NotOnboarded,
-            PushGatewayConfigRefusal.InvalidServiceAccountJson,
-            PushGatewayConfigRefusal.AccessDenied,
-            PushGatewayConfigRefusal.AccessNotChecked,
-            PushGatewayConfigRefusal.KeyringUnavailable,
-        ).forEach { assertTrue(RefusalText.pushGateway(it).isNotBlank(), "$it") }
-        assertEquals(
-            RefusalText.global(GlobalEventRefusal.NotReady),
-            RefusalText.pushGateway(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady)),
-        )
+            HostingRefusal.FileUnreadable,
+            HostingRefusal.InvalidIceServer,
+            HostingRefusal.InvalidServiceAccountJson,
+            HostingRefusal.AccessDenied,
+            HostingRefusal.AccessNotChecked,
+        ).forEach { assertTrue(RefusalText.hosting(it).isNotBlank(), "$it") }
     }
 
     @Test

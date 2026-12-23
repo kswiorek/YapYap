@@ -186,21 +186,46 @@ line, and also prints every line to the console.
 - The transport may not import the orchestrator: it declares a port (`IceServerSource`, a `StateFlow` of servers, next
   to `MediaTracks` in `transport/webrtc/port`), the orchestrator's identity side implements it from `device_services`
   and the global projector's state changes, and wiring connects them. New sessions use the current list.
-- **Registering:** a GUI device registers through a runtime service (enter URL, username, credential; withdraw), and
-  the settings list the network's providers. A relay registers from a `[deviceServices]` section of its config file: a
-  small `DeviceServicesPublisher` in `NodeGraph` (every mode) publishes `SetDeviceServices` at boot and whenever the
-  section changes, if the committed list differs. The coturn install itself is separate and optional (distribution
-  package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it. On Home Assistant
-  it is an add-on of its own (`home-assistant/yapyap_turn`): it needs the host's network, which the relay does not.
+- **Registering** *(redesigned 2026-12-23)*: every device, a desktop and a relay alike, reads what it hosts from
+  `services.toml` in its data directory, one table per service:
+
+  ```toml
+  [iceServer]
+  urls = ["turn:relay.example:3478"]   # stun:, turn: or turns:
+  username = "…"
+  credential = "…"
+
+  [pushGateway]                        # docs/mobile/push-notifications.md §2.4
+  projectId = "…"
+  applicationId = "…"
+  apiKey = "…"
+  senderId = "…"
+  serviceAccount = '''{ … }'''
+  ```
+
+  *Owner:* "keeping the service data inside the settings is a bad idea and it should get a separate file instead", and "I
+  don't like those weird exceptions that almost everything works the same, but this one thing uses a completely different
+  separate structure".
+    - **One path:** `DefaultHostedServicesStore` reads, checks and watches the file; `DeviceServicesPublisher` publishes
+      `SetDeviceServices` whenever the committed list differs from it, in every mode. Only the writer differs: the desktop's
+      Settings → Services (`HostingService`), a relay's owner with an editor, or the Home Assistant add-on's `run.sh`.
+    - **Whole or not at all:** a mistake anywhere in the file, an unknown name included, is logged, and nothing is published
+      or withdrawn until it is mended. A missing file means no services.
+    - **Secrets are in it in plain text.** The app and the add-on write it readable by the user alone; an owner who
+      creates it by hand does the same (`chmod 600`).
+    - The settings of v0.4.0 (`[Services]` in `userSettings.toml`) are not read any more: enter the server once again. The
+      add-on's options stayed, so a Home Assistant relay carries on by itself.
+- The coturn install itself is separate and optional (distribution package plus a config template in the `:headless`
+  docs); a relay that runs coturn simply lists it. On Home Assistant it is an add-on of its own
+  (`home-assistant/yapyap_turn`): it needs the host's network, which the relay does not.
 
 ### 9.3 The push gateway as a device service
 
 As built when `mobile` and `headless` merged (2026-12-23): `PushGateway` is entry kind 2 of `SetDeviceServices`, and
-`DeviceServicesPublisher` publishes it beside the ICE server and withdraws an entry the keyring has no key for. The
+`DeviceServicesPublisher` publishes it beside the ICE server, from the `[pushGateway]` table of `services.toml` (§9.2). The
 import file is gone. A relay forwards UnifiedPush by default (`forwardUnifiedPush` in `userSettings.toml`). To push
-through FCM it takes its Firebase project and service-account key from the `[PushGateway]` table of `userSettings.toml`,
-or from two options of the Home Assistant add-on
-([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2.4).
+through FCM it needs a Firebase project and its service-account key, which Home Assistant takes in two options of the
+add-on ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2.4).
 
 ## 10. CLI and control socket
 
@@ -219,7 +244,7 @@ control socket.
       `RELAY_MESSAGE_DELIVERED`). Not built: the account it belongs to, last seen per account, files in the pledge.
     - `stop` — stop the node cleanly.
     - `reset --yes` — the orchestrator's reset; the node then waits for setup again.
-- Everything else is configuration (`userSettings.toml` plus the relay's launcher options); no interactive prompts.
+- Everything else is configuration (`userSettings.toml` and `services.toml` plus the relay's launcher options); no interactive prompts.
 
 ## 11. Fitting into 1 GB
 
@@ -264,8 +289,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   runtime of `java.base`, `java.management`, `java.naming`, `java.sql`, `jdk.crypto.ec`, `jdk.unsupported` with a CDS
   archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
   (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
-  The add-on's `run.sh` writes `userSettings.toml` whole from its options (storage, policy file, TURN server, Firebase) at every
-  start.
+  The add-on's `run.sh` writes `userSettings.toml` (storage, policy file) and `services.toml` (TURN server, Firebase)
+  whole from its options at every start.
   `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
   `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an
   auto-created AppCDS archive in the state directory. `jdeps`: `java.desktop` came only from qrcode-kotlin's unused
@@ -291,20 +316,19 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - A server WebRTC would refuse (a malformed url, TURN without credentials) costs it the whole connection, so it
       is not offered, is left out when read, and if the native side still refuses the list the session is built with
       the configured servers.
-    - The offered server is three plain `USER` settings (`[Services]` `iceServerUrls`, `iceServerUsername`,
+    - *Replaced 2026-12-23 by `services.toml` (§9.2).* The offered server was three plain `USER` settings (`[Services]` `iceServerUrls`, `iceServerUsername`,
       `iceServerCredential`, the last a secret field), not a `[deviceServices]` config section and a separate
-      runtime service: the GUI's advanced settings render them like any other setting, and a relay sets them in
-      its `userSettings.toml`, so both register the same way. One server per device; the wire carries a list,
-      one service per kind (a list naming a kind twice is malformed). The settings are checked with the config
-      (`OrchestratorConfig.offeredServices`), so a server the wire would refuse is refused as a setting.
-    - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the setting's changes and on every
+      runtime service: the GUI's advanced settings rendered them like any other setting, and a relay set them in
+      its `userSettings.toml`, so both registered the same way. One server per device; the wire carries a list,
+      one service per kind (a list naming a kind twice is malformed).
+    - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the file's changes and on every
       identity change (so it publishes once the device is confirmed, and retries a refused publish), not only at
       boot. The network's providers show in the advanced settings from `DeviceView.offeredIceServerUrls`.
 - [ ] **Updates and network settings** — built, [`../updates.md`](../updates.md) §6 lists what is left to check
   (phases U1–U9): network values
   from an HTTP policy file, the config audit, dnf/apt repositories, and relays as `.deb`/`.rpm` packages updated by a
   timer on 2 GB boards (the container stays for Home Assistant).
-- [x] **H8 — Push gateway as a device service** (2026-12-23). §9.3; giving a relay a Firebase key is still open.
+- [x] **H8 — Push gateway as a device service** (2026-12-23). §9.3.
 - [ ] **H9 — Verification on constrained hardware.** The packaged relay (the H6 image, real Tor, no loopback) in
   containers that stand in for a 1 GB RK3566 board (four Cortex-A55 cores at ~1.8 GHz), before any real board:
     - **Memory:** `podman run --memory=1g --memory-swap=1g`, then again at `--memory=600m --memory-swap=600m`; no swap

@@ -22,11 +22,12 @@ import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
+import org.yapyap.orchestrator.hosting.HostedServicesStore
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.push.PhoneHandover
-import org.yapyap.orchestrator.push.PushGatewaySetup
+import org.yapyap.orchestrator.push.PushGatewayKeys
 import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
@@ -43,6 +44,8 @@ import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.DefaultFriendService
 import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.hosting.DefaultHostingService
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.DefaultIdentityService
 import org.yapyap.orchestrator.runtime.identity.IdentityService
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
@@ -107,8 +110,11 @@ public interface OrchestratorRuntime {
     /** Friends, friend requests and blocks. */
     public val friends: FriendService
 
-    /** Push wakes: the network's push gateways, where this device is woken, and this device's own gateway. */
+    /** Push wakes: the network's push gateways, where this device is woken, and what its own gateway forwarded. */
     public val push: PushService
+
+    /** The services this device hosts for the network: a TURN server, a push gateway. */
+    public val hosting: HostingService
 
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
@@ -162,7 +168,8 @@ internal class DefaultOrchestratorRuntime(
     fileAccess: FileAccess,
     metadata: MetadataReader,
     smallFileMaxBytes: StateFlow<Long>,
-    pushGatewaySetup: PushGatewaySetup,
+    hostedServices: HostedServicesStore,
+    pushGatewayKeys: PushGatewayKeys,
     pushGateway: LocalPushGateway,
     ownDevices: OwnDevices,
     readTracker: ReadTracker,
@@ -329,12 +336,13 @@ internal class DefaultOrchestratorRuntime(
         projector = globalEventProjector,
         localIdentity = localIdentity,
         onboardingState = onboardingProvider.state,
-        pushGatewaySetup = pushGatewaySetup,
         pushGateway = pushGateway,
         presence = presence,
         ownDevices = ownDevices,
         phoneHandover = PhoneHandover(ownDevices, readTracker, orchestratorConfig),
     )
+
+    override val hosting = DefaultHostingService(hostedServices, pushGatewayKeys)
 
     // Read-only roster: rows + router presence + fold events.
     override val identity = DefaultIdentityService(
@@ -357,6 +365,7 @@ internal class DefaultOrchestratorRuntime(
         spaces.start(scope)
         friends.start(scope)
         push.start(scope)
+        hosting.start(scope)
     }
 
     suspend fun stop() {

@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.runtime.push
 
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -45,28 +44,4 @@ public sealed interface LocalPushGatewayStatus {
         val lastFailure: PushGatewayFailure?,
         val lastFailureAt: Instant?,
     ) : LocalPushGatewayStatus
-}
-
-/** Why a gateway configuration was refused. Nothing is written to the keyring or the chain on a refusal. */
-public sealed interface PushGatewayConfigRefusal {
-    /** This device is not confirmed by the global chain yet, so it can't publish what it offers. */
-    public data object NotOnboarded : PushGatewayConfigRefusal
-
-    /** The service-account key file is not one Google issues: not JSON, a field missing, or an unusable key. */
-    public data object InvalidServiceAccountJson : PushGatewayConfigRefusal
-
-    /**
-     * Google won't let the key push for the project. A key of another project works only once the project's owner gave
-     * its service account the "Firebase Cloud Messaging API Admin" role.
-     */
-    public data object AccessDenied : PushGatewayConfigRefusal
-
-    /** Google couldn't be asked whether the key may push for the project; try again. */
-    public data object AccessNotChecked : PushGatewayConfigRefusal
-
-    /** The OS keyring didn't answer (locked or unreachable); try again once it is unlocked. */
-    public data object KeyringUnavailable : PushGatewayConfigRefusal
-
-    /** The key was fine, but publishing the gateway to the chain was refused. */
-    public data class PublishFailed(val reason: GlobalEventRefusal) : PushGatewayConfigRefusal
 }

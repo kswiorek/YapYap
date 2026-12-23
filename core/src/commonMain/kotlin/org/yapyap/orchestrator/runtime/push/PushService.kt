@@ -6,16 +6,15 @@ import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * Push (docs/mobile/push-notifications.md §2): the push providers the network offers, where this device is woken, and
  * this device as a provider.
  *
  * A phone publishes where it is woken, never by whom: a Firebase project and its token there, or a UnifiedPush
- * endpoint. Any provider that can reach that pushes to it. Being a provider for FCM means holding a service-account key
- * in this device's keyring and publishing the project's public identifiers in this device's services; the key never
- * leaves the keyring. Forwarding UnifiedPush needs no setup, only the `forwardUnifiedPush` setting.
+ * endpoint. Any provider that can reach that pushes to it. A device becomes a provider for FCM through
+ * [org.yapyap.orchestrator.runtime.hosting.HostingService]; forwarding UnifiedPush needs no setup, only the
+ * `forwardUnifiedPush` setting.
  *
  * Every mutator checks before it writes and returns a refusal as a value; infrastructure failures throw. A call that
  * would publish what the chain already holds publishes nothing and returns `Published`.
@@ -60,20 +59,6 @@ public interface PushService {
 
     /** Stop waking this device by push; it still gets its messages by sync. */
     public suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>
-
-    /**
-     * Push through FCM for the phones registered under the Firebase project [config] names, with the service-account
-     * key file [serviceAccountJson]. Google is asked first whether that key may, without pushing anything. The key
-     * goes into the keyring and the identifiers onto the chain; calling it again with the same identifiers and another
-     * key replaces the key without a chain event.
-     */
-    public suspend fun configureFcmGateway(
-        config: FcmClientConfig,
-        serviceAccountJson: String,
-    ): Outcome<PushGatewayConfigRefusal>
-
-    /** Stop pushing through FCM: the entry is withdrawn from this device's services, and its key leaves the keyring. */
-    public suspend fun disableGateway(): Outcome<GlobalEventRefusal>
 
     /**
      * Whether another desktop of the account is linked and says its user is active there, so it takes care of their

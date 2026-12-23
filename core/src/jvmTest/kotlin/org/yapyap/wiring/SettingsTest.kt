@@ -8,15 +8,7 @@ import net.peanuuutz.tomlkt.Toml
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.ToggleSetting
 import org.yapyap.config.UpdateResult
-import org.yapyap.logging.AppLog
-import org.yapyap.logging.AppLogger
-import org.yapyap.logging.LogComponent
-import org.yapyap.logging.LogEvent
-import org.yapyap.logging.NoopAppLogger
-import org.yapyap.orchestrator.push.PushGatewaySettings
 import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.envelopes.FcmClientConfig
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -94,65 +86,6 @@ class SettingsTest {
     }
 
     @Test
-    fun iceServerSettings_credentialTheWireWouldRefuse_isRefused() {
-        val urls = FIELDS.first { it.id == "iceServerUrls" }
-        val credential = FIELDS.first { it.id == "iceServerCredential" }
-        val withServer = assertIs<WriteResult.Ok>(urls.write(RuntimeConfig(), ConfigValue.Text("turn:relay.example:3478"))).cfg
-
-        assertIs<WriteResult.Invalid>(credential.write(withServer, ConfigValue.Text("x".repeat(300))))
-        assertIs<WriteResult.Ok>(credential.write(withServer, ConfigValue.Text("secret")))
-        assertIs<WriteResult.Invalid>(urls.write(RuntimeConfig(), ConfigValue.Text("http://relay.example")))
-    }
-
-    @Test
-    fun pushGatewaySettings_ofAWrittenFile_makeTheGatewayOnceAllAreSet() {
-        val key = """{"type": "service_account", "private_key": "-----BEGIN-----\\nabc\\n"}"""
-        val file = """
-            [PushGateway]
-            fcmProjectId = "my-project"
-            fcmApplicationId = "1:42:android:abc"
-            fcmApiKey = "AIza-public"
-            fcmSenderId = "42"
-        """.trimIndent()
-
-        val incomplete = derive(ConfigStore.overridesFrom(Toml.parseToTomlTable(file)), RuntimeConfig())
-        assertEquals(PushGatewaySettings.Incomplete, incomplete.orchestrator.pushGateway)
-
-        // A key file pasted as it is, between TOML's literal quotes.
-        val whole = "$file\nfcmServiceAccount = \'\'\'\n$key\n\'\'\'"
-        val complete = derive(ConfigStore.overridesFrom(Toml.parseToTomlTable(whole)), RuntimeConfig())
-        assertEquals(
-            PushGatewaySettings.Fcm(FcmClientConfig("my-project", "1:42:android:abc", "AIza-public", "42"), key),
-            complete.orchestrator.pushGateway,
-        )
-        assertEquals(PushGatewaySettings.None, RuntimeConfig().orchestrator.pushGateway)
-    }
-
-    @Test
-    fun derive_refusedSecret_isNotLogged() {
-        val logged = mutableListOf<String>()
-        AppLog.init(object : AppLogger by NoopAppLogger {
-            override fun warn(component: LogComponent, event: LogEvent, message: String, fields: Map<String, Any?>) {
-                logged += "$message $fields"
-            }
-        })
-        try {
-            val credential = "x".repeat(300)
-            val overrides: Overrides = mapOf(
-                "iceServerUrls" to ConfigValue.Text("turn:relay.example:3478"),
-                "iceServerUsername" to ConfigValue.Text("user"),
-                "iceServerCredential" to ConfigValue.Text(credential),
-            )
-            assertEquals("", derive(overrides, RuntimeConfig()).orchestrator.iceServerCredential)
-
-            assertEquals(1, logged.size)
-            assertFalse(credential in logged.single())
-        } finally {
-            AppLog.reset()
-        }
-    }
-
-    @Test
     fun choiceSettings_everyOption_survivesTheFile_andNothingElseIsTaken() {
         val fields = FIELDS.filterIsInstance<ChoiceField>()
         assertTrue(fields.isNotEmpty())
@@ -198,26 +131,6 @@ class SettingsTest {
             val reloaded = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             assertEquals(ConfigValue.Number(4096L), reloaded.overrides.value[userField.id])
             assertEquals(ConfigValue.Period(999.seconds), reloaded.overrides.value[networkField.id])
-        } finally {
-            deleteRecursively(dir)
-        }
-    }
-
-    @Test
-    fun configStore_unreadableFileAtStart_saysSoUntilItIsMended() = runBlocking {
-        val dir = Path(SystemTemporaryDirectory, "yapyap-config-${Uuid.random()}")
-        SystemFileSystem.createDirectories(dir)
-        try {
-            val file = Path(dir, "userSettings.toml")
-            assertTrue(ConfigStore(file, Path(dir, "state.toml"), RuntimeConfig()).userSettingsRead.value)
-
-            File(file.toString()).writeText("[PushGateway\nfcmProjectId = \"p\"")
-            val store = ConfigStore(file, Path(dir, "state.toml"), RuntimeConfig())
-            assertFalse(store.userSettingsRead.value)
-
-            File(file.toString()).writeText("")
-            store.onUserSettingsFileChanged()
-            assertTrue(store.userSettingsRead.value)
         } finally {
             deleteRecursively(dir)
         }

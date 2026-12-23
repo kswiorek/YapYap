@@ -7,11 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.io.Buffer
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.readString
-import kotlinx.io.writeString
 import net.peanuuutz.tomlkt.Toml
 import net.peanuuutz.tomlkt.TomlTable
 import net.peanuuutz.tomlkt.getLiteralOrNull
@@ -20,10 +16,10 @@ import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.Setting
 import org.yapyap.config.UpdateResult
+import org.yapyap.config.logConfigReadError
+import org.yapyap.config.readConfigFile
+import org.yapyap.config.replaceConfigFile
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
-import org.yapyap.logging.AppLog
-import org.yapyap.logging.LogComponent
-import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.runtime.config.UserSettings
 import org.yapyap.routing.router.RouterConfig
@@ -71,20 +67,11 @@ internal class ConfigStore(
     private val _settings = MutableStateFlow(buildSettings(emptyMap(), emptySet(), defaults))
     override val settings: StateFlow<List<Setting>> = _settings.asStateFlow()
 
-    private val _userSettingsRead = MutableStateFlow(true)
-
-    /**
-     * False from a start with a settings file that can't be read until it can be: the user's values are unknown then,
-     * not absent, and the defaults stand in for them. Set after the values it speaks of.
-     */
-    val userSettingsRead: StateFlow<Boolean> = _userSettingsRead.asStateFlow()
-
     private val writeMutex = Mutex()
 
     init {
         // Absent or corrupt files count as empty.
-        val userOverrides = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: emptyMap<String, ConfigValue>()
-            .also { _userSettingsRead.value = !SystemFileSystem.exists(userSettingsFile) }
+        val userOverrides = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: emptyMap()
         val networkOverrides = readOverrides(stateFile, NETWORK_FILE_SOURCES) ?: emptyMap()
         _userOverrides.value = userOverrides
         _networkOverrides.value = networkOverrides
@@ -104,10 +91,9 @@ internal class ConfigStore(
         refusalOf(id, userOnly(_userOverrides.value), userOnly(next), networkBase())
             ?.let { return@withLock UpdateResult.Failure(it) }
 
-        writeFile(userSettingsFile, tomlText(next, USER_FILE_SOURCES))
+        replaceConfigFile(userSettingsFile, tomlText(next, USER_FILE_SOURCES))
         _userOverrides.value = next
         rederiveAndCommit()
-        _userSettingsRead.value = true
         UpdateResult.Success
     }
 
@@ -123,7 +109,7 @@ internal class ConfigStore(
             return@withLock PolicyApplication.Rejected(rejected.map { (id, reason) -> "$id: $reason" })
         }
         if (next != _networkOverrides.value) {
-            writeFile(stateFile, tomlText(next, NETWORK_FILE_SOURCES))
+            replaceConfigFile(stateFile, tomlText(next, NETWORK_FILE_SOURCES))
             _networkOverrides.value = next
             rederiveAndCommit()
         }
@@ -144,7 +130,6 @@ internal class ConfigStore(
             _userOverrides.value = next
             rederiveAndCommit()
         }
-        _userSettingsRead.value = true
     }
 
     /** The network's values on the defaults: what the user's values apply onto. */
@@ -171,52 +156,12 @@ internal class ConfigStore(
         _smallFileMaxBytes.value = effective.router.smallFileMaxBytes
     }
 
-    private fun readText(file: Path): String? {
-        if (!SystemFileSystem.exists(file)) return null
-        return try {
-            val buffer = Buffer()
-            SystemFileSystem.source(file).use { source ->
-                while (source.readAtMostTo(buffer, Long.MAX_VALUE) != -1L) {
-                    // read until exhausted
-                }
-            }
-            buffer.readString()
-        } catch (e: Exception) {
-            logReadError(file, e)
-            null
-        }
-    }
-
-    private fun readOverrides(file: Path, sources: Set<FieldSource>): Overrides? =
-        readText(file)?.let { text ->
-            try {
-                overridesFrom(Toml.parseToTomlTable(text), sources)
-            } catch (e: Exception) {
-                logReadError(file, e)
-                null
-            }
-        }
-
-    private fun logReadError(file: Path, e: Exception) {
-        AppLog.error(
-            component = LogComponent.CONFIG,
-            event = LogEvent.CONFIG_READ_FAILED,
-            message = "Failed to read config file:",
-            throwable = e,
-            fields = mapOf("file" to file),
-        )
-    }
-
-    /** Replaces [file] whole: a power cut in the middle leaves the old file, not an empty one. */
-    private fun writeFile(file: Path, text: String) {
-        val temporary = Path("$file.tmp")
-        val buffer = Buffer()
-        buffer.writeString(text)
-        SystemFileSystem.sink(temporary).use { sink ->
-            sink.write(buffer, buffer.size)
-            sink.flush()
-        }
-        SystemFileSystem.atomicMove(temporary, file)
+    /** Null when [file] isn't there or can't be read. */
+    private fun readOverrides(file: Path, sources: Set<FieldSource>): Overrides? = try {
+        readConfigFile(file)?.let { overridesFrom(Toml.parseToTomlTable(it), sources) }
+    } catch (e: Exception) {
+        logConfigReadError(file, e)
+        null
     }
 
     companion object {

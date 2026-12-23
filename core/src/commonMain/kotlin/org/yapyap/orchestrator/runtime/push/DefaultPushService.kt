@@ -16,15 +16,12 @@ import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.push.PhoneHandover
-import org.yapyap.orchestrator.push.PushGatewayGate
-import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.OwnDevices
@@ -33,15 +30,14 @@ import org.yapyap.routing.router.PushGatewayStats
 
 /**
  * The push runtime over the committed device services and push targets. The views are re-read at start and on every
- * committed global fold; the local gateway's status also follows the router's [pushGateway] stats. Gateway changes
- * go through [pushGatewaySetup]; this device's push target is published here, through the projector.
+ * committed global fold; the local gateway's status also follows the router's [pushGateway] stats. This
+ * device's push target is published here, through the projector.
  */
 internal class DefaultPushService(
     private val identityReader: IdentityReader,
     private val projector: GlobalEventProjector,
     private val localIdentity: LocalIdentity,
     private val onboardingState: StateFlow<OnboardingState>,
-    private val pushGatewaySetup: PushGatewaySetup,
     private val pushGateway: LocalPushGateway,
     private val presence: Presence,
     private val ownDevices: OwnDevices,
@@ -59,8 +55,6 @@ internal class DefaultPushService(
 
     /** This device's committed gateway entry, which the status combines with the router's stats. */
     private val localEntry = MutableStateFlow<DeviceService.PushGateway?>(null)
-
-    private val gate = PushGatewayGate(onboardingState, identityReader, localIdentity)
 
     private var collectJob: Job? = null
 
@@ -94,7 +88,7 @@ internal class DefaultPushService(
 
     override suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal> {
         val target = PushTarget.Fcm(projectId, token)
-        gate.publishRefusal()?.let { return Outcome.Refused(it) }
+        publishRefusal()?.let { return Outcome.Refused(it) }
         // The committed state, not the [gateways] view, which follows it a moment later.
         if (identityReader.getPushProviders(target).isEmpty()) return Outcome.Refused(GlobalEventRefusal.TargetNotEligible)
         return publishTarget(target)
@@ -106,26 +100,20 @@ internal class DefaultPushService(
         authSecret: ByteArray,
     ): Outcome<GlobalEventRefusal> {
         val target = PushTarget.UnifiedPush(endpointUrl, p256dhPublicKey, authSecret)
-        gate.publishRefusal()?.let { return Outcome.Refused(it) }
+        publishRefusal()?.let { return Outcome.Refused(it) }
         return publishTarget(target)
     }
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> {
-        gate.publishRefusal()?.let { return Outcome.Refused(it) }
+        publishRefusal()?.let { return Outcome.Refused(it) }
         return publishTarget(null)
     }
 
-    override suspend fun configureFcmGateway(
-        config: FcmClientConfig,
-        serviceAccountJson: String,
-    ): Outcome<PushGatewayConfigRefusal> {
-        gate.configRefusal()?.let { return Outcome.Refused(it) }
-        return pushGatewaySetup.configureFcm(config, serviceAccountJson)
-    }
-
-    override suspend fun disableGateway(): Outcome<GlobalEventRefusal> {
-        gate.publishRefusal()?.let { return Outcome.Refused(it) }
-        return pushGatewaySetup.disable()
+    /** Why this device can't publish its push target now, or null when it can. */
+    private suspend fun publishRefusal(): GlobalEventRefusal? = when {
+        onboardingState.value.inProgress -> GlobalEventRefusal.OnboardingActive
+        identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId()) -> GlobalEventRefusal.NotReady
+        else -> null
     }
 
     /** Publishes [target] as this device's push target, or nothing when the chain holds it already. */

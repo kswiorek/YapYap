@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.IdentityService
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
@@ -75,6 +76,7 @@ private class ActivityRuntime(override val activity: StateFlow<NodeActivity>) : 
     override val friends: FriendService get() = error("not used by the background runner")
     override val media: Media get() = error("not used by the background runner")
     override val push: PushService get() = error("not used by the background runner")
+    override val hosting: HostingService get() = error("not used by the background runner")
     override val updates: StateFlow<AvailableUpdate?> get() = error("not used by the background runner")
 }
 

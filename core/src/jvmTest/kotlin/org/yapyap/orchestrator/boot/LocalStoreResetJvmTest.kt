@@ -24,6 +24,7 @@ class LocalStoreResetJvmTest {
         resolve("tor").mkdirs()
         resolve("tor/state").writeText("tor")
         resolve("userSettings.toml").writeText("")
+        resolve("services.toml").writeText("")
     }
 
     @Test

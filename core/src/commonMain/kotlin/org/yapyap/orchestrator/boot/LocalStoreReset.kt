@@ -11,7 +11,7 @@ import org.yapyap.crypto.store.KeyStore
  * the DB, which the OS keyring cannot list), closes the DB, clears the keyring
  * ([KeyStore.deleteAll] for well-known slots + each enumerated slot), then deletes
  * everything under [dataDirectory] except the lock file (PoC: `vault.db*`, `tor/`,
- * `state.toml`, `userSettings.toml`, `logs/` — the user copies out anything worth
+ * `state.toml`, `userSettings.toml`, `services.toml`, `logs/` — the user copies out anything worth
  * keeping beforehand). Next `start()` recreates the directories and reopens the
  * database, landing in `SetupRequired` via the boot diagnoser: wiped and
  * fresh are indistinguishable by design. The orchestrator therefore lands in

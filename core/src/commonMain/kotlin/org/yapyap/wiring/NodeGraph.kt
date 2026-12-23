@@ -53,9 +53,7 @@ import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
-import org.yapyap.orchestrator.push.ConfiguredPushGateway
-import org.yapyap.orchestrator.push.DefaultPushGatewaySetup
-import org.yapyap.orchestrator.push.PushGatewayGate
+import org.yapyap.orchestrator.push.PushGatewayKeyCheck
 import org.yapyap.orchestrator.read.DefaultReadTipStore
 import org.yapyap.orchestrator.read.ReadPositions
 import org.yapyap.orchestrator.read.ReadTracker
@@ -119,6 +117,7 @@ internal class DataLayout(val dataDirectory: Path) {
     val torStateRoot = Path(dataDirectory, "tor")
     val logDirectory = Path(dataDirectory, "logs")
     val userSettingsFile = Path(dataDirectory, "userSettings.toml")
+    val servicesFile = Path(dataDirectory, "services.toml")
     val stateFile = Path(dataDirectory, "state.toml")
     val filesDirectory = Path(dataDirectory, "files")
     val fileStoreDirectory = Path(filesDirectory, "store")
@@ -274,6 +273,11 @@ internal class NodeGraph(
     private val fcm = DefaultFcmClient(pushHttp, clock)
     private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
 
+    // What this device hosts for the network (docs/headless/plan.md §9.2).
+    private val hostedServices =
+        DefaultHostedServicesStore(layout.servicesFile, platform.configFileWatcher(layout.servicesFile))
+    private val pushGatewayKeyCheck = PushGatewayKeyCheck(hostedServices, pushGatewayKeys)
+
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,
     // the device directory, transports, live links, sealing, time and rules), and the router
@@ -340,7 +344,7 @@ internal class NodeGraph(
         filePullAttemptStore = filePullAttemptStore,
         fcm = fcm,
         webPush = DefaultWebPushClient(webPushHttp),
-        pushGatewayCredentials = DefaultPushGatewayCredentialsProvider(vault.keyStore),
+        pushGatewayCredentials = HostedPushGatewayCredentials(hostedServices),
     )
 
     // History, folds and sync
@@ -437,11 +441,9 @@ internal class NodeGraph(
     )
 
     private val deviceServicesPublisher = DeviceServicesPublisher(
-        config = config.orchestratorConfig,
+        store = hostedServices,
         projector = globalEventProjector,
         identityReader = identityStore,
-        keyStore = vault.keyStore,
-        pushKeys = pushGatewayKeys,
     )
 
     // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
@@ -530,21 +532,6 @@ internal class NodeGraph(
         projector = globalEventProjector,
     )
 
-    // This device as a push provider (docs/mobile/push-notifications.md §2.1), set up through the runtime.
-    private val pushGatewaySetup = DefaultPushGatewaySetup(
-        keyStore = vault.keyStore,
-        keys = pushGatewayKeys,
-        services = deviceServicesPublisher,
-        identityReader = identityStore,
-        localIdentity = localIdentity,
-        pushGateway = router.pushGateway,
-    )
-    private val configuredPushGateway = ConfiguredPushGateway(
-        config = config.orchestratorConfig,
-        settingsRead = config.userSettingsRead,
-        setup = pushGatewaySetup,
-        gate = PushGatewayGate(onboardingProvider.state, identityStore, localIdentity),
-    )
     private val transportStatusMonitor = TransportStatusMonitor(router.presence)
     private val identityWatch = LocalIdentityWatch(
         identityChanges = globalEventProjector.stateChanges,
@@ -605,7 +592,8 @@ internal class NodeGraph(
             fileAccess = fileAccess,
             metadata = metadataRepository,
             smallFileMaxBytes = config.smallFileMaxBytes,
-            pushGatewaySetup = pushGatewaySetup,
+            hostedServices = hostedServices,
+            pushGatewayKeys = pushGatewayKeys,
             pushGateway = router.pushGateway,
             ownDevices = router.ownDevices,
             readTracker = ReadTracker(
@@ -652,7 +640,9 @@ internal class NodeGraph(
         // A relay fetches no files: nobody looks at them there.
         if (bootConfig.mode == NodeMode.FULL_CLIENT) filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
+        hostedServices.start(scope)
         deviceServicesPublisher.start(scope)
+        pushGatewayKeyCheck.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
         // deferred rows land on the next GLOBAL commit anyway.
         onProgress(BootProgress(BootPhase.FOLDS, 0, 0))
@@ -660,8 +650,6 @@ internal class NodeGraph(
             onProgress(BootProgress(BootPhase.FOLDS, done, total))
         }
         onboardingProvider.start(scope)
-        // The app has a form for it.
-        if (bootConfig.mode == NodeMode.HEADLESS_RELAY) configuredPushGateway.start(scope)
         transportStatusMonitor.start(scope)
         recoveryResponder.start(scope)
         runtime?.start(scope)

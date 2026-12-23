@@ -31,8 +31,8 @@ import kotlin.time.Instant
  * another is being sent waits for that result, takes it when the push was accepted, and is sent itself otherwise. At
  * most `RouterConfig.pushGatewayMaxInFlight` pushes run at once.
  *
- * The service-account key is read from the keyring on first use and kept until [reloadCredentials]; keeping the
- * parsed [FcmServiceAccount] is what lets the FCM sender reuse its access token.
+ * The service-account key is parsed again only when it changed: keeping the parsed [FcmServiceAccount] is what lets
+ * the FCM sender reuse its access token.
  */
 internal class DefaultPushGatewayService(
     private val ctx: RoutingContext,
@@ -53,8 +53,10 @@ internal class DefaultPushGatewayService(
     private val stale = StalePushTargets()
     private val statsFlow = MutableStateFlow(PushGatewayStats())
 
-    private val credentialsLock = Mutex()
-    private var cachedFcmAccount: FcmServiceAccount? = null
+    private val fcmAccountLock = Mutex()
+
+    /** The key file [fcmAccount] parsed last, with what it holds; guarded by [fcmAccountLock]. */
+    private var parsedFcmAccount: Pair<String, FcmServiceAccount?>? = null
 
     override val stats: StateFlow<PushGatewayStats> = statsFlow.asStateFlow()
 
@@ -91,7 +93,7 @@ internal class DefaultPushGatewayService(
     private suspend fun push(target: PushTarget): PushSendResult {
         val ttl = ctx.routerConfig.value.pushWakeTtl
         return when (target) {
-            // Offered without a usable key: the keyring didn't answer, or the entry is about to be withdrawn.
+            // Offered without a key: the services file can't be read since start, or the entry is about to be withdrawn.
             is PushTarget.Fcm -> fcmAccount()?.let { fcm.sendWake(it, target, ttl) } ?: PushSendResult.AuthFailed
             is PushTarget.UnifiedPush -> webPush.sendWake(target, ttl)
             is PushTarget.Unknown -> error("serves() refuses a target of an unknown kind")
@@ -132,24 +134,22 @@ internal class DefaultPushGatewayService(
         return WakeAnswer.DECLINED
     }
 
-    override suspend fun reloadCredentials() {
-        credentialsLock.withLock { cachedFcmAccount = null }
+    private suspend fun fcmAccount(): FcmServiceAccount? = fcmAccountLock.withLock {
+        val json = credentials.fcmServiceAccountJson() ?: return@withLock null
+        parsedFcmAccount?.takeIf { it.first == json }?.let { return@withLock it.second }
+        parsed(json).also { parsedFcmAccount = json to it }
     }
 
-    private suspend fun fcmAccount(): FcmServiceAccount? = credentialsLock.withLock {
-        cachedFcmAccount ?: credentials.fcmServiceAccountJson()?.let { parsed(it) }?.also { cachedFcmAccount = it }
-    }
-
-    /** Null when the stored key is unusable. The parser's messages name a field, never the secret. */
-    private suspend fun parsed(json: ByteArray): FcmServiceAccount? = try {
-        FcmServiceAccount.parse(json.decodeToString())
+    /** Null when the key is unusable. The parser's messages name a field, never the secret. */
+    private suspend fun parsed(json: String): FcmServiceAccount? = try {
+        FcmServiceAccount.parse(json)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         AppLog.warn(
             component = LogComponent.ROUTER,
             event = LogEvent.PUSH_WAKE_FAILED,
-            message = "The stored FCM service account is unusable",
+            message = "The FCM service account is unusable",
             fields = mapOf("error" to e.message),
         )
         null

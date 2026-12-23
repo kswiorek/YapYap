@@ -6,13 +6,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import org.yapyap.crypto.keys.KeySlot
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -34,8 +31,7 @@ import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.InMemoryIdentityStore
-import org.yapyap.testfixtures.InMemoryKeyStore
-import org.yapyap.testfixtures.RecordingLocalPushGateway
+import org.yapyap.testfixtures.FakeLocalPushGateway
 import kotlin.time.Instant
 
 internal val LOCAL_ACCOUNT = AccountId("local-account")
@@ -57,10 +53,16 @@ internal class FakePushGatewayKeys : PushGatewayKeys {
     /** What Google answers about a key for a project. */
     var access: (project: String) -> FcmAccess = { FcmAccess.GRANTED }
 
+    /** The projects Google was asked about, in order. */
+    val asked = mutableListOf<String>()
+
     override suspend fun isServiceAccount(serviceAccountJson: String): Boolean =
         serviceAccountJson.startsWith("""{"type":"service_account"""")
 
-    override suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess = access(projectId)
+    override suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess {
+        asked += projectId
+        return access(projectId)
+    }
 }
 
 /**
@@ -77,8 +79,6 @@ internal class FakeGlobalEventProjector(
 
     var refusal: DagException? = null
 
-    /** Runs before a services publish commits, so a test can hold it there. */
-    var beforePublish: suspend () -> Unit = {}
     val publishedServices = mutableListOf<List<DeviceService>>()
     val publishedTargets = mutableListOf<PushTarget?>()
 
@@ -86,7 +86,6 @@ internal class FakeGlobalEventProjector(
 
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
         refusal?.let { throw it }
-        beforePublish()
         publishedServices += services
         store.replaceDeviceServices(local, services)
         changes.emit(IdentityStateChange.DeviceServicesChanged(local))
@@ -137,13 +136,9 @@ internal class FakeGlobalEventProjector(
  */
 internal class PushSetupWorld {
     val store = InMemoryIdentityStore()
-    val keyStore = InMemoryKeyStore()
-    val keys = FakePushGatewayKeys()
     val projector = FakeGlobalEventProjector(store)
-    val gateway = RecordingLocalPushGateway()
+    val gateway = FakeLocalPushGateway()
     val localIdentity = FakeIdentityResolver(localAccountId = LOCAL_ACCOUNT, localDeviceId = LOCAL_DEVICE)
-    val services = DeviceServicesPublisher(MutableStateFlow(OrchestratorConfig()), projector, store, keyStore, keys)
-    val setup = DefaultPushGatewaySetup(keyStore, keys, services, store, localIdentity, gateway)
 
     private var keyCounter = 0
 
@@ -162,12 +157,6 @@ internal class PushSetupWorld {
             store.insertPeerDevice(GATEWAY_ACCOUNT, DeviceType.HEADLESS, deviceIdentity(device), ENDPOINT, provisional = false)
         }
     }
-
-    /** The push-gateway entry [device] has on the chain, or null. */
-    suspend fun committedGateway(device: PeerId = LOCAL_DEVICE): DeviceService.PushGateway? =
-        store.getActiveDeviceServices()[device].orEmpty().filterIsInstance<DeviceService.PushGateway>().firstOrNull()
-
-    suspend fun key(slot: KeySlot): ByteArray? = keyStore.getKey(slot)
 
     private fun deviceIdentity(device: PeerId): DeviceIdentity {
         keyCounter++

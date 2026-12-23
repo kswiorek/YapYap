@@ -1,9 +1,9 @@
 package org.yapyap.orchestrator.push
 
 /**
- * What the setup asks about a Firebase service-account key (docs/mobile/push-notifications.md §2.1). The orchestrator
- * can't import the sender's transport layer, so the composition root implements this port. Nothing here touches the
- * keyring, and nothing returned or thrown quotes a key.
+ * What this device asks about a Firebase service-account key (docs/mobile/push-notifications.md §2.1). The orchestrator
+ * can't import the sender's transport layer, so the composition root implements this port. Nothing
+ * returned or thrown quotes a key.
  */
 internal interface PushGatewayKeys {
     /** Whether [serviceAccountJson] is a usable service-account key file. */
