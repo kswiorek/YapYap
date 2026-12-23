@@ -12,8 +12,8 @@ the network's history even if you take the server away later.
 1. On your router, forward these to Home Assistant's address in your network, which must be a fixed one too:
     - port `3478`, TCP and UDP
     - ports `49152` to `49300`, UDP
-2. In the **Configuration** tab, enter your public IP address and a password (at least 12 letters, digits, dots, dashes
-   or underscores), and start the add-on.
+2. In the **Configuration** tab, enter your public IP address and a password of at least 12 characters, and start
+   the add-on.
 3. To check it, open <https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/> on a phone that uses
    mobile data. Enter `turn:YOUR_IP:3478`, the username and the password, and gather candidates: a line of the type
    `relay` means it works.

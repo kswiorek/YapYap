@@ -4,21 +4,18 @@
 set -eu
 umask 077
 option() { jq -r ".$1 // \"\"" /data/options.json; }
-public_ip="$(option public_ip)"
-username="$(option username)"
+# Pasted values often bring a space along.
+public_ip="$(option public_ip | tr -d ' ')"
+username="$(option username | tr -d ' ')"
 password="$(option password)"
 
-# The value goes into a line of coturn's configuration, where other characters have a meaning.
-case "$password" in
-  *[!A-Za-z0-9._-]*)
-    echo "The password may hold only letters, digits, dots, dashes and underscores."
-    exit 1
-    ;;
-esac
 if [ "${#password}" -lt 12 ]; then
   echo "The password must have at least 12 characters: the server is open to the internet."
   exit 1
 fi
+
+# The key TURN derives from a password (RFC 8489 §9.2.2), which coturn takes in its place: any character may be in it.
+key="$(printf '%s' "$username:yapyap:$password" | md5sum | cut -d ' ' -f 1)"
 
 # The address of the interface that leads out, which the router forwards the ports to.
 local_ip="$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
@@ -37,7 +34,7 @@ min-port=49152
 max-port=49300
 realm=yapyap
 lt-cred-mech
-user=$username:$password
+user=$username:0x$key
 fingerprint
 stale-nonce
 no-tls

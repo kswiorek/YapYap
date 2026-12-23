@@ -6,6 +6,8 @@ umask 077
 mkdir -p /data/relay
 jq -r '
   def set: . != null and . != "";
+  # Pasted values often bring a space along.
+  (.turn_address, .turn_username) |= (if . == null then null else gsub("^ +| +$"; "") end) |
   (if .relay_storage_mb | set then "[Router]", "relayStoragePledgeBytes = \(.relay_storage_mb * 1048576)" else empty end),
   (if .network_policy_url | set then "[Network]", "networkPolicyUrl = \(.network_policy_url | @json)" else empty end),
   (if .turn_address | set then

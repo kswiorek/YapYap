@@ -8,5 +8,4 @@ configuration:
   password:
     name: Password
     description: >-
-      At least 12 letters, digits, dots, dashes or underscores. Every member of your network can read it, so use it for
-      nothing else.
+      At least 12 characters. Every member of your network can read it, so use it for nothing else.
