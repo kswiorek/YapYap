@@ -584,6 +584,36 @@ Its `sealedPayload` is **future-proofing**: kept on purpose, always null and rea
 `push-gateway-import.toml` and its importer are removed. A desktop uses its settings; a headless relay uses its own
 configuration. The start-up step that keeps the keyring and the published entry in step stays.
 
+*Owner (2026-12-23):*
+
+> "The relays do need the Firebase keys, can we have that as a part of the user config and a home assistant package
+> configuration? Would that work without creating a whole mess in the code (adding a completely separate path for this
+> one key?)"
+
+A relay's `userSettings.toml` takes five `USER` fields. The first four are in the Android app's `google-services.json`,
+the last is the service account's whole key file, between TOML's literal quotes:
+
+```toml
+[PushGateway]
+fcmProjectId = "…"        # project_info.project_id
+fcmSenderId = "…"         # project_info.project_number
+fcmApplicationId = "…"    # client_info.mobilesdk_app_id of the org.yapyap client
+fcmApiKey = "…"           # api_key.current_key of the same client
+fcmServiceAccount = '''
+{ … }
+'''
+```
+
+- **No second path.** `ConfiguredPushGateway` only reads the settings and calls the `PushGatewaySetup` that the desktop's
+  form calls. The check with Google, the keyring, the entry on the chain and the sending are the same code. It runs at
+  start and on every edit of the file, and tries again while Google or the keyring doesn't answer or the relay is still
+  being set up. A refused key is logged and leaves the gateway as it was.
+- **The settings are the whole truth on a relay:** emptying them withdraws the gateway and deletes the key. A desktop
+  ignores them and doesn't list them, since its form keeps the key in the keyring alone.
+- **The key is in the file in plain text,** like a TURN server's credential, so the file should be readable by the
+  relay's user only (`chmod 600`). A relay's keyring is a file too, so this exposes no more than that does.
+- **Home Assistant:** the add-on's two options take the two files' whole contents, and `run.sh` picks the identifiers out.
+
 ---
 
 ## 3. The phone
@@ -974,8 +1004,8 @@ device's and a relay's do not; a call while a message entry waits; a phone that 
 **As built:** `PushWakes` (`routing/push/`) files the entries and holds the strategy; `DefaultPushWakesTest` has the
 walkthroughs. A VAPID key stored by an old `mobile` build is not cleaned up: none was released, and those installs start
 over anyway, as migrations 8 and 9 changed. The gateway answers late through `InboundHandleResult.Later`. The public-address check needs OkHttp, since
-Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. **Open:** §2.4 names no setting
-for a relay's Firebase key, so a relay forwards UnifiedPush only.
+Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. A relay takes its Firebase
+key from its settings since 2026-12-23 (§2.4).
 
 ### - [x] Phase 3: the phone (D14–D17, U1)
 

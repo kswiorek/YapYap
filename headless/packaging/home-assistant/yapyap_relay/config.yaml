@@ -19,3 +19,5 @@ schema:
   turn_address: "match(^ *([A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?)? *$)?"
   turn_username: str?
   turn_password: password?
+  firebase_google_services: str?
+  firebase_service_account: password?

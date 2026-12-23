@@ -197,9 +197,10 @@ line, and also prints every line to the console.
 
 As built when `mobile` and `headless` merged (2026-12-23): `PushGateway` is entry kind 2 of `SetDeviceServices`, and
 `DeviceServicesPublisher` publishes it beside the ICE server and withdraws an entry the keyring has no key for. The
-import file is gone. A relay forwards UnifiedPush by default (`forwardUnifiedPush` in `userSettings.toml`). Pushing
-through FCM needs a service-account key in its keyring, and **a relay has no way to receive one yet**: the settings for
-it are the owner's to define ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2.4).
+import file is gone. A relay forwards UnifiedPush by default (`forwardUnifiedPush` in `userSettings.toml`). To push
+through FCM it takes its Firebase project and service-account key from the `[PushGateway]` table of `userSettings.toml`,
+or from two options of the Home Assistant add-on
+([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2.4).
 
 ## 10. CLI and control socket
 
@@ -263,7 +264,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   runtime of `java.base`, `java.management`, `java.naming`, `java.sql`, `jdk.crypto.ec`, `jdk.unsupported` with a CDS
   archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
   (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
-  The add-on's `run.sh` writes `userSettings.toml` whole from its options (storage, policy file, TURN server) at every
+  The add-on's `run.sh` writes `userSettings.toml` whole from its options (storage, policy file, TURN server, Firebase) at every
   start.
   `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
   `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an

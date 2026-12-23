@@ -326,6 +326,9 @@ internal fun refusalOf(
     return broken.takeIf { it.isNotEmpty() }?.entries?.joinToString("; ") { (key, reason) -> "$key: $reason" }
 }
 
+/** The fields whose values are never logged. */
+private val SECRET_IDS: Set<String> by lazy { FIELDS.filter { it is TextField && it.isSecret }.map { it.id }.toSet() }
+
 /** [deriveChecked], logging each override it had to drop. */
 internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfig {
     val derivation = deriveChecked(overrides, defaults)
@@ -334,7 +337,7 @@ internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfi
             component = LogComponent.CONFIG,
             event = LogEvent.CONFIG_INVALID_OVERRIDE,
             message = "Invalid override for $id: $reason",
-            fields = mapOf("override" to overrides[id]),
+            fields = mapOf("override" to if (id in SECRET_IDS) "(secret)" else overrides[id]),
         )
     }
     return derivation.config

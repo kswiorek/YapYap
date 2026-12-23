@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.orchestrator.push.PushGatewaySettings
 import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.FcmClientConfig
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -139,6 +141,18 @@ internal data class OrchestratorConfig(
     val iceServerUrls: List<String> = emptyList(),
     val iceServerUsername: String = "",
     val iceServerCredential: String = "",
+    /**
+     * A relay's own Firebase project, which it pushes to phones for (docs/mobile/push-notifications.md §2.4): the four
+     * public identifiers and the service account's key file, JSON, which is a secret. All empty for none. Only a
+     * relay reads them; the app has a form.
+     */
+    val fcmProjectId: String = "",
+    val fcmApplicationId: String = "",
+    val fcmApiKey: String = "",
+    val fcmSenderId: String = "",
+    val fcmServiceAccount: String = "",
+    /** A relay's push gateway settings that couldn't be applied yet are tried again this often. */
+    val pushGatewaySetupRetryDelay: Duration = 1.minutes,
 ) {
     /**
      * The services this device offers the network, built from the fields above: the ICE server when it has urls.
@@ -158,10 +172,24 @@ internal data class OrchestratorConfig(
             ).filter { it.usable }
         }
 
+    /** The fields above as a whole. Built with the config, so an identifier the wire would refuse makes it invalid. */
+    val pushGateway: PushGatewaySettings = run {
+        val values = listOf(fcmProjectId, fcmApplicationId, fcmApiKey, fcmSenderId, fcmServiceAccount)
+        when {
+            values.all { it.isEmpty() } -> PushGatewaySettings.None
+            values.any { it.isEmpty() } -> PushGatewaySettings.Incomplete
+            else -> PushGatewaySettings.Fcm(
+                FcmClientConfig(fcmProjectId, fcmApplicationId, fcmApiKey, fcmSenderId),
+                fcmServiceAccount,
+            )
+        }
+    }
+
     init {
         iceServerUrls.forEach { url ->
             require(DeviceService.IceServer.isValidUrl(url)) { "'$url' is not a stun:, turn: or turns: url" }
         }
+        require(pushGatewaySetupRetryDelay > Duration.ZERO) { "pushGatewaySetupRetryDelay must be > 0" }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }

@@ -53,7 +53,9 @@ import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
+import org.yapyap.orchestrator.push.ConfiguredPushGateway
 import org.yapyap.orchestrator.push.DefaultPushGatewaySetup
+import org.yapyap.orchestrator.push.PushGatewayGate
 import org.yapyap.orchestrator.read.DefaultReadTipStore
 import org.yapyap.orchestrator.read.ReadPositions
 import org.yapyap.orchestrator.read.ReadTracker
@@ -537,6 +539,13 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         pushGateway = router.pushGateway,
     )
+    private val configuredPushGateway = ConfiguredPushGateway(
+        config = config.orchestratorConfig,
+        setup = pushGatewaySetup,
+        gate = PushGatewayGate(onboardingProvider.state, identityStore, localIdentity),
+        identityReader = identityStore,
+        localIdentity = localIdentity,
+    )
     private val transportStatusMonitor = TransportStatusMonitor(router.presence)
     private val identityWatch = LocalIdentityWatch(
         identityChanges = globalEventProjector.stateChanges,
@@ -652,6 +661,8 @@ internal class NodeGraph(
             onProgress(BootProgress(BootPhase.FOLDS, done, total))
         }
         onboardingProvider.start(scope)
+        // The app has a form for it.
+        if (bootConfig.mode == NodeMode.HEADLESS_RELAY) configuredPushGateway.start(scope)
         transportStatusMonitor.start(scope)
         recoveryResponder.start(scope)
         runtime?.start(scope)

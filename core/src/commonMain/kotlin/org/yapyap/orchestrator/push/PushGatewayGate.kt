@@ -9,7 +9,7 @@ import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 
 /**
  * The one answer to "may this device publish its next push change yet?": onboarding blocks every change during
- * setup, and an unconfirmed device cannot write to the chain at all. [DefaultPushService] maps the answer to its
+ * setup, and an unconfirmed device cannot write to the chain at all. The answer is in the
  * public refusal vocabularies.
  */
 internal class PushGatewayGate(

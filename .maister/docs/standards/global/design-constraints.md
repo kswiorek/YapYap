@@ -68,7 +68,8 @@ Evidence:
 - push-notifications.md §2.1: "The phone publishes its project, not a provider."
 - push-notifications.md §1.5: "The GUI shows one quiet line in that DM"; D9 rejects an error on send.
 - push-notifications.md §2.2: VAPID is removed; a gateway posts only to `https` URLs that resolve to a public address.
-- guide.md §7: `KeySlot.PushGatewayFcmServiceAccount` is "never in the database, the settings or the chain".
+- guide.md §7: `KeySlot.PushGatewayFcmServiceAccount` is "never in the database, the chain or a log"; a relay's owner
+  writes it into that relay's settings file, since it has no form.
 - push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or
   distributed to end-user clients"; the four Firebase client fields are public identifiers.
 - push-notifications.md (Spike Findings): an FCM high-priority wake started the foreground service in deep Doze

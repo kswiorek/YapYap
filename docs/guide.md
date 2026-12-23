@@ -78,6 +78,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - Sets this device up as a push gateway (`orchestrator/push`): it writes the Firebase service-account key to the
   keyring and changes only the push-gateway entry of the device's `SetDeviceServices` list, through
   `DeviceServicesPublisher`, the list's only publisher, which at start makes the committed entry match the keyring.
+  The app's form and, on a relay, the settings (`ConfiguredPushGateway`) both go through `PushGatewaySetup`.
   `runtime.push` exposes the gateways and this device's push target and gateway
   ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
 - Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
@@ -483,8 +484,9 @@ desktop of the account says its user is active.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.
 - A push gateway's one secret, the Firebase service-account key, is a keyring slot
-  (`KeySlot.PushGatewayFcmServiceAccount`), never in the database, the settings or the chain. The chain carries only
-  the project's four public identifiers, in the gateway device's `SetDeviceServices` entry. A push target's FCM token, or its WebPush endpoint with
+  (`KeySlot.PushGatewayFcmServiceAccount`), never in the database, the chain or a log. A relay has no form to enter it
+  in, so its owner writes it into the relay's `userSettings.toml` (`fcmServiceAccount`), which holds it next to the
+  keyring's copy; the app never writes it there. The chain carries only the project's four public identifiers, in the gateway device's `SetDeviceServices` entry. A push target's FCM token, or its WebPush endpoint with
   the `auth` secret, lets anyone push to the device, so it is never printed.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
