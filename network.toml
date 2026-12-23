@@ -4,3 +4,4 @@
 # devices keep the policy they had. A network that wants its own values forks this repository and points its devices
 # at its fork's copy (the networkPolicyUrl setting).
 schema = 1
+maxRelays = 4
