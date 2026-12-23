@@ -76,7 +76,6 @@ internal class LocalSetupPreparer(
             PreparedSetup.Recovery(account, device, intent.bootstrapEndpoint)
         }
 
-        //TODO: [Finishing Touches] if device is headless and belongs to an account, exclude from message fanount but not global room?
         SetupIntent.AddDeviceToExistingAccount -> {
             val account = identityProvisioning.createPlaceholderAccountIdentity()
             val device = identityProvisioning.createNewDeviceIdentity()

@@ -72,6 +72,7 @@ import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
@@ -140,7 +141,8 @@ class FileSmallPushLiveIntegrationTest {
                     webRtcConfig,
                     aliceRtcEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
         val bobRtcEngine = testWebRtcEngine()
@@ -150,7 +152,8 @@ class FileSmallPushLiveIntegrationTest {
                     webRtcConfig,
                     bobRtcEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
 
@@ -171,7 +174,7 @@ class FileSmallPushLiveIntegrationTest {
                 localIdentity = identity,
                 localKeys = identity,
                 peerKeys = identity,
-                cryptoLimits = MutableStateFlow(testCryptoLimits()),
+                cryptoLimits = testCryptoLimits(),
                 clock = clock,
                 sessionConfig = MutableStateFlow(CryptoSessionConfig()),
                 peerLocks = CryptoPeerLocks(),
@@ -272,8 +275,8 @@ class FileSmallPushLiveIntegrationTest {
                 torTransport = tor,
                 webRtcTransport = webRtc,
                 torPeers = torPeers,
-                transportLimits = MutableStateFlow(testTransportLimits()),
-                fileLimits = MutableStateFlow(FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024)),
+                transportLimits = testTransportLimits(),
+                fileLimits = FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024),
                 envelopeProtections = protection,
                 clock = clock,
                 routerConfig = MutableStateFlow(RouterConfig()),

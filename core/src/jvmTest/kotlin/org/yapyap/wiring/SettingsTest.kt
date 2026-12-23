@@ -31,7 +31,8 @@ class SettingsTest {
     @Test
     fun overrides_roundTripThroughGroupedToml() {
         val numberField = userNumberField()
-        val periodField = FIELDS.filterIsInstance<PeriodField>().first { it.source == FieldSource.USER }
+        // The settings file also holds the user's values of network fields (docs/updates.md §1.5).
+        val periodField = FIELDS.filterIsInstance<PeriodField>().first { it.source == FieldSource.NETWORK }
         val overrides: Overrides = mapOf(
             numberField.id to ConfigValue.Number(4096L),
             periodField.id to ConfigValue.Period(60.seconds),
@@ -82,6 +83,25 @@ class SettingsTest {
     fun write_rejectsInvalidValue() {
         val field = userNumberField()
         assertIs<WriteResult.Invalid>(field.write(RuntimeConfig(), ConfigValue.Period(1.seconds)))
+    }
+
+    @Test
+    fun iceServerSettings_credentialTheWireWouldRefuse_isRefused() {
+        val urls = FIELDS.first { it.id == "iceServerUrls" }
+        val credential = FIELDS.first { it.id == "iceServerCredential" }
+        val withServer = assertIs<WriteResult.Ok>(urls.write(RuntimeConfig(), ConfigValue.Text("turn:relay.example:3478"))).cfg
+
+        assertIs<WriteResult.Invalid>(credential.write(withServer, ConfigValue.Text("x".repeat(300))))
+        assertIs<WriteResult.Ok>(credential.write(withServer, ConfigValue.Text("secret")))
+        assertIs<WriteResult.Invalid>(urls.write(RuntimeConfig(), ConfigValue.Text("http://relay.example")))
+    }
+
+    @Test
+    fun wholeNumberSettings_refuseWhatTheirConfigCannotHold() {
+        for (id in listOf("fastRetryBudget", "maxRelays")) {
+            val field = FIELDS.first { it.id == id }
+            assertIs<WriteResult.Invalid>(field.write(RuntimeConfig(), ConfigValue.Number(4_294_967_297)), id)
+        }
     }
 
     @Test

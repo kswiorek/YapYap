@@ -170,7 +170,6 @@ internal class OutboxProcessor(
     suspend fun enqueueAndWake(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean = false,
         targetEndpoint: TorEndpoint? = null,
         relayBackup: RelayBackup = RelayBackup.NONE,
         tag: OutboxTag? = null,
@@ -179,13 +178,19 @@ internal class OutboxProcessor(
         packetOutbox.enqueue(
             envelope,
             nextRetryAt,
-            relayMessage = relayMessage,
             targetEndpoint = targetEndpoint,
             relayBackup = relayBackup,
             tag = tag,
             retryClass = retryClass,
         )
         wake()
+    }
+
+    /** Stores a relay copy held to [budgetBytes] ([PacketOutbox.enqueueRelayCopy]); false when it does not fit. */
+    suspend fun enqueueRelayCopyAndWake(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean {
+        if (!packetOutbox.enqueueRelayCopy(envelope, nextRetryAt, budgetBytes)) return false
+        wake()
+        return true
     }
 
     /**

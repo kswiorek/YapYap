@@ -16,10 +16,8 @@ jobs:
             name: Linux
           - os: windows-latest
             name: Windows
-          # jpackage builds for the runner's architecture only: macOS packages an Apple Silicon dmg on the arm64
-          # runner and an Intel dmg on the x86_64 runner.
-          - os: macos-15
-            name: macOS-arm64
+          # jpackage builds for the runner's architecture only, so macOS gets an Intel dmg and no Apple Silicon one:
+          # GitHub's arm64 macOS runners are rarely available.
           - os: macos-15-intel
             name: macOS-x64
     runs-on: ${{ matrix.os }}
@@ -29,28 +27,15 @@ jobs:
       # The Gradle daemon and the packaged app both run on the JetBrains Runtime 25 (with jpackage) that
       # gradle/gradle-daemon-jvm.properties names; Gradle downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
           cache-cleanup: never
 
-      # The tag names the version: v1.2.3 or v1.2.3-beta releases 1.2.3 (Android's versionCode needs all three
-      # numbers). A tag without one fails rather than releasing another version; a run without a tag takes
-      # gradle.properties' appVersion.
       - name: Resolve the app version
         shell: bash
-        run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            version="$(printf '%s' "${GITHUB_REF_NAME#v}" | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
-            if [ -z "$version" ]; then
-              echo "::error::Cannot read a version from tag '$GITHUB_REF_NAME'. Use a tag like v1.2.3."
-              exit 1
-            fi
-          else
-            version=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
-          fi
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+        run: tools/release/app-version.sh
 
       # Linux: tools needed by jpackage for deb/rpm/AppImage
       - name: Install Linux packaging tools
@@ -101,8 +86,7 @@ jobs:
           codesign --verify --strict --verbose=2 "$app"
           codesign -d --entitlements :- "$app" | grep -q "com.apple.security.device.audio-input"
 
-      # Both architectures package the same file name (YapYap-<version>.dmg); name it per architecture so the
-      # two do not collide in the GitHub release.
+      # The dmg is packaged as YapYap-<version>.dmg; its name in the release says which architecture it is for.
       - name: Name the macOS installer
         if: runner.os == 'macOS'
         shell: bash
@@ -111,6 +95,19 @@ jobs:
           dmg="$(ls composeApp/build/compose/binaries/main-release/dmg/YapYap-*.dmg)"
           cp "$dmg" "dist/YapYap-${APP_VERSION}-${{ matrix.name }}.dmg"
           ls -lh dist
+
+      # An MSI's version is three plain numbers, so its file is named for them (0.4.99 is the release 0.4.0:
+      # composeApp/build.gradle.kts); name it for the release, as the update feed expects.
+      - name: Name the Windows installers
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for kind in msi exe; do
+            cd "$GITHUB_WORKSPACE/composeApp/build/compose/binaries/main-release/$kind"
+            mv YapYap-*."$kind" "installer.$kind"
+            mv "installer.$kind" "YapYap-$APP_VERSION.$kind"
+            ls -l
+          done
 
       # macOS ships the signed .app inside the dmg; the artifact zip does not preserve the bundle's symlinks
       # and executable bits.
@@ -121,6 +118,14 @@ jobs:
           name: YapYap-portable-${{ matrix.name }}
           path: composeApp/build/compose/binaries/main-release/app/**
           if-no-files-found: warn
+
+      # The dnf repository on Pages lists only packages signed with its key (docs/updates.md §4.2).
+      - name: Sign the RPM
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: tools/pages/sign-rpms.sh composeApp/build/compose/binaries/main-release/rpm/*.rpm
+        shell: bash
 
       - name: Upload Linux installer (rpm)
         if: runner.os == 'Linux'
@@ -150,7 +155,9 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publishes what was built even when one of the builds failed; rerunning that build ("Re-run failed jobs") runs this
+    # again and adds its files. The update feed and the repositories still wait for all of them (tools/pages).
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -163,7 +170,13 @@ jobs:
       - name: Zip portables (installers stay straight)
         run: |
           ls -R dist
+          if [ -z "$(find dist -type f)" ]; then
+            echo "::error::No build produced any files"
+            exit 1
+          fi
           cd dist
+          # GitHub changes a ~ in a file's name, which a beta's RPM has.
+          find . -type f -name '*~*' | while read -r file; do mv "$file" "${file//\~/-}"; done
           for d in YapYap-portable-*; do
             [ -d "$d" ] && zip -r "$d.zip" "$d"
           done
@@ -171,8 +184,10 @@ jobs:
         shell: bash
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          # A tag with a suffix (v1.2.3-beta4) must not become the repository's latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             dist/*.zip
             dist/YapYap-installer-Linux-rpm/**/*.rpm

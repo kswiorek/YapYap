@@ -32,6 +32,8 @@
   download/progress, the lightbox, sending with a tray and drag-and-drop, the Files settings section, and link
   embeds on one Coil image pipeline (`docs/gui/11-files-and-embeds.md`). Android's file actions followed in the
   mobile plan's Phase 7 (Dec 2026); iOS's stay stubs.
+- [ ] **Updates and network settings** — built (`docs/updates.md`, U1–U9). Left: the signing key, the first release
+  through it, and checks on Windows, arm64 and Discover.
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
   platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
   for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are the next

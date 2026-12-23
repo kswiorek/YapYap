@@ -36,7 +36,7 @@ internal class LargeFileHolder(
     private val plaintext: FilePlaintextSource,
     private val events: MutableSharedFlow<FileEvent>,
     private val routerConfig: StateFlow<RouterConfig>,
-    private val fileLimits: StateFlow<FileLimits>,
+    private val fileLimits: FileLimits,
     private val gate: LargeFileAdmissionGate,
     private val channels: LargeFileChannels,
     private val io: LargeFileChannelIo,
@@ -117,7 +117,7 @@ internal class LargeFileHolder(
             while (offset < manifest.totalBytes) {
                 if (!awaitCredit(session, offset)) return
                 val maxBytes =
-                    minOf(fileLimits.value.largeFileFrameBytes.toLong(), manifest.totalBytes - offset).toInt()
+                    minOf(fileLimits.largeFileFrameBytes.toLong(), manifest.totalBytes - offset).toInt()
                 when (val read = read(stream, maxBytes, manifest.fileId)) {
                     is PlaintextRead.Bytes -> {
                         if (read.bytes.isEmpty()) {

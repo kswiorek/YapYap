@@ -19,6 +19,7 @@ import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.PeerSendOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
@@ -34,20 +35,22 @@ internal class OutboundMessenger(
     suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
-    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId))
+        audience: Audience,
+    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId), audience)
 
     /** Pushes a space offer through the same outbox path as a message, untagged: nobody waits for its outcome. */
     suspend fun sendSpaceOffer(
         target: AccountId,
         offer: SpaceOfferPayload.Offer,
-    ): AccountPushReport = pushToAccount(target, offer, tag = null)
+    ): AccountPushReport = pushToAccount(target, offer, tag = null, Audience.USERS)
 
     private suspend fun pushToAccount(
         target: AccountId,
         payload: MessagePayload,
         tag: OutboxTag?,
+        audience: Audience,
     ): AccountPushReport {
-        val peers = ctx.devices.getAllPeerDevicesForAccount(target)
+        val peers = ctx.devices.getAllPeerDevicesForAccount(target, audience)
             .filter { it != ctx.localDeviceId }   // skip originating device only
         if (peers.isEmpty()) {
             if (target == ctx.localIdentity.getLocalAccountId()) {
@@ -139,7 +142,7 @@ internal class OutboundMessenger(
             return outboundResultForProtectionFailure(target, e)
         }
 
-        if (binaryEnvelope.encode().size.toLong() > ctx.transportLimits.value.maxRoutableBytes) {
+        if (binaryEnvelope.encode().size.toLong() > ctx.transportLimits.maxRoutableBytes) {
             AppLog.warn(
                 component = LogComponent.ROUTER,
                 event = LogEvent.SIZE_EXCEEDED,

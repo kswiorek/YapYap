@@ -18,6 +18,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
@@ -25,6 +26,8 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 internal class DefaultIdentityStore(
     private val database: YapYapDatabase,
@@ -56,6 +59,35 @@ internal class DefaultIdentityStore(
         withContext(dbDispatcher) {
             database.identityQueries.selectAccountStatusById(accountId).executeAsOneOrNull()
         }
+
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceTypeById(deviceId).executeAsOneOrNull()
+        }
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = roleOf(getDeviceType(deviceId))
+
+    override suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceServices(deviceId).executeAsList()
+                .map { DeviceService.decode(it.service_kind.toByte(), it.body) }
+        }
+
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectActiveDeviceServices().executeAsList()
+                .groupBy({ it.device_id }, { DeviceService.decode(it.service_kind.toByte(), it.body) })
+        }
+
+    override suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        withContext(dbDispatcher) {
+            val queries = database.identityQueries
+            database.transaction {
+                queries.deleteDeviceServices(deviceId)
+                services.forEach { queries.insertDeviceService(deviceId, it.kindWire.toLong(), it.encodeBody()) }
+            }
+        }
+    }
 
     override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
         withContext(dbDispatcher) {
@@ -193,6 +225,7 @@ internal class DefaultIdentityStore(
                     display_name = existing.display_name,
                     provisional = false,
                 )
+                queries.deleteDeviceServicesOfAccount(accountId)
             }
             AppLog.info(
                 component = LogComponent.DATABASE,
@@ -220,6 +253,7 @@ internal class DefaultIdentityStore(
                     status = IdentityStatus.BANNED,
                     provisional = false,
                 )
+                queries.deleteDeviceServices(deviceId)
             }
             AppLog.info(
                 component = LogComponent.DATABASE,
@@ -584,9 +618,9 @@ internal class DefaultIdentityStore(
             database.identityQueries.selectAllDeviceIds().executeAsList()
         }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         withContext(dbDispatcher) {
-            database.identityQueries.selectActiveDeviceIds().executeAsList()
+            database.identityQueries.selectActiveDeviceIds(typesIn(audience)).executeAsList()
         }
 
     override suspend fun getAllAccountIds(): Set<AccountId> =
@@ -620,18 +654,24 @@ internal class DefaultIdentityStore(
             }
         }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         withContext(dbDispatcher) {
-            val queries = database.identityQueries
-            queries.selectDevicesByAccountId(accountId).executeAsList().map { it.device_id }
+            database.identityQueries.selectDevicesByAccountId(accountId, typesIn(audience)).executeAsList()
         }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
         withContext(dbDispatcher) {
-            database.identityQueries
-                .selectDevicesByAccountIds(accountIds)
-                .executeAsList()
+            database.identityQueries.selectDevicesByAccountIds(accountIds, typesIn(audience)).executeAsList()
         }
+
+    /** The device types whose role [audience] includes. */
+    private fun typesIn(audience: Audience): List<DeviceType> = when (audience) {
+        Audience.EVERYONE -> DeviceType.entries
+        Audience.USERS -> DeviceType.entries.filter { roleOf(it) == DeviceRole.USER }
+    }
+
+    private fun roleOf(type: DeviceType?): DeviceRole =
+        if (type == DeviceType.HEADLESS) DeviceRole.RELAY else DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         withContext(dbDispatcher) {

@@ -107,6 +107,9 @@ internal class LoopbackTorBackend(
         return endpoint
     }
 
+    /** Loopback has no Tor, so nothing is ever fetched through it. */
+    override suspend fun socksPort(): Int? = null
+
     override suspend fun stop() {
         acceptSocket?.runCatching { close() }
         acceptSocket = null
@@ -168,7 +171,7 @@ internal class LoopbackTorBackend(
             scope?.launch {
                 handleTorConnection(
                     client,
-                    config.value.maxPayloadBytes,
+                    TOR_MAX_PAYLOAD_BYTES,
                     incomingFlow,
                     inboundStreams,
                     backendName = "loopback",

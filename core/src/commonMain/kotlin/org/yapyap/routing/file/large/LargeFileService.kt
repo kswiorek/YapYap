@@ -31,7 +31,7 @@ internal class LargeFileService(
     ingest: FileIngestPort,
     requests: FileRequestSource,
     routerConfig: StateFlow<RouterConfig>,
-    fileLimits: StateFlow<FileLimits>,
+    fileLimits: FileLimits,
     events: MutableSharedFlow<FileEvent>,
     clock: Clock = Clock.System,
 ) {

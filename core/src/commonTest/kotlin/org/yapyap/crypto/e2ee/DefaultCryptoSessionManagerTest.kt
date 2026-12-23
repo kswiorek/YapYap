@@ -1005,7 +1005,7 @@ class DefaultCryptoSessionManagerTest {
         peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
         sessionConfig = MutableStateFlow(CryptoSessionConfig()),
-        cryptoLimits = MutableStateFlow(testCryptoLimits()),
+        cryptoLimits = testCryptoLimits(),
         peerLocks = CryptoPeerLocks(),
     )
 

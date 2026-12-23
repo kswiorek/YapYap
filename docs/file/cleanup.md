@@ -337,7 +337,7 @@ So: `FileHeader` states its OFFER header size next to its codec (the `CHUNK_ENCO
 `wiring/fileLimitsFor` derives `maxSealBytes = BinaryEnvelope.maxContentBytes(transport.maxRoutableBytes,
 OFFER_ENCODED_BYTES)` — pure subtraction; `FileLimits` carries it; `createSeal` checks its own encoded
 seal against it right after `protection.seal` (over-budget = can't-seal, log, pull path), and admission
-reads `ctx.fileLimits.value.maxSealBytes` instead of the constant. `wiring/ConfigInvariants` asserts the
+reads `ctx.fileLimits.maxSealBytes` instead of the constant. `wiring/ConfigInvariants` asserts the
 chain's coherence. Real seals sit far below the budget by the block rule (≤1024 blocks × 32-byte hashes
 ≈ 38 KiB — the number envelope-redesign.md §5.9 already carried). Note the distinction this creates:
 `maxSealBytes` is **identical on every peer by construction** (derived from shared transport constants) —

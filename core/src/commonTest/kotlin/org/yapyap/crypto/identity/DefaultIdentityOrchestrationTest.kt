@@ -10,6 +10,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.routing.router.Audience
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.testfixtures.FakeClock
@@ -156,7 +157,7 @@ class DefaultIdentityOrchestrationTest {
 
         assertEquals(peerTor, repo.getDeclaredTorEndpoint(remotePeer.deviceId))
 
-        val peers = repo.getAllPeerDevicesForAccount(account.accountId)
+        val peers = repo.getAllPeerDevicesForAccount(account.accountId, Audience.EVERYONE)
         assertTrue(peers.map { it.id }.toSet().contains(localDevice.deviceId.id))
         assertTrue(peers.map { it.id }.toSet().contains(remotePeer.deviceId.id))
     }

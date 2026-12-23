@@ -1,0 +1,9 @@
+#!/bin/sh
+# Upgrades yapyap-relay and nothing else, whichever package manager installed it.
+set -e
+if command -v dpkg >/dev/null && dpkg -s yapyap-relay >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -q -o DPkg::Lock::Timeout=600 update
+  exec apt-get -q -y -o DPkg::Lock::Timeout=600 install --only-upgrade yapyap-relay
+fi
+exec dnf -y --refresh upgrade yapyap-relay

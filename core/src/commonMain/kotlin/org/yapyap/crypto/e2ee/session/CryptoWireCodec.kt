@@ -1,6 +1,5 @@
 package org.yapyap.crypto.e2ee.session
 
-import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
@@ -31,12 +30,11 @@ private const val INNER_KIND_WITH_OPK_OFFER: Byte = 1
  * caps) come from [CryptoWireLimits].
  */
 internal class CryptoWireCodec(
-    private val limits: StateFlow<CryptoLimits>,
+    private val limits: CryptoLimits,
 ) {
     // ── SessionWireFrame ──
 
     fun encode(frame: SessionWireFrame): ByteArray {
-        val limitsSnapshot = limits.value
         val ratchetBytes = encode(frame.ratchet)
         val writer = ByteWriter(64 + ratchetBytes.size)
         writer.writeMagic(SESSION_WIRE_MAGIC)
@@ -48,22 +46,21 @@ internal class CryptoWireCodec(
             writer.writeByte(1)
             writer.writeByteArray(
                 encodeX3dhWireInfo(frame.outerHandshake),
-                limitsSnapshot.maxSessionWireFrameBytes,
+                limits.maxSessionWireFrameBytes,
             )
         }
-        writer.writeByteArray(ratchetBytes, limitsSnapshot.maxSessionWireFrameBytes)
+        writer.writeByteArray(ratchetBytes, limits.maxSessionWireFrameBytes)
         val bytes = writer.toByteArray()
-        require(bytes.size <= limitsSnapshot.maxSessionWireFrameBytes) {
-            "encoded session wire frame ${bytes.size} exceeds max ${limitsSnapshot.maxSessionWireFrameBytes}"
+        require(bytes.size <= limits.maxSessionWireFrameBytes) {
+            "encoded session wire frame ${bytes.size} exceeds max ${limits.maxSessionWireFrameBytes}"
         }
         return bytes
     }
 
     fun decodeSessionWireFrame(bytes: ByteArray): SessionWireFrame {
-        val limitsSnapshot = limits.value
-        if (bytes.size > limitsSnapshot.maxSessionWireFrameBytes) {
+        if (bytes.size > limits.maxSessionWireFrameBytes) {
             throw CryptoSessionException.OversizedFrame(
-                "session wire frame ${bytes.size} exceeds max ${limitsSnapshot.maxSessionWireFrameBytes}",
+                "session wire frame ${bytes.size} exceeds max ${limits.maxSessionWireFrameBytes}",
             )
         }
         val reader = ByteReader(bytes)
@@ -73,11 +70,11 @@ internal class CryptoWireCodec(
         val sessionGeneration = reader.readInt()
         val hasOuter = reader.readUnsignedByte() != 0
         val outerHandshake = if (hasOuter) {
-            decodeX3dhWireInfo(readBounded(reader, limitsSnapshot.maxSessionWireFrameBytes))
+            decodeX3dhWireInfo(readBounded(reader, limits.maxSessionWireFrameBytes))
         } else {
             null
         }
-        val ratchetBytes = readBounded(reader, limitsSnapshot.maxSessionWireFrameBytes)
+        val ratchetBytes = readBounded(reader, limits.maxSessionWireFrameBytes)
         reader.requireFullyRead()
         return SessionWireFrame(
             sessionGeneration = sessionGeneration,
@@ -90,8 +87,8 @@ internal class CryptoWireCodec(
 
     fun encode(ciphertext: RatchetCiphertext): ByteArray {
         CryptoWireLimits.requireDhPublicKeySize(ciphertext.dhPublicKey.size)
-        require(ciphertext.body.size <= limits.value.maxRatchetBodyBytes) {
-            "ratchet body size ${ciphertext.body.size} exceeds max ${limits.value.maxRatchetBodyBytes}"
+        require(ciphertext.body.size <= limits.maxRatchetBodyBytes) {
+            "ratchet body size ${ciphertext.body.size} exceeds max ${limits.maxRatchetBodyBytes}"
         }
         val dhSize = ciphertext.dhPublicKey.size
         val bodySize = ciphertext.body.size
@@ -121,9 +118,9 @@ internal class CryptoWireCodec(
         val previousChainLength = readInt(bytes, offset)
         offset += 4
         val bodySize = readInt(bytes, offset)
-        if (bodySize > limits.value.maxRatchetBodyBytes) {
+        if (bodySize > limits.maxRatchetBodyBytes) {
             throw CryptoSessionException.OversizedFrame(
-                "ratchet body $bodySize exceeds max ${limits.value.maxRatchetBodyBytes}",
+                "ratchet body $bodySize exceeds max ${limits.maxRatchetBodyBytes}",
             )
         }
         offset += 4
@@ -140,21 +137,20 @@ internal class CryptoWireCodec(
     // ── RatchetInnerPlaintext ──
 
     fun encode(plaintext: RatchetInnerPlaintext): ByteArray {
-        val limitsSnapshot = limits.value
         return when (plaintext) {
             is RatchetInnerPlaintext.Payload -> {
-                require(plaintext.bytes.size <= limitsSnapshot.maxInnerPlaintextBytes) {
-                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limitsSnapshot.maxInnerPlaintextBytes}"
+                require(plaintext.bytes.size <= limits.maxInnerPlaintextBytes) {
+                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limits.maxInnerPlaintextBytes}"
                 }
                 ByteWriter(1 + 4 + plaintext.bytes.size).apply {
                     writeByte(INNER_KIND_APPLICATION.toInt())
-                    writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
+                    writeByteArray(plaintext.bytes, limits.maxInnerPlaintextBytes)
                 }.toByteArray()
             }
 
             is RatchetInnerPlaintext.WithOpkOffer -> {
-                require(plaintext.bytes.size <= limitsSnapshot.maxInnerPlaintextBytes) {
-                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limitsSnapshot.maxInnerPlaintextBytes}"
+                require(plaintext.bytes.size <= limits.maxInnerPlaintextBytes) {
+                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limits.maxInnerPlaintextBytes}"
                 }
                 val idBytes = plaintext.offer.id.value.encodeToByteArray()
                 val keyBytes = plaintext.offer.publicKey.bytes
@@ -162,7 +158,7 @@ internal class CryptoWireCodec(
                 CryptoWireLimits.requireOpkPublicKeySize(keyBytes.size)
                 ByteWriter(RatchetInnerPlaintext.ENCODED_OVERHEAD + plaintext.bytes.size).apply {
                     writeByte(INNER_KIND_WITH_OPK_OFFER.toInt())
-                    writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
+                    writeByteArray(plaintext.bytes, limits.maxInnerPlaintextBytes)
                     writeByteArray(idBytes, CryptoWireLimits.MAX_OPK_ID_BYTES)
                     writeByteArray(keyBytes, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
                 }.toByteArray()
@@ -172,17 +168,16 @@ internal class CryptoWireCodec(
 
     fun decodeRatchetInnerPlaintext(bytes: ByteArray): RatchetInnerPlaintext {
         require(bytes.isNotEmpty()) { "inner plaintext is empty" }
-        val limitsSnapshot = limits.value
         val reader = ByteReader(bytes)
         return when (reader.readByte()) {
             INNER_KIND_APPLICATION -> {
-                val app = readBounded(reader, limitsSnapshot.maxInnerPlaintextBytes)
+                val app = readBounded(reader, limits.maxInnerPlaintextBytes)
                 reader.requireFullyRead()
                 RatchetInnerPlaintext.Payload(app)
             }
 
             INNER_KIND_WITH_OPK_OFFER -> {
-                val app = readBounded(reader, limitsSnapshot.maxInnerPlaintextBytes)
+                val app = readBounded(reader, limits.maxInnerPlaintextBytes)
                 val idBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_ID_BYTES)
                 val keyBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
                 reader.requireFullyRead()

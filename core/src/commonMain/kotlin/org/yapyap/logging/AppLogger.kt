@@ -29,6 +29,9 @@ internal interface AppLogger {
         throwable: Throwable? = null,
         fields: Map<String, Any?> = emptyMap(),
     )
+
+    /** Releases what the logger holds open (its file); a closed logger is not used again. */
+    fun close() = Unit
 }
 
 internal object NoopAppLogger : AppLogger {

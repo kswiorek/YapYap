@@ -3,12 +3,16 @@ package org.yapyap.logging
 internal object AppLog {
     private var delegate: AppLogger = NoopAppLogger
 
+    /** Installs [logger], closing the one it replaces. */
     fun init(logger: AppLogger) {
+        val previous = delegate
         delegate = logger
+        previous.close()
     }
 
+    /** Closes the installed logger; lines go nowhere until the next [init]. */
     fun reset() {
-        delegate = NoopAppLogger
+        init(NoopAppLogger)
     }
 
     fun debug(

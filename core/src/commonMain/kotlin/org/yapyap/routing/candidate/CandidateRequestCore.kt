@@ -25,6 +25,7 @@ import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.RetryLoop
 import org.yapyap.routing.policy.SyncPeerPolicy
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -114,7 +115,7 @@ internal class CandidateRequestCore<K>(
         if (declined.isEmpty()) return
         val candidates = candidateDevices(strategy.candidateAccounts(id))
         if (candidates.any { it !in declined }) return
-        strategy.ledger.removeDeclined(id, ctx.devices.getAllPeerDevicesForAccount(account))
+        strategy.ledger.removeDeclined(id, ctx.devices.getAllPeerDevicesForAccount(account, Audience.EVERYONE))
         strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
         wake()
     }
@@ -435,7 +436,7 @@ internal class CandidateRequestCore<K>(
     }
 
     private suspend fun candidateDevices(accounts: List<AccountId>): List<PeerId> =
-        ctx.devices.getAllPeerDevicesForAccounts(accounts)
+        ctx.devices.getAllPeerDevicesForAccounts(accounts, Audience.EVERYONE)
             .filter { it != ctx.localDeviceId }
             .distinct()
 

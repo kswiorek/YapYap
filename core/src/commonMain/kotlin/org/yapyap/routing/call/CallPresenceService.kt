@@ -25,6 +25,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.link.PeerLinkUp
 import org.yapyap.routing.outbound.SystemSender
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
@@ -54,7 +55,7 @@ internal class CallPresenceService(
 
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
         lifecycle.requireStarted("sending call presence")
-        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets)
+        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
             .distinct()
         coroutineScope {

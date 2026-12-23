@@ -42,4 +42,16 @@ public interface AdminService {
     /** Remove (ban) another account's device. Never the local account's
      *  devices (`SelfServiceRequired`) or the owner's (`OwnerIrrevocable`). */
     public suspend fun removeDevice(target: PeerId): Outcome<GlobalEventRefusal>
+
+    /**
+     * The network's policy file as its admins named it (docs/updates.md §2.2), live; empty for the upstream default,
+     * and while the chain has not been folded since start.
+     */
+    public val networkPolicyUrl: StateFlow<String>
+
+    /**
+     * Names the network's policy file for every device whose user did not choose one; empty returns the network to
+     * the upstream default. Refused `InvalidPolicyUrl` unless empty or https.
+     */
+    public suspend fun setNetworkPolicyUrl(url: String): Outcome<GlobalEventRefusal>
 }

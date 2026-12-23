@@ -1,5 +1,8 @@
 package org.yapyap.orchestrator.runtime.friend
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +32,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -729,6 +733,10 @@ private class NoopGlobalEventProjector(
 
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error(UNUSED)
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error(UNUSED)
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = error(UNUSED)
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error(UNUSED)
     override suspend fun publishUpdateAccountMetadata(
         entries: List<MetadataEntry>,
         media: List<MediaEntry>,

@@ -29,12 +29,27 @@ The design choices made here rely on the assumption that there are arount 20-40 
 Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
 
 - **Desktop:** the Linux `.rpm` or the portable zip (Linux, Windows), the Windows `.msi`/`.exe` installer, or the
-  macOS `.dmg` (`YapYap-<version>-macOS-arm64.dmg` for Apple Silicon, `YapYap-<version>-macOS-x64.dmg` for Intel).
+  macOS `.dmg` for Intel (`YapYap-<version>-macOS-x64.dmg`; there is no Apple Silicon build for now).
   macOS builds are ad-hoc signed but not notarized yet: after copying YapYap to Applications, the first launch needs
   approval in **System Settings → Privacy & Security → Open Anyway** (or
   `xattr -dr com.apple.quarantine /Applications/YapYap.app`); later launches are normal. Because the signature is
   ad-hoc, macOS may ask again to allow YapYap to use your Keychain after installing a new version. Screen-share sound
   is not captured on macOS (the share goes out silent and that setting is hidden).
+  On Fedora, add the repository once and Discover or `dnf upgrade` keeps YapYap current:
+
+  ```bash
+  sudo dnf config-manager addrepo --from-repofile=https://kswiorek.github.io/YapYap/yapyap.repo
+  sudo dnf install yapyap
+  ```
+- **Relay** (an always-on device without a screen, x86_64 or 64-bit ARM): the `yapyap-relay` package. It starts at
+  once, updates itself daily, and `sudo -u yapyap yapyap-relay invite` shows the QR that adds it to your account. On
+  Fedora install it from the repository above; on Debian 12 or newer:
+
+  ```bash
+  sudo curl -fsSo /etc/apt/keyrings/yapyap.asc --create-dirs https://kswiorek.github.io/YapYap/yapyap.asc
+  sudo curl -fsSo /etc/apt/sources.list.d/yapyap.sources https://kswiorek.github.io/YapYap/yapyap.sources
+  sudo apt update && sudo apt install yapyap-relay
+  ```
 - **Android** (9 or newer): `YapYap-<version>-arm64-v8a.apk` for a phone, `-x86_64.apk` for an emulator or an x86
   Chromebook, `-universal.apk` for either. Not on Google Play: allow your browser or file manager to install apps,
   then open the APK. `SHA256SUMS-android.txt` beside them holds their checksums. Every release is signed with the
@@ -48,9 +63,10 @@ configured as below.
 
 ### Releasing
 
-1. Tag the commit `v<major>.<minor>.<patch>` (a suffix such as `-beta` is allowed) and push the tag. The tag is the
-   version: both release workflows read it and pass it to Gradle as `appVersion`, and the Android `versionCode`
-   follows from it. A tag without three numbers fails the release.
+1. Tag the commit `v<major>.<minor>.<patch>`, or `v<major>.<minor>.<patch>-beta<n>` for a beta, and push the tag. The
+   tag is the version: the release workflows read it and pass it to Gradle as `appVersion`, and every package's version
+   follows from it. A beta is offered to nobody, and whoever installs it is offered the release of the same number
+   ([docs/updates.md](docs/updates.md) §4.1). Any other tag fails the release.
 2. `desktop-release.yml` builds the desktop packages and `android-release.yml` the signed APKs; both attach them to
    the tag's release. `appVersion` in `gradle.properties` is only for local builds and runs without a tag; keep it
    near the latest release.

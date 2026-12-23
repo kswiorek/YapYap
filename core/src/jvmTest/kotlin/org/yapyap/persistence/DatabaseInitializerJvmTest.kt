@@ -30,6 +30,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
@@ -48,6 +49,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
@@ -106,6 +108,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        revertDeviceServices()
         revertRelationSchema()
         revertScopedMetadata()
         exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c1', 'name', 'one')")
@@ -132,6 +135,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
+        revertDeviceServices()
         revertRelationSchema()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('dm', 'DIRECT', '')")
         exec("PRAGMA user_version = 7")
@@ -146,10 +150,28 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeDeviceServices_addsTheTable() {
+        initializer.initialize(driver)
+        revertDeviceServices()
+        exec("PRAGMA user_version = 8")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertTrue(tableExists("device_services"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    /** Undoes migration 8 on a current store: the device services table goes. */
+    private fun revertDeviceServices() {
+        exec("DROP TABLE device_services")
     }
 
     /** Undoes migration 7 on a current store: the DM relation table goes. */

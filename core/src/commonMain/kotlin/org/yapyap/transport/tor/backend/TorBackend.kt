@@ -63,6 +63,13 @@ internal interface TorBackend {
      * throttled; true only when a refresh actually happened now.
      */
     suspend fun refreshOnionLookups(): Boolean
+
+    /**
+     * The local port of Tor's SOCKS listener, for a clearnet fetch through Tor (the network policy, docs/updates.md
+     * §2.3); null while Tor has none open (stopped, network disabled) or never will (loopback). Read it per fetch:
+     * Tor moves the listener when it re-enables the network.
+     */
+    suspend fun socksPort(): Int?
 }
 
 internal expect fun createResourceLoader(resourceDir: File): ResourceLoader.Tor

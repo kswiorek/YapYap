@@ -142,7 +142,9 @@ kept open in the background, and sends only use connections that are already ope
   offer, or came in a glare) are kept by that peer session's id for `earlyIceWindow` (30 s, at most
   `earlyIceMaxPerPeer` = 32 per peer) and applied by the session that pairs with it, never by another.
 - Engine limits to keep in mind: the JVM engine has no `DataChannelEvent.Error` (a failed send throws) and no
-  ICE candidate pool; a channel takes `maxRetransmits` or a packet lifetime, never both (the config rejects both).
+  ICE candidate pool. Every data channel, envelope and file alike, is reliable (`reliableChannel()`: ordered, no
+  retransmit or lifetime limit), as the protocol assumes; its largest message is `WEBRTC_MAX_PAYLOAD_BYTES`, and a
+  Tor stream's largest record `TOR_MAX_PAYLOAD_BYTES` (protocol constants, not config).
 - Signaling: the transport emits outgoing signals and accepts incoming ones; the router protects them and
   carries them as envelopes. Each outgoing signal says whether its own session can carry it (`overSession`):
   true when the envelope channel is open, the connection is `CONNECTED` and no ICE restart is in flight. The

@@ -15,6 +15,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.TrackingPacketOutbox
@@ -25,6 +26,7 @@ import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.tor.TorLinkId
+import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -63,6 +65,8 @@ class RouterLinksTest {
         link: TorLinkId?,
         expiresAt: Long = now + 1_000,
         dispositionRequested: Boolean = false,
+        source: PeerId = remotePeer,
+        from: TorEndpoint = remoteTor,
     ): TorIncomingEnvelope {
         val envelope = BinaryEnvelope(
             packetId = Uuid.random(),
@@ -70,13 +74,13 @@ class RouterLinksTest {
             dispositionRequested = dispositionRequested,
             createdAt = epochSeconds(minOf(now, expiresAt - 60)),
             expiresAt = epochSeconds(expiresAt),
-            source = remotePeer,
+            source = source,
             target = localPeer,
             routingHeader = payload.encode(),
             content = ByteArray(0),
             signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
         )
-        return TorIncomingEnvelope(remoteTor, envelope, link)
+        return TorIncomingEnvelope(from, envelope, link)
     }
 
     private fun ping() = SystemPayload.Ping(
@@ -147,7 +151,7 @@ class RouterLinksTest {
         val router = router(tor)
         router.start()
         try {
-            router.messages.sendMessage(account, sampleTextPayload())
+            router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
             withTimeout(5.seconds) { while (remoteTor !in tor.openSessionCalls) yield() }
             delay(300.milliseconds)
             assertEquals(0, tor.sendsExcludingHeartbeat().size, "no link yet: nothing dialed by the outbox")
@@ -158,6 +162,41 @@ class RouterLinksTest {
                 tor.sendsExcludingHeartbeat().any { it.first == remoteTor },
                 "the message goes once the link is up",
             )
+        } finally {
+            router.stop()
+        }
+    }
+
+    @Test
+    fun webRtcLinkKeeper_freshPeers_opensSessionsToUsersButNeverToRelays() = runBlocking {
+        val relayPeer = PeerId("linksrelaycccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+        val relayTor = TorEndpoint("relay.onion", 80)
+        val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
+        val webRtc = RecordingWebRtcTransport()
+        val router = defaultRouterUnderTest(
+            tor = tor,
+            webRtc = webRtc,
+            identity = FakeIdentityResolverForRouter(
+                localDevice = DeviceIdentity(
+                    deviceId = localPeer,
+                    signingKey = SigningPublicKey(byteArrayOf(1)),
+                    encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
+                ),
+                peersByAccount = mapOf(account to listOf(remotePeer, relayPeer)),
+                torByPeer = mutableMapOf(remotePeer to remoteTor, relayPeer to relayTor),
+                relayDevices = setOf(relayPeer),
+            ),
+            clock = FakeClock(epochSeconds(now)),
+            routerConfig = RouterConfig(retryLoopMaxIdlePoll = 1.seconds, linkKeeperRecheckInterval = 100.milliseconds),
+        )
+        router.start()
+        try {
+            // Both just pinged: surely online and fresh, the keeper's own test for an expensive open.
+            tor.tryEmitIncoming(inboundSystem(ping(), link = null))
+            tor.tryEmitIncoming(inboundSystem(ping(), link = null, source = relayPeer, from = relayTor))
+            withTimeout(5.seconds) { while (remotePeer !in webRtc.openSessionCalls) yield() }
+            delay(500.milliseconds)
+            assertTrue(relayPeer !in webRtc.openSessionCalls, "a relay has no direct path")
         } finally {
             router.stop()
         }

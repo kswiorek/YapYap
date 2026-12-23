@@ -37,10 +37,12 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
@@ -133,7 +135,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     aliceEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
         val bobEngine = testWebRtcEngine()
@@ -143,7 +146,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     bobEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
 
@@ -202,7 +206,7 @@ class DefaultRouterLiveIntegrationTest {
                                 bobRouter.messages.incomingMessages.first()
                             }
                         delay(300L.milliseconds)
-                        aliceRouter.messages.sendMessage(bobAccount, outbound)
+                        aliceRouter.messages.sendMessage(bobAccount, outbound, Audience.USERS)
                         waitMsg.await()
                     }
                 }
@@ -243,7 +247,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     aliceEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
         val bobEngine = testWebRtcEngine()
@@ -253,7 +258,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     bobEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
 
@@ -377,8 +383,8 @@ class DefaultRouterLiveIntegrationTest {
             torTransport = tor,
             webRtcTransport = webRtc,
             torPeers = torPeers,
-            transportLimits = MutableStateFlow(testTransportLimits()),
-            fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
+            transportLimits = testTransportLimits(),
+            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
             envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
             clock = clock,
             routerConfig = MutableStateFlow(RouterConfig()),

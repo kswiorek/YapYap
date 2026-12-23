@@ -22,6 +22,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -35,9 +36,9 @@ import kotlin.uuid.Uuid
 private class RecordingPushCarrier : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, MessageId>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
         sent += target to payload.messageId
-        return super.sendMessage(target, payload)
+        return super.sendMessage(target, payload, audience)
     }
 }
 

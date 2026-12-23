@@ -147,7 +147,7 @@ class FileRelayThreeRouterTest {
                 sessionConfig = MutableStateFlow(
                     CryptoSessionConfig()
                 ),
-                cryptoLimits = MutableStateFlow(testCryptoLimits()),
+                cryptoLimits = testCryptoLimits(),
                 peerLocks = CryptoPeerLocks(),
             )
         }
@@ -308,8 +308,8 @@ class FileRelayThreeRouterTest {
                 torTransport = tor,
                 webRtcTransport = webRtc,
                 torPeers = torPeers,
-                transportLimits = MutableStateFlow(testTransportLimits()),
-                fileLimits = MutableStateFlow(FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024)),
+                transportLimits = testTransportLimits(),
+                fileLimits = FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024),
                 envelopeProtections = protection,
                 clock = clock,
                 routerConfig = MutableStateFlow(routerConfig),

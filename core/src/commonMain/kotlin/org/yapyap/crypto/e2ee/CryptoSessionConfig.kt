@@ -1,10 +1,8 @@
 package org.yapyap.crypto.e2ee
 
-import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 
-@Serializable
 internal data class CryptoSessionConfig(
     /**
      * Keep superseded rows for late decrypt, then delete this long after supersede (`updatedAtEpochSeconds`).

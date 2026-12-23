@@ -48,6 +48,8 @@ import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.uuid.Uuid
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 internal object FixturePeerIds {
     val A = PeerId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -244,7 +246,9 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = null
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = emptyList()
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = emptyList()
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = null
 
@@ -258,9 +262,9 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> = peerRecords.keys.toList()
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> = peerRecords.keys.toList()
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> = emptyList()
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> = emptyList()
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
 }

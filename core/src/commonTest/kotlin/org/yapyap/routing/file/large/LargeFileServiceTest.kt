@@ -44,6 +44,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Focused unit tests for [LargeFileService]: serve gating, block-list checks,
@@ -61,14 +63,16 @@ class LargeFileServiceTest {
     private class FakeDevices(
         private val deviceToAccount: Map<PeerId, AccountId>,
     ) : DeviceDirectory {
+        override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
+
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = deviceToAccount[deviceId]
-        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
             deviceToAccount.filter { it.value == accountId }.keys.toList()
 
-        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
             deviceToAccount.filter { it.value in accountIds }.keys.toList()
 
-        override suspend fun getAllActiveDeviceIds(): List<PeerId> = deviceToAccount.keys.toList()
+        override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> = deviceToAccount.keys.toList()
         override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
             if (deviceId in deviceToAccount) IdentityStatus.ACTIVE else null
 
@@ -161,12 +165,10 @@ class LargeFileServiceTest {
         ingest = gate,
         requests = gate,
         routerConfig = MutableStateFlow(routerConfig),
-        fileLimits = MutableStateFlow(
-            FileLimits(
-                chunkSizeBytes = chunkSize,
-                largeFileFrameBytes = chunkSize,
-                maxSealBytes = 64 * 1024
-            )
+        fileLimits = FileLimits(
+            chunkSizeBytes = chunkSize,
+            largeFileFrameBytes = chunkSize,
+            maxSealBytes = 64 * 1024
         ),
         events = events,
         clock = clock,
@@ -179,34 +181,26 @@ class LargeFileServiceTest {
         bLocal: PeerId,
         b: RecordingWebRtcTransport,
     ) = launch {
-        var aSent = 0
-        var bSent = 0
-        var aClosed = 0
-        var bClosed = 0
         while (true) {
             delay(10.milliseconds)
-            val aSends = a.sendFileFrameCalls.toList()
-            while (aSent < aSends.size) {
-                val (channel, payload) = aSends[aSent++]
+            while (true) {
+                val (channel, payload) = a.sentFileFrames.tryReceive().getOrNull() ?: break
                 val forB = WebRtcFileFrame(FileChannelId(peer = aLocal, label = channel.label), payload)
                 while (!b.tryEmitFileFrame(forB)) delay(5.milliseconds)
             }
-            val bSends = b.sendFileFrameCalls.toList()
-            while (bSent < bSends.size) {
-                val (channel, payload) = bSends[bSent++]
+            while (true) {
+                val (channel, payload) = b.sentFileFrames.tryReceive().getOrNull() ?: break
                 val forA = WebRtcFileFrame(FileChannelId(peer = bLocal, label = channel.label), payload)
                 while (!a.tryEmitFileFrame(forA)) delay(5.milliseconds)
             }
-            val aCloses = a.closeFileChannelCalls.toList()
-            while (aClosed < aCloses.size) {
-                val channel = aCloses[aClosed++]
+            while (true) {
+                val channel = a.closedFileChannels.tryReceive().getOrNull() ?: break
                 b.tryEmitFileChannelEvent(
                     WebRtcFileChannelEvent.Removed(FileChannelId(peer = aLocal, label = channel.label))
                 )
             }
-            val bCloses = b.closeFileChannelCalls.toList()
-            while (bClosed < bCloses.size) {
-                val channel = bCloses[bClosed++]
+            while (true) {
+                val channel = b.closedFileChannels.tryReceive().getOrNull() ?: break
                 a.tryEmitFileChannelEvent(
                     WebRtcFileChannelEvent.Removed(FileChannelId(peer = bLocal, label = channel.label))
                 )

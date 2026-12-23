@@ -26,7 +26,7 @@ internal interface MessageCarrier {
     val incomingMessages: Flow<DagPayload>
 
     /**
-     * Pushes [payload] to every device of [target]. Transport selection is owned by the
+     * Pushes [payload] to every device of [target] that [audience] includes. Transport selection is owned by the
      * outbox retry loop, per attempt; there is no per-send override.
      *
      * The returned report is a latency snapshot, not a delivery verdict: the message
@@ -35,7 +35,7 @@ internal interface MessageCarrier {
      * target (own-account sends reach the account's other devices only); an
      * own-account send with no other devices is a normal, quiet outcome.
      */
-    suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport
+    suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport
 
     /**
      * Pushes [offer] to every device of [target] through the same outbox path as [sendMessage],

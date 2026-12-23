@@ -108,9 +108,9 @@ class ConfigInvariantsTest {
     )
 
     @Test
-    fun transportTooSmallForChunks_isAViolationNotACrash() = assertBreaksOne(
-        defaults.copy(webRtc = defaults.webRtc.copy(maxPayloadBytes = 1024)),
-        "file chunk",
+    fun sweepInterval_mustBeLongerThanThePingInterval() = assertBreaksOne(
+        defaults.copy(router = defaults.router.copy(sweepInterval = defaults.router.pingInterval)),
+        "Availability sweep",
     )
 
     // Two test-only fields on either side of the first relation; the registry has none.

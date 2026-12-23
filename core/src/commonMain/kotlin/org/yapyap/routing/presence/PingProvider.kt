@@ -9,6 +9,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SystemPayload.Ping
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.outbound.SystemSender
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
@@ -77,7 +78,7 @@ internal class PingProvider(
         noPeersMessage: String,
         block: suspend (PeerId) -> Unit,
     ) {
-        val peers = ctx.devices.getAllActiveDeviceIds()
+        val peers = ctx.devices.getAllActiveDeviceIds(Audience.EVERYONE)
             .filter { it != ctx.localDeviceId && ctx.peerLinks.linksOf(it).isNotEmpty() }
         if (peers.isEmpty()) {
             AppLog.debug(
@@ -120,7 +121,7 @@ internal class PingProvider(
             isReply = echoPingId != null,
             selfReportedAvailability = selfReportedAvailability(),
             roomFrontiers = ctx.devices.getAccountIdForDevice(peerId)
-                ?.let { frontierSnapshotProvider.latestRoomFrontiers(it) }
+                ?.let { frontierSnapshotProvider.latestRoomFrontiers(it, ctx.devices.getDeviceRole(peerId)) }
                 .orEmpty(),
         )
         systemSender.sendPing(peerId, ping)

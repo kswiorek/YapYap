@@ -12,7 +12,8 @@ internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md
 (accounts,
 devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [
 `friends/friends.md`](friends/friends.md)
-(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use).
+(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use), [`updates.md`](updates.md)
+(network settings from a policy file, release updates).
 
 
 ## 1. What YapYap is
@@ -47,6 +48,10 @@ bottom, and a few services sit beside them.
                 storage (SQLDelight, keyring) · config · logging
   Built by:     the composition root (wiring)
 ```
+
+The GUI (`:composeApp`) is one front end; the headless relay (`:headless`, docs/headless/plan.md) is the other: a
+small CLI that runs the same core in `HEADLESS_RELAY` mode and reaches it only through the same public entry types
+(`OrchestratorFactory`, `Orchestrator`).
 
 A three-layer split (presentation / business / data) would merge the router and the transports into "data" and
 lose the boundary that matters most here: who knows about devices and packets, and who doesn't.
@@ -139,7 +144,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `ConfigValue`, `UpdateResult`) and the config-file watcher. The aggregate of all layer configs (`RuntimeConfig`), the
   settings registry that maps file keys onto it, and loading, watching and distributing
   config live in the composition root. So do the defaults the settings apply onto: where a default differs by device
-  type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value.
+  type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value. The
+  network's values come from its policy file over HTTPS through Tor: `wiring/NetworkPolicyLoader` fetches it, and
+  `ConfigStore.applyNetwork` takes it whole or not at all and caches it in `state.toml` ([updates.md](updates.md) §2).
 - **Size limits** — each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
   `CryptoLimits.forSessionWireFrameBudget`); the composition root chains them from the transport limits
   (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
@@ -170,6 +177,7 @@ libraries).
 | config       | protocol                                                                                         |
 | persistence  | protocol                                                                                         |
 | wiring       | everything                                                                                       |
+| `:headless`  | the core's public entry types only (`OrchestratorFactory`, `Orchestrator` and their vocabulary)  |
 
 `config` and `persistence` are importable from every layer, so they never import a layer back (only
 `protocol` and `logging`); otherwise they would be a back door around the table.
@@ -191,7 +199,7 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 
 | Tables                                                                                                                      | Owner        | Writers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 |-----------------------------------------------------------------------------------------------------------------------------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `accounts`, `devices`, `signed_prekeys`                                                                                     | orchestrator | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup and rotation (`LocalIdentityStore`: provisioning, pending/published/deleted prekeys)                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `accounts`, `devices`, `signed_prekeys`, `device_services`                                                                  | orchestrator | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup and rotation (`LocalIdentityStore`: provisioning, pending/published/deleted prekeys)                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `crypto_sessions`, `crypto_session_skipped_keys`, `crypto_session_generations`, `one_time_prekeys`, `peer_one_time_prekeys` | crypto       | the session manager (`crypto_session_generations`: its initiator generation high-water mark), the one-time prekey stores and crypto maintenance (which also forgets banned peers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`                                          | orchestrator | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9); the room fold writes `messages.authorization` (pins only); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                           |
 | `message_reactions`                                                                                                         | orchestrator | the message repository's group recompute, inside each write path that can change a winner (insert, verification and ancestry changes, the room fold's authorization changes), and its rebuild after a reprojection run ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -271,14 +279,16 @@ The orchestrator never constructs anything. It declares what its lifecycle needs
 database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
-directory), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
+directory; the relay's key file and the log level), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
 builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
 - Platform code takes one of two shapes. A choice that needs no runtime input and is never swapped is an
-  `expect fun` inside its own package (the Tor resource loader). One that needs an input from the app (an
-  Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member.
+  `expect fun` inside its own package (the Tor resource loader, `wiring/torFetcher`). One that needs an input from the app (an
+  Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member. A relay differs only
+  in inputs: `JvmPlatform` takes its keyring (the key file) and its log output from the factory, and the wiring
+  builds no media stack in `HEADLESS_RELAY` (a `NoWebRtcTransport` stands in for the direct path).
 
 - `DefaultOrchestrator` is the lifecycle only: lock, boot diagnosis, setup, start/stop, reset, and the
   public state flows.
@@ -316,6 +326,11 @@ never a loss.
 - Sync rows die when their target arrives in any state (`Inserted` or `BecameOrphan`): an arrived orphan's fetch
   is satisfied and its missing parents get fresh rows. This keeps out-of-order delivery (normal for
   store-and-forward) from leaking sync rows.
+- **Device roles and audiences.** The router knows each device's `DeviceRole` (`RELAY` for a headless relay,
+  `USER` for the rest) and fans a send out to the devices its `Audience` includes. The orchestrator picks the
+  audience per payload in one place (`audienceOf`: GLOBAL → `EVERYONE`, any room → `USERS`); typing, call presence,
+  file seals, space offers and direct links are always `USERS`. A relay is pinged with the GLOBAL frontier only and
+  served GLOBAL only, and a room node authored by a `HEADLESS` device is `REJECTED`.
 - Repair that follows from content (e.g. re-delivering a removal node to a device whose ping shows it never saw
   its removal) is decided by the orchestrator and sent through the router as an ordinary payload.
 
@@ -418,6 +433,8 @@ never a loss.
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
   them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`.
 - The database is encrypted with the keyring-held master key.
+- A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
+  also outside the data directory: whoever has the whole disk has its keys.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
 ## 8. Feature status
@@ -501,6 +518,17 @@ Not done yet:
   iOS `OrchestratorFactory` is a stub. Push wake-ups and proper process management are the next planning round (not
   built yet). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
+- Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
+  `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
+  account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get
+  only the global chain and relay copies (device roles and audiences, §6); relayed messages are held to the pledge
+  when they arrive. Any device can offer a STUN/TURN server to the network (`SetDeviceServices` on the global chain,
+  three settings under Services); new WebRTC sessions use the offered servers after the configured ones. It ships as
+  `.deb`/`.rpm` packages that update themselves by a timer, and as a container image (also the base of a Home
+  Assistant add-on); measurements on constrained hardware are in the plan.
+- Updates ([`updates.md`](updates.md)): the core reads the release feed over Tor (`OrchestratorRuntime.updates`); dnf
+  updates the Fedora desktop, the app runs the Windows MSI itself, macOS and Android only show a notice. Not yet
+  checked on Windows, arm64 or with a real release.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).

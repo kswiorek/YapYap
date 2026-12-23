@@ -60,6 +60,7 @@ import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.NoopCallPresence
@@ -85,6 +86,7 @@ import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.routing.router.Audience
 
 /**
  * Self-contained doubles for file/routing jvmTests on the sealed-seal engine. They depend
@@ -122,16 +124,18 @@ internal open class JvmRouterIdentity(
     override suspend fun getLocalAccountId(): AccountId =
         peersByAccount.entries.firstOrNull { localPeer in it.value }?.key ?: AccountId("jvm-local-account")
 
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersByAccount[accountId].orEmpty()
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         (peersByAccount.values.flatten() + localPeer).distinct()
             .filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
@@ -309,12 +313,12 @@ internal class EmptySyncPayload : SyncPayloadProvider {
     override suspend fun syncRequest(syncId: SyncId): SyncPayload.Request? = null
     override suspend fun syncCandidates(syncId: SyncId): List<AccountId> = emptyList()
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = emptyList()
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> =
+    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> =
         emptyList()
 }
 
 internal class EmptyFrontiers : FrontierSnapshotProvider {
-    override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> =
+    override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> =
         emptyList()
 }
 
@@ -347,8 +351,8 @@ internal fun jvmRoutingContext(
         torTransport = tor,
         webRtcTransport = webRtc,
         torPeers = torPeers,
-        transportLimits = MutableStateFlow(transportLimits),
-        fileLimits = MutableStateFlow(FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024)),
+        transportLimits = transportLimits,
+        fileLimits = FileLimits(chunkSize, chunkSize, maxSealBytes = 64 * 1024),
         envelopeProtections = protections,
         clock = clock,
         routerConfig = MutableStateFlow(routerConfig),
@@ -414,7 +418,6 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
         tag: OutboxTag?,
@@ -515,6 +518,9 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun earliestPendingRetryAfter(after: Instant): Instant? = lock.withLock {
         rows.values.mapNotNull { it.nextRetryAt }.filter { it > after }.minOrNull()
     }
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean =
+        error("not used by the transfer engine")
 
     override suspend fun relayCacheBytes(): Long = 0L
 

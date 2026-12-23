@@ -1,13 +1,12 @@
 package org.yapyap.orchestrator
 
-import kotlinx.serialization.Serializable
+import org.yapyap.protocol.envelopes.DeviceService
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-@Serializable
 internal data class OrchestratorConfig(
     val maintenanceInterval: Duration = 1.hours,
     /** Send cadence for typing indicators while the user is composing; receivers idle-timeout at ~2x this. */
@@ -103,8 +102,36 @@ internal data class OrchestratorConfig(
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
+    /**
+     * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
+     * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
+     */
+    val iceServerUrls: List<String> = emptyList(),
+    val iceServerUsername: String = "",
+    val iceServerCredential: String = "",
 ) {
+    /**
+     * The services this device offers the network, built from the fields above: the ICE server when it has urls.
+     * Built with the config, so a server the wire would refuse makes the config itself invalid. A TURN server without
+     * its username and credential is not offered yet: the three are set one at a time.
+     */
+    val offeredServices: List<DeviceService> =
+        if (iceServerUrls.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                DeviceService.IceServer(
+                    urls = iceServerUrls,
+                    username = iceServerUsername.ifEmpty { null },
+                    credential = iceServerCredential.ifEmpty { null },
+                ),
+            ).filter { it.usable }
+        }
+
     init {
+        iceServerUrls.forEach { url ->
+            require(DeviceService.IceServer.isValidUrl(url)) { "'$url' is not a stun:, turn: or turns: url" }
+        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }

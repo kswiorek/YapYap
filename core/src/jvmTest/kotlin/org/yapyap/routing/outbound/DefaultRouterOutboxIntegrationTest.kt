@@ -23,6 +23,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.RouterConfig
@@ -66,7 +67,7 @@ class DefaultRouterOutboxIntegrationTest {
         val router = routerWithRealOutbox(tor, outbox)
 
         router.start()
-        router.messages.sendMessage(account, sampleTextPayload())
+        router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
         // Single dispatch path: the row is due immediately and the loop dispatches it.
         withTimeout(10.seconds) { tor.awaitMessageSendCount(1) }
 

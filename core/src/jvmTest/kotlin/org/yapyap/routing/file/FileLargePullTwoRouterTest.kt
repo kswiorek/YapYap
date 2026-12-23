@@ -207,7 +207,7 @@ class FileLargePullTwoRouterTest {
                 localIdentity = identity,
                 localKeys = identity,
                 peerKeys = identity,
-                cryptoLimits = MutableStateFlow(testCryptoLimits()),
+                cryptoLimits = testCryptoLimits(),
                 clock = clock,
                 sessionConfig = MutableStateFlow(CryptoSessionConfig()),
                 peerLocks = CryptoPeerLocks(),
@@ -253,7 +253,7 @@ class FileLargePullTwoRouterTest {
             rooms = rooms,
         )
         val torPeers = testTorPeers(identity, localTor)
-        val fileLimits = MutableStateFlow(FileLimits(chunkSize.value, chunkSize.value, maxSealBytes = 64 * 1024))
+        val fileLimits = FileLimits(chunkSize.value, chunkSize.value, maxSealBytes = 64 * 1024)
         val ctx = RoutingContext(
             localIdentity = identity,
             localDeviceId = localPeer.device.deviceId,
@@ -261,7 +261,7 @@ class FileLargePullTwoRouterTest {
             torTransport = localTor,
             webRtcTransport = localWebRtc,
             torPeers = torPeers,
-            transportLimits = MutableStateFlow(testTransportLimits()),
+            transportLimits = testTransportLimits(),
             fileLimits = fileLimits,
             envelopeProtections = protection,
             clock = clock,
@@ -381,8 +381,9 @@ class FileLargePullTwoRouterTest {
                 if (!simulateSession) continue
                 for (peer in bob.webRtc.openSessionCalls.toList()) {
                     if (simulated.add(peer)) {
-                        bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
+                        // The channel first, as in the real backend: CONNECTED means it is open already.
                         bob.webRtc.simulateEnvelopeChannelOpen(peer)
+                        bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
                     }
                 }
             }

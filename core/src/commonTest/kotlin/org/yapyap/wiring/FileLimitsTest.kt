@@ -1,5 +1,7 @@
 package org.yapyap.wiring
 
+import org.yapyap.transport.webrtc.backend.WEBRTC_MAX_PAYLOAD_BYTES
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import org.yapyap.protection.envelope.FileProtection
 import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -12,11 +14,11 @@ import kotlin.test.assertTrue
 
 class FileLimitsTest {
 
-    private val defaults = fileLimitsFor(RuntimeConfig())
+    private val defaults = FILE_LIMITS
 
     @Test
     fun chunkSize_isTheSmallerTransportFrameLessEveryLayersFraming() {
-        val webRtc = RuntimeConfig().webRtc.maxPayloadBytes
+        val webRtc = WEBRTC_MAX_PAYLOAD_BYTES
         val framing = BinaryEnvelope.ENCODED_OVERHEAD_BYTES + FileHeader.CHUNK_ENCODED_BYTES +
                 FileProtection.CHUNK_OVERHEAD_BYTES
         assertEquals(webRtc - framing, defaults.chunkSizeBytes)
@@ -32,7 +34,7 @@ class FileLimitsTest {
 
     @Test
     fun largeFileFrame_isTheWebRtcFrameLessTheDataKind() {
-        val webRtc = RuntimeConfig().webRtc.maxPayloadBytes
+        val webRtc = WEBRTC_MAX_PAYLOAD_BYTES
         assertEquals(webRtc - LargeFileFrame.Data.ENCODED_OVERHEAD_BYTES, defaults.largeFileFrameBytes)
         // Tor never carries large-file frames.
         val smallTor = fileLimitsFor(TransportLimits(torMaxPayloadBytes = 100 * 1024, webRtcMaxPayloadBytes = webRtc))
@@ -41,7 +43,7 @@ class FileLimitsTest {
 
     @Test
     fun maxSealBytes_isTheRoutableFrameLessTheOfferHeader() {
-        val routable = minOf(RuntimeConfig().tor.maxPayloadBytes, RuntimeConfig().webRtc.maxPayloadBytes)
+        val routable = minOf(TOR_MAX_PAYLOAD_BYTES, WEBRTC_MAX_PAYLOAD_BYTES)
         assertEquals(
             BinaryEnvelope.maxContentBytes(routable, FileHeader.OFFER_ENCODED_BYTES),
             defaults.maxSealBytes,

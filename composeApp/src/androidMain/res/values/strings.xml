@@ -11,6 +11,10 @@
     <string name="call_ringing_title">%1$s is calling</string>
     <string name="call_ringing_text">Call in %1$s</string>
     <string name="node_call_title">In a call</string>
+    <string name="channel_updates">New versions</string>
+    <string name="channel_updates_desc">Tells you once when a new version of YapYap is out</string>
+    <string name="update_title">YapYap %1$s is out</string>
+    <string name="update_text">Tap to open the release and download it</string>
     <string name="telecom_account_label">YapYap</string>
     <string name="telecom_account_description">Calls in YapYap rooms</string>
     <string name="qr_scan_cancel">Cancel</string>

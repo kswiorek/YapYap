@@ -5,6 +5,7 @@ import net.peanuuutz.tomlkt.toBoolean
 import net.peanuuutz.tomlkt.toLong
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NumberSetting
+import org.yapyap.config.NumberUnit
 import org.yapyap.config.PeriodSetting
 import org.yapyap.config.Setting
 import org.yapyap.config.TextSetting
@@ -18,6 +19,11 @@ import kotlin.time.Duration
 // Who sets a field.
 // ---------------------------------------------------------------------------
 
+/**
+ * [USER]: only this device's user sets it. [NETWORK]: the network's policy sets it when it has the key, and then it
+ * overrides the user; while the policy leaves it out it is an ordinary user setting (docs/updates.md §1.5).
+ * [READ_ONLY]: shown, never set (no field uses it yet).
+ */
 internal enum class FieldSource { USER, NETWORK, READ_ONLY }
 
 // ---------------------------------------------------------------------------
@@ -41,11 +47,16 @@ internal sealed class Field(
     val group: String,
     val source: FieldSource,
 ) {
-    val editable: Boolean get() = source == FieldSource.USER
+    /** Whether the user may set it while the network sets the ids in [networkSet]. */
+    fun editable(networkSet: Set<String>): Boolean = when (source) {
+        FieldSource.USER -> true
+        FieldSource.NETWORK -> id !in networkSet
+        FieldSource.READ_ONLY -> false
+    }
 
     abstract fun read(cfg: RuntimeConfig): ConfigValue
     abstract fun write(cfg: RuntimeConfig, value: ConfigValue): WriteResult
-    abstract fun setting(value: ConfigValue): Setting
+    abstract fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting
 
     /** [value] as the plain TOML value stored under [id] in the settings file. */
     abstract fun toToml(value: ConfigValue): Any
@@ -60,7 +71,7 @@ internal class NumberField(
     description: String,
     group: String,
     source: FieldSource,
-    val unit: String? = null,
+    val unit: NumberUnit? = null,
     val min: Long? = null,
     val max: Long? = null,
     private val readValue: (RuntimeConfig) -> Long,
@@ -73,6 +84,8 @@ internal class NumberField(
         val setter = writeValue ?: return WriteResult.Invalid("$id is read-only")
         val v = (value as? ConfigValue.Number)?.value
             ?: return WriteResult.Invalid("$id expects a number value")
+        if (min != null && v < min) return WriteResult.Invalid("$id must be at least $min")
+        if (max != null && v > max) return WriteResult.Invalid("$id must be at most $max")
         return try {
             WriteResult.Ok(setter(cfg, v))
         } catch (e: IllegalArgumentException) {
@@ -80,9 +93,10 @@ internal class NumberField(
         }
     }
 
-    override fun setting(value: ConfigValue): Setting = NumberSetting(
+    override fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting = NumberSetting(
         id = id, title = title, description = description, group = group,
         editable = editable,
+        setByNetwork = setByNetwork,
         value = (value as ConfigValue.Number).value,
         unit = unit, min = min, max = max,
     )
@@ -116,9 +130,10 @@ internal class TextField(
         }
     }
 
-    override fun setting(value: ConfigValue): Setting = TextSetting(
+    override fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting = TextSetting(
         id = id, title = title, description = description, group = group,
         editable = editable,
+        setByNetwork = setByNetwork,
         value = (value as ConfigValue.Text).value,
         isSecret = isSecret,
     )
@@ -151,9 +166,10 @@ internal class ToggleField(
         }
     }
 
-    override fun setting(value: ConfigValue): Setting = ToggleSetting(
+    override fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting = ToggleSetting(
         id = id, title = title, description = description, group = group,
         editable = editable,
+        setByNetwork = setByNetwork,
         value = (value as ConfigValue.Toggle).value,
     )
 
@@ -184,15 +200,24 @@ internal class PeriodField(
         }
     }
 
-    override fun setting(value: ConfigValue): Setting = PeriodSetting(
+    override fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting = PeriodSetting(
         id = id, title = title, description = description, group = group,
         editable = editable,
+        setByNetwork = setByNetwork,
         value = (value as ConfigValue.Period).value,
     )
 
     override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Period).value.toString()
 
     override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Period(Duration.parse(literal.toString()))
+}
+
+/** What [ConfigStore.applyNetwork] did with a network policy. */
+internal sealed interface PolicyApplication {
+    data object Applied : PolicyApplication
+
+    /** Nothing changed: [reasons] name each value that could not land. */
+    data class Rejected(val reasons: List<String>) : PolicyApplication
 }
 
 // ---------------------------------------------------------------------------
@@ -275,11 +300,14 @@ internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfi
     return derivation.config
 }
 
-internal fun buildSettings(overrides: Overrides, defaults: RuntimeConfig): List<Setting> {
+/** The settings shown for [overrides], each [FieldSource.NETWORK] field in [networkSet] locked to the network's value. */
+internal fun buildSettings(overrides: Overrides, networkSet: Set<String>, defaults: RuntimeConfig): List<Setting> {
     val effective = deriveChecked(overrides, defaults).config
-    return FIELDS.map { field -> field.setting(field.read(effective)) }
+    return FIELDS.map { field ->
+        field.setting(
+            field.read(effective),
+            editable = field.editable(networkSet),
+            setByNetwork = field.source == FieldSource.NETWORK && field.id in networkSet,
+        )
+    }
 }
-
-internal fun projectNetwork(runtime: RuntimeConfig): Overrides =
-    FIELDS.filter { it.source == FieldSource.NETWORK }
-        .associate { field -> field.id to field.read(runtime) }

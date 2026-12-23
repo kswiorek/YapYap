@@ -43,7 +43,9 @@ Evidence:
 Each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
 `CryptoLimits.forSessionWireFrameBudget`). The composition root chains the limits from the transport limits
 (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router `TransportLimits` and
-`FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size.
+`FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size. They are constants
+(`MessageLimits.FIXED`, `TRANSPORT_LIMITS`, `FILE_LIMITS`), so they are handed over as plain values, not as a
+`StateFlow`; only a value that can change while the node runs is a flow in `ConfigStore`.
 
 Sources: docs (guide.md §2) · confidence 89.
 Evidence:
@@ -72,12 +74,17 @@ Evidence:
 ### Four kinds of number: protocol constants, derived sizes, network values, local mechanics
 
 Every number belongs to exactly one kind. (1) **Protocol constants** change only with the format: the block-size rule
-and `fileId` version tag, key lengths, decode-time allocation guards, `MIN_FILE_CHUNK_SIZE_BYTES`. (2) **Derived sizes**
-are chained by the composition root from the transport limits and never configured nor checked after the fact
-(`chunkSizeBytes`, `largeFileFrameBytes`, `maxSealBytes` in `wiring/FileLimits`). (3) **Network values** are
-`RouterConfig` fields registered as `FieldSource.NETWORK` in `wiring/Settings.kt` — settled network-wide, never
-user-editable, enforced by the receiver (`smallFileMaxBytes`). (4) **Local mechanics** — timeouts, sweep/tick cadences,
-delays, windows — are plain `RouterConfig` fields deliberately not in the settings `FIELDS`. Never invent a value
+and `fileId` version tag, key lengths, decode-time allocation guards, `MIN_FILE_CHUNK_SIZE_BYTES`, the transports'
+payload limits (`TOR_MAX_PAYLOAD_BYTES`, `WEBRTC_MAX_PAYLOAD_BYTES`) and the onion port. (2) **Derived sizes** are
+chained by the composition root from the transport limits and never configured nor checked after the fact
+(`wiring/MessageLimits`, `wiring/FileLimits`: `chunkSizeBytes`, `largeFileFrameBytes`, `maxSealBytes`; fixed, since the
+transport limits are constants). (3) **Network values** are layer config fields registered as `FieldSource.NETWORK` in
+`wiring/Settings.kt`: everything that shapes how the network performs and may need tuning (lifetimes, cadences, retry
+delays, the timeouts that decide a peer is gone, windows between devices), and both sides of any relation between two
+devices' values. The network's policy file sets them and then overrides the user; while it leaves one out it is an
+ordinary user setting (docs/updates.md §1.5, §3). Receivers enforce their own value. Nothing on the policy fetch path
+(Tor start-up, SOCKS, probe, supervisor) is a network value. (4) **Local mechanics** — this device's own concurrency,
+safety-net polls and pacing — are plain config fields deliberately not in the settings `FIELDS`. Never invent a value
 because it sounds right: a bound either derives from something real or is a stated protocol contract.
 
 Sources: docs (docs/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.

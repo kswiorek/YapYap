@@ -21,12 +21,15 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -87,6 +90,7 @@ internal class InMemoryIdentityStore(
     private val peersForAccount = mutableMapOf<String, MutableSet<String>>()
     private val torForDevice = mutableMapOf<String, TorEndpoint>()
     private val deviceTypes = mutableMapOf<String, DeviceType>()
+    val deviceServices: MutableMap<PeerId, List<DeviceService>> = mutableMapOf()
 
     override suspend fun getAccountIdentity(accountId: AccountId): AccountIdentity? =
         accounts[accountId.id]
@@ -267,17 +271,38 @@ internal class InMemoryIdentityStore(
         if (provisional) provisionalAccounts.add(identity.accountId.id) else provisionalAccounts.remove(identity.accountId.id)
     }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersForAccount[accountId.id]?.map { PeerId(it) }?.sortedBy { it.id }.orEmpty()
+            .filter { audience == Audience.EVERYONE || deviceTypes[it.id] != DeviceType.HEADLESS }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }.distinct()
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }.distinct()
 
     override suspend fun getAllDeviceIds(): List<PeerId> =
         devices.keys.map { PeerId(it) }.sortedBy { it.id }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
-        getAllDeviceIds().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
+    override suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        if (services.isEmpty()) deviceServices.remove(deviceId) else deviceServices[deviceId] = services
+    }
+
+    override suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService> =
+        deviceServices[deviceId].orEmpty()
+
+    /** Mirrors the SQLDelight selectActiveDeviceServices: only confirmed devices of active accounts. */
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        deviceServices.filter { (deviceId, _) ->
+            val accountId = deviceToAccount[deviceId.id]
+            deviceStatuses[deviceId.id] == IdentityStatus.ACTIVE &&
+                deviceId.id !in provisionalDevices &&
+                accountId != null &&
+                identityStatuses[accountId] == IdentityStatus.ACTIVE
+        }
+
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
+        getAllDeviceIds().filter {
+            getDeviceStatus(it) != IdentityStatus.BANNED &&
+                (audience == Audience.EVERYONE || deviceTypes[it.id] != DeviceType.HEADLESS)
+        }
 
     override suspend fun getAllAccountIds(): Set<AccountId> = accounts.keys.mapTo(LinkedHashSet()) { AccountId(it) }
 
@@ -300,6 +325,11 @@ internal class InMemoryIdentityStore(
                 },
             )
         }
+
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = deviceTypes[deviceId.id]
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole =
+        if (deviceTypes[deviceId.id] == DeviceType.HEADLESS) DeviceRole.RELAY else DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         deviceToAccount[deviceId.id]?.let { AccountId(it) }

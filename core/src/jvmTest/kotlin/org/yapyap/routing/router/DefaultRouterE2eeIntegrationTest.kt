@@ -15,6 +15,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
@@ -47,7 +48,7 @@ class DefaultRouterE2eeIntegrationTest {
                 val waitInbound = async { it.bobRouter.messages.incomingMessages.first() }
                 delay(200.milliseconds)
 
-                val sendResult = it.aliceRouter.messages.sendMessage(it.bobAccount, outbound)
+                val sendResult = it.aliceRouter.messages.sendMessage(it.bobAccount, outbound, Audience.USERS)
                 assertEquals(1, sendResult.devicesTotal)
                 assertEquals(1, sendResult.devicesQueued)
 
@@ -74,7 +75,7 @@ class DefaultRouterE2eeIntegrationTest {
         fixture.use {
             it.aliceRouter.start()
 
-            val sendResult = it.aliceRouter.messages.sendMessage(it.bobAccount, outbound)
+            val sendResult = it.aliceRouter.messages.sendMessage(it.bobAccount, outbound, Audience.USERS)
             assertEquals(1, sendResult.devicesQueued)
             withTimeout(10.seconds) { it.aliceTor.awaitMessageSendCount(1) }
             assertEquals(1, it.aliceTor.sendsExcludingHeartbeat().size)

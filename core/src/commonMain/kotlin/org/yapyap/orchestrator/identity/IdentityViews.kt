@@ -6,11 +6,13 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 
 /** Read side of the `accounts`/`devices` tables for orchestrator services. */
 internal interface IdentityReader {
@@ -44,9 +46,13 @@ internal interface IdentityReader {
     /** Provisional bit of a device row (true when absent — unknown rows are unconfirmed by definition). */
     suspend fun isDeviceProvisional(deviceId: PeerId): Boolean
 
-    suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId>
+    /** The account's non-banned devices that [audience] includes. */
+    suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId>
 
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
+
+    /** The device's type as its `AddDevice` declared it, or null when the device has no row. */
+    suspend fun getDeviceType(deviceId: PeerId): DeviceType?
 
     /**
      * All accounts with their devices, any status (BANNED rows stay visible with their status) — the
@@ -57,6 +63,12 @@ internal interface IdentityReader {
     /** Every account id with a row, any status: the cheap read behind the DM pair directory. */
     suspend fun getAllAccountIds(): Set<AccountId>
     suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey?
+
+    /** The services the device's committed `SetDeviceServices` offers; empty without one. */
+    suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService>
+
+    /** The services of every confirmed ACTIVE device of an ACTIVE account: what the network offers now. */
+    suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>>
 }
 
 /** Chain-derived identity writes. Handed only to the global fold's projector, the sole writer of these columns. */
@@ -102,6 +114,9 @@ internal interface IdentityWriter {
      * the device row is absent.
      */
     suspend fun setDeviceSignedPreKey(spk: SignedPreKey)
+
+    /** Replaces the device's offered services with [services]; an empty list deletes them. */
+    suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>)
 }
 
 /**

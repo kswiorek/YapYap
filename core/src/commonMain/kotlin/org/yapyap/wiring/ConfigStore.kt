@@ -12,8 +12,6 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readString
 import kotlinx.io.writeString
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import net.peanuuutz.tomlkt.Toml
 import net.peanuuutz.tomlkt.TomlTable
 import net.peanuuutz.tomlkt.getLiteralOrNull
@@ -23,27 +21,25 @@ import org.yapyap.config.ConfigValue
 import org.yapyap.config.Setting
 import org.yapyap.config.UpdateResult
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
-import org.yapyap.crypto.e2ee.session.CryptoLimits
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.runtime.config.UserSettings
-import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.TransportLimits
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 
 /**
- * Derives every layer's config from [defaults] (the device type's, `runtimeDefaultsFor`) and the overrides in
- * [userSettingsFile] and the network's, and persists the effective result in [stateFile].
+ * Derives every layer's config from [defaults] (the device type's, `runtimeDefaultsFor`), the user's overrides in
+ * [userSettingsFile] and the network's on top of them (the network wins on every field it sets, docs/updates.md §1.5).
+ * [stateFile] caches the network's overrides, so a start begins with the last policy before any fetch.
  */
 internal class ConfigStore(
     private val userSettingsFile: Path,
     private val stateFile: Path,
     private val defaults: RuntimeConfig,
-) : UserSettings {
+) : UserSettings, NetworkPolicySink {
     private val _tor = MutableStateFlow(defaults.tor)
     val torConfig: StateFlow<TorBackendConfig> = _tor.asStateFlow()
 
@@ -59,21 +55,8 @@ internal class ConfigStore(
     private val _orchestrator = MutableStateFlow(defaults.orchestrator)
     val orchestratorConfig: StateFlow<OrchestratorConfig> = _orchestrator.asStateFlow()
 
-    private val _maxTextMessageBytes = MutableStateFlow(MessageLimits.from(defaults).maxTextMessageBytes)
-    val maxTextMessageBytes: StateFlow<Int> = _maxTextMessageBytes.asStateFlow()
-
-    private val _maxMessageContentBytes = MutableStateFlow(MessageLimits.from(defaults).maxContentBytes)
-    val maxMessageContentBytes: StateFlow<Int> = _maxMessageContentBytes.asStateFlow()
-
-    private val _cryptoLimits = MutableStateFlow(MessageLimits.from(defaults).crypto)
-    val cryptoLimits: StateFlow<CryptoLimits> = _cryptoLimits.asStateFlow()
-
-    private val _transportLimits = MutableStateFlow(MessageLimits.from(defaults).transport)
-    val transportLimits: StateFlow<TransportLimits> = _transportLimits.asStateFlow()
-
-    /** The router's file-transfer sizes, chained from [transportLimits] (guide §2, size limits). */
-    private val _fileLimits = MutableStateFlow(fileLimitsFor(_transportLimits.value))
-    val fileLimits: StateFlow<FileLimits> = _fileLimits.asStateFlow()
+    private val _networkPolicy = MutableStateFlow(defaults.networkPolicy)
+    val networkPolicyConfig: StateFlow<NetworkPolicyConfig> = _networkPolicy.asStateFlow()
 
     /** The router's small-file boundary, which the orchestrator reads from here and never from [RouterConfig]. */
     private val _smallFileMaxBytes = MutableStateFlow(RuntimeConfig().router.smallFileMaxBytes)
@@ -85,56 +68,57 @@ internal class ConfigStore(
     private val _overrides = MutableStateFlow<Overrides>(emptyMap())
     val overrides: StateFlow<Overrides> = _overrides.asStateFlow()
 
-    private val _settings = MutableStateFlow(buildSettings(emptyMap(), defaults))
+    private val _settings = MutableStateFlow(buildSettings(emptyMap(), emptySet(), defaults))
     override val settings: StateFlow<List<Setting>> = _settings.asStateFlow()
 
     private val writeMutex = Mutex()
-    private val toml = Toml { ignoreUnknownKeys = true }
 
     init {
-        // 1. user overrides (absent/corrupt → empty)
-        val userOverrides = readUserOverrides(userSettingsFile) ?: emptyMap()
-
-        // 2. last effective config + network cache from state.toml
-        val stateRuntime = readAndParse<RuntimeConfig>(stateFile)
-        val networkOverrides = stateRuntime?.let { projectNetwork(it) } ?: emptyMap()
-
-        // 3. derive effective
-        val effective = derive(userOverrides + networkOverrides, defaults)
-
-        // 4. refresh state.toml on boot (it's the persisted truth)
-        writeFile(stateFile, toml.encodeToString(effective))
-
+        // Absent or corrupt files count as empty.
+        val userOverrides = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: emptyMap()
+        val networkOverrides = readOverrides(stateFile, NETWORK_FILE_SOURCES) ?: emptyMap()
         _userOverrides.value = userOverrides
         _networkOverrides.value = networkOverrides
-        commit(effective)
+        rederiveAndCommit()
     }
 
     /**
-     * Set (or clear, when [value] is null) a single user setting.
-     * Returns null on success, otherwise an error message describing why it was rejected.
+     * Set (or clear, when [value] is null) the user's value of a setting: any [FieldSource.USER] field, and a
+     * [FieldSource.NETWORK] field while the network does not set it.
      */
     override suspend fun updateUser(id: String, value: ConfigValue?): UpdateResult = writeMutex.withLock {
         val field = FIELDS.firstOrNull { it.id == id }
             ?: return@withLock UpdateResult.Failure("Unknown setting: $id")
-        if (field.source != FieldSource.USER)
-            return@withLock UpdateResult.Failure("Setting '$id' is not user-editable")
+        if (!field.editable(_networkOverrides.value.keys))
+            return@withLock UpdateResult.Failure("Setting '$id' is set by the network")
 
         val next = if (value == null) _userOverrides.value - id else _userOverrides.value + (id to value)
-        refusalOf(id, _userOverrides.value + _networkOverrides.value, next + _networkOverrides.value, defaults)
+        refusalOf(id, userOnly(_userOverrides.value), userOnly(next), networkBase())
             ?.let { return@withLock UpdateResult.Failure(it) }
 
-        writeFile(userSettingsFile, tomlText(next))
+        writeFile(userSettingsFile, tomlText(next, USER_FILE_SOURCES))
         _userOverrides.value = next
         rederiveAndCommit()
         UpdateResult.Success
     }
 
-    suspend fun applyNetwork(network: Overrides) = writeMutex.withLock {
-        _networkOverrides.value = network.filterKeys { id ->
-            FIELDS.any { it.id == id && it.source == FieldSource.NETWORK }
+    /**
+     * Makes [network] the network's values, as a whole or not at all: each must suit its field and the set must keep
+     * [ConfigInvariants] on the defaults, or nothing changes and [PolicyApplication.Rejected] says why. Ids that are
+     * not [FieldSource.NETWORK] fields are ignored. Never touches `userSettings.toml`.
+     */
+    override suspend fun applyNetwork(network: Overrides): PolicyApplication = writeMutex.withLock {
+        val next = network.filterKeys { id -> FIELDS.any { it.id == id && it.source == FieldSource.NETWORK } }
+        val rejected = deriveChecked(next, defaults).rejected
+        if (rejected.isNotEmpty()) {
+            return@withLock PolicyApplication.Rejected(rejected.map { (id, reason) -> "$id: $reason" })
         }
-        rederiveAndCommit()                                  // does NOT touch userSettings.toml
+        if (next != _networkOverrides.value) {
+            writeFile(stateFile, tomlText(next, NETWORK_FILE_SOURCES))
+            _networkOverrides.value = next
+            rederiveAndCommit()
+        }
+        PolicyApplication.Applied
     }
 
     /** Reloads user overrides whenever [watcher] reports an edit to `userSettings.toml`. */
@@ -145,32 +129,33 @@ internal class ConfigStore(
     }
 
     suspend fun onUserSettingsFileChanged() = writeMutex.withLock {
-        val next = readUserOverrides(userSettingsFile) ?: return@withLock  // parse error → keep old
+        val next = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: return@withLock  // parse error → keep old
         if (next == _userOverrides.value) return@withLock                                          // self-trigger or no-op save
         _userOverrides.value = next
         rederiveAndCommit()
     }
 
+    /** The network's values on the defaults: what the user's values apply onto. */
+    private fun networkBase(): RuntimeConfig = derive(_networkOverrides.value, defaults)
+
+    /** The user's values the network does not override. */
+    private fun userOnly(user: Overrides): Overrides = user.filterKeys { it !in _networkOverrides.value }
+
     private fun rederiveAndCommit() {
-        val effective = derive(_userOverrides.value + _networkOverrides.value, defaults)
-        writeFile(stateFile, toml.encodeToString(effective))
-        commit(effective)
+        val base = networkBase()
+        val user = userOnly(_userOverrides.value)
+        _overrides.value = _userOverrides.value + _networkOverrides.value
+        _settings.value = buildSettings(user, _networkOverrides.value.keys, base)
+        commit(derive(user, base))
     }
 
     private fun commit(effective: RuntimeConfig) {
-        _overrides.value = _userOverrides.value + _networkOverrides.value
-        _settings.value = buildSettings(_overrides.value, defaults)
         _tor.value = effective.tor
         _webRtc.value = effective.webRtc
         _crypto.value = effective.crypto
         _router.value = effective.router
         _orchestrator.value = effective.orchestrator
-        val limits = MessageLimits.from(effective)
-        _maxTextMessageBytes.value = limits.maxTextMessageBytes
-        _maxMessageContentBytes.value = limits.maxContentBytes
-        _cryptoLimits.value = limits.crypto
-        _transportLimits.value = limits.transport
-        _fileLimits.value = fileLimitsFor(limits.transport)
+        _networkPolicy.value = effective.networkPolicy
         _smallFileMaxBytes.value = effective.router.smallFileMaxBytes
     }
 
@@ -190,20 +175,10 @@ internal class ConfigStore(
         }
     }
 
-    private inline fun <reified T> readAndParse(file: Path): T? =
+    private fun readOverrides(file: Path, sources: Set<FieldSource>): Overrides? =
         readText(file)?.let { text ->
             try {
-                toml.decodeFromString<T>(text)
-            } catch (e: Exception) {
-                logReadError(file, e)
-                null
-            }
-        }
-
-    private fun readUserOverrides(file: Path): Overrides? =
-        readText(file)?.let { text ->
-            try {
-                overridesFrom(Toml.parseToTomlTable(text))
+                overridesFrom(Toml.parseToTomlTable(text), sources)
             } catch (e: Exception) {
                 logReadError(file, e)
                 null
@@ -220,20 +195,29 @@ internal class ConfigStore(
         )
     }
 
+    /** Replaces [file] whole: a power cut in the middle leaves the old file, not an empty one. */
     private fun writeFile(file: Path, text: String) {
+        val temporary = Path("$file.tmp")
         val buffer = Buffer()
         buffer.writeString(text)
-        SystemFileSystem.sink(file).use { sink ->
+        SystemFileSystem.sink(temporary).use { sink ->
             sink.write(buffer, buffer.size)
             sink.flush()
         }
+        SystemFileSystem.atomicMove(temporary, file)
     }
 
     companion object {
-        /** The user overrides as the grouped TOML text of the settings file, one table per field group. */
-        fun tomlText(overrides: Overrides): String {
+        /** The settings file holds the user's values: every user field, and network fields the user set. */
+        val USER_FILE_SOURCES: Set<FieldSource> = setOf(FieldSource.USER, FieldSource.NETWORK)
+
+        /** The network cache holds the network's values only. */
+        val NETWORK_FILE_SOURCES: Set<FieldSource> = setOf(FieldSource.NETWORK)
+
+        /** [overrides] of the fields from [sources] as grouped TOML text, one table per field group. */
+        fun tomlText(overrides: Overrides, sources: Set<FieldSource> = USER_FILE_SOURCES): String {
             val grouped: Map<String, Map<String, Any>> = FIELDS
-                .filter { it.source == FieldSource.USER }
+                .filter { it.source in sources }
                 .groupBy { it.group }
                 .mapValues { (_, fields) ->
                     fields.mapNotNull { f -> overrides[f.id]?.let { f.id to f.toToml(it) } }.toMap()
@@ -241,9 +225,9 @@ internal class ConfigStore(
             return Toml.encodeToString(TomlTable.serializer(), TomlTable(grouped))
         }
 
-        /** The user overrides a parsed settings file holds; absent keys are left out. */
-        fun overridesFrom(table: TomlTable): Overrides = buildMap {
-            for (field in FIELDS.filter { it.source == FieldSource.USER }) {
+        /** The overrides of the fields from [sources] a parsed file holds; absent keys are left out. */
+        fun overridesFrom(table: TomlTable, sources: Set<FieldSource> = USER_FILE_SOURCES): Overrides = buildMap {
+            for (field in FIELDS.filter { it.source in sources }) {
                 val literal = table.getTableOrNull(field.group)?.getLiteralOrNull(field.id) ?: continue
                 put(field.id, field.fromToml(literal))
             }

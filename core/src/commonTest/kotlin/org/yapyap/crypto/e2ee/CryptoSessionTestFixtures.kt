@@ -36,6 +36,8 @@ import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.wiring.MessageLimits
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 internal data class TestPeerIdentity(
     val device: DeviceIdentity,
@@ -89,10 +91,12 @@ internal class TestIdentityResolver(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
         TorEndpoint(onionAddress = "peer.onion", port = 80)
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         error("not used in crypto session tests")
 
     suspend fun getAllPeers(): List<PeerId> = peers.keys.toList()
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         error("not used in crypto session tests")
@@ -123,11 +127,11 @@ internal class TestIdentityResolver(
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
         (listOf(local.signedPreKey) + retiredLocalSignedPreKeys).firstOrNull { it.id == id }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
@@ -203,7 +207,7 @@ internal fun managerForPeer(
         peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
         sessionConfig = MutableStateFlow(sessionConfig),
-        cryptoLimits = MutableStateFlow(cryptoLimits),
+        cryptoLimits = cryptoLimits,
         peerLocks = CryptoPeerLocks(),
     )
 }
@@ -215,7 +219,7 @@ internal fun testCryptoLimits() = CryptoLimits(
     maxRatchetBodyBytes = 256 * 1024,
 )
 
-internal fun testCryptoWireCodec() = CryptoWireCodec(MutableStateFlow(testCryptoLimits()))
+internal fun testCryptoWireCodec() = CryptoWireCodec(testCryptoLimits())
 
 internal fun testTransportLimits() = TransportLimits(
     torMaxPayloadBytes = 4 * 1024 * 1024,

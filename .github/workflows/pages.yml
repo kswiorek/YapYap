@@ -1,0 +1,54 @@
+name: Pages
+
+# The site every install reads (docs/updates.md): the network policy, the release feed and the package repositories.
+# It is rebuilt whole when network.toml changes on master and after each release workflow; the last of those to finish
+# publishes the release (tools/pages/release-feed.jq waits for all its files). It runs on master, never on the tag:
+# only the default branch may deploy to Pages.
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - network.toml
+      - tools/pages/**
+      - .github/workflows/pages.yml
+  workflow_run:
+    workflows: ["Desktop release", "Android release", "Relay packages"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer run replaces one still waiting, never one in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm createrepo-c apt-utils
+
+      - name: Build the site
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: tools/pages/build-site.sh "$RUNNER_TEMP/site"
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

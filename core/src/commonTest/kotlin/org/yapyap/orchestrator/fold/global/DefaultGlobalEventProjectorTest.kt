@@ -53,6 +53,7 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.FakeCausalHoldRepository
@@ -79,6 +80,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.routing.router.DeviceRole
 
 private class TestAccount(
     val accountId: AccountId,
@@ -107,7 +109,12 @@ private suspend fun newAccount(crypto: CryptoProvider, displayName: String): Tes
     )
 }
 
-private suspend fun newDevice(crypto: CryptoProvider, account: TestAccount, onion: String): TestDevice {
+private suspend fun newDevice(
+    crypto: CryptoProvider,
+    account: TestAccount,
+    onion: String,
+    deviceType: DeviceType = DeviceType.DESKTOP,
+): TestDevice {
     val signing = crypto.generateSigningKeyPair()
     val encryption = crypto.generateEncryptionKeyPair()
     return TestDevice(
@@ -117,6 +124,7 @@ private suspend fun newDevice(crypto: CryptoProvider, account: TestAccount, onio
         encryptionPublic = encryption.publicKey.bytes,
         account = account,
         torEndpoint = TorEndpoint("$onion.onion"),
+        deviceType = deviceType,
     )
 }
 
@@ -261,7 +269,9 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
     override suspend fun getLocalAccountId(): AccountId = account.accountId
     override suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity = error("not used")
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = error("not used")
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used")
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
     override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
@@ -274,11 +284,11 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 
     suspend fun getAllPeers(): List<PeerId> = error("not used")
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
@@ -287,7 +297,7 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 private class RecordingProjectorRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
         sent.add(target to payload)
         return AccountPushReport(devicesTotal = 0, devicesQueued = 0, devicesDeferred = 0, devicesFailed = 0)
     }
@@ -423,9 +433,9 @@ private class Harness(
      * Resets the harness signer to the old phone; the caller owns the clock (tick
      * before calling — the append stamps `clock.now()`).
      */
-    suspend fun sponsoredMember(name: String): Pair<TestAccount, TestDevice> {
+    suspend fun sponsoredMember(name: String, deviceType: DeviceType = DeviceType.DESKTOP): Pair<TestAccount, TestDevice> {
         val account = newAccount(crypto, name)
-        val device = newDevice(crypto, account, "$name-device")
+        val device = newDevice(crypto, account, "$name-device", deviceType)
         become(oldPhone, admin = true)
         projector.publishSponsoredNewAccount(
             inviteFor(device, account, bindingSig(crypto, account, device)),
@@ -1913,6 +1923,29 @@ class DefaultGlobalEventProjectorTest {
         assertEquals(IdentityStatus.ACTIVE, h.identityRepo.getAccountStatus(h.account.accountId))
         assertTrue(h.identityRepo.isAccountOwner(h.account.accountId))
         assertFalse(h.identityRepo.isAccountOwner(ghostAccount.accountId))
+        assertTrue(h.seen.none { it is IdentityStateChange.OwnerTransferred })
+    }
+
+    @Test
+    fun handover_with_relay_only_successor_is_noop() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        // An account whose only device is a headless relay cannot author room content: not a valid owner.
+        val (relayAccount, _) = h.sponsoredMember("relay", DeviceType.HEADLESS)
+        runCurrent()
+        assertEquals(IdentityStatus.ACTIVE, h.identityRepo.getAccountStatus(relayAccount.accountId))
+
+        h.become(h.oldPhone, admin = true)
+        h.tickTo(13_000L)
+        h.projector.publishRemoveAccount(h.account.accountId, relayAccount.accountId)
+        runCurrent()
+
+        assertEquals(IdentityStatus.ACTIVE, h.identityRepo.getAccountStatus(h.account.accountId))
+        assertTrue(h.identityRepo.isAccountOwner(h.account.accountId))
+        assertFalse(h.identityRepo.isAccountOwner(relayAccount.accountId))
         assertTrue(h.seen.none { it is IdentityStateChange.OwnerTransferred })
     }
 

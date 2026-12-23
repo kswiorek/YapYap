@@ -25,6 +25,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.routing.router.Audience
 
 /**
  * Self-service control plane (GUI-facing remove-own-device / remove-this-device /
@@ -173,7 +174,7 @@ internal class DefaultAccountService(
 
     /**
      * The last-device recovery-key gate: null when the target is not the account's last
-     * confirmed device (siblings survive — recovery stays possible) or when [recoveryKey]
+     * confirmed user device (siblings survive — recovery stays possible) or when [recoveryKey]
      * proves possession of the account recovery key; `RecoveryKeyRequired` otherwise.
      * Advisory like every pre-check here — the fold is authoritative.
      */
@@ -182,7 +183,8 @@ internal class DefaultAccountService(
         target: PeerId,
         recoveryKey: String?,
     ): Outcome<GlobalEventRefusal>? {
-        val hasConfirmedSibling = identityReader.getAllPeerDevicesForAccount(accountId)
+        // A relay is no way back into the account: only a device a person uses counts.
+        val hasConfirmedSibling = identityReader.getAllPeerDevicesForAccount(accountId, Audience.USERS)
             .any { it != target && !identityReader.isDeviceProvisional(it) }
         if (hasConfirmedSibling) return null
         if (recoveryKey != null && identityProvisioning.verifyRecoveryKey(recoveryKey)) return null
@@ -191,12 +193,12 @@ internal class DefaultAccountService(
 
     /**
      * Advisory mirror of the fold's handover validity: ACTIVE successor, never the leaver,
-     * holding at least one confirmed device. The fold decides; this only shapes GUI feedback.
+     * holding at least one confirmed user device (not only relays). The fold decides; this only shapes GUI feedback.
      */
     private suspend fun isFoldValidSuccessor(successor: AccountId?): Boolean {
         if (successor == null || successor == localIdentity.getLocalAccountId()) return false
         if (identityReader.getAccountStatus(successor) != IdentityStatus.ACTIVE) return false
-        return identityReader.getAllPeerDevicesForAccount(successor)
+        return identityReader.getAllPeerDevicesForAccount(successor, Audience.USERS)
             .any { !identityReader.isDeviceProvisional(it) }
     }
 }
