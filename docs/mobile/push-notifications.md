@@ -780,8 +780,10 @@ only this device's own alerts, or when the GUI reports the user as away.
 
 ### New config values
 
-Local mechanics, not shown to users. The values are starting points, to be set by the
-[real-phone matrix](#real-phone-matrix).
+The values are starting points, to be set by the [real-phone matrix](#real-phone-matrix). *Owner (2026-12-23), on the
+retry timings:* "I think they should be network policy". So the wake and own-device timings, and `candidateRetryDelay`
+with its cap, are `NETWORK` fields: the policy file can tune them without a release, and the app shows them read-only.
+The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 has the class of each).
 
 | Field                                    | Start                            | Layer         |
 |------------------------------------------|----------------------------------|---------------|
