@@ -22,6 +22,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -38,10 +39,11 @@ private class RecordingPushCarrier : NoopMessageCarrier() {
     override suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
+        audience: Audience,
         wakeOnOffline: Boolean,
     ): AccountPushReport {
         sent += target to payload.messageId
-        return super.sendMessage(target, payload, wakeOnOffline)
+        return super.sendMessage(target, payload, audience, wakeOnOffline)
     }
 }
 

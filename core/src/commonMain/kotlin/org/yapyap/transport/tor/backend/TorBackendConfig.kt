@@ -1,6 +1,5 @@
 package org.yapyap.transport.tor.backend
 
-import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
@@ -20,7 +19,15 @@ import kotlin.time.Duration.Companion.seconds
  * cycle) — the price of letting Tor finish instead of aborting winnable
  * rendezvous early.
  */
-@Serializable
+/**
+ * The largest record a Tor stream carries. A protocol constant, not config: every size the layers chain from the
+ * transports (`wiring/MessageLimits`, `wiring/FileLimits`) starts here, and a peer refuses a larger frame.
+ */
+internal const val TOR_MAX_PAYLOAD_BYTES: Int = 4 * 1024 * 1024
+
+/** The virtual port of every device's onion service: the port its peers dial. A protocol constant. */
+internal const val TOR_ONION_PORT: Int = 80
+
 internal data class TorBackendConfig(
     /**
      * How long start() waits for the daemon's SOCKS listener. Bootstrap is not
@@ -28,7 +35,6 @@ internal data class TorBackendConfig(
      * only fires when the daemon itself fails to come up.
      */
     val startupTimeout: Duration = 120_000L.milliseconds,
-    val maxPayloadBytes: Int = 4 * 1024 * 1024,
     val socksRetryTimeout: Duration = 150.seconds,
     val socksRetryDelay: Duration = 5.seconds,
     /**
@@ -114,7 +120,6 @@ internal data class TorBackendConfig(
     val guardResetMinInterval: Duration = 1.days,
     /** Supervisor: how often to silently re-prove our onion is dialable while healthy. */
     val reachabilityRecheckInterval: Duration = 15.minutes,
-    val defaultTorPort: Int = 80,
     /**
      * Sessions (long-lived streams, see `TorTransport`): how long one session dial may keep
      * retrying before the session reports FAILED. Shorter than [socksRetryTimeout] on
@@ -159,7 +164,6 @@ internal data class TorBackendConfig(
 ) {
     init {
         require(startupTimeout > 0L.milliseconds) { "startupTimeoutMillis must be > 0" }
-        require(maxPayloadBytes > 0) { "maxPayloadBytes must be > 0" }
         require(socksRetryTimeout > 0L.milliseconds) { "socksRetryTimeoutMillis must be > 0" }
         require(socksRetryDelay > 0L.milliseconds) { "socksRetryDelayMillis must be > 0" }
         require(socksNotPublishedRetryDelay > 0L.milliseconds) { "socksNotPublishedRetryDelayMillis must be > 0" }
@@ -190,7 +194,6 @@ internal data class TorBackendConfig(
         require(recoveryMaxBackoff >= bootstrapStallTimeout) { "recoveryMaxBackoff must be >= bootstrapStallTimeout" }
         require(guardResetMinInterval > 0L.milliseconds) { "guardResetMinInterval must be > 0" }
         require(reachabilityRecheckInterval > 0L.milliseconds) { "reachabilityRecheckInterval must be > 0" }
-        require(defaultTorPort in 1..65535) { "defaultTorPort must be in range 1..65535" }
     }
 }
 

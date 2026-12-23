@@ -147,22 +147,10 @@ class FileChannelInboxTest {
     }
 
     @Test
-    fun fileChannels_areReliable_underAnUnreliableSharedConfig() {
-        val unreliable = WebRtcBackendConfig(orderedDataChannel = false, maxRetransmits = 0)
-
-        val file = WebRtcDataChannelOptions().apply { fileChannel() }
-        assertTrue(file.ordered)
-        assertEquals(null, file.maxRetransmits, "no retransmit limit")
-        assertEquals(null, file.maxPacketLifeTime, "no lifetime limit")
-
-        // The same config does reach the envelope channel: the file channel ignores it on purpose.
-        val envelope = WebRtcDataChannelOptions().apply { envelopeChannel(unreliable) }
-        assertFalse(envelope.ordered)
-        assertEquals(0, envelope.maxRetransmits)
-    }
-
-    @Test
-    fun config_rejectsBothRetransmitAndLifetimeLimits() {
-        assertFailsWith<IllegalArgumentException> { WebRtcBackendConfig(maxRetransmits = 0, maxPacketLifeTimeMs = 100) }
+    fun reliableChannel_isOrderedWithNoLossLimit() {
+        val options = WebRtcDataChannelOptions().apply { reliableChannel() }
+        assertTrue(options.ordered)
+        assertEquals(null, options.maxRetransmits, "no retransmit limit")
+        assertEquals(null, options.maxPacketLifeTime, "no lifetime limit")
     }
 }

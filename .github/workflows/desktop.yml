@@ -19,7 +19,7 @@ jobs:
       # The Gradle daemon runs on the JetBrains Runtime 25 that gradle/gradle-daemon-jvm.properties names; Gradle
       # downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
@@ -37,7 +37,7 @@ jobs:
         run: |
           chmod +x gradlew
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest -PenableAndroid=false --console=plain
+            xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest :headless:test -PenableAndroid=false --console=plain
           else
             ./gradlew :core:jvmTest :composeApp:jvmTest -PenableAndroid=false --console=plain
           fi

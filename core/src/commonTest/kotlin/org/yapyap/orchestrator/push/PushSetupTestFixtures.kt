@@ -3,11 +3,16 @@ package org.yapyap.orchestrator.push
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.yapyap.crypto.keys.KeySlot
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -95,10 +100,14 @@ internal class FakeGlobalEventProjector(
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
         refusal?.let { throw it }
         publishedServices += services
-        // The fold commits only the kinds this version knows.
-        store.setDeviceServices(local, services.filterNot { it is DeviceService.Unknown })
+        store.replaceDeviceServices(local, services)
         changes.emit(IdentityStateChange.DeviceServicesChanged(local))
     }
+
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+
+    override suspend fun publishSetNetworkPolicySource(url: String) = error("not used")
 
     override suspend fun publishSetPushTarget(target: PushTarget?) {
         refusal?.let { throw it }
@@ -145,7 +154,8 @@ internal class PushSetupWorld {
     val projector = FakeGlobalEventProjector(store)
     val gateway = RecordingLocalPushGateway()
     val localIdentity = FakeIdentityResolver(localAccountId = LOCAL_ACCOUNT, localDeviceId = LOCAL_DEVICE)
-    val setup = DefaultPushGatewaySetup(keyStore, keys, projector, store, localIdentity, gateway)
+    val services = DeviceServicesPublisher(MutableStateFlow(OrchestratorConfig()), projector, store)
+    val setup = DefaultPushGatewaySetup(keyStore, keys, services, store, localIdentity, gateway)
 
     private var keyCounter = 0
 
@@ -161,7 +171,7 @@ internal class PushSetupWorld {
             provisional = false,
         )
         for (device in listOf(GATEWAY_DEVICE, OTHER_GATEWAY_DEVICE, PLAIN_DEVICE)) {
-            store.insertPeerDevice(GATEWAY_ACCOUNT, DeviceType.HEADLESS, deviceIdentity(device), ENDPOINT)
+            store.insertPeerDevice(GATEWAY_ACCOUNT, DeviceType.HEADLESS, deviceIdentity(device), ENDPOINT, provisional = false)
         }
     }
 

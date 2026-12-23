@@ -47,6 +47,7 @@ class YapSession(
     val callSink: CallSink = CallSink.NoOp,
     val notificationSound: NotificationSound = NotificationSound.NoOp,
     val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
+    val updater: AppUpdater = AppUpdater.None,
     readPrefs: () -> String?,
     writePrefs: (String) -> Unit,
 ) {

@@ -56,6 +56,7 @@ import org.yapyap.orchestrator.push.DefaultPushGatewaySetup
 import org.yapyap.orchestrator.push.PushGatewayBootstrap
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
@@ -79,6 +80,7 @@ import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
 import org.yapyap.protection.envelope.SignedHopProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DirectLinkStatus
@@ -96,8 +98,11 @@ import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.push.DefaultFcmClient
 import org.yapyap.transport.push.DefaultWebPushClient
 import org.yapyap.transport.push.pushHttpClient
+import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.transport.DefaultTorTransport
-import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
+import org.yapyap.transport.webrtc.port.IceServerSource
+import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import kotlin.time.Clock
 
 /** Where a node keeps its files inside the data directory. */
@@ -139,29 +144,31 @@ internal class NodeGraph(
     private val identityStore = vault.identityStore
     private val clock = Clock.System
 
-    // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop().
+    // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop(). A relay has no
+    // direct path and builds none (docs/headless/plan.md §4).
     private val mediaConfig = MediaConfig()
-    private val mediaNative = platform.mediaNative(
-        withSound = bootConfig.mode == NodeMode.FULL_CLIENT,
-        config = mediaConfig,
-    )
-    private val media = DefaultMedia(mediaNative, scope, config = mediaConfig)
+    private val media = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
+        null
+    } else {
+        DefaultMedia(platform.mediaNative(mediaConfig), scope, config = mediaConfig)
+    }
 
     // Transports
-    private val torTransport =
-        DefaultTorTransport(
-            torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot),
-            config.torConfig,
-        )
-    private val webRtcTransport =
-        DefaultWebRtcTransport(
-            webRtcBackend(
-                loopback,
-                mediaNative.engine,
-                platform.networkMonitor,
-                media,
-                config.webRtcConfig,
-            )
+    private val torBackend = torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot)
+    private val torTransport = DefaultTorTransport(torBackend, config.torConfig)
+
+    private val webRtcTransport: WebRtcTransport =
+        webRtcTransport(
+            loopback,
+            media,
+            platform.networkMonitor,
+            IceServerSource {
+                identityStore.getActiveDeviceServices().values.flatten()
+                    .filterIsInstance<DeviceService.IceServer>()
+                    .filter { it.usable }
+                    .map { WebRtcIceServerConfig(it.urls, it.username, it.credential) }
+            },
+            config.webRtcConfig,
         )
 
     // Stores
@@ -237,7 +244,7 @@ internal class NodeGraph(
         peerKeys = peerKeys,
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = peerOneTimePreKeys,
-        cryptoLimits = config.cryptoLimits,
+        cryptoLimits = MessageLimits.FIXED.crypto,
         sessionConfig = config.cryptoConfig,
         peerLocks = cryptoPeerLocks,
     )
@@ -266,8 +273,8 @@ internal class NodeGraph(
         torTransport = torTransport,
         webRtcTransport = webRtcTransport,
         torPeers = torPeers,
-        transportLimits = config.transportLimits,
-        fileLimits = config.fileLimits,
+        transportLimits = TRANSPORT_LIMITS,
+        fileLimits = FILE_LIMITS,
         envelopeProtections = envelopeProtections,
         clock = clock,
         routerConfig = config.routerConfig,
@@ -363,6 +370,30 @@ internal class NodeGraph(
         mediaPush = mediaPush,
     )
 
+    private val torAccess = object : TorAccess {
+        override val online = torBackend.health.map { it == TorHealth.Ready }
+        override suspend fun socksPort(): Int? = torBackend.socksPort()
+    }
+
+    // The network's policy file, fetched through this node's Tor (docs/updates.md §2.3).
+    private val networkPolicyLoader = NetworkPolicyLoader(
+        config = config.networkPolicyConfig,
+        chain = globalEventProjector.networkPolicySource,
+        sink = config,
+        tor = torAccess,
+        fetcher = torFetcher(),
+        clock = clock,
+    )
+
+    // New releases (docs/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
+    private val releaseFeedLoader = ReleaseFeedLoader(
+        config = ReleaseFeedConfig(),
+        runningVersion = BuildInfo.VERSION,
+        platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) releasePlatform() else null,
+        tor = torAccess,
+        fetcher = torFetcher(),
+    )
+
     // Maintenance (after the projector: signed-prekey rotation publishes through it)
     private val signedPreKeyRotation = DefaultSignedPreKeyRotation(
         store = identityStore,
@@ -385,6 +416,12 @@ internal class NodeGraph(
             SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
         ),
         config = config.orchestratorConfig,
+    )
+
+    private val deviceServicesPublisher = DeviceServicesPublisher(
+        config = config.orchestratorConfig,
+        projector = globalEventProjector,
+        identityReader = identityStore,
     )
 
     // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
@@ -478,7 +515,7 @@ internal class NodeGraph(
     private val pushGatewaySetup = DefaultPushGatewaySetup(
         keyStore = vault.keyStore,
         keys = DefaultPushGatewayKeys(),
-        projector = globalEventProjector,
+        services = deviceServicesPublisher,
         identityReader = identityStore,
         localIdentity = localIdentity,
         pushGateway = router.pushGateway,
@@ -510,7 +547,7 @@ internal class NodeGraph(
     )
 
     override val runtime: DefaultOrchestratorRuntime? =
-        if (bootConfig.mode != NodeMode.FULL_CLIENT) null else DefaultOrchestratorRuntime(
+        if (bootConfig.mode != NodeMode.FULL_CLIENT || media == null) null else DefaultOrchestratorRuntime(
             dagEngine = dagEngine,
             messageCarrier = router.messages,
             bootstrapCarrier = router.bootstrap,
@@ -525,10 +562,12 @@ internal class NodeGraph(
             deliveryRepository = deliveryRepository,
             causalHoldRepository = causalHoldRepository,
             localIdentity = localIdentity,
-            maxTextMessageBytes = config.maxTextMessageBytes,
-            maxContentBytes = config.maxMessageContentBytes,
+            maxTextMessageBytes = MessageLimits.FIXED.maxTextMessageBytes,
+            maxContentBytes = MessageLimits.FIXED.maxContentBytes,
             orchestratorConfig = config.orchestratorConfig,
             userSettings = config,
+            networkPolicy = networkPolicyLoader.status,
+            updates = releaseFeedLoader.update,
             onboardingProvider = onboardingProvider,
             identityReader = identityStore,
             identityProvisioning = vault.identityProvisioning,
@@ -568,6 +607,8 @@ internal class NodeGraph(
         fileReceiveEngine.start(scope)
         outgoingAttachments.start(scope)
         router.start()
+        networkPolicyLoader.start(scope)
+        releaseFeedLoader.start(scope)
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.STARTED,
@@ -577,6 +618,7 @@ internal class NodeGraph(
         syncCoordinator.start(scope)
         filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
+        deviceServicesPublisher.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
         // deferred rows land on the next GLOBAL commit anyway.
         onProgress(BootProgress(BootPhase.FOLDS, 0, 0))
@@ -603,7 +645,7 @@ internal class NodeGraph(
         } finally {
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.
-            media.stop()
+            media?.stop()
             // After the router too, whose push sends it cancelled and joined.
             pushHttp.close()
         }

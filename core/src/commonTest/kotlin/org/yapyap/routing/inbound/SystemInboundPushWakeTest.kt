@@ -31,6 +31,8 @@ class SystemInboundPushWakeTest {
         override suspend fun onSpaceOffer(offer: SpaceOfferPayload.Offer, sourceDevice: PeerId): InboundHandleResult =
             error("not used")
 
+        override suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult = error("not used")
+
         override suspend fun onSyncRequested(request: SyncPayload.Request, sourceDevice: PeerId): InboundHandleResult =
             error("not used")
     }

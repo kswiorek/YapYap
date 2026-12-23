@@ -31,6 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
@@ -40,6 +42,7 @@ import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
@@ -101,6 +104,7 @@ internal class DefaultWebRtcBackend(
     private val engine: WebRtcEngine,
     private val networkMonitor: NetworkMonitor?,
     private val mediaTracks: MediaTracks,
+    private val iceServerSource: IceServerSource,
 ) : WebRtcBackend {
 
     private val outgoingSignalFlow = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
@@ -260,7 +264,7 @@ internal class DefaultWebRtcBackend(
         session.signalMutex.withLock {
             if (session.disposed.value) return
             val label = envelopeChannelLabel(local, target)
-            val channel = session.peerConnection.createDataChannel(label) { envelopeChannel(config.value) }
+            val channel = session.peerConnection.createDataChannel(label) { reliableChannel() }
             // Its Open may already have been handled as an inbound channel's.
             if (session.lookup(channel) == null) {
                 val tracked = session.track(channel, label)
@@ -299,15 +303,23 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    private fun iceServers(): List<WebRtc.IceServer> =
-        config.value.iceServers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
+    private suspend fun createConnection(servers: List<WebRtcIceServerConfig>): WebRtcPeerConnection =
+        engine.createPeerConnection {
+            iceServers = iceServers(servers)
+            // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
+            dataChannelEventsReplay = EVENT_BUFFER
+            iceCandidatesReplay = EVENT_BUFFER
+        }
+
+    private fun iceServers(servers: List<WebRtcIceServerConfig>): List<WebRtc.IceServer> =
+        servers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
 
     private suspend fun probeOnce() {
         val current = config.value
         val result = try {
             probeReachability(
                 engine,
-                iceServers(),
+                iceServers(config.value.iceServers),
                 current.reachabilityProbeTimeout,
             )
         } catch (e: Exception) {
@@ -380,7 +392,7 @@ internal class DefaultWebRtcBackend(
         val id = FileChannelId(target, "$FILE_CHANNEL_PREFIX${Uuid.random()}")
         session.signalMutex.withLock {
             if (session.disposed.value) error("Session disposed for target: $target")
-            val channel = session.peerConnection.createDataChannel(id.label) { fileChannel() }
+            val channel = session.peerConnection.createDataChannel(id.label) { reliableChannel() }
             // Its Open may already have been handled as an inbound channel's (attached, Adding and Active sent).
             if (session.lookup(channel) == null) {
                 val tracked = session.track(channel, id.label)
@@ -1044,12 +1056,26 @@ internal class DefaultWebRtcBackend(
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
-        val iceServers = iceServers()
-        val pc = engine.createPeerConnection {
-            this.iceServers = iceServers
-            // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
-            dataChannelEventsReplay = EVENT_BUFFER
-            iceCandidatesReplay = EVENT_BUFFER
+        // A failed read of the offered servers only leaves the session with the configured ones.
+        val offered = guarded(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.OFFERED_ICE_SERVERS_UNAVAILABLE,
+            message = "Offered ICE servers unavailable, using the configured ones",
+            level = LogLevel.WARN,
+        ) { iceServerSource.offeredIceServers() }.orEmpty()
+        val configured = config.value.iceServers
+        val pc = try {
+            createConnection(configured + offered)
+        } catch (e: Exception) {
+            if (e is CancellationException || offered.isEmpty()) throw e
+            // The native side refuses the whole list for one server it dislikes; a member's offer must not cost the link.
+            AppLog.warn(
+                component = LogComponent.WEBRTC_BACKEND,
+                event = LogEvent.OFFERED_ICE_SERVERS_UNAVAILABLE,
+                message = "WebRTC refused the offered ICE servers, using the configured ones",
+                fields = mapOf("error" to e.toString()),
+            )
+            createConnection(configured)
         }
         val sessionScope = CoroutineScope(
             backendScope.coroutineContext + SupervisorJob(backendScope.coroutineContext[Job])
@@ -1349,9 +1375,8 @@ internal class DefaultWebRtcBackend(
     }
 
     private fun requirePayloadFits(payload: ByteArray) {
-        val maxPayloadBytes = config.value.maxPayloadBytes
-        if (payload.size > maxPayloadBytes) {
-            throw TransportException.PayloadTooLarge(sizeBytes = payload.size, limitBytes = maxPayloadBytes)
+        if (payload.size > WEBRTC_MAX_PAYLOAD_BYTES) {
+            throw TransportException.PayloadTooLarge(sizeBytes = payload.size, limitBytes = WEBRTC_MAX_PAYLOAD_BYTES)
         }
     }
 
@@ -1636,22 +1661,11 @@ private inline fun closeQuietly(what: String, close: () -> Unit) {
 }
 
 /**
- * Envelope channel parameters: ordering and loss limits follow [config]. Messages a channel receives
- * wait in an unbounded buffer, never dropped.
+ * Every data channel's parameters, envelope and file alike: reliable (ordered, no retransmit or lifetime limit), as
+ * the protocol assumes. Messages a channel receives wait in an unbounded buffer, never dropped: the outbox caps and
+ * the file fetch's credit window bound what a peer sends.
  */
-internal fun WebRtcDataChannelOptions.envelopeChannel(config: WebRtcBackendConfig) {
-    ordered = config.orderedDataChannel
-    maxRetransmits = config.maxRetransmits
-    maxPacketLifeTime = config.maxPacketLifeTimeMs?.milliseconds
-    receiveOptions = { capacity = Channel.UNLIMITED }
-}
-
-/**
- * File channel parameters: always reliable (ordered, no retransmit or lifetime limit) whatever the
- * config says. Messages a channel receives wait in an unbounded buffer, never dropped: the file
- * fetch's credit window bounds what a peer sends.
- */
-internal fun WebRtcDataChannelOptions.fileChannel() {
+internal fun WebRtcDataChannelOptions.reliableChannel() {
     ordered = true
     receiveOptions = { capacity = Channel.UNLIMITED }
 }

@@ -1,0 +1,73 @@
+package org.yapyap.gui.session
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import org.yapyap.composeapp.R
+import org.yapyap.config.AvailableUpdate
+import org.yapyap.config.ReleaseAsset
+import org.yapyap.orchestrator.OrchestratorState
+
+private const val UPDATES_CHANNEL = "updates"
+private const val PREFS = "updates"
+private const val NOTIFIED_VERSION = "notifiedVersion"
+
+/** The user installs an APK from the release's page; Android replaces the app and ends its process itself. */
+object AndroidUpdater : AppUpdater {
+    override val method = UpdateMethod.RELEASE_PAGE
+    override suspend fun installedOverRunning(): String? = null
+    override fun restart() = Unit
+    override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) = Unit
+}
+
+/**
+ * Posts one notification per new version while the node runs, with or without a screen; tapping it opens the release's
+ * page. Which version it told about is kept, so a restart does not repeat it.
+ */
+class AndroidUpdateNotifier(private val context: Context, private val session: YapSession) {
+    private val told = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun start() {
+        AndroidNotifications.createChannel(
+            context,
+            UPDATES_CHANNEL,
+            NotificationManagerCompat.IMPORTANCE_LOW,
+            R.string.channel_updates,
+            R.string.channel_updates_desc,
+        )
+        session.scope.launch {
+            session.orchestratorFlow.filterNotNull().collectLatest { orchestrator ->
+                orchestrator.state.collectLatest { state ->
+                    if (state != OrchestratorState.Running) return@collectLatest
+                    val runtime = runGuarded { orchestrator.runtime() }.getOrNull() ?: return@collectLatest
+                    runtime.updates.filterNotNull().collect(::notify)
+                }
+            }
+        }
+    }
+
+    private fun notify(update: AvailableUpdate) {
+        if (told.getString(NOTIFIED_VERSION, null) == update.version || !context.mayPostNotifications()) return
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(Intent.ACTION_VIEW, Uri.parse(update.releaseUrl)),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, UPDATES_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.update_title, update.version))
+            .setContentText(context.getString(R.string.update_text))
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        NotificationManagerCompat.from(context).notify(AndroidNotifications.UPDATE_NOTIFICATION_ID, notification)
+        told.edit().putString(NOTIFIED_VERSION, update.version).apply()
+    }
+}

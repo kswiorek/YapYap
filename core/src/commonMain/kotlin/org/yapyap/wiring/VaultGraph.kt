@@ -114,9 +114,6 @@ internal class VaultGraph private constructor(
             )
             configStore.start(platform.configFileWatcher(layout.userSettingsFile), scope)
 
-            // TODO: [Sprint 7] fetch NetworkPolicy from clearnet API and call
-            //   configStore.applyNetwork(fetched) before backends read the derived config.
-
             val keyStore = DefaultKeyStore(platform.keyringSessionFactory)
             val cryptoProvider = DefaultCryptoProvider()
             val masterKey = DefaultMasterKeyProvider(keyStore, cryptoProvider).getOrCreate()

@@ -1,0 +1,9 @@
+# Upgrades the relay's package alone from the YapYap repository; the package's own script restarts the relay.
+[Unit]
+Description=Update the YapYap headless relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/yapyap-relay/update

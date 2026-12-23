@@ -43,4 +43,7 @@ public sealed interface GlobalEventRefusal {
      *  carry gates the admin path cannot: the owner-handover successor and the
      *  last-device recovery key. */
     public data object SelfServiceRequired : GlobalEventRefusal
+
+    /** A network policy url that is neither empty nor https, or longer than the event allows. */
+    public data object InvalidPolicyUrl : GlobalEventRefusal
 }

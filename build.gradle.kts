@@ -7,6 +7,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform) apply false
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.kotlinMultiplatform) apply false
+    alias(libs.plugins.kotlinJvm) apply false
 }
 
 // JNI/JNA natives loaded by Skiko and SQLite JDBC use System.load; JDK 25 warns unless native access is enabled.

@@ -23,48 +23,112 @@ internal class DefaultPacketOutbox(
     override suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
         withContext(dbDispatcher) {
-            val envelopeBlob = envelope.encode()
-            queries.insertOutbox(
-                packet_id = envelope.packetId,
-                target_device_id = envelope.target.id,
-                target_onion_address = targetEndpoint?.onionAddress,
-                target_onion_port = targetEndpoint?.port?.toLong(),
-                is_relay = relayMessage,
-                relay_backup = relayBackup.code,
-                retry_count = 0,
-                expires_at = envelope.expiresAt,
-                last_attempt_at = envelope.createdAt,
-                envelope_blob = envelopeBlob,
-                blob_size = envelopeBlob.size.toLong(),
-                next_retry_at = nextRetryAt,
-                tag_kind = tag?.kind?.code,
-                tag_id = tag?.columnId,
-                retry_class = retryClass.code,
-            )
-            AppLog.debug(
-                component = LogComponent.DATABASE,
-                event = LogEvent.OUTBOX_ENQUEUED,
-                message = "Enqueued packet to outbox",
-                fields = mapOf(
-                    "packetId" to envelope.packetId,
-                    "packetType" to envelope.packetType,
-                    "target" to envelope.target,
-                    "hasEndpointOverride" to (targetEndpoint != null),
-                    "isRelay" to relayMessage,
-                    "nextRetryAt" to nextRetryAt,
-                    "expiresAt" to envelope.expiresAt,
-                    "blobSize" to envelopeBlob.size,
-                    "tag" to tag,
-                ),
+            insert(
+                envelopeBlob = envelope.encode(),
+                envelope = envelope,
+                nextRetryAt = nextRetryAt,
+                relayMessage = false,
+                targetEndpoint = targetEndpoint,
+                relayBackup = relayBackup,
+                tag = tag,
+                retryClass = retryClass,
             )
         }
+    }
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean =
+        withContext(dbDispatcher) {
+            val envelopeBlob = envelope.encode()
+            if (envelopeBlob.size > budgetBytes) return@withContext false
+            database.transaction {
+                evictRelayCopiesTo(budgetBytes - envelopeBlob.size)
+                insert(
+                    envelopeBlob = envelopeBlob,
+                    envelope = envelope,
+                    nextRetryAt = nextRetryAt,
+                    relayMessage = true,
+                    targetEndpoint = null,
+                    relayBackup = RelayBackup.NONE,
+                    tag = null,
+                    retryClass = RetryClass.STANDARD,
+                )
+            }
+            true
+        }
+
+    /**
+     * Deletes relay copies in the prune order (soonest expiry first) until they total at most [maxBytes]; returns how
+     * many went. Runs inside the caller's transaction.
+     */
+    private fun evictRelayCopiesTo(maxBytes: Long): Int {
+        val overflow = queries.getCacheSize().executeAsOne() - maxBytes
+        if (overflow <= 0) return 0
+        val victims = mutableListOf<Uuid>()
+        var freed = 0L
+        for (row in queries.listRelayEvictionCandidates().executeAsList()) {
+            if (freed >= overflow) break
+            victims += row.packet_id
+            freed += row.blob_size
+        }
+        queries.deleteByPacketIds(victims)
+        AppLog.info(
+            component = LogComponent.DATABASE,
+            event = LogEvent.OUTBOX_RELAY_EVICTED,
+            message = "Evicted relay copies over the pledge",
+            fields = mapOf("evictedCount" to victims.size, "maxBytes" to maxBytes),
+        )
+        return victims.size
+    }
+
+    private fun insert(
+        envelopeBlob: ByteArray,
+        envelope: BinaryEnvelope,
+        nextRetryAt: Instant,
+        relayMessage: Boolean,
+        targetEndpoint: TorEndpoint?,
+        relayBackup: RelayBackup,
+        tag: OutboxTag?,
+        retryClass: RetryClass,
+    ) {
+        queries.insertOutbox(
+            packet_id = envelope.packetId,
+            target_device_id = envelope.target.id,
+            target_onion_address = targetEndpoint?.onionAddress,
+            target_onion_port = targetEndpoint?.port?.toLong(),
+            is_relay = relayMessage,
+            relay_backup = relayBackup.code,
+            retry_count = 0,
+            expires_at = envelope.expiresAt,
+            last_attempt_at = envelope.createdAt,
+            envelope_blob = envelopeBlob,
+            blob_size = envelopeBlob.size.toLong(),
+            next_retry_at = nextRetryAt,
+            tag_kind = tag?.kind?.code,
+            tag_id = tag?.columnId,
+            retry_class = retryClass.code,
+        )
+        AppLog.debug(
+            component = LogComponent.DATABASE,
+            event = LogEvent.OUTBOX_ENQUEUED,
+            message = "Enqueued packet to outbox",
+            fields = mapOf(
+                "packetId" to envelope.packetId,
+                "packetType" to envelope.packetType,
+                "target" to envelope.target,
+                "hasEndpointOverride" to (targetEndpoint != null),
+                "isRelay" to relayMessage,
+                "nextRetryAt" to nextRetryAt,
+                "expiresAt" to envelope.expiresAt,
+                "blobSize" to envelopeBlob.size,
+                "tag" to tag,
+            ),
+        )
     }
 
     override suspend fun remove(packetId: Uuid): OutboxEntry? =
@@ -230,47 +294,7 @@ internal class DefaultPacketOutbox(
 
     override suspend fun pruneRelayOverCapacity(maxBytes: Long): Int =
         withContext(dbDispatcher) {
-            var evicted = 0
-
-            while (true) {
-                val total = queries.getCacheSize().executeAsOne()
-                if (total <= maxBytes) break
-
-                val overflow = total - maxBytes
-
-                val victims = queries.listRelayEvictionCandidates(200).executeAsList()
-
-                var freed = 0L
-                val idsToDelete = mutableListOf<Uuid>()
-
-                for (row in victims) {
-                    idsToDelete.add(row.packet_id)
-                    freed += row.blob_size
-                    evicted++
-                    if (freed >= overflow) break
-                }
-
-                if (idsToDelete.isEmpty()) break
-
-                database.transaction {
-                    queries.deleteByPacketIds(idsToDelete)
-                }
-            }
-
-            if (evicted > 0) {
-                AppLog.info(
-                    component = LogComponent.DATABASE,
-                    event = LogEvent.OUTBOX_RELAY_EVICTED,
-                    message = "Evicted relay cache rows over capacity",
-                    fields = mapOf(
-                        "evictedCount" to evicted,
-                        "maxBytes" to maxBytes,
-                        "remainingBytes" to queries.getCacheSize().executeAsOne(),
-                    ),
-                )
-            }
-
-            evicted
+            database.transactionWithResult { evictRelayCopiesTo(maxBytes) }
         }
 
     private fun mapRowOrDrop(row: Outbox): OutboxEntry? {

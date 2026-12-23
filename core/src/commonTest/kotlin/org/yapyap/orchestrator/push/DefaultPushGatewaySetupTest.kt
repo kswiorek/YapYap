@@ -155,19 +155,14 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun configureFcm_deviceOffersAnotherService_keepsItInTheList() = runTest {
         val w = world()
-        // No second kind is known yet (kind 2 is reserved for STUN/TURN), so a committed one is stood in for.
-        val iceServers = DeviceService.Unknown(2, byteArrayOf(9))
-        val reader = object : IdentityReader by w.store {
-            override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
-                mapOf(LOCAL_DEVICE to listOfNotNull(iceServers, w.committedGateway()))
-        }
-        val setup = DefaultPushGatewaySetup(w.keyStore, w.keys, w.projector, reader, w.localIdentity, w.gateway)
+        val iceServer = DeviceService.IceServer(listOf("stun:relay.example"), null, null)
+        w.store.replaceDeviceServices(LOCAL_DEVICE, listOf(iceServer))
 
-        setup.configureFcm(FCM_CONFIG, serviceAccount())
-        setup.disable()
+        w.setup.configureFcm(FCM_CONFIG, serviceAccount())
+        w.setup.disable()
 
-        assertEquals(listOf(gateway(vapid = 1), iceServers), w.projector.publishedServices[0])
-        assertEquals(listOf<DeviceService>(iceServers), w.projector.publishedServices[1])
+        assertEquals(listOf(iceServer, gateway(vapid = 1)), w.projector.publishedServices[0])
+        assertEquals(listOf<DeviceService>(iceServer), w.projector.publishedServices[1])
     }
 
     @Test

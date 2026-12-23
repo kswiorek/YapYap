@@ -10,10 +10,12 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.PendingSyncRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.port.SyncPayloadProvider
+import org.yapyap.routing.router.DeviceRole
 
 internal class DefaultSyncPayloadProvider(
     private val messageRepository: MessageRepository,
@@ -31,8 +33,14 @@ internal class DefaultSyncPayloadProvider(
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> =
         pendingSyncRepository.syncIdsWithCandidate(account)
 
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> {
+    override suspend fun serveSync(
+        request: SyncPayload.Request,
+        requester: AccountId,
+        requesterRole: DeviceRole,
+    ): List<DagPayload> {
         val roomId = request.roomId
+        // A relay is served the global chain only: a stolen relay cannot pull its owner's rooms.
+        if (requesterRole == DeviceRole.RELAY && roomId != RoomId.GLOBAL) return emptyList()
         // Membership gate (docs/room events.md §5, narrowed to the removal boundary), decided
         // once per request by the shared RoomVisibility rule: ACTIVE members are served the
         // room; REMOVED members only their member-era history (the ancestor closure of their

@@ -80,6 +80,9 @@ internal class DefaultMedia(
     val config: MediaConfig = MediaConfig(),
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : Media, MediaTracks, CallMedia {
+    /** The WebRTC engine of this media stack, which the node's WebRTC backend borrows. */
+    val engine: WebRtcEngine get() = native.engine
+
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
 

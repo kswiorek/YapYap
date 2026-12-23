@@ -32,6 +32,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.port.MediaTracks
@@ -234,6 +235,7 @@ private class VideoPeer(val id: PeerId, scope: CoroutineScope, encoding: SenderE
         native.engine,
         networkMonitor = null,
         mediaTracks = PinnedEncodingTracks(media, encoding),
+        iceServerSource = NoOfferedIceServers,
     )
     val transport = DefaultWebRtcTransport(backend)
 }

@@ -13,6 +13,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 
 /** Read side of the `accounts`/`devices` tables for orchestrator services. */
 internal interface IdentityReader {
@@ -46,9 +47,13 @@ internal interface IdentityReader {
     /** Provisional bit of a device row (true when absent — unknown rows are unconfirmed by definition). */
     suspend fun isDeviceProvisional(deviceId: PeerId): Boolean
 
-    suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId>
+    /** The account's non-banned devices that [audience] includes. */
+    suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId>
 
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
+
+    /** The device's type as its `AddDevice` declared it, or null when the device has no row. */
+    suspend fun getDeviceType(deviceId: PeerId): DeviceType?
 
     /**
      * All accounts with their devices, any status (BANNED rows stay visible with their status) — the
@@ -60,10 +65,10 @@ internal interface IdentityReader {
     suspend fun getAllAccountIds(): Set<AccountId>
     suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey?
 
-    /**
-     * The services every device not BANNED offers, from the chain, keyed by device; a device that offers none has
-     * no entry. A service of a kind this version does not know is not among them.
-     */
+    /** The services the device's committed `SetDeviceServices` offers; empty without one. */
+    suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService>
+
+    /** The services of every confirmed ACTIVE device of an ACTIVE account: what the network offers now. */
     suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>>
 
     /** The device's push target from the chain, or null when it has none this version can use. */
@@ -117,11 +122,8 @@ internal interface IdentityWriter {
      */
     suspend fun setDeviceSignedPreKey(spk: SignedPreKey)
 
-    /**
-     * Replaces the services the device offers with [services], the fold's current list; an empty list withdraws
-     * them all. Takes known kinds only (an [DeviceService.Unknown] is refused). No-op when the device row is absent.
-     */
-    suspend fun setDeviceServices(deviceId: PeerId, services: List<DeviceService>)
+    /** Replaces the device's offered services with [services]; an empty list deletes them. */
+    suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>)
 
     /**
      * Makes [target] the device's push target, the fold's current one, or deletes it when null. Takes a known kind

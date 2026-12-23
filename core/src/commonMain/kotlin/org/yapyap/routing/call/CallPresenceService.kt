@@ -27,6 +27,7 @@ import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.link.PeerLinkUp
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.push.PushWakeDispatcher
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
@@ -61,7 +62,7 @@ internal class CallPresenceService(
         wakeOnOffline: Boolean,
     ) {
         lifecycle.requireStarted("sending call presence")
-        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets)
+        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
             .distinct()
         // A device without a link is skipped below; a woken one gets the snapshot when its link comes up.

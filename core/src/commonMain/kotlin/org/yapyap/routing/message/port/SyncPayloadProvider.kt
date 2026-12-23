@@ -4,6 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.SyncPayload
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Message pull content, supplied from above the router: what is missing, which accounts may hold
@@ -30,8 +31,9 @@ internal interface SyncPayloadProvider {
     suspend fun syncsWithCandidate(account: AccountId): List<SyncId>
 
     /**
-     * What to serve [requester] for [request]; empty when nothing is served (the request is
-     * declined). Called synchronously from inbound handling, before the packet's disposition.
+     * What to serve [requester]'s device of [requesterRole] for [request]; empty when nothing is served (the request is
+     * declined; a relay is served the global chain only). Called synchronously from inbound handling, before the
+     * packet's disposition.
      */
-    suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload>
+    suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload>
 }

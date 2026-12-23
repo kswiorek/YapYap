@@ -827,16 +827,23 @@ Rules for every phase:
 
 Paths below are under `core/src/commonMain/kotlin/org/yapyap/` unless they start with `composeApp` or `androidApp`.
 
-### - [ ] Phase 0: merge `headless` (owner, D31)
+### - [x] Phase 0: merge `headless` (owner, D31), done 2026-12-23
 
-1. Both branches define `SetDeviceServices` (kind 9 on `mobile`, 11 on `headless`) and a `device_services` table. Keep
-   one event and one table with both entry kinds, `PushGateway` and `IceServer`.
-2. Both have a migration 8. Renumber one.
-3. `DeviceServicesPublisher` publishes the push entry too, and takes over the reconcile step of `PushGatewayBootstrap`.
-4. `docs/headless/plan.md` §9.3 and H8 describe the same merge from the other side. H8 may stay open until phase 2
-   settles the entry's shape.
+`headless` reached `master` and shipped in v0.4.0, so its format stayed as released and the push parts, never released,
+moved around it:
 
-**Done when:** the merged tree passes the checks, and a relay and a desktop read each other's services.
+1. One `SetDeviceServices` event (kind 11) and one `device_services` table. `IceServer` keeps entry kind 1, and
+   `PushGateway` became kind 2. `SetPushTarget` stays kind 10.
+2. Migration 8 is the released one. `device_push_targets` is migration 9.
+3. `DeviceServicesPublisher` is the only publisher of the list: the ICE server from the settings and the push-gateway
+   entry are each changed without touching the other.
+4. The relay's trimmed Java runtime gained `java.net.http`, which the push senders' HTTP client needs.
+5. The release feed (`tools/pages/release-feed.jq`) takes the play flavor's APK, and still the unflavored one of releases
+   up to 0.4. It publishes nothing for any platform while an expected file is missing.
+
+Left for phase 2: `DeviceServicesPublisher` takes over the reconcile step of `PushGatewayBootstrap` when the import goes,
+and H8 in `docs/headless/plan.md` closes with it. **Kinds 11 and 12, entry kind 1 and migration 8 are released: don't
+change them.** Not checked yet: a real relay and a desktop reading each other's services.
 
 ### - [ ] Phase 1: constants to config (D30)
 
@@ -1091,7 +1098,7 @@ publisher could run a provider. `PushTarget` can gain an APNs kind.
 
 ## What is built today
 
-From P0–P9, on `mobile` at `ad67682a`. It works in tests and on emulators; no wake has reached a real phone.
+From P0–P9, on `mobile` at `ad67682a`, plus phase 0's merge. It works in tests and on emulators; no wake has reached a real phone.
 
 | Part                                                                              | Fate                                  |
 |-----------------------------------------------------------------------------------|---------------------------------------|

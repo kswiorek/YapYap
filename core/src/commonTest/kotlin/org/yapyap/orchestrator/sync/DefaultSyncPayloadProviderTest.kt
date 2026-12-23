@@ -16,6 +16,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.FakePendingSyncRepository
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.epochSeconds
@@ -84,10 +85,20 @@ class DefaultSyncPayloadProviderTest {
         val result =
             provider.serveSync(
                 syncRequest(missingIds = listOf(m2.messageId), knownIds = listOf(m0.messageId)),
-                remoteAccount
+                remoteAccount, DeviceRole.USER
             )
 
         assertEquals(listOf(m1.messageId, m2.messageId), result.map { it.messageId })
+    }
+
+    @Test
+    fun relayRequester_roomOtherThanGlobal_servedNothing() = runTest {
+        val m0 = textMsg(prevIds = emptyList())
+        seed(m0)
+
+        val result = provider.serveSync(syncRequest(missingIds = listOf(m0.messageId), knownIds = emptyList()), remoteAccount, DeviceRole.RELAY)
+
+        assertEquals(emptyList(), result)
     }
 
     @Test
@@ -100,7 +111,7 @@ class DefaultSyncPayloadProviderTest {
         val result =
             provider.serveSync(
                 syncRequest(missingIds = listOf(m2.messageId), knownIds = listOf(m1.messageId)),
-                remoteAccount
+                remoteAccount, DeviceRole.USER
             )
 
         assertEquals(listOf(m2.messageId), result.map { it.messageId })
@@ -114,7 +125,11 @@ class DefaultSyncPayloadProviderTest {
         seed(m0); seed(m1); seed(m2)
 
         val result =
-            provider.serveSync(syncRequest(missingIds = listOf(m2.messageId), knownIds = emptyList()), remoteAccount)
+            provider.serveSync(
+                syncRequest(missingIds = listOf(m2.messageId), knownIds = emptyList()),
+                remoteAccount,
+                DeviceRole.USER,
+            )
 
         assertEquals(listOf(m0.messageId, m1.messageId, m2.messageId), result.map { it.messageId })
     }
@@ -130,7 +145,7 @@ class DefaultSyncPayloadProviderTest {
         val result =
             provider.serveSync(
                 syncRequest(missingIds = listOf(m3.messageId), knownIds = listOf(m0.messageId)),
-                remoteAccount
+                remoteAccount, DeviceRole.USER
             )
 
         val ids = result.map { it.messageId }
@@ -144,7 +159,7 @@ class DefaultSyncPayloadProviderTest {
         val result =
             provider.serveSync(
                 syncRequest(missingIds = listOf(MessageId(Uuid.random())), knownIds = emptyList()),
-                remoteAccount
+                remoteAccount, DeviceRole.USER
             )
 
         assertTrue(result.isEmpty())
@@ -158,7 +173,7 @@ class DefaultSyncPayloadProviderTest {
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(foreign.messageId), knownIds = emptyList()),
-            remoteAccount
+            remoteAccount, DeviceRole.USER
         )
 
         assertTrue(result.isEmpty())
@@ -175,7 +190,7 @@ class DefaultSyncPayloadProviderTest {
         val result =
             provider.serveSync(
                 syncRequest(missingIds = listOf(m2.messageId), knownIds = listOf(m0.messageId)),
-                remoteAccount
+                remoteAccount, DeviceRole.USER
             )
 
         assertEquals(listOf(m2.messageId), result.map { it.messageId })
@@ -197,7 +212,7 @@ class DefaultSyncPayloadProviderTest {
         )
         val result = limitedProvider.serveSync(
             syncRequest(missingIds = listOf(m3.messageId), knownIds = emptyList()),
-            remoteAccount
+            remoteAccount, DeviceRole.USER
         )
 
         assertEquals(2, result.size)
@@ -211,7 +226,7 @@ class DefaultSyncPayloadProviderTest {
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(m0.messageId), knownIds = emptyList()),
-            outsider
+            outsider, DeviceRole.USER
         )
 
         assertTrue(result.isEmpty())
@@ -242,7 +257,7 @@ class DefaultSyncPayloadProviderTest {
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(m2.messageId), knownIds = emptyList()),
-            remoteAccount,
+            remoteAccount, DeviceRole.USER,
         )
 
         // The removal event itself plus member-era history serve; post-removal content does not.
@@ -275,7 +290,7 @@ class DefaultSyncPayloadProviderTest {
                 missingIds = listOf(after.messageId, block.messageId, m1.messageId, side.messageId),
                 knownIds = emptyList(),
             ),
-            remoteAccount,
+            remoteAccount, DeviceRole.USER,
         )
 
         assertEquals(setOf(m0.messageId, m1.messageId, side.messageId), result.map { it.messageId }.toSet())
@@ -297,7 +312,7 @@ class DefaultSyncPayloadProviderTest {
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(block.messageId), knownIds = emptyList()),
-            remoteAccount,
+            remoteAccount, DeviceRole.USER,
         )
 
         assertTrue(result.isEmpty())
@@ -323,7 +338,7 @@ class DefaultSyncPayloadProviderTest {
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(sibling.messageId), knownIds = emptyList()),
-            remoteAccount,
+            remoteAccount, DeviceRole.USER,
         )
 
         assertEquals(setOf(m0.messageId, removal.messageId), result.map { it.messageId }.toSet())

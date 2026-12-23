@@ -1,0 +1,29 @@
+# The headless relay as a container image (docs/headless/plan.md §11, H6), for aarch64 and x86_64 alike.
+# Context: the relay's distribution, `./gradlew :headless:installDist` → headless/build/install/yapyap-relay.
+#   podman build -f headless/packaging/Containerfile -t yapyap-relay headless/build/install/yapyap-relay
+#   (add --platform linux/arm64 for a Raspberry Pi; the jars are the same, the base images are multi-arch)
+
+# A runtime with only the modules the relay's classpath uses (jdeps), no java.desktop.
+FROM docker.io/library/eclipse-temurin:21-jdk AS runtime
+RUN jlink \
+      --add-modules java.base,java.management,java.naming,java.net.http,java.sql,jdk.crypto.ec,jdk.unsupported \
+      --strip-debug --no-man-pages --no-header-files --compress=zip-6 --generate-cds-archive \
+      --output /opt/jre
+
+FROM docker.io/library/debian:bookworm-slim
+RUN useradd --system --home-dir /var/lib/yapyap --shell /usr/sbin/nologin yapyap \
+ && mkdir -p /var/lib/yapyap/data /var/lib/yapyap-keys \
+ && chown -R yapyap:yapyap /var/lib/yapyap /var/lib/yapyap-keys \
+ && chmod 700 /var/lib/yapyap-keys
+COPY --from=runtime /opt/jre /opt/jre
+COPY . /opt/yapyap-relay
+ENV JAVA_HOME=/opt/jre \
+    LANG=C.UTF-8 \
+    PATH=/opt/yapyap-relay/bin:/opt/jre/bin:$PATH \
+    # Class data sharing for start-up time: the archive is written on the first exit and reused after.
+    JAVA_OPTS="-XX:SharedArchiveFile=/var/lib/yapyap/relay.jsa -XX:+AutoCreateSharedArchive -Xlog:cds=off"
+USER yapyap
+# The data (database, Tor state, settings) and the key file, kept apart (plan §6).
+VOLUME ["/var/lib/yapyap", "/var/lib/yapyap-keys"]
+ENTRYPOINT ["yapyap-relay"]
+CMD ["run"]

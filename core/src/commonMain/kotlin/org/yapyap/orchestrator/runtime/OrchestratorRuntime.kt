@@ -2,6 +2,8 @@ package org.yapyap.orchestrator.runtime
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.config.AvailableUpdate
+import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
@@ -106,6 +108,9 @@ public interface OrchestratorRuntime {
 
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
+
+    /** The release newer than this build, once the feed names one; null while there is none or updates are the store's. */
+    public val updates: StateFlow<AvailableUpdate?>
     // sync added in a later sprint
 }
 
@@ -124,10 +129,12 @@ internal class DefaultOrchestratorRuntime(
     deliveryRepository: MessageDeliveryRepository,
     causalHoldRepository: CausalHoldRepository,
     localIdentity: LocalIdentity,
-    maxTextMessageBytes: StateFlow<Int>,
-    maxContentBytes: StateFlow<Int>,
+    maxTextMessageBytes: Int,
+    maxContentBytes: Int,
     orchestratorConfig: StateFlow<OrchestratorConfig>,
     userSettings: UserSettings,
+    networkPolicy: StateFlow<NetworkPolicyStatus>,
+    override val updates: StateFlow<AvailableUpdate?>,
     onboardingProvider: OnboardingProvider,
     identityReader: IdentityReader,
     identityProvisioning: IdentityProvisioning,
@@ -181,7 +188,7 @@ internal class DefaultOrchestratorRuntime(
         deliveryRepository = deliveryRepository,
         causalHoldRepository = causalHoldRepository,
         localIdentity = localIdentity,
-        maxTextBytes = maxTextMessageBytes,
+        maxTextMessageBytes = maxTextMessageBytes,
         maxContentBytes = maxContentBytes,
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
@@ -211,7 +218,7 @@ internal class DefaultOrchestratorRuntime(
         projector = globalEventProjector,
     )
 
-    override val config = DefaultConfigService(userSettings)
+    override val config = DefaultConfigService(userSettings, networkPolicy)
 
     override val rooms = DefaultRoomService(
         projector = roomEventProjector,

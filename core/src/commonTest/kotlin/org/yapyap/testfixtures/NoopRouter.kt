@@ -16,6 +16,7 @@ import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.AccountReach
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.BootstrapPacketEvent
@@ -45,6 +46,7 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
+        audience: Audience,
         wakeOnOffline: Boolean,
     ): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)

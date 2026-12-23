@@ -4,6 +4,7 @@ package org.yapyap.gui.state
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
+import org.yapyap.config.AvailableUpdate
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.media.ProfileImageKind
 import org.yapyap.gui.platform.LocalFile
@@ -377,6 +379,7 @@ class SpacesControllerTest {
             override val calls: CallService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
             override val push: PushService get() = error(UNUSED)
+            override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
         }
         val items = MutableStateFlow(rooms.map { it.item })
         val images = ImageDoubles()

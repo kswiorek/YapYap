@@ -81,6 +81,7 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.RecordingFcmClient
@@ -569,6 +570,7 @@ class CallAudioLiveIntegrationTest {
                 native.engine,
                 networkMonitor = null,
                 mediaTracks = media,
+                iceServerSource = NoOfferedIceServers,
             )
         )
 
@@ -634,8 +636,8 @@ class CallAudioLiveIntegrationTest {
             torTransport = tor,
             webRtcTransport = webRtc,
             torPeers = testTorPeers(identity, tor),
-            transportLimits = MutableStateFlow(testTransportLimits()),
-            fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
+            transportLimits = testTransportLimits(),
+            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
             envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
             clock = clock,
             routerConfig = MutableStateFlow(RouterConfig()),

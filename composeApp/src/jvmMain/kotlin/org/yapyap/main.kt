@@ -60,6 +60,7 @@ import org.yapyap.gui.platform.desktopPushToTalkHook
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
+import org.yapyap.gui.session.DesktopUpdater
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.YapSession
@@ -139,12 +140,14 @@ fun main(args: Array<String>) {
     val wayland = preferWaylandToolkit()
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
     val prefs = PrefsFile(dataDir)
-    val session = YapSession(
+    lateinit var session: YapSession
+    session = YapSession(
         orchestratorFactory = OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT, cli.loopback, cli.keyringNamespace),
         dataDirectory = dataDir,
         notificationSink = platformNotificationSink(),
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
+        updater = DesktopUpdater.ofThisProcess(args.toList()) { next -> closeThen(session, next) },
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )
@@ -499,6 +502,17 @@ private fun beginShutdown(session: YapSession, exit: () -> Unit) {
         } finally {
             exit()
         }
+    }
+}
+
+/** Closes the app like its window does, and runs [next] (starting what replaces it) once the node has stopped. */
+private fun closeThen(session: YapSession, next: () -> Unit) {
+    SwingUtilities.invokeLater { Frame.getFrames().forEach { it.isVisible = false } }
+    beginShutdown(session) {
+        runGuarded { next() }
+        // As openWaylandWindow's close: JBR's Wayland frames are disposed on the event thread before the exit.
+        if (waylandToolkit) SwingUtilities.invokeAndWait { Frame.getFrames().forEach { it.dispose() } }
+        exitProcess(0)
     }
 }
 

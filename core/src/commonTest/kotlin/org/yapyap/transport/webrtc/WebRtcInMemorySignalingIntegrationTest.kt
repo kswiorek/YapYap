@@ -1,5 +1,7 @@
 package org.yapyap.transport.webrtc
 
+import org.yapyap.transport.webrtc.backend.WEBRTC_MAX_PAYLOAD_BYTES
+import io.ktor.client.webrtc.WebRtc
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +27,12 @@ import kotlinx.coroutines.yield
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
@@ -38,6 +42,8 @@ import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.network.NetworkState
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
@@ -45,6 +51,7 @@ import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -73,9 +80,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -148,6 +155,60 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
     }
 
+    /** The native side refuses a TURN server without credentials, and with it every other server of the list. */
+    @Test
+    fun openSession_offeredServerTheNativeSideRefuses_stillOffersWithTheConfiguredOnes() = runBlocking<Unit> {
+        val peerA = PeerId("a".repeat(64))
+        val engine = testWebRtcEngine()
+        val refused = listOf(WebRtcIceServerConfig(listOf("turn:relay.example:3478")))
+        val alice = DefaultWebRtcTransport(
+            DefaultWebRtcBackend(
+                MutableStateFlow(WebRtcBackendConfig()),
+                engine,
+                networkMonitor = null,
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = IceServerSource { refused },
+            ),
+        )
+        try {
+            assertFails {
+                engine.createPeerConnection { iceServers = refused.map { WebRtc.IceServer(it.urls, it.username, it.password) } }
+            }
+            alice.start(peerA)
+            withTimeout(20.seconds) {
+                coroutineScope {
+                    val offer = async { alice.outgoingSignals.first { it.signal.kind == WebRtcSignalKind.OFFER } }
+                    yield()
+                    alice.openSession(PeerId("b".repeat(64)))
+                    offer.await()
+                }
+            }
+        } finally {
+            runCatching { alice.stop() }
+            engine.close()
+        }
+    }
+
+    /** What [DeviceService.IceServer.usable] lets through must be what the native side takes. */
+    @Test
+    fun usableIceServers_areAcceptedByTheNativeSide() = runBlocking {
+        val engine = testWebRtcEngine()
+        try {
+            for (url in listOf(
+                "stun:relay.example", "stun:10.0.0.1:3478", "stun:[2001:db8::1]:3478", "turn:relay.example",
+                "turn:relay.example:3478?transport=udp", "turns:relay.example:5349?transport=tcp", "stun:my-host.example:65535",
+            )) {
+                val server = DeviceService.IceServer(listOf(url), "user", "secret")
+                assertTrue(server.usable, url)
+                engine.createPeerConnection {
+                    iceServers = listOf(WebRtc.IceServer(server.urls, server.username, server.credential))
+                }.close()
+            }
+        } finally {
+            engine.close()
+        }
+    }
+
     /**
      * Delivers the largest envelope the configured limit admits
      * (`maxPayloadBytes - ENCODED_OVERHEAD_BYTES - routingHeader`). Retried with fresh packet ids: the first
@@ -162,9 +223,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -173,7 +234,7 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val routingHeader = MessageHeader(origin = peerA, finalTarget = peerB).encode()
         val payload =
-            ByteArray(size = WebRtcBackendConfig().maxPayloadBytes - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size) { (it % 251).toByte() }
+            ByteArray(size = WEBRTC_MAX_PAYLOAD_BYTES - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size) { (it % 251).toByte() }
         try {
             alice.start(peerA)
             bob.start(peerB)
@@ -258,9 +319,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -268,7 +329,7 @@ class WebRtcInMemorySignalingIntegrationTest {
         val relayJobs = mutableListOf<Job>()
 
         // Payload alone hits the limit, so the encoded envelope exceeds it.
-        val payload = ByteArray(size = WebRtcBackendConfig().maxPayloadBytes) { (it % 251).toByte() }
+        val payload = ByteArray(size = WEBRTC_MAX_PAYLOAD_BYTES) { (it % 251).toByte() }
         try {
             alice.start(peerA)
             bob.start(peerB)
@@ -307,7 +368,7 @@ class WebRtcInMemorySignalingIntegrationTest {
             }
             // The limit applies to the on-wire message (encoded envelope), not the payload.
             assertEquals(out.encode().size, failure.sizeBytes)
-            assertEquals(WebRtcBackendConfig().maxPayloadBytes, failure.limitBytes)
+            assertEquals(WEBRTC_MAX_PAYLOAD_BYTES, failure.limitBytes)
         } finally {
             relayJobs.forEach { it.cancel() }
             relayScope.cancel()
@@ -333,9 +394,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -410,7 +471,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -419,7 +481,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -493,14 +556,15 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
             DefaultWebRtcBackend(
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -587,7 +651,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -596,7 +661,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -658,7 +724,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -667,7 +734,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -727,11 +795,11 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT))
         val aliceEngine = testWebRtcEngine()
         val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -792,10 +860,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         val dropOffers = MutableStateFlow(false)
@@ -870,10 +938,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
 
         val phase = MutableStateFlow(RelayPhase.PASS)
         val aliceOfferLost = MutableStateFlow(false)
@@ -1341,7 +1409,7 @@ class WebRtcInMemorySignalingIntegrationTest {
     private class TestPeer(config: StateFlow<WebRtcBackendConfig>, monitor: NetworkMonitor? = null) {
         val engine = testWebRtcEngine()
         val transport = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, engine, networkMonitor = monitor, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, engine, networkMonitor = monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         fun signals() = transport.outgoingSignals.map { it.signal }

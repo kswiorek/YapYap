@@ -90,7 +90,7 @@ internal class FileInboundHandler(
         val shape = header.shape
         val admissible = shape.isAcceptable() &&
                 shape.byteTo <= ctx.routerConfig.value.smallFileMaxBytes &&
-                env.content.size in 1..ctx.fileLimits.value.maxSealBytes
+                env.content.size in 1..ctx.fileLimits.maxSealBytes
         if (!admissible) return declined()
         return sinkFor(header.finalTarget).offer(env, header)
     }

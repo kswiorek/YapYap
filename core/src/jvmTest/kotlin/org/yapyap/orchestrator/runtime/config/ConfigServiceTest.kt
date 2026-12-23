@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -13,6 +14,7 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import kotlinx.io.writeString
 import org.yapyap.config.ConfigValue
+import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.config.NumberSetting
 import org.yapyap.config.PeriodSetting
 import org.yapyap.config.UpdateResult
@@ -26,6 +28,7 @@ import org.yapyap.wiring.PeriodField
 import org.yapyap.wiring.RuntimeConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
@@ -48,8 +51,6 @@ class ConfigServiceTest {
 
     private fun networkPeriodField(): PeriodField =
         FIELDS.filterIsInstance<PeriodField>().first { it.source == FieldSource.NETWORK }
-
-    private fun nonEditableField(): Field = FIELDS.first { it.source != FieldSource.USER }
 
     private fun defaultNumber(field: NumberField): Long =
         (field.read(RuntimeConfig()) as ConfigValue.Number).value
@@ -93,18 +94,19 @@ class ConfigServiceTest {
     }
 
     @Test
-    fun settings_exposeAllFieldsWithEditableFlags() = runBlocking {
+    fun settings_onlyUserFieldsAreEditable() = runBlocking {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val byId = service.settings.value.associateBy { it.id }
             assertEquals(FIELDS.size, byId.size)
             for (field in FIELDS) {
                 val setting = byId[field.id] ?: fail("missing setting for ${field.id}")
-                assertEquals(field.editable, setting.editable, "editable mismatch for ${field.id}")
+                assertEquals(field.source == FieldSource.USER, setting.editable, field.id)
+                assertFalse(setting.setByNetwork, "${field.id} is not set by a network")
             }
         } finally {
             scope.cancel()
@@ -118,7 +120,7 @@ class ConfigServiceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val field = userNumberField()
             val newValue = defaultNumber(field) + 1
@@ -136,7 +138,7 @@ class ConfigServiceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val field = userNumberField()
             val defaultValue = defaultNumber(field)
@@ -159,9 +161,7 @@ class ConfigServiceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
-
-            assertTrue(service.update(nonEditableField().id, ConfigValue.Number(1L)) is UpdateResult.Failure)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val userNumber = userNumberField()
             // Type mismatch → rejected by Field.write()'s type check.
@@ -177,12 +177,42 @@ class ConfigServiceTest {
     }
 
     @Test
+    fun networkField_takesTheUserFilesValue_untilThePolicySetsIt() = runBlocking {
+        val dir = newDir()
+        try {
+            val userFile = Path(dir, "userSettings.toml")
+            val store = ConfigStore(userFile, Path(dir, "state.toml"), RuntimeConfig())
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
+            val field = networkPeriodField()
+            val userValue = defaultPeriod(field) + 100.seconds
+            val policyValue = defaultPeriod(field) + 200.seconds
+
+            // The app does not change it; the user's settings file does.
+            assertTrue(service.update(field.id, ConfigValue.Period(userValue)) is UpdateResult.Failure)
+            writeFile(userFile, ConfigStore.tomlText(mapOf(field.id to ConfigValue.Period(userValue))))
+            store.onUserSettingsFileChanged()
+            awaitPeriod(service, field.id, userValue)
+
+            store.applyNetwork(mapOf(field.id to ConfigValue.Period(policyValue)))
+            awaitPeriod(service, field.id, policyValue)
+            assertTrue(service.settings.value.single { it.id == field.id }.setByNetwork)
+
+            // The policy drops the key: the user's value, kept underneath, applies again.
+            store.applyNetwork(emptyMap())
+            awaitPeriod(service, field.id, userValue)
+            assertFalse(service.settings.value.single { it.id == field.id }.setByNetwork)
+        } finally {
+            deleteRecursively(dir)
+        }
+    }
+
+    @Test
     fun applyNetwork_ignoresNonNetworkIds() = runBlocking {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val networkField = networkPeriodField()
             val userField = userNumberField()
@@ -211,7 +241,7 @@ class ConfigServiceTest {
         try {
             val userFile = Path(dir, "userSettings.toml")
             val store = ConfigStore(userFile, Path(dir, "state.toml"), RuntimeConfig())
-            val service = DefaultConfigService(store)
+            val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
 
             val field = userNumberField()
             val newValue = defaultNumber(field) + 1

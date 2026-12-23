@@ -60,17 +60,6 @@ CREATE TABLE signed_prekeys (
     FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
--- The services each device offers the network, one row per entry of its latest SetDeviceServices
--- (docs/mobile/push-notifications.md). `kind` is the entry's kind byte and `body` its wire encoding, which the
--- store decodes into a DeviceService: one table for every kind, so a new kind needs no schema change.
-CREATE TABLE device_services (
-    device_id TEXT AS PeerId NOT NULL,
-    kind INTEGER NOT NULL,
-    body BLOB NOT NULL,
-    PRIMARY KEY (device_id, kind),
-    FOREIGN KEY (device_id) REFERENCES devices(device_id)
-);
-
 -- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token or the
 -- WebPush endpoint, by `target_kind` (the PushTarget kind byte); the WebPush keys are set only for UnifiedPush.
 CREATE TABLE device_push_targets (
@@ -154,6 +143,11 @@ INSERT OR REPLACE INTO devices (
 
 selectDeviceStatusById:
 SELECT status
+FROM devices
+WHERE device_id = ?;
+
+selectDeviceTypeById:
+SELECT device_type
 FROM devices
 WHERE device_id = ?;
 
@@ -241,12 +235,12 @@ WHERE account_id = :accountId
   AND NOT EXISTS (SELECT 1 FROM room_members WHERE account_id = :accountId);
 
 selectDevicesByAccountId:
-SELECT *
+SELECT device_id
 FROM devices
-WHERE account_id = ? AND status != 'BANNED';
+WHERE account_id = :accountId AND status != 'BANNED' AND device_type IN :types;
 
 selectDevicesByAccountIds:
-SELECT device_id FROM devices WHERE account_id IN ? AND status != 'BANNED';
+SELECT device_id FROM devices WHERE account_id IN :accountIds AND status != 'BANNED' AND device_type IN :types;
 
 selectDeviceTorEndpoint:
 SELECT onion_address, onion_port
@@ -265,22 +259,45 @@ FROM devices;
 selectActiveDeviceIds:
 SELECT device_id
 FROM devices
-WHERE status != 'BANNED';
+WHERE status != 'BANNED' AND device_type IN :types;
 
-putDeviceService:
-INSERT OR REPLACE INTO device_services (device_id, kind, body) VALUES (?, ?, ?);
+-- Services a device offers the network (docs/headless/plan.md §9): the services of its last valid
+-- SetDeviceServices, one row per service kind; body is the protocol codec's encoding of that kind.
+-- Written only by the global fold's commit; removing or banning the device deletes its rows.
+CREATE TABLE device_services (
+    device_id TEXT AS PeerId NOT NULL,
+    service_kind INTEGER NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY (device_id, service_kind),
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
 
-deleteDeviceServicesForDevice:
+insertDeviceService:
+INSERT OR REPLACE INTO device_services(device_id, service_kind, body)
+VALUES (?, ?, ?);
+
+deleteDeviceServices:
 DELETE FROM device_services
 WHERE device_id = ?;
 
--- Every device's services, banned devices left out.
-selectActiveDeviceServices:
-SELECT device_services.device_id, device_services.kind, device_services.body
+deleteDeviceServicesOfAccount:
+DELETE FROM device_services
+WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?);
+
+selectDeviceServices:
+SELECT service_kind, body
 FROM device_services
-JOIN devices ON devices.device_id = device_services.device_id
-WHERE devices.status != 'BANNED'
-ORDER BY device_services.device_id, device_services.kind;
+WHERE device_id = ?
+ORDER BY service_kind;
+
+-- Services of ACTIVE devices of ACTIVE accounts: what the network offers now.
+selectActiveDeviceServices:
+SELECT s.device_id, s.service_kind, s.body
+FROM device_services s
+JOIN devices d ON d.device_id = s.device_id
+JOIN accounts a ON a.account_id = d.account_id
+WHERE d.status = 'ACTIVE' AND a.status = 'ACTIVE' AND d.provisional = 0
+ORDER BY s.device_id, s.service_kind;
 
 putDevicePushTarget:
 INSERT OR REPLACE INTO device_push_targets (

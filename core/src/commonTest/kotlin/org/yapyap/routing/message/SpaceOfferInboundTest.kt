@@ -12,6 +12,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.port.SpaceOfferIntake
@@ -80,6 +81,7 @@ class SpaceOfferInboundTest {
 
         override suspend fun onSyncRequested(request: SyncPayload.Request, sourceDevice: PeerId): InboundHandleResult =
             error("not used")
+        override suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult = error("not used")
     }
 
     @Test

@@ -178,7 +178,7 @@ internal class KmpTorBackend(
                 message = "KMP Tor backend started",
                 fields = mapOf(
                     "onionAddress" to onionAddress,
-                    "port" to config.value.defaultTorPort,
+                    "port" to TOR_ONION_PORT,
                     "onionReused" to onionReused,
                 ),
             )
@@ -214,7 +214,7 @@ internal class KmpTorBackend(
         val onionAddress = onionEntry.publicKey.address().toString().let { raw ->
             if (raw.endsWith(".onion", ignoreCase = true)) raw else "$raw.onion"
         }
-        publishedLocalEndpoint = TorEndpoint(onionAddress = onionAddress, port = config.value.defaultTorPort)
+        publishedLocalEndpoint = TorEndpoint(onionAddress = onionAddress, port = TOR_ONION_PORT)
         restartPublishVerification()
         return onionReused
     }
@@ -457,6 +457,8 @@ internal class KmpTorBackend(
             )
         }
     }
+
+    override suspend fun socksPort(): Int? = torRuntime?.let { querySocksPort(it) }
 
     override suspend fun stop() {
         acceptSocket?.safeClose()
@@ -1258,7 +1260,7 @@ internal class KmpTorBackend(
         return if (existing != null) {
             val entry = runtime.executeAsync(
                 TorCmd.Onion.Add.existing(existing) {
-                    port(config.value.defaultTorPort.toPort()) {
+                    port(TOR_ONION_PORT.toPort()) {
                         target(listener.port.toPort())
                     }
                 }
@@ -1269,7 +1271,7 @@ internal class KmpTorBackend(
         } else {
             val entry = runtime.executeAsync(
                 TorCmd.Onion.Add.new(ED25519_V3) {
-                    port(config.value.defaultTorPort.toPort()) {
+                    port(TOR_ONION_PORT.toPort()) {
                         target(listener.port.toPort())
                     }
                 }
@@ -1394,7 +1396,7 @@ internal class KmpTorBackend(
      * failure and an uncaught exception.
      */
     internal suspend fun handleInboundConnection(client: Socket) {
-        handleTorConnection(client, config.value.maxPayloadBytes, inboundFlow, inboundStreams, backendName = "Tor")
+        handleTorConnection(client, TOR_MAX_PAYLOAD_BYTES, inboundFlow, inboundStreams, backendName = "Tor")
     }
 
     private suspend fun performSocks5Handshake(

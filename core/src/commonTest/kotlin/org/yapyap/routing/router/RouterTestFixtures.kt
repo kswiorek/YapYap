@@ -90,6 +90,7 @@ import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.store.AdmitResult
 import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.FileIncomingStore
@@ -264,7 +265,7 @@ internal class FakeSyncPayloadProvider : SyncPayloadProvider {
 
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = emptyList()
 
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> =
+    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> =
         emptyList()
 }
 
@@ -879,6 +880,7 @@ internal class FakeIdentityResolverForRouter(
     val accountStatuses: MutableMap<AccountId, IdentityStatus> = mutableMapOf(),
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
+    private val relayDevices: Set<PeerId> = emptySet(),
     /** Each device's committed push target; a test may change it, as a new `SetPushTarget` would. */
     val pushTargets: MutableMap<PeerId, PushTarget> = mutableMapOf(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
@@ -927,10 +929,13 @@ internal class FakeIdentityResolverForRouter(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
         synchronized(lock) { torByPeer[deviceId] }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
-        peersByAccount[accountId].orEmpty()
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
+        peersByAccount[accountId].orEmpty().filter { audience == Audience.EVERYONE || it !in relayDevices }
 
     suspend fun getAllPeers(): List<PeerId> = peersByAccount.values.flatten().distinct()
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole =
+        if (deviceId in relayDevices) DeviceRole.RELAY else DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -950,12 +955,13 @@ internal class FakeIdentityResolverForRouter(
 
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("FakeIdentityResolverForRouter: signed prekey not stubbed")
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
-        getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
+        getAllPeers().filter {
+            (audience == Audience.EVERYONE || it !in relayDevices) && getDeviceStatus(it) != IdentityStatus.BANNED
+        }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
-
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
@@ -986,6 +992,23 @@ internal class TrackingPacketOutbox : PacketOutbox {
     val recordAttemptCalls = mutableListOf<Triple<Uuid, Instant, Instant>>()
     val setDueForTargetCalls = mutableListOf<Pair<PeerId, Instant>>()
     override suspend fun enqueue(
+        envelope: BinaryEnvelope,
+        nextRetryAt: Instant,
+        targetEndpoint: TorEndpoint?,
+        relayBackup: RelayBackup,
+        tag: OutboxTag?,
+        retryClass: RetryClass,
+    ) = store(envelope, nextRetryAt, false, targetEndpoint, relayBackup, tag, retryClass)
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean {
+        val size = envelope.encode().size.toLong()
+        if (size > budgetBytes) return false
+        pruneRelayOverCapacity(budgetBytes - size)
+        store(envelope, nextRetryAt, true, null, RelayBackup.NONE, null, RetryClass.STANDARD)
+        return true
+    }
+
+    private fun store(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
         relayMessage: Boolean,
@@ -1210,10 +1233,12 @@ internal class E2eeIdentityResolverForRouter(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
         synchronized(lock) { torByPeer[deviceId] }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersByAccount[accountId].orEmpty()
 
     suspend fun getAllPeers(): List<PeerId> = peers.keys.toList()
+
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -1242,12 +1267,11 @@ internal class E2eeIdentityResolverForRouter(
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
         local.signedPreKey.takeIf { it.id == id }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
-
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
@@ -1286,7 +1310,7 @@ internal fun buildE2eeRouterStack(
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
-        cryptoLimits = MutableStateFlow(testCryptoLimits()),
+        cryptoLimits = testCryptoLimits(),
         sessionConfig = MutableStateFlow(
             CryptoSessionConfig()
         ),
@@ -1309,7 +1333,7 @@ internal fun buildE2eeRouterStack(
 }
 
 internal class FakeFrontierSnapshotProvider : FrontierSnapshotProvider {
-    override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> = emptyList()
+    override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> = emptyList()
 }
 
 /** Call presence snapshot with no calls in progress, for router tests that never touch calls. */
@@ -1334,13 +1358,11 @@ internal fun testRoutingContext(
         torTransport = tor,
         webRtcTransport = webRtc,
         torPeers = torPeers,
-        transportLimits = MutableStateFlow(testTransportLimits()),
-        fileLimits = MutableStateFlow(
-            FileLimits(
-                chunkSizeBytes = fileChunkSize,
-                largeFileFrameBytes = fileChunkSize,
-                maxSealBytes = 64 * 1024
-            )
+        transportLimits = testTransportLimits(),
+        fileLimits = FileLimits(
+            chunkSizeBytes = fileChunkSize,
+            largeFileFrameBytes = fileChunkSize,
+            maxSealBytes = 64 * 1024
         ),
         envelopeProtections = protections,
         clock = clock,
@@ -1365,13 +1387,11 @@ internal fun testRoutingContext(
         torTransport = tor,
         webRtcTransport = webRtc,
         torPeers = torPeers,
-        transportLimits = MutableStateFlow(testTransportLimits()),
-        fileLimits = MutableStateFlow(
-            FileLimits(
-                chunkSizeBytes = fileChunkSize,
-                largeFileFrameBytes = fileChunkSize,
-                maxSealBytes = 64 * 1024
-            )
+        transportLimits = testTransportLimits(),
+        fileLimits = FileLimits(
+            chunkSizeBytes = fileChunkSize,
+            largeFileFrameBytes = fileChunkSize,
+            maxSealBytes = 64 * 1024
         ),
         envelopeProtections = protections,
         clock = clock,

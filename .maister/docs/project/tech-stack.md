@@ -132,8 +132,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
   each plus a universal one, per flavor (a debug build makes only the universal `androidApp-<flavor>-universal-debug.apk`, package
   `org.yapyap.debug` named "YapYap Debug", so it installs beside the release `org.yapyap`). `versionCode` is
-  the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 10203)
-  times ten, plus 1 for arm64 and 2 for x86_64
+  the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 1020399
+  and its beta 4 is 1020304) times ten, plus 1 for arm64 and 2 for x86_64
 - Release build (mobile plan Phase 9): R8 shrinks, optimizes and obfuscates it, resources shrunk too. The libraries
   bring their own keep rules (org.webrtc, SQLCipher, kmp-tor, WorkManager, ktor, kotlinx-serialization, coroutines,
   Coil, Media3); `androidApp/proguard-rules.pro` adds BouncyCastle's JCA provider package, whose algorithm classes
@@ -163,7 +163,11 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 
 ### Containerization
 
-None — a distributed P2P app has no server infrastructure by design.
+No servers. The optional headless relay ships as a container image (`headless/packaging/Containerfile`: a jlink
+runtime of six modules with a CDS archive on `debian:bookworm-slim`, the `:headless` install as its contents;
+linux/arm64 and linux/amd64 pushed to GHCR by `relay-image.yml` on a `v*` tag), the base of a Home Assistant add-on,
+and as `.deb`/`.rpm` packages for a plain Linux host (`headless/packaging/linux`, nfpm, a jlink runtime from Temurin 21,
+a systemd unit and a daily update timer), built for x86_64 and aarch64 by `relay-packages.yml` on a `v*` tag.
 
 ### CI/CD
 
@@ -172,24 +176,26 @@ None — a distributed P2P app has no server infrastructure by design.
 by
 `:composeApp:packageReleaseLinuxRpm` from the release distributable with our own spec in `composeApp/packaging/linux`,
 so the menu entry is a packaged file rather than an `xdg-desktop-menu` call that fails silently under PackageKit).
-`android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs (`:androidApp:assembleDebug`),
-checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android host tests
-(`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on a `v*` tag (the tag
-supplies the version or the run fails without three numbers; untagged dispatch uses `gradle.properties`
-`appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the keystore and its
-passwords from repository secrets), checks each signature and attaches them, named
+On macOS, `desktop-release.yml` builds the `.dmg` on `macos-15-intel` (x86_64) only: `jpackage` packages for the host
+architecture, and GitHub's arm64 macOS runners are rarely available, so there is no Apple Silicon release for now
+(the Gradle build still packages one on such a Mac). Compose's `NoCertificateSigner` ad-hoc signs the
+Apple Silicon app image with `composeApp/packaging/macos/entitlements.plist`, but only removes signatures on Intel;
+the build's `:composeApp:adhocSignMacApp` task (via `composeApp/packaging/macos/adhoc-sign.sh`) ad-hoc signs the
+Intel release app image with the app and runtime entitlements under `composeApp/packaging/macos/` before the dmg is
+packaged. Info.plist carries microphone/camera/local-network usage strings, and the dmg's name in the release says
+its architecture. The release job publishes whatever was built, even when one of the builds failed. No Developer ID certificate or notarization is configured yet, so macOS downloads
+need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
+(`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
+`android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
+(`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
+host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
+a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
+`gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
+keystore and its passwords from repository secrets), checks each signature and attaches them, named
 `YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
-resolves the version the same way. On macOS, `desktop-release.yml` builds the `.dmg` on `macos-15` (arm64, Apple
-Silicon) and `macos-15-intel` (x86_64) because `jpackage` packages for the host architecture only. Compose's
-`NoCertificateSigner` ad-hoc signs the Apple Silicon app image with `composeApp/packaging/macos/entitlements.plist`,
-but only removes signatures on Intel; the build's `:composeApp:adhocSignMacApp` task (via
-`composeApp/packaging/macos/adhoc-sign.sh`) ad-hoc signs the Intel release app image with the app and runtime
-entitlements under `composeApp/packaging/macos/` before the dmg is packaged. Info.plist carries
-microphone/camera/local-network usage strings, and the release names the two dmgs per architecture. No Developer ID
-certificate or notarization is configured yet, so macOS downloads need System Settings → Privacy & Security → Open
-Anyway on first launch. `desktop.yml` runs the desktop JVM tests (`:core:jvmTest`, `:composeApp:jvmTest`,
-`-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
-The four release secrets are set on the repository and the signed CI APKs
+resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
+workflow and on a `network.toml` change: the network policy, the release feed and the signed dnf and apt repositories
+(`tools/pages`, `docs/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
 install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
 it through Google's hosted Maven Central mirror first (`settings.gradle.kts`) with retries/backoff for fallback
 (`gradle.properties`), and `setup-gradle` uses `cache-cleanup: never` so artifacts used only by one workflow (such as

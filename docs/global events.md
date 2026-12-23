@@ -36,17 +36,18 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 
 ### Event types (typed `GlobalEventPayload` codec, replacing the raw `eventBytes` TODO in `MessageEnvelope.kt`)
 
-| Event                   | Carries (non-derivable only)                                                                                                                                                                                                       | Notes                                                                                                |
-|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-| `AddAccount`            | account_id (pub key), account signing pub key, display name                                                                                                                                                                        | Genesis variant: `prevId == null`                                                                    |
-| `AddDevice`             | device_id, signing + encryption pub keys, onion address, device_type, account_id, `key_signature` (account signs device keys), optional SPK trio (id + pub key + device-key signature, for E2EE initiation straight from the fold) | Sponsor-appended; QR payload embedded in a signed message                                            |
-| `GrantAdmin`            | target account_id                                                                                                                                                                                                                  |                                                                                                      |
-| `RemoveAdmin`           | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                                               |
-| `RemoveAccount`         | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3)                           |
-| `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                                            |
-| `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                                           |
-| `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold")                     |
-| `SetDeviceServices`     | the whole list of services the author device offers, one entry per kind (a push gateway's public Firebase identifiers and/or VAPID public key); an unknown kind is kept as bytes                                                   | The author device is the subject; the latest replaces the list (`docs/mobile/push-notifications.md`) |
+| Event                   | Carries (non-derivable only)                                                                                                                                                                                                       | Notes                                                                            |
+|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| `AddAccount`            | account_id (pub key), account signing pub key, display name                                                                                                                                                                        | Genesis variant: `prevId == null`                                                |
+| `AddDevice`             | device_id, signing + encryption pub keys, onion address, device_type, account_id, `key_signature` (account signs device keys), optional SPK trio (id + pub key + device-key signature, for E2EE initiation straight from the fold) | Sponsor-appended; QR payload embedded in a signed message                        |
+| `GrantAdmin`            | target account_id                                                                                                                                                                                                                  |                                                                                  |
+| `RemoveAdmin`           | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                           |
+| `RemoveAccount`         | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3)       |
+| `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                        |
+| `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
+| `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
+| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; `PushGateway` public Firebase identifiers and/or VAPID public key; one entry per kind, unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
+| `SetNetworkPolicySource` | the https url of the network's policy file (at most 256 bytes); empty returns to the upstream default                                                                                                                             | Admins only; the last valid one wins (§3 "The policy source follows the fold")    |
 | `SetPushTarget`         | the author device's push target (FCM: gateway device + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`, optional gateway device), or none to clear it                                                                       | The author device is the subject (`docs/mobile/push-notifications.md`)                               |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
@@ -57,16 +58,17 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
 **Device services and push targets on the wire** ([`mobile/push-notifications.md`](mobile/push-notifications.md),
 §2):
 
-- `SetDeviceServices` (kind 9) is a list of at most 32 entries (`MAX_DEVICE_SERVICES`), one per kind. An entry is
-  its kind byte and a length-prefixed body of at most 4096 bytes, so a decoder keeps an entry of a kind it does not
-  know (`DeviceService.Unknown`) and writes it back unchanged. The entry kinds:
-    - **1, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
+- `SetDeviceServices` (kind 11; 9 was never released, don't reuse it) is a list of at most 16 entries
+  (`DeviceService.MAX_SERVICES`), one per kind. An entry is its kind byte and a length-prefixed body of at most 4096
+  bytes, so a decoder keeps an entry of a kind it does not know (`DeviceService.Unknown`) and writes it back unchanged.
+  The entry kinds:
+    - **1, `IceServer`:** a STUN or TURN server's urls, username and credential
+      ([`headless/plan.md`](headless/plan.md) §9).
+    - **2, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
       application id, API key, sender id) and/or its VAPID public key (a 65-byte uncompressed P-256 point), at least
       one of the two.
-    - **2, reserved for STUN/TURN servers** (`IceServer`: urls, username, credential). The variant comes with the
-      WebRTC work that reads it; until then a kind-2 entry decodes as `Unknown`.
-    - Every member reads every entry, so an entry never holds a secret: the gateway's service-account key and VAPID
-      private key stay in its keyring, and a TURN credential would be shared with the whole network by design.
+    - Every member reads every entry: the gateway's service-account key and VAPID private key stay in its keyring,
+      while a TURN credential is shared with the whole network by design.
 - `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
     - **1, `Fcm`:** the gateway device that forwards to FCM, and the FCM token.
     - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh`, `auth`, and an optional gateway device (needed when the
@@ -183,8 +185,9 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
   down (unlike every other principal, for whom "the revoker's device may fall too" still holds).
   The owner's own exit is the handover: a `RemoveAccount(self)` carrying `successorAccountId`,
   honored only in that shape — the successor must be ACTIVE with at least one ACTIVE device
-  at that fold position (a device-less successor would soft-lock the slot behind an inert
-  account) and must not be the leaver; on success the successor becomes admin + owner
+  that is not a `HEADLESS` relay at that fold position (a device-less or relay-only successor
+  would soft-lock the slot behind an account that cannot author room content) and must not be
+  the leaver; on success the successor becomes admin + owner
   atomically and the leaver is tombstoned with its devices (sealing the leaver's backdated
   acts like any removal). Fail closed on every bad shape: owner self-leave without a valid
   successor → ignored whole (the owner slot is never empty — the owner cannot leave without
@@ -504,6 +507,20 @@ RbacProjector(
   and not cut off by a ban seal at that position and the signature verifies; the last valid one in
   canonical order (else the defining `AddDevice`'s SPK trio) is the device's current SPK, which the
   commit writes through `IdentityWriter.setDeviceSignedPreKey` ([`e2ee.md`](e2ee.md#spk-rotation)).
+- **Device services follow the fold.** `SetDeviceServices` (docs/headless/plan.md §9) is judged as
+  `SetSignedPreKey` is: valid iff its author device is ACTIVE and unsealed at that position, the author is the
+  subject, and the last valid one in canonical order is the device's list (`FoldDevice.servicesNodeId`). The commit
+  writes it to `device_services`; tombstoning the device deletes its rows, and readers take only confirmed ACTIVE
+  devices of ACTIVE accounts. An entry of a kind this version does not know is stored as it came, and read after an
+  upgrade. A device publishes its list only through `DeviceServicesPublisher`, which keeps the ICE server from the
+  settings and the push gateway from its setup side by side. The list is checked when decoded (bounded counts and sizes, `stun:`/`turn:`/`turns:`
+  urls), so a malformed one is a forgery of a known kind.
+- **The policy source follows the fold.** `SetNetworkPolicySource` ([`updates.md`](updates.md) §2.2) is admin-gated
+  as `GrantAdmin` is: valid iff its author device is live and its account an effective admin, unsealed, at that
+  position; a url that is neither empty nor https stays VERIFIED with no effect. The last valid one in canonical order
+  is the network's (`FoldOutput.networkPolicySourceNodeId`). Nothing is stored: the projector publishes it as
+  `GlobalEventProjector.networkPolicySource` on every commit (`Unfolded` until the first since start), and the policy
+  loader follows it. It cannot stop delivery: a url that does not answer leaves the cached policy in force.
 - **Account metadata follows the fold.** `UpdateAccountMetadata` has no target and no seals: its subject is the
   header's `senderAccountId`, so it can only ever change the author's own profile. It is valid iff its author device
   is ACTIVE and belongs to that account, the account is ACTIVE, and no ban seal voids it at that position. Shape rules
@@ -522,21 +539,15 @@ RbacProjector(
     - **Hot media:** after the commit the publisher pushes the `avatar` and `bg` refs to the other ACTIVE GLOBAL member
       accounts; receivers pull them on `AccountMetadataChanged` (and at boot), only when the declared size is within the
       small-file cap and the MIME type is an image. Mechanics: [`spaces/spaces.md`](spaces/spaces.md) Module A.
-- **Device services and push targets follow the fold** ([`mobile/push-notifications.md`](mobile/push-notifications.md)).
-  `SetDeviceServices` and `SetPushTarget` have the rules of `SetSignedPreKey`, without a signature over a key: the
-  author device is the subject, and an event is valid iff that device is ACTIVE and no ban seal voids it at that
-  position. The two are tracked apart. For each, the last valid one in canonical order wins:
-    - `SetDeviceServices` replaces the device's whole list. An entry left out is withdrawn, and an empty list withdraws
-      everything. Entries of a kind this version does not know are not committed; the fold replays every node, so the
-      first fold after an upgrade commits them.
-    - `SetPushTarget` sets the device's push target, and one without a target clears it. A target of a kind this
-      version does not know wins like any other, and is committed as no target (the device has moved to a target this
-      version cannot use). Either way the event stays VERIFIED, so nothing after it waits on it.
-    - **Commit:** `device_services` (one row per entry, its wire body) and `device_push_targets`, rewritten when the
-      defining node moves, through `IdentityWriter.setDeviceServices` / `setDevicePushTarget`. A ban's tombstone
-      deletes both, so a banned device offers nothing and is never woken. The commit emits `DeviceServicesChanged` /
-      `PushTargetChanged(deviceId)`, a ban included. Routing reads the push target through `DeviceDirectory`
-      (`getPushTarget`), the orchestrator both through `IdentityReader` (`getActiveDeviceServices`, `getPushTarget`).
+- **Push targets follow the fold** ([`mobile/push-notifications.md`](mobile/push-notifications.md)). `SetPushTarget`
+  has the rules of `SetDeviceServices` and is tracked apart from it: the last valid one in canonical order sets the
+  device's push target, and one without a target clears it. A target of a kind this version does not know wins like any
+  other, and is committed as no target (the device has moved to a target this version cannot use). Either way the event
+  stays VERIFIED, so nothing after it waits on it.
+    - **Commit:** `device_push_targets`, rewritten when the defining node moves, through
+      `IdentityWriter.setDevicePushTarget`. A ban's tombstone deletes it, so a banned device is never woken. The commit
+      emits `PushTargetChanged(deviceId)`, a ban included. Routing reads the target through `DeviceDirectory`, the
+      orchestrator through `IdentityReader` (`getPushTarget`).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`,
   and the `signed_prekeys` table (a device's push target is chain-derived: `SetPushTarget`, above). Chain-derived fields: account pub key,

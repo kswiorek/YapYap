@@ -57,12 +57,23 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   `androidApp/src/play`; none in foss). Each entry point builds its
   platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
   `YapSession`; on Android that is `YapYapApplication`, so the session outlives every activity
-- **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`)
+- **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src`, `androidApp/src` and `headless/src`)
+
+### Headless relay (`headless/`, `org.yapyap.headless`)
+
+- **Location**: `headless/src/main/kotlin/org/yapyap/headless/` (a plain Kotlin/JVM `application` module)
+- **Purpose**: runs the core in `NodeMode.HEADLESS_RELAY` without a GUI (docs/headless/plan.md): `run` boots the node,
+  sets it up as an added device of its owner's account and prints the invite as text and a half-block terminal QR;
+  `invite`, `status`, `stop` and `reset --yes` go to the running node over a Unix control socket in the data
+  directory. Keys live in a key file outside the data directory (`FileKeyringSessionFactory`); the WebRTC, keyring
+  and JNA jars are excluded from its classpath. Packaging in `headless/packaging/` (container image, systemd unit,
+  Home Assistant add-on)
+- **Key boundary**: the same `GuiApiBoundaryTest` allow-list as the GUI
 
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/`
-- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 13 services (messaging, config,
+- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 14 services (messaging, config, updates,
   onboarding, identity, rooms, files, admin, account, calls, spaces, friends, push, media); `DagEngine` keeps per-room
   DAGs (all messages flow through them);
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
@@ -124,7 +135,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Purpose**: two-phase composition root: `VaultGraph` (pre-identity) → `NodeGraph` (post-identity);
   `OrchestratorFactory` is the only public entry. Manual constructor injection of interfaces (~28 constructor deps in
   `DefaultOrchestratorRuntime`); components subscribe to their own inputs in `start()`; wiring contains no
-  launch/collect; no service locators
+  launch/collect; no service locators. `ConfigStore` derives every layer's config from the device type's defaults,
+  the network's policy values and the user's; `NetworkPolicyLoader` keeps the policy current over Tor
 
 ## Data Flow
 
@@ -166,14 +178,17 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 
 ## Deployment Architecture
 
-- Desktop installers via GitHub Actions `desktop-release.yml` on tag (`jpackage`: Dmg on macOS from arm64 and Intel
-  runners — the Apple Silicon app image is ad-hoc signed by the Compose plugin and the Intel one by
-  `adhocSignMacApp` (`packaging/macos/adhoc-sign.sh`), using `entitlements.plist` for the app and
+- Desktop installers via GitHub Actions `desktop-release.yml` on tag (`jpackage`: Dmg on macOS from the Intel
+  runner only — the app image is ad-hoc signed by `adhocSignMacApp` (`packaging/macos/adhoc-sign.sh`), using `entitlements.plist` for the app and
   `runtime-entitlements.plist` for the bundled runtime; Info.plist TCC usage strings; Developer ID signing and
   notarization are not configured yet; Msi/Exe on Windows; on Linux the RPM
   from `packageReleaseLinuxRpm` and our own spec, `composeApp/packaging/linux/yapyap.spec`, which ships the menu entry
   in `/usr/share/applications` instead of registering it in `%post`)
-- Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability
+- Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability, as `.deb`/`.rpm` packages that
+  update themselves from the project's repositories, or as a container image
+- Updates (`docs/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
+  `OrchestratorRuntime.updates`; dnf updates the Fedora desktop, the app itself runs the Windows MSI, and macOS and
+  Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
   behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)

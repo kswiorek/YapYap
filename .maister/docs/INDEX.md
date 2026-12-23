@@ -128,8 +128,8 @@ locators, no lateinit), routing is its own composition root below wiring.
 Each layer defines its own config type next to its code, size limits are chained by the composition root from the
 transport limits, content-lifetime config invariants (content lifetime < supersededSessionRetention) are checked at
 wiring, four kinds of number (protocol constants change only with the format; derived sizes chained from transport
-limits, never configured or checked after the fact; network values as FieldSource.NETWORK RouterConfig fields,
-receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
+limits, never configured or checked after the fact; network values as FieldSource.NETWORK fields (the network's policy overrides the user, otherwise the user's settings file; read-only in the app;
+docs/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
 defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
 
 #### API Surface (`standards/architecture/api-surface.md`)
@@ -451,7 +451,11 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-21 — push redesigned (`docs/mobile/push-notifications.md` rewritten; design only, no code):
+**Last Updated**: 2026-12-23 — `master` (headless relays, updates, network policy) merged into `mobile`, phase 0 of the
+push redesign: one `SetDeviceServices` (kind 11, as released in v0.4.0) with `IceServer` (1) and `PushGateway` (2),
+`device_push_targets` in migration 9, `DeviceServicesPublisher` the list's only publisher
+(`docs/mobile/push-notifications.md`, `docs/global events.md`, `docs/headless/plan.md` §9.3).
+2026-12-21 — push redesigned (`docs/mobile/push-notifications.md` rewritten; design only, no code):
 wakes retried across providers on the shared candidate loop, providers interchangeable per Firebase project, VAPID and
 the import file removed, expedited jobs without a notification, read state shared between own devices, away detection
 and handover, and the rule that an invented value is not a constant. The standards change with the code. `plan.md` and

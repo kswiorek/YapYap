@@ -21,6 +21,7 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
@@ -112,7 +113,7 @@ class PerCarrierDeliveriesTest {
             val bj = launch { router.bootstrap.deliveries.collect { bootstrapDeliveries += it } }
 
             // MESSAGE path.
-            router.messages.sendMessage(remoteAccount, textPayload())
+            router.messages.sendMessage(remoteAccount, textPayload(), Audience.USERS)
             withTimeout(10.seconds) {
                 while (outbox.enqueued.none { it.packetType == PacketType.MESSAGE }) delay(20.milliseconds)
             }

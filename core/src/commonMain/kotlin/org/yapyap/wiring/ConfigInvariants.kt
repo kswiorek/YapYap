@@ -47,20 +47,12 @@ internal object ConfigInvariants {
 
         // The push keeps up to maxInFlightChunks chunks in flight; staging must hold a full
         // window that arrives out of order, or a reordered window can never land.
-        val limits = try {
-            fileLimitsFor(config)
-        } catch (e: IllegalArgumentException) {
-            add(e.message ?: "Transport frames are too small for file chunks")
-            null
-        }
-        if (limits != null) {
-            val window = router.maxInFlightChunks.toLong() * limits.chunkSizeBytes
-            if (orchestrator.maxStagedBytes < window) {
-                add(
-                    "Max staged bytes (${orchestrator.maxStagedBytes}) must hold the push window " +
-                            "(${router.maxInFlightChunks} chunks of ${limits.chunkSizeBytes} bytes = $window)",
-                )
-            }
+        val window = router.maxInFlightChunks.toLong() * FILE_LIMITS.chunkSizeBytes
+        if (orchestrator.maxStagedBytes < window) {
+            add(
+                "Max staged bytes (${orchestrator.maxStagedBytes}) must hold the push window " +
+                        "(${router.maxInFlightChunks} chunks of ${FILE_LIMITS.chunkSizeBytes} bytes = $window)",
+            )
         }
 
         // The fetch holder pauses after a window without PROGRESS, and the receiver reports
@@ -88,6 +80,15 @@ internal object ConfigInvariants {
             add(
                 "WebRTC answer timeout (${config.webRtc.answerTimeout}) must be shorter than the session await " +
                         "timeout (${router.sessionAwaitTimeout})",
+            )
+        }
+
+        // The availability sweep judges each window by whether a ping drew a reply; a window no longer than the ping
+        // interval can close before its ping is even sent, decaying every peer.
+        if (router.sweepInterval <= router.pingInterval) {
+            add(
+                "Availability sweep (${router.sweepInterval}) must be longer than the ping interval " +
+                        "(${router.pingInterval})",
             )
         }
 

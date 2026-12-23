@@ -41,7 +41,7 @@ internal class DefaultCryptoSessionManager(
     private val peerKeys: PeerKeys,
     private val oneTimePreKeys: OneTimePreKeyStore,
     private val peerOneTimePreKeys: PeerOneTimePreKeyStore,
-    private val cryptoLimits: StateFlow<CryptoLimits>,
+    private val cryptoLimits: CryptoLimits,
     private val clock: Clock = Clock.System,
     private val sessionConfig: StateFlow<CryptoSessionConfig>,
     private val peerLocks: CryptoPeerLocks,
@@ -81,8 +81,8 @@ internal class DefaultCryptoSessionManager(
         remoteDeviceId: PeerId,
         bytes: ByteArray,
     ): SessionWireFrame {
-        require(bytes.size <= cryptoLimits.value.maxInnerPlaintextBytes) {
-            "inner plaintext size ${bytes.size} exceeds max ${cryptoLimits.value.maxInnerPlaintextBytes}"
+        require(bytes.size <= cryptoLimits.maxInnerPlaintextBytes) {
+            "inner plaintext size ${bytes.size} exceeds max ${cryptoLimits.maxInnerPlaintextBytes}"
         }
         var loaded = loadCanonicalSession(remoteDeviceId)
         if (loaded != null && SimultaneousInitPolicy.shouldAttachOutboundWire(loaded) &&

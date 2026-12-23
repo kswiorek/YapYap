@@ -19,7 +19,8 @@ import kotlin.test.assertTrue
  * - the shared vocabulary types (exact list below),
  * - `:composeApp`'s own code (`org.yapyap.*` outside the core packages above).
  *
- * The scan covers `:androidApp` too: the Android app around the GUI is held to the same boundary.
+ * The scan covers `:androidApp` and `:headless` too: the Android app around the GUI and the headless relay are
+ * held to the same boundary.
  */
 class GuiApiBoundaryTest {
 
@@ -94,9 +95,14 @@ class GuiApiBoundaryTest {
         "org.yapyap.config.ConfigValue",
         "org.yapyap.config.UpdateResult",
         "org.yapyap.config.NumberSetting",
+        "org.yapyap.config.NumberUnit",
         "org.yapyap.config.TextSetting",
         "org.yapyap.config.ToggleSetting",
         "org.yapyap.config.PeriodSetting",
+        "org.yapyap.config.NetworkPolicyStatus",
+        "org.yapyap.config.AvailableUpdate",
+        "org.yapyap.config.ReleaseAsset",
+        "org.yapyap.config.NetworkPolicyProblem",
     )
 
     private val allowedSubtrees: Set<String> = setOf(
@@ -112,7 +118,7 @@ class GuiApiBoundaryTest {
     /** Every Kotlin file of the GUI, keyed by its path from the repository root. */
     private fun guiSources(): List<Pair<String, File>> {
         val root = if (File("composeApp").isDirectory) File(".") else File("..")
-        return listOf("composeApp/src", "androidApp/src").flatMap { dir ->
+        return listOf("composeApp/src", "androidApp/src", "headless/src").flatMap { dir ->
             val base = File(root, dir)
             assertTrue(base.isDirectory, "Cannot locate $dir from ${File(".").absolutePath}")
             base.walkTopDown()

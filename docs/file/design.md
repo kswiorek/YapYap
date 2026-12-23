@@ -53,8 +53,8 @@ Two transfer classes:
 **`smallFileMaxBytes` is a network value, not a device setting.** The requester picks its path by it (a
 REQUEST through the outbox, or a pull over WebRTC), and the holder picks how to serve, so every device must
 settle on the same number. It lives in `RouterConfig` and is surfaced through the settings registry as a
-network field (`FieldSource.NETWORK`, `wiring/Settings.kt`): written programmatically, never user-editable, and
-settled from the network's page once that exists.
+network field (`FieldSource.NETWORK`, `wiring/Settings.kt`): the network's policy file sets it, overriding the
+user's value; while the policy leaves it out it is an ordinary setting (docs/updates.md §1.5).
 
 **The receiver enforces its own value**, so a peer that lags behind the settled number loses nothing:
 
@@ -1436,7 +1436,9 @@ The orchestrator schedules no file attempts: the push window before a small file
 the network may use. The composition root splits it by `fileRelayShare` into:
 
 - the file relay budget (whole-hop LRU, §7.2);
-- the message relay cache (per-row LRU).
+- the message relay cache, held to its share when a copy is stored: the relay copies that expire soonest are evicted in
+  the same transaction until the new one fits, and a copy larger than the whole share is declined (`DECLINED`). The
+  maintenance prune evicts the same way when the pledge was lowered since.
 
 Our own outbox rows are **never** part of the pledge: a user's undelivered traffic is not network charity. Relay-profile
 presets (tens of GB for always-on nodes) are deferred (§18).

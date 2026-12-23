@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.account
 
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +92,9 @@ private class RecordingProjector : GlobalEventProjector {
         published += entries to media
     }
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = Unit
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
     override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
@@ -197,10 +202,10 @@ class DefaultAccountServiceTest {
             repo.insertLocalDevice(localAccount, dummyDevice(localDevice), provisional)
         }
 
-        suspend fun seedSibling(provisional: Boolean) {
+        suspend fun seedSibling(provisional: Boolean, deviceType: DeviceType = DeviceType.DESKTOP) {
             repo.insertPeerDevice(
                 localAccount,
-                DeviceType.DESKTOP,
+                deviceType,
                 dummyDevice(siblingDevice),
                 TorEndpoint(onionAddress = "sibling.onion", port = 80),
                 provisional,
@@ -436,6 +441,18 @@ class DefaultAccountServiceTest {
         fixture.seedSibling(provisional = false)
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
+
+        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
+        assertTrue(fixture.projector.removedDevices.isEmpty())
+    }
+
+    @Test
+    fun removeThisDevice_onlySiblingIsARelay_refusesRecoveryKeyRequired() = runTest {
+        val fixture = Fixture()
+        fixture.seedLocal(provisional = false)
+        fixture.seedSibling(provisional = false, deviceType = DeviceType.HEADLESS)
+
+        val outcome = fixture.service.removeThisDevice()
 
         assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())

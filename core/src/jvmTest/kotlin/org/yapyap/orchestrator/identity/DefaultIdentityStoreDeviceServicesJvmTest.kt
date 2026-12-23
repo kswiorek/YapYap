@@ -43,6 +43,9 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
         val db = connection!!.database
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
         seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        // The global fold confirms them: only confirmed devices of active accounts offer services.
+        connection!!.driver.execute(null, "UPDATE accounts SET provisional = 0", 0)
+        connection!!.driver.execute(null, "UPDATE devices SET provisional = 0", 0)
         return DefaultIdentityStore(db, DeviceType.DESKTOP)
     }
 
@@ -61,40 +64,40 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     )
 
     @Test
-    fun setDeviceServices_gateway_isReadBack() = runTest {
+    fun replaceDeviceServices_gateway_isReadBack() = runTest {
         val store = seededStore()
 
-        store.setDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
 
         assertEquals(mapOf(peer to listOf<DeviceService>(fcmGateway())), store.getActiveDeviceServices())
     }
 
     @Test
-    fun setDeviceServices_secondList_replacesTheFirst() = runTest {
+    fun replaceDeviceServices_secondList_replacesTheFirst() = runTest {
         val store = seededStore()
-        store.setDeviceServices(peer, listOf(fcmGateway("first")))
+        store.replaceDeviceServices(peer, listOf(fcmGateway("first")))
 
-        store.setDeviceServices(peer, listOf(vapidGateway()))
+        store.replaceDeviceServices(peer, listOf(vapidGateway()))
 
         assertEquals(mapOf(peer to listOf<DeviceService>(vapidGateway())), store.getActiveDeviceServices())
     }
 
     @Test
-    fun setDeviceServices_emptyList_withdrawsEverything() = runTest {
+    fun replaceDeviceServices_emptyList_withdrawsEverything() = runTest {
         val store = seededStore()
-        store.setDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
 
-        store.setDeviceServices(peer, emptyList())
+        store.replaceDeviceServices(peer, emptyList())
 
         assertTrue(store.getActiveDeviceServices().isEmpty())
     }
 
     @Test
-    fun setDeviceServices_twoDevices_areKeyedApart() = runTest {
+    fun replaceDeviceServices_twoDevices_areKeyedApart() = runTest {
         val store = seededStore()
 
-        store.setDeviceServices(local, listOf(vapidGateway()))
-        store.setDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(local, listOf(vapidGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
 
         assertEquals(
             mapOf(local to listOf<DeviceService>(vapidGateway()), peer to listOf<DeviceService>(fcmGateway())),
@@ -103,31 +106,9 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     }
 
     @Test
-    fun setDeviceServices_unknownKind_isRefusedAndKeepsTheRows() = runTest {
-        val store = seededStore()
-        store.setDeviceServices(peer, listOf(fcmGateway()))
-
-        assertFailsWith<IllegalArgumentException> {
-            store.setDeviceServices(peer, listOf(DeviceService.Unknown(2, byteArrayOf(1))))
-        }
-
-        assertEquals(mapOf(peer to listOf<DeviceService>(fcmGateway())), store.getActiveDeviceServices())
-    }
-
-    @Test
-    fun setDeviceServices_deviceWithoutARow_isNoOp() = runTest {
-        val store = seededStore()
-        val stranger = PeerId("strangerpeeridccccccccccccccccccccccccccccccccccccccccccccccccccc")
-
-        store.setDeviceServices(stranger, listOf(fcmGateway()))
-
-        assertTrue(store.getActiveDeviceServices().isEmpty())
-    }
-
-    @Test
     fun getActiveDeviceServices_bannedDevice_isLeftOut() = runTest {
         val store = seededStore()
-        store.setDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
 
         store.upsertChainDevice(
             deviceId = peer,
@@ -199,9 +180,9 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     @Test
     fun tombstoneDevice_deletesItsServicesAndPushTarget() = runTest {
         val store = seededStore()
-        store.setDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
         store.setDevicePushTarget(peer, PushTarget.Fcm(local, "fcm-token"))
-        store.setDeviceServices(local, listOf(vapidGateway()))
+        store.replaceDeviceServices(local, listOf(vapidGateway()))
 
         store.tombstoneDevice(peer)
 

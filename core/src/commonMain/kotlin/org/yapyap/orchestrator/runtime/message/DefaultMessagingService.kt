@@ -46,6 +46,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
@@ -73,8 +74,8 @@ internal class DefaultMessagingService(
     deliveryRepository: MessageDeliveryRepository,
     private val causalHoldRepository: CausalHoldRepository,
     private val localIdentity: LocalIdentity,
-    private val maxTextBytes: StateFlow<Int>,
-    private val maxContentBytes: StateFlow<Int>,
+    override val maxTextMessageBytes: Int,
+    private val maxContentBytes: Int,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     private val outgoingAttachments: OutgoingAttachments,
     /** `Call` nodes this device appended; peers' arrive through the pipeline. */
@@ -94,7 +95,6 @@ internal class DefaultMessagingService(
 
     override suspend fun deliveredTo(messageId: MessageId): Set<AccountId> = deliveryTracker.deliveredTo(messageId)
 
-    override val maxTextMessageBytes: Int get() = maxTextBytes.value
 
     override val maxThreadNameChars: Int get() = MAX_THREAD_NAME_CHARS
 
@@ -368,7 +368,7 @@ internal class DefaultMessagingService(
         // The frame budget is text plus every attachment's encoded size; names/MIME types are
         // trimmed and the fileId width is fixed, so this needs no hashing.
         val attachmentBytes = outgoingAttachments.estimatedEncodedBytes(message.pickedFiles) + links.encodedBytes
-        if (textBytes.size + attachmentBytes > maxContentBytes.value) {
+        if (textBytes.size + attachmentBytes > maxContentBytes) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
                 event = LogEvent.SIZE_EXCEEDED,
@@ -377,7 +377,7 @@ internal class DefaultMessagingService(
                     "roomId" to roomId,
                     "textBytes" to textBytes.size,
                     "attachmentBytes" to attachmentBytes,
-                    "maxContentBytes" to maxContentBytes.value,
+                    "maxContentBytes" to maxContentBytes,
                 ),
             )
             return SendMessageResult.Refused(SendRefusal.TooLarge)
@@ -457,7 +457,7 @@ internal class DefaultMessagingService(
         // picked display metadata the pre-import estimate used; re-check the real encoded size.
         val encodedBytes = message.content.encodeToByteArray().size + attachments.sumOf { it.encodedSize() } +
                 links.encodedBytes
-        if (encodedBytes > maxContentBytes.value) {
+        if (encodedBytes > maxContentBytes) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
                 event = LogEvent.SIZE_EXCEEDED,
@@ -465,7 +465,7 @@ internal class DefaultMessagingService(
                 fields = mapOf(
                     "roomId" to roomId,
                     "encodedBytes" to encodedBytes,
-                    "maxContentBytes" to maxContentBytes.value,
+                    "maxContentBytes" to maxContentBytes,
                 ),
             )
             withContext(NonCancellable) { outgoingAttachments.release(attachments) }
@@ -586,7 +586,12 @@ internal class DefaultMessagingService(
         val reports = coroutineScope {
             members.map { member ->
                 async {
-                    member to messageCarrier.sendMessage(member, payload, wakeOnOffline = wakeOthers && member != local)
+                    member to messageCarrier.sendMessage(
+                        member,
+                        payload,
+                        audienceOf(payload),
+                        wakeOnOffline = wakeOthers && member != local,
+                    )
                 }
             }.awaitAll()
         }

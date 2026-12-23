@@ -499,10 +499,10 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
-     * The whole list of services the author device offers the network (docs/mobile/push-notifications.md,
-     * Settled Decision 3). The author IS the subject — no target field. The device's latest event replaces its
-     * whole list: an entry left out is withdrawn, and an empty list withdraws everything. At most one entry per
-     * kind, known or not.
+     * Replaces the author device's whole list of offered [DeviceService]s (docs/headless/plan.md §9);
+     * an empty list withdraws everything. The author IS the subject, as for [SetSignedPreKey]: valid iff
+     * the author device is ACTIVE and unsealed at that fold position, and the last valid one in canonical
+     * order is the device's list. Removing or banning the device clears it.
      */
     data class SetDeviceServices(
         val services: List<DeviceService>,
@@ -512,8 +512,9 @@ internal sealed interface GlobalEventPayload {
         val kind: GlobalEventKind = GlobalEventKind.SET_DEVICE_SERVICES
 
         init {
-            require(services.size <= MAX_DEVICE_SERVICES) { "more than $MAX_DEVICE_SERVICES device services" }
-            require(services.map { it.kindWire }.toSet().size == services.size) { "two device services of one kind" }
+            require(services.size <= DeviceService.MAX_SERVICES) { "at most ${DeviceService.MAX_SERVICES} services" }
+            // A device holds one service per kind (device_services is keyed by it), so a list naming a kind twice is malformed.
+            require(services.distinctBy { it.kindWire }.size == services.size) { "a device service kind appears twice" }
         }
 
         override fun encode(): ByteArray {
@@ -534,6 +535,48 @@ internal sealed interface GlobalEventPayload {
                 val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
                 return SetDeviceServices(services, unknownExtensions)
+            }
+        }
+    }
+
+    /**
+     * Names the network's policy file (docs/updates.md §2.2): the https url every device fetches its network settings
+     * from, unless its user set one; an empty [url] returns the network to the upstream default. Valid iff its author
+     * is an effective admin, unsealed, at its fold position; the last valid one in canonical order is the network's.
+     * A [url] that is not https stays VERIFIED with no effect (authenticity-only doctrine).
+     */
+    data class SetNetworkPolicySource(
+        val url: String,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.SET_NETWORK_POLICY_SOURCE
+
+        init {
+            require(url.encodeToByteArray().size <= MAX_URL_BYTES) { "the policy url is over $MAX_URL_BYTES bytes" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(16 + url.length)
+            writer.writeByte(kind.wireValue)
+            writer.writeString(url)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            /** The longest url, a decode bound (the same as a device service's url). */
+            const val MAX_URL_BYTES: Int = 256
+
+            fun decode(bytes: ByteArray): SetNetworkPolicySource {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.SET_NETWORK_POLICY_SOURCE.wireValue) {
+                    "Expected SET_NETWORK_POLICY_SOURCE event kind"
+                }
+                val url = reader.readBoundedString(MAX_URL_BYTES)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SetNetworkPolicySource(url, unknownExtensions)
             }
         }
     }
@@ -604,6 +647,7 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
                 GlobalEventKind.UPDATE_ACCOUNT_METADATA -> UpdateAccountMetadata.decode(bytes)
                 GlobalEventKind.SET_DEVICE_SERVICES -> SetDeviceServices.decode(bytes)
+                GlobalEventKind.SET_NETWORK_POLICY_SOURCE -> SetNetworkPolicySource.decode(bytes)
                 GlobalEventKind.SET_PUSH_TARGET -> SetPushTarget.decode(bytes)
             }
         }
@@ -619,8 +663,11 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     REMOVE_DEVICE(6),
     SET_SIGNED_PRE_KEY(7),
     UPDATE_ACCOUNT_METADATA(8),
-    SET_DEVICE_SERVICES(9),
-    SET_PUSH_TARGET(10);
+
+    /** 9 was used only on an unreleased branch; never reuse it. */
+    SET_PUSH_TARGET(10),
+    SET_DEVICE_SERVICES(11),
+    SET_NETWORK_POLICY_SOURCE(12);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

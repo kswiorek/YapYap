@@ -1,0 +1,30 @@
+# The headless relay under systemd (docs/headless/plan.md §10). The yapyap-relay package installs, enables and starts
+# it; `sudo -u yapyap yapyap-relay invite` then prints the onboarding QR.
+[Unit]
+Description=YapYap headless relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=yapyap
+Group=yapyap
+# /var/lib/yapyap holds the data directory; /var/lib/yapyap-keys the key file, outside it (plan §6).
+StateDirectory=yapyap yapyap-keys
+StateDirectoryMode=0700
+Environment="JAVA_OPTS=-XX:SharedArchiveFile=/var/lib/yapyap/relay.jsa -XX:+AutoCreateSharedArchive -Xlog:cds=off"
+ExecStart=/usr/bin/yapyap-relay run --data-dir /var/lib/yapyap/data --key-file /var/lib/yapyap-keys/keyring
+# SIGTERM stops the node cleanly, and a JVM ended by it exits with 143.
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+# Logs go to the journal, which rotates and caps them.
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

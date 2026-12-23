@@ -1,11 +1,9 @@
 package org.yapyap.transport.webrtc.backend
 
-import kotlinx.serialization.Serializable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-@Serializable
 internal data class WebRtcIceServerConfig(
     val urls: List<String>,
     val username: String? = null,
@@ -16,17 +14,17 @@ internal data class WebRtcIceServerConfig(
     }
 }
 
-@Serializable
+/**
+ * The largest single data-channel message: the SCTP stack delivers up to ~256 KiB (250 KiB measured). A protocol
+ * constant, not config, like [org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES]: the file sizes chain from it.
+ */
+internal const val WEBRTC_MAX_PAYLOAD_BYTES: Int = 250 * 1024
+
 internal data class WebRtcBackendConfig(
     val iceServers: List<WebRtcIceServerConfig> = listOf(
         WebRtcIceServerConfig(urls = listOf("stun:stun.l.google.com:19302")),
         WebRtcIceServerConfig(urls = listOf("stun:stun1.l.google.com:19302")),
     ),
-    val orderedDataChannel: Boolean = true,
-    val maxRetransmits: Int? = null,
-    val maxPacketLifeTimeMs: Int? = null,
-    /** Max single data-channel message; the SCTP stack delivers up to ~256 KiB (250 KiB measured). */
-    val maxPayloadBytes: Int = 250 * 1024,
     val channelOpenTimeout: Duration = 30.seconds,
     val drainChannelTimeout: Duration = 5.seconds,
     /** How long a connection may stay DISCONNECTED before the backend restarts its ICE. */
@@ -48,10 +46,6 @@ internal data class WebRtcBackendConfig(
     val reachabilityProbeTimeout: Duration = 10.seconds,
 ) {
     init {
-        // WebRTC allows one partial-reliability limit per channel, never both.
-        require(maxRetransmits == null || maxPacketLifeTimeMs == null) {
-            "WebRTC data channel takes maxRetransmits or maxPacketLifeTimeMs, not both"
-        }
         require(answerTimeout > Duration.ZERO) { "answerTimeout must be > 0" }
     }
 }

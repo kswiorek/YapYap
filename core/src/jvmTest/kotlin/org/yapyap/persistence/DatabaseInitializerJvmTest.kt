@@ -31,7 +31,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
-        revertPushSchema()
+        revertPushTargets()
+        revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
@@ -50,7 +51,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
-        revertPushSchema()
+        revertPushTargets()
+        revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
@@ -109,7 +111,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
-        revertPushSchema()
+        revertPushTargets()
+        revertDeviceServices()
         revertRelationSchema()
         revertScopedMetadata()
         exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c1', 'name', 'one')")
@@ -136,7 +139,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
-        revertPushSchema()
+        revertPushTargets()
+        revertDeviceServices()
         revertRelationSchema()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('dm', 'DIRECT', '')")
         exec("PRAGMA user_version = 7")
@@ -151,30 +155,39 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
-    fun initialize_storeBeforePush_addsDeviceServiceAndPushTargetTables() {
+    fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
-        revertPushSchema()
-        exec(
-            "INSERT INTO accounts (account_id, is_local_account, role, status, display_name) " +
-                    "VALUES ('a', 0, 'MEMBER', 'ACTIVE', 'A')",
-        )
-        exec(
-            "INSERT INTO devices (device_id, is_local_device, account_id, device_type, onion_address, onion_port, " +
-                    "signing_pub_key, encryption_pub_key, status) " +
-                    "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
-        )
+        revertPushTargets()
+        revertDeviceServices()
+        insertDevice()
         exec("PRAGMA user_version = 8")
 
         assertFalse(initializer.initialize(driver))
 
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
         assertEquals(1L, longPragma("foreign_keys"))
-        exec("INSERT INTO device_services (device_id, kind, body) VALUES ('d', 1, x'00')")
+        exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('d', 1, x'00')")
+        assertFailsWith<Exception> {
+            exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('missing', 1, x'00')")
+        }
+        assertTrue(tableExists("device_push_targets"))
+    }
+
+    @Test
+    fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
+        initializer.initialize(driver)
+        revertPushTargets()
+        insertDevice()
+        exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('d', 1, x'00')")
+        exec("PRAGMA user_version = 9")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(1L, count("SELECT count(*) FROM device_services"))
         exec("INSERT INTO device_push_targets (device_id, target_kind, token_or_endpoint) VALUES ('d', 1, 'token')")
         assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
-        assertFailsWith<Exception> {
-            exec("INSERT INTO device_services (device_id, kind, body) VALUES ('missing', 1, x'00')")
-        }
     }
 
     @Test
@@ -184,10 +197,26 @@ class DatabaseInitializerJvmTest {
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
     }
 
-    /** Undoes migration 8 on a current store: the device service and push target tables go. */
-    private fun revertPushSchema() {
-        exec("DROP TABLE device_services")
+    private fun insertDevice() {
+        exec(
+            "INSERT INTO accounts (account_id, is_local_account, role, status, display_name) " +
+                    "VALUES ('a', 0, 'MEMBER', 'ACTIVE', 'A')",
+        )
+        exec(
+            "INSERT INTO devices (device_id, is_local_device, account_id, device_type, onion_address, onion_port, " +
+                    "signing_pub_key, encryption_pub_key, status) " +
+                    "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
+        )
+    }
+
+    /** Undoes migration 9 on a current store: the push target table goes. */
+    private fun revertPushTargets() {
         exec("DROP TABLE device_push_targets")
+    }
+
+    /** Undoes migration 8 on a current store: the device services table goes. */
+    private fun revertDeviceServices() {
+        exec("DROP TABLE device_services")
     }
 
     /** Undoes migration 7 on a current store: the DM relation table goes. */

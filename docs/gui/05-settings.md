@@ -6,7 +6,7 @@ There are **two independent settings systems**. Keep them apart; do not pour one
 |---------------|-----------------------------------------------------|-------------------------------|
 | Owner         | `composeApp`                                        | `core` (`ConfigService`)      |
 | Content       | appearance, notifications, chat behaviour, keybinds | router/sync tuning, retention |
-| Storage       | local UI prefs file                                 | `state.toml` + overrides      |
+| Storage       | local UI prefs file                                 | `userSettings.toml` (the user's values) + `state.toml` (the network's, cached) |
 | Audience      | every user                                          | operators / advanced          |
 | Changes       | instant, no restart                                 | validated, may be rejected    |
 | Section in UI | most of the settings modal                          | **Network → Advanced**        |
@@ -240,8 +240,8 @@ when (setting) {
 Rules:
 
 - Group rows by `setting.group`; render the group name as a `heading/xs` section label.
-- `editable == false` → render the control disabled with the note "Controlled by the network"
-  (this is exactly what `FieldSource.NETWORK` means).
+- `setByNetwork == true` → the network's policy sets the value: add the note "Set by your network". Every network
+  field is read-only here (`editable` is false), set by the policy or not (docs/updates.md §1.5).
 - Validation is the backend's job: show `UpdateResult` failures as an inline error under the row,
   keep the previous value.
 - Period values accept `30s`, `5m`, `2h`, `7d`; show a small format hint.

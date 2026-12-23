@@ -35,7 +35,7 @@ class PushTypesCodecTest {
     private fun rawDeviceServices(vararg entries: Pair<Byte, ByteArray>, count: Int = entries.size): ByteArray {
         val writer = ByteWriter(64)
         writer.writeByte(GlobalEventKind.SET_DEVICE_SERVICES.wireValue)
-        writer.writeInt(count)
+        writer.writeByte(count)
         entries.forEach { (kind, body) ->
             writer.writeByte(kind)
             writer.writeByteArray(body)
@@ -53,8 +53,8 @@ class PushTypesCodecTest {
         return writer.toByteArray()
     }
 
-    private val gatewayKind: Byte = DeviceServiceKind.PUSH_GATEWAY.wireValue
-    private val iceServerKind: Byte = 2
+    private val gatewayKind: Byte = DeviceService.PushGateway.KIND
+    private val unknownKind: Byte = 77
 
     // --- SetDeviceServices
 
@@ -88,14 +88,14 @@ class PushTypesCodecTest {
     @Test
     fun setDeviceServices_unknownEntryBesideGateway_roundTripsByteForByte() {
         val gateway = DeviceService.PushGateway(fcmConfig, p256Point)
-        val bytes = rawDeviceServices(gatewayKind to gateway.encodeBody(), iceServerKind to byteArrayOf(9, 8, 7))
+        val bytes = rawDeviceServices(gatewayKind to gateway.encodeBody(), unknownKind to byteArrayOf(9, 8, 7))
 
         val decoded = GlobalEventPayload.decode(bytes)
 
         assertIs<GlobalEventPayload.SetDeviceServices>(decoded)
         assertEquals(gateway, decoded.services[0])
         val unknown = assertIs<DeviceService.Unknown>(decoded.services[1])
-        assertEquals(iceServerKind, unknown.kindWire)
+        assertEquals(unknownKind, unknown.kindWire)
         assertContentEquals(byteArrayOf(9, 8, 7), unknown.encodeBody())
         assertContentEquals(bytes, decoded.encode())
     }
@@ -108,7 +108,7 @@ class PushTypesCodecTest {
         }
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.decode(
-                rawDeviceServices(iceServerKind to byteArrayOf(1), iceServerKind to byteArrayOf(2)),
+                rawDeviceServices(unknownKind to byteArrayOf(1), unknownKind to byteArrayOf(2)),
             )
         }
         assertFailsWith<IllegalArgumentException> {
@@ -120,13 +120,13 @@ class PushTypesCodecTest {
 
     @Test
     fun setDeviceServices_overBoundCountOrBody_refused() {
-        val entries = Array(MAX_DEVICE_SERVICES + 1) { (it + 10).toByte() to byteArrayOf() }
+        val entries = Array(DeviceService.MAX_SERVICES + 1) { (it + 10).toByte() to byteArrayOf() }
         assertFailsWith<IllegalArgumentException> { GlobalEventPayload.decode(rawDeviceServices(*entries)) }
         assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(gatewayKind to byteArrayOf(), count = Int.MAX_VALUE))
+            GlobalEventPayload.decode(rawDeviceServices(gatewayKind to byteArrayOf(), count = 255))
         }
         assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(iceServerKind to ByteArray(MAX_DEVICE_SERVICE_BYTES + 1)))
+            GlobalEventPayload.decode(rawDeviceServices(unknownKind to ByteArray(DeviceService.MAX_BODY_BYTES + 1)))
         }
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.SetDeviceServices(entries.map { (kind, body) -> DeviceService.Unknown(kind, body) })

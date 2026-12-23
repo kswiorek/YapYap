@@ -27,7 +27,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 
 - [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first
   build (P0–P9). The design, its phases 0–6 and the real-phone matrix are in
-  [`push-notifications.md`](push-notifications.md). Next: the owner merges `headless`, then phase 1.
+  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23). Next: phase 1.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -136,17 +136,16 @@ Steps:
 1. Decide STUN defaults (`stun.l.google.com` currently in `WebRtcBackendConfig.iceServers`; F-Droid may tag
    `NonFreeNet`): keep and explain, replace with other public servers, or ship none/user-configured (direct links
    only on open networks). If changed, update config/docs and verify before tag.
-   - A further option: a network's own STUN/TURN servers. Any device can offer them as `IceServer` entries of
-     `SetDeviceServices`, the event that already carries push gateways ([
-     `push-notifications.md`](push-notifications.md)). WebRTC then uses them plus the built-in STUN as the fallback.
-   - That option is separate work: `IceServer` is not built by the push phases.
-2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (optional suffix such as `-beta`) and
+   - A network's own STUN/TURN servers are a further option, and built: any device can offer one (three settings under
+     Services, an `IceServer` entry of `SetDeviceServices`; `../headless/plan.md` §9), and WebRTC uses the offered
+     servers after the configured ones.
+2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (or `-beta<n>` after it for a beta) and
    push the tag; both release workflows resolve the version from the tag and pass `-PappVersion` (no need to bump
    `gradle.properties` `appVersion`; keep it near the latest release for local/untagged builds). If a release
    already exists race occurs, rerun the workflow.
 3. Claude checks release APKs/checksums and arm64 APK installs over H build.
 4. If F-Droid yes: prepare metadata recipe for `fdroiddata` (one ABI per build, versionCode scheme, commit, STUN
-   explanation, prebuilt natives names); owner opens GitLab MR and answers reviewers (weeks).
+   explanation, prebuilt natives names, `-PupdateCheck=false` so the app does not look for releases itself); owner opens GitLab MR and answers reviewers (weeks).
 
 **Exit:** public release, signed APKs install over H build; F-Droid decision recorded/MR open if yes.
 **Verify:** release page; `apksigner verify`; install on phone.

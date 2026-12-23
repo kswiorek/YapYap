@@ -1,0 +1,87 @@
+name: Relay image
+
+# The headless relay's container image (headless/packaging/Containerfile) for aarch64 and x86_64, pushed to the
+# repository's GitHub container registry as ghcr.io/<owner>/yapyap-relay:<version> (`dev` for a run by hand). The
+# Home Assistant add-on (headless/packaging/home-assistant) builds on it.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Resolve the app version
+        shell: bash
+        run: tools/release/app-version.sh
+
+      - name: Build the relay distribution
+        run: |
+          chmod +x gradlew
+          ./gradlew :headless:installDist -PappVersion="$APP_VERSION" --console=plain
+
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A run by hand is `dev`: it must not replace a release's image, which the Home Assistant add-on is built on. Only
+      # a plain release tag moves `latest`, not a tag with a suffix (v1.2.3-beta4).
+      - name: Build and push the image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: headless/build/install/yapyap-relay
+          file: headless/packaging/Containerfile
+          platforms: linux/arm64,linux/amd64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/yapyap-relay:${{ github.ref_type == 'tag' && env.APP_VERSION || 'dev' }}
+            ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && format('ghcr.io/{0}/yapyap-relay:latest', github.repository_owner) || '' }}
+
+  # Home Assistant offers an add-on update when the version on the default branch rises, so it rises only once the
+  # image it names is pushed. A tag with a suffix (v1.2.3-beta4) is not offered, like everywhere else.
+  home-assistant:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Raise the add-on's version
+        working-directory: headless/packaging/home-assistant/yapyap_relay
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$GITHUB_REF_NAME' is not a release tag."
+            exit 1
+          fi
+          current="$(sed -n 's/^version: "\(.*\)"$/\1/p' config.yaml)"
+          # A run again for an older tag must not take the version back.
+          if [ "$(printf '%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$current" ]; then
+            echo "The add-on is already at $current."
+            exit 0
+          fi
+          sed -i "s/^version: .*/version: \"$version\"/" config.yaml
+          sed -i "s|^\(FROM .*/yapyap-relay\):.*|\1:$version|" Dockerfile
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "home assistant: add-on $version" config.yaml Dockerfile
+          git push

@@ -26,7 +26,7 @@ internal interface MessageCarrier {
     val incomingMessages: Flow<DagPayload>
 
     /**
-     * Pushes [payload] to every device of [target]. Transport selection is owned by the
+     * Pushes [payload] to every device of [target] that [audience] includes. Transport selection is owned by the
      * outbox retry loop, per attempt; there is no per-send override.
      *
      * The returned report is a latency snapshot, not a delivery verdict: the message
@@ -39,7 +39,12 @@ internal interface MessageCarrier {
      * (docs/mobile/push-notifications.md). Only for what that account's user is notified of: a push service
      * deprioritizes high-priority wakes that lead to no notification.
      */
-    suspend fun sendMessage(target: AccountId, payload: DagPayload, wakeOnOffline: Boolean = false): AccountPushReport
+    suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakeOnOffline: Boolean = false,
+    ): AccountPushReport
 
     /**
      * Pushes [offer] to every device of [target] through the same outbox path as [sendMessage],

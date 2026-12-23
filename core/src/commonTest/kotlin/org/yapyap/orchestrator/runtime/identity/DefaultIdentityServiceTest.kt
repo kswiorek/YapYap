@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.identity
 
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -77,6 +79,9 @@ private class FakeProjector : GlobalEventProjector {
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = Unit
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
     override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
@@ -193,6 +198,7 @@ class DefaultIdentityServiceTest {
                         status = IdentityStatus.ACTIVE,
                         isLocal = false,
                         provisional = false,
+                        offeredIceServerUrls = emptyList(),
                     ),
                 ),
             ),

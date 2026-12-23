@@ -22,8 +22,16 @@ public sealed interface Setting {
     public val title: String
     public val description: String
     public val group: String
+
+    /** Whether the app lets the user change it; a network setting is shown only. */
     public val editable: Boolean
+
+    /** The network's policy sets this value, and the user's own value (if any) waits underneath. */
+    public val setByNetwork: Boolean
 }
+
+/** What a [NumberSetting]'s number counts, so the GUI can take and show it in a fitting form. */
+public enum class NumberUnit { BYTES, PERCENT }
 
 public data class NumberSetting(
     override val id: String,
@@ -31,8 +39,9 @@ public data class NumberSetting(
     override val description: String,
     override val group: String,
     override val editable: Boolean,
+    override val setByNetwork: Boolean,
     val value: Long,
-    val unit: String? = null,
+    val unit: NumberUnit? = null,
     val min: Long? = null,
     val max: Long? = null,
 ) : Setting
@@ -43,6 +52,7 @@ public data class TextSetting(
     override val description: String,
     override val group: String,
     override val editable: Boolean,
+    override val setByNetwork: Boolean,
     val value: String,
     val isSecret: Boolean = false,
 ) : Setting
@@ -53,6 +63,7 @@ public data class ToggleSetting(
     override val description: String,
     override val group: String,
     override val editable: Boolean,
+    override val setByNetwork: Boolean,
     val value: Boolean,
 ) : Setting
 
@@ -62,5 +73,6 @@ public data class PeriodSetting(
     override val description: String,
     override val group: String,
     override val editable: Boolean,
+    override val setByNetwork: Boolean,
     val value: Duration,
 ) : Setting

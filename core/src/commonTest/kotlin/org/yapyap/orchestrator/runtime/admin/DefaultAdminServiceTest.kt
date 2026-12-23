@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.admin
 
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +48,7 @@ private class RecordingProjector : GlobalEventProjector {
     val revokedAdmins = mutableListOf<AccountId>()
     val removedAccounts = mutableListOf<AccountId>()
     val removedDevices = mutableListOf<PeerId>()
+    val policyUrls = mutableListOf<String>()
     var frontierUnavailable = false
 
     override fun start(scope: CoroutineScope) = Unit
@@ -78,6 +81,11 @@ private class RecordingProjector : GlobalEventProjector {
 
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) {
+        policyUrls += url
+    }
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
     override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
@@ -520,5 +528,47 @@ class DefaultAdminServiceTest {
 
         assertEquals(true, fixture.service.localIsAdmin.value)
         fixture.service.stop()
+    }
+
+    @Test
+    fun setNetworkPolicyUrl_httpsUrl_publishesItTrimmed() = runTest {
+        val fixture = Fixture()
+        fixture.seedLocal()
+
+        val outcome = fixture.service.setNetworkPolicyUrl(" https://example.org/network.toml ")
+
+        assertEquals(Outcome.Published, outcome)
+        assertEquals(listOf("https://example.org/network.toml"), fixture.projector.policyUrls)
+    }
+
+    @Test
+    fun setNetworkPolicyUrl_empty_publishesTheReturnToTheDefault() = runTest {
+        val fixture = Fixture()
+        fixture.seedLocal()
+
+        assertEquals(Outcome.Published, fixture.service.setNetworkPolicyUrl(""))
+        assertEquals(listOf(""), fixture.projector.policyUrls)
+    }
+
+    @Test
+    fun setNetworkPolicyUrl_notHttps_refusesInvalidPolicyUrl() = runTest {
+        val fixture = Fixture()
+        fixture.seedLocal()
+
+        val outcome = fixture.service.setNetworkPolicyUrl("http://example.org/network.toml")
+
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidPolicyUrl), outcome)
+        assertTrue(fixture.projector.policyUrls.isEmpty())
+    }
+
+    @Test
+    fun setNetworkPolicyUrl_notAdmin_refusesNotAdmin() = runTest {
+        val fixture = Fixture(localAdmin = false)
+        fixture.seedLocal(admin = false)
+
+        val outcome = fixture.service.setNetworkPolicyUrl("https://example.org/network.toml")
+
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotAdmin), outcome)
+        assertTrue(fixture.projector.policyUrls.isEmpty())
     }
 }

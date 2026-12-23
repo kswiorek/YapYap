@@ -2,6 +2,7 @@ package org.yapyap.routing.message
 
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.router.InboundHandleResult
@@ -31,4 +32,10 @@ internal interface MessageInbound {
         request: SyncPayload.Request,
         sourceDevice: PeerId,
     ): InboundHandleResult
+
+    /**
+     * [forward], a message relayed for another device (our envelope to its final target): stored as a relay copy within
+     * the message share of the relay pledge → ACK; larger than the whole share → DECLINED.
+     */
+    suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult
 }

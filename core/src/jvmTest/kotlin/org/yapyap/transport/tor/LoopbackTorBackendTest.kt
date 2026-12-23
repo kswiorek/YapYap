@@ -1,5 +1,6 @@
 package org.yapyap.transport.tor
 
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import io.ktor.network.selector.*
 import io.ktor.network.sockets.*
 import io.ktor.utils.io.*
@@ -216,7 +217,7 @@ class LoopbackTorBackendTest {
                     origin = PeerId("0".repeat(64)),
                     finalTarget = PeerId("1".repeat(64)),
                 ).encode(),
-                content = ByteArray(TorBackendConfig().maxPayloadBytes + 1),
+                content = ByteArray(TOR_MAX_PAYLOAD_BYTES + 1),
                 signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
             )
             assertFailsWith<TransportException.PayloadTooLarge> {

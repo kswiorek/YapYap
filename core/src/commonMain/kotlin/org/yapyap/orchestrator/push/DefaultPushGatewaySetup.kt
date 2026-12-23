@@ -10,10 +10,10 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.DagException
-import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -27,7 +27,7 @@ import org.yapyap.routing.router.LocalPushGateway
 internal class DefaultPushGatewaySetup(
     private val keyStore: KeyStore,
     private val keys: PushGatewayKeys,
-    private val projector: GlobalEventProjector,
+    private val services: DeviceServicesPublisher,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
     private val pushGateway: LocalPushGateway,
@@ -92,8 +92,7 @@ internal class DefaultPushGatewaySetup(
 
     private suspend fun disableLocked(): Outcome<GlobalEventRefusal> {
         if (!gate.isConfirmed()) return Outcome.Refused(GlobalEventRefusal.NotReady)
-        val services = committedServices()
-        if (DeviceService.pushGatewayIn(services) != null && !publishServices(services, entry = null)) {
+        if (committedEntry() != null && !publishEntry(null)) {
             return Outcome.Refused(GlobalEventRefusal.NotReady)
         }
         remove(KeySlot.PushGatewayFcmServiceAccount)
@@ -109,8 +108,7 @@ internal class DefaultPushGatewaySetup(
 
     private suspend fun reconcileLocked() {
         if (!gate.isConfirmed()) return
-        val services = committedServices()
-        val entry = DeviceService.pushGatewayIn(services) ?: return
+        val entry = committedEntry() ?: return
         val account = keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount)
         val vapid = keyStore.lookupKey(KeySlot.PushGatewayVapidPrivate)
         if (account == KeyLookup.Unavailable || vapid == KeyLookup.Unavailable) {
@@ -132,7 +130,7 @@ internal class DefaultPushGatewaySetup(
         } else {
             DeviceService.PushGateway(fcm, vapidPublicKey, entry.unknownExtensions)
         }
-        if (!publishServices(services, kept)) return
+        if (!publishEntry(kept)) return
         AppLog.warn(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PUSH_GATEWAY_CHANGED,
@@ -156,14 +154,13 @@ internal class DefaultPushGatewaySetup(
         vapid: VapidKey,
         entry: DeviceService.PushGateway,
     ): Outcome<PushGatewayConfigRefusal> {
-        val services = committedServices()
-        val publish = DeviceService.pushGatewayIn(services) != entry
+        val publish = committedEntry() != entry
         val newAccount = serviceAccount?.takeUnless { it.contentEquals(stored.serviceAccount) }
         if (!publish && newAccount == null && !vapid.created) return Outcome.Published
         newAccount?.let { keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, it) }
         if (vapid.created) keyStore.putKey(KeySlot.PushGatewayVapidPrivate, vapid.privateKey)
         pushGateway.reloadCredentials()
-        if (publish && !publishServices(services, entry)) {
+        if (publish && !publishEntry(entry)) {
             if (newAccount != null) restore(KeySlot.PushGatewayFcmServiceAccount, stored.serviceAccount)
             if (vapid.created) restore(KeySlot.PushGatewayVapidPrivate, stored.vapidPrivateKey)
             pushGateway.reloadCredentials()
@@ -182,23 +179,22 @@ internal class DefaultPushGatewaySetup(
         return Outcome.Published
     }
 
-    private suspend fun committedServices(): List<DeviceService> =
-        identityReader.getActiveDeviceServices()[localIdentity.getLocalDeviceId()].orEmpty()
+    /** The push-gateway entry the chain holds for this device, or null. */
+    private suspend fun committedEntry(): DeviceService.PushGateway? =
+        DeviceService.pushGatewayIn(identityReader.getDeviceServices(localIdentity.getLocalDeviceId()))
 
     /**
-     * Publishes this device's whole list: [committed] with its push-gateway entry replaced by [entry], or left out.
+     * Makes [entry] this device's push-gateway entry, or withdraws it when null.
      * A refused publish is logged once here; false tells the caller the change did not land.
      */
-    private suspend fun publishServices(committed: List<DeviceService>, entry: DeviceService.PushGateway?): Boolean {
-        val others = committed.filterNot { it is DeviceService.PushGateway }
-        return try {
-            projector.publishSetDeviceServices((others + listOfNotNull(entry)).sortedBy { it.kindWire })
+    private suspend fun publishEntry(entry: DeviceService.PushGateway?): Boolean =
+        try {
+            services.publishPushGateway(entry)
             true
         } catch (e: DagException) {
             refused(e)
             false
         }
-    }
 
     /** Both slots, or null when the keyring didn't answer for either. */
     private suspend fun readStored(): Stored? {

@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.io.files.Path
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.session.AndroidCallSink
+import org.yapyap.gui.session.AndroidUpdateNotifier
+import org.yapyap.gui.session.AndroidUpdater
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
@@ -50,6 +52,7 @@ abstract class YapYapApplication : Application() {
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = calls,
+            updater = AndroidUpdater,
             readPrefs = prefs::read,
             writePrefs = prefs::write,
         )
@@ -76,6 +79,7 @@ abstract class YapYapApplication : Application() {
             restartPending = { push.restartPending },
         )
         background.start()
+        AndroidUpdateNotifier(this, session).start()
     }
 
     companion object {

@@ -1,5 +1,7 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -67,6 +69,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeMetadataRepository
@@ -222,6 +225,9 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) =
         error("not used")
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error("not used")
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = error("not used")
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used")
     override suspend fun publishSetPushTarget(target: PushTarget?) = error("not used")
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error("not used")
@@ -235,10 +241,11 @@ private class FakeRouter : NoopMessageCarrier() {
     override suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
+        audience: Audience,
         wakeOnOffline: Boolean,
     ): AccountPushReport {
         sent.add(target to payload)
-        return super.sendMessage(target, payload, wakeOnOffline)
+        return super.sendMessage(target, payload, audience, wakeOnOffline)
     }
 }
 

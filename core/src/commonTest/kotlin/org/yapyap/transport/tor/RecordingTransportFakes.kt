@@ -297,6 +297,8 @@ internal class RecordingTorBackend : TorBackend {
         return nextEndpoint
     }
 
+    override suspend fun socksPort(): Int? = null
+
     override suspend fun stop() {
         stopCalls.add(Unit)
     }

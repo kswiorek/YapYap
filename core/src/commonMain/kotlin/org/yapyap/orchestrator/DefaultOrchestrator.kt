@@ -134,6 +134,10 @@ internal class DefaultOrchestrator(
 
     override suspend fun completeSetup(intent: SetupIntent): SetupResult {
         require(state.value is OrchestratorState.SetupRequired) { "Orchestrator must be in SetupRequired state" }
+        // A relay is a device of its owner's account (docs/headless/plan.md §5): a lost one is removed and a new one added.
+        require(bootConfig.mode != NodeMode.HEADLESS_RELAY || intent == SetupIntent.AddDeviceToExistingAccount) {
+            "A headless relay joins an existing account as an added device"
+        }
         val current = checkNotNull(session) { "SetupRequired without an open vault" }
         val prepared = current.vault.setupPreparer.prepare(intent)
         markStarting()
@@ -219,6 +223,8 @@ internal class DefaultOrchestrator(
         }
         val current = session
         current?.let { runCatching { it.scope.cancel() } }
+        // The log file is open and the wipe deletes it (Windows refuses to delete an open file): close the logger first.
+        AppLog.reset()
         // The wipe closes the database itself, after reading the key refs it still holds.
         assembler.storeReset(current?.vault).wipe()
         session = null
@@ -231,8 +237,6 @@ internal class DefaultOrchestrator(
         _directLinkStatus.value = DirectLinkStatus.UNKNOWN
         // Land in Stopped, not SetupRequired: the wiped vault is gone, and only start() can
         // reopen the directory (it recreates the schema and re-diagnoses into SetupRequired).
-        // Drop the dead logger with it.
-        AppLog.reset()
         _state.value = OrchestratorState.Stopped
     }
 

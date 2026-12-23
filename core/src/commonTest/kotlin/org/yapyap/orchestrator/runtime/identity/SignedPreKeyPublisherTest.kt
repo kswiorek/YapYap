@@ -1,5 +1,8 @@
 package org.yapyap.orchestrator.runtime.identity
 
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -58,8 +61,11 @@ private class RecordingSetSignedPreKeyProjector : GlobalEventProjector {
         failure?.let { throw it }
         published += spk
     }
+    override val networkPolicySource: StateFlow<NetworkPolicySource> =
+        MutableStateFlow(NetworkPolicySource.Default)
+    override suspend fun publishSetNetworkPolicySource(url: String) = error("not used in this test")
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used in this test")
 
-    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used")
     override suspend fun publishSetPushTarget(target: PushTarget?) = error("not used")
 
     override suspend fun seedProvisionalMember(accountId: AccountId) = error("not used")

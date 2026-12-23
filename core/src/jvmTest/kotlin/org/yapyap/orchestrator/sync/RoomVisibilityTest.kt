@@ -27,6 +27,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.FakePendingSyncRepository
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.testfixtures.FakeCoverage
 import org.yapyap.testfixtures.FakeDescriptors
 import org.yapyap.testfixtures.FakeLocalIdentity
@@ -279,14 +280,14 @@ class RoomVisibilityTest {
             listOf(m0.messageId to true, m1.messageId to true, removal.messageId to true, after.messageId to false)
         for ((msgId, removedVisible) in cases) {
             // Sync parity: served iff visible.
-            val servedActive = provider.serveSync(syncReq(listOf(msgId)), active).any { it.messageId == msgId }
+            val servedActive = provider.serveSync(syncReq(listOf(msgId)), active, DeviceRole.USER).any { it.messageId == msgId }
             assertTrue(servedActive, "active should be served $msgId")
-            val servedRemoved = provider.serveSync(syncReq(listOf(msgId)), removed).any { it.messageId == msgId }
+            val servedRemoved = provider.serveSync(syncReq(listOf(msgId)), removed, DeviceRole.USER).any { it.messageId == msgId }
             assertTrue(
                 servedRemoved == removedVisible,
                 "removed visibility mismatch for $msgId",
             )
-            val servedStranger = provider.serveSync(syncReq(listOf(msgId)), stranger)
+            val servedStranger = provider.serveSync(syncReq(listOf(msgId)), stranger, DeviceRole.USER)
             assertTrue(servedStranger.isEmpty(), "stranger sees nothing")
 
             // Serve-gate parity: one file per message, HELD, referenced only by that message.

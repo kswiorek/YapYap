@@ -47,8 +47,8 @@ class DefaultPushServiceTest {
     /** This device, and Gina offering an FCM gateway on [GATEWAY_DEVICE] and a WebPush one on [OTHER_GATEWAY_DEVICE]. */
     private suspend fun TestScope.fixture(confirmed: Boolean = true, start: Boolean = true): Fixture {
         val world = PushSetupWorld().also { it.seed(confirmed) }
-        world.store.setDeviceServices(GATEWAY_DEVICE, listOf(DeviceService.PushGateway(FCM_CONFIG, null)))
-        world.store.setDeviceServices(
+        world.store.replaceDeviceServices(GATEWAY_DEVICE, listOf(DeviceService.PushGateway(FCM_CONFIG, null)))
+        world.store.replaceDeviceServices(
             OTHER_GATEWAY_DEVICE,
             listOf(DeviceService.PushGateway(null, FakePushGatewayKeys.vapidPublicKeyOf(9))),
         )
@@ -259,7 +259,7 @@ class DefaultPushServiceTest {
     fun gateways_onAFoldChange_followTheCommittedServices() = runTest {
         val f = fixture()
 
-        f.world.store.setDeviceServices(GATEWAY_DEVICE, emptyList())
+        f.world.store.replaceDeviceServices(GATEWAY_DEVICE, emptyList())
         f.world.projector.emit(IdentityStateChange.DeviceServicesChanged(GATEWAY_DEVICE))
         runCurrent()
 

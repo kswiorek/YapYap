@@ -19,7 +19,9 @@ import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Presence
@@ -85,7 +87,7 @@ internal class DefaultIdentityService(
     override suspend fun account(accountId: AccountId): AccountView? {
         val row = identityReader.getAllAccounts().firstOrNull { it.accountId == accountId } ?: return null
         val reach = presence.accountReach(listOf(accountId))[accountId]
-        return viewOf(row, _onlineAccounts.value, reach)
+        return viewOf(row, _onlineAccounts.value, reach, identityReader.getActiveDeviceServices())
     }
 
     override val profileChanges: Flow<AccountId> = projector.stateChanges
@@ -109,8 +111,9 @@ internal class DefaultIdentityService(
         val online = _onlineAccounts.value
         val rows = identityReader.getAllAccounts()
         val reach = presence.accountReach(rows.map { it.accountId })
+        val services = identityReader.getActiveDeviceServices()
         val views = rows
-            .map { row -> viewOf(row, online, reach[row.accountId]) }
+            .map { row -> viewOf(row, online, reach[row.accountId], services) }
             .sortedWith(compareBy({ it.displayName }, { it.accountId.id }))
         _accounts.value = views
         _localAccount.value = views.firstOrNull { it.isLocal }
@@ -120,6 +123,7 @@ internal class DefaultIdentityService(
         row: Account,
         online: Set<AccountId>,
         reach: AccountReach?,
+        services: Map<PeerId, List<DeviceService>>,
     ): AccountView {
         val deviceViews = row.devices
             .map {
@@ -135,6 +139,9 @@ internal class DefaultIdentityService(
                     status = it.status,
                     isLocal = it.isLocal,
                     provisional = it.provisional,
+                    offeredIceServerUrls = services[it.deviceId].orEmpty()
+                        .filterIsInstance<DeviceService.IceServer>()
+                        .flatMap { server -> server.urls },
                 )
             }
             .sortedBy { it.deviceId.id }

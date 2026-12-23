@@ -154,9 +154,6 @@ internal data class BootstrapPacketEvent(
 )
 
 internal sealed interface InboundSideEffect {
-    /** A relayed message's forward to its final target, signed by us (an `is_relay` outbox row). */
-    data class EnqueueForRelay(val envelope: BinaryEnvelope) : InboundSideEffect
-
     /**
      * Direct reply to the source (FILE ACK/CANCEL/COMPLETE): ordinary routable packet, enqueued
      * untagged with no relay backup — control packets are politeness, bounded by the TTL.
@@ -229,6 +226,25 @@ internal sealed interface PeerSendOutcome {
 }
 
 /**
+ * What a device is for, as far as routing cares: a [USER] device has a person behind it; a [RELAY] (a headless relay,
+ * docs/headless/plan.md §5) only stores and forwards and serves the global chain.
+ */
+internal enum class DeviceRole {
+    USER,
+    RELAY,
+}
+
+/**
+ * Which devices of an account a send reaches. The orchestrator picks it per payload ([EVERYONE] for the global
+ * chain); the router only filters devices by [DeviceRole]. Typing, call presence, file seals, space offers and direct
+ * links are always [USERS].
+ */
+internal enum class Audience {
+    USERS,
+    EVERYONE,
+}
+
+/**
  * What the router may know about accounts and devices: which devices an account has and whether
  * they are active. Read-only; the identity tables are written by the orchestrator's folds.
  */
@@ -236,13 +252,16 @@ internal interface DeviceDirectory {
     /** Owning account of a device, or null when the device is unknown ("unknown device", not an error). */
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
 
-    /** The account's non-banned devices. */
-    suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId>
+    /** The account's non-banned devices that [audience] includes. */
+    suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId>
 
-    suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId>
+    suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId>
 
-    /** Every non-banned device, local included — the candidate list for ping/relay/link fan-out. */
-    suspend fun getAllActiveDeviceIds(): List<PeerId>
+    /** Every non-banned device that [audience] includes, local included — the candidate list for ping/relay/link fan-out. */
+    suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId>
+
+    /** The device's role (device type `HEADLESS` is [DeviceRole.RELAY]); an unknown device is [DeviceRole.USER]. */
+    suspend fun getDeviceRole(deviceId: PeerId): DeviceRole
 
     /** Device ban state, or null when the device has no row (absence asserts nothing). */
     suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus?
@@ -303,8 +322,8 @@ internal class RoutingContext(
     val webRtcTransport: WebRtcTransport,
     /** Tor's sessions keyed by device id, and where each device's onion is. */
     val torPeers: TorPeerSessions,
-    val transportLimits: StateFlow<TransportLimits>,
-    val fileLimits: StateFlow<FileLimits>,
+    val transportLimits: TransportLimits,
+    val fileLimits: FileLimits,
     val envelopeProtections: EnvelopeProtections,
     val clock: Clock,
     val routerConfig: StateFlow<RouterConfig>,

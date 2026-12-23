@@ -3,9 +3,6 @@ package org.yapyap.orchestrator.boot
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import org.yapyap.logging.AppLog
-import org.yapyap.logging.LogComponent
-import org.yapyap.logging.LogEvent
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.store.KeyStore
 
@@ -60,15 +57,6 @@ internal class LocalStoreReset(
         SystemFileSystem.createDirectories(dataDirectory)
         if (failed.isNotEmpty()) {
             throw IOException("Could not delete ${failed.joinToString()} (still open by another program?)")
-        }
-        // Logging may already be torn down alongside the wiped logs dir; keep this
-        // best-effort so reset itself never fails on a dead sink.
-        runCatching {
-            AppLog.info(
-                component = LogComponent.ORCHESTRATOR,
-                event = LogEvent.STOPPED,
-                message = "Local state wiped",
-            )
         }
     }
 

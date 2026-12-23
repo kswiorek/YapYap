@@ -193,7 +193,9 @@ Owns outbox retry orchestration and the internal `RetryLoop`:
 - `recordSendAttempt(packetId, nextRetryAt, now)` — record dispatch attempt after immediate send
 - `wake()` — notify retry loop
 
-- `pruneRelayOverCapacityOnBoot()` — relay cache prune on router start (Sprint 3 boot recovery hook)
+- `enqueueRelayCopyAndWake(envelope, nextRetryAt, budgetBytes)` — store a message relayed for another device within
+  the message share of the relay pledge, evicting the relay copies that expire soonest; false (the transit is
+  `DECLINED`) when it alone is larger than the share (`MessageService.onRelayCopy`)
 
 `OutboxProcessor` owns the dispatch/retry path over `PacketOutbox`; the file machinery (`FileService`,
 the transfer actors) uses `PacketOutbox` directly for its tag-shaped lookups and deletes.
@@ -242,11 +244,22 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
   `RouterConfig` policy, a network value settled network-wide and receiver-enforced — not a framing size
   (see [`file/design.md`](file/design.md) §15)
 
+## Device roles and audiences (headless relays)
+
+A device of type `HEADLESS` has the role `RELAY` (`DeviceDirectory.getDeviceRole`). The directory's device reads take
+an `Audience` and filter in SQL, so every caller says whether relays are included. `MessageCarrier.sendMessage(target, payload, audience)` fans out to the devices the audience includes;
+the orchestrator chooses it (`audienceOf`). Always `USERS`: typing indicators, call presence, file seals, space
+offers, the WebRTC link keeper's targets and `accountReach`'s last seen (an always-on relay would make its owner look
+online). The role of the pinged device goes to `FrontierSnapshotProvider`, the requester's to `SyncPayloadProvider`,
+so a relay hears of and is served the global chain only. A relay node itself builds `NoWebRtcTransport`: its
+reachability reads as no candidate, so its direct path is `UNAVAILABLE` and no session is ever opened
+(docs/headless/plan.md §4–5).
+
 ## Sprint alignment
 
 | Sprint              | Extension point                                                                |
 |---------------------|--------------------------------------------------------------------------------|
-| 3 Boot recovery     | `OutboxProcessor.processDue()` and `pruneRelayOverCapacityOnBoot()` on startup |
+| 3 Boot recovery     | `OutboxProcessor.processDue()` on startup; `PacketStoreMaintenance` prunes relay copies over a lowered pledge |
 | 5 Files             | `FileInboundHandler` + outbound file enqueue via `OutboundMessenger`           |
 | 6 WebRTC resilience | `WebRtcSignaler`, `OutboxProcessor.onWebRtcSessionConnected`          |
 | 4 Relay / firewall  | Tor endpoint update stays in Tor ingress wrapper                               |

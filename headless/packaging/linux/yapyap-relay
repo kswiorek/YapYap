@@ -1,0 +1,4 @@
+#!/bin/sh
+# yapyap-relay with the runtime its package ships.
+export JAVA_HOME=/opt/yapyap-relay/jre
+exec /opt/yapyap-relay/bin/yapyap-relay "$@"
