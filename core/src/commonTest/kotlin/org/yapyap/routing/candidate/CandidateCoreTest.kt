@@ -35,6 +35,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.Duration
 import kotlin.uuid.Uuid
 
 /**
@@ -109,12 +110,13 @@ class CandidateCoreTest {
     }
 
     private class FakeStrategy(
-        val holder: AccountId,
+        val holders: List<PeerId>,
         override val ledger: InMemoryAttempts,
         var wanted: Set<Uuid> = emptySet(),
     ) : CandidateStrategy<Uuid> {
-        override suspend fun candidateAccounts(id: Uuid): List<AccountId> = listOf(holder)
-        override suspend fun idsWithCandidate(account: AccountId): List<Uuid> = emptyList()
+        override suspend fun candidateDevices(id: Uuid): List<PeerId> = holders
+        override suspend fun idsWithCandidate(device: PeerId): List<Uuid> = emptyList()
+        override fun retryDelay(attempts: Int): Duration = RouterConfig().candidateRetryDelayAfter(attempts)
         override suspend fun isWanted(id: Uuid): Boolean = id in wanted
     }
 
@@ -185,7 +187,7 @@ class CandidateCoreTest {
             clock = clock,
         )
         val attempts = InMemoryAttempts()
-        val strategy = FakeStrategy(holderAccount, attempts)
+        val strategy = FakeStrategy(holderDevices, attempts)
         val core = CandidateRequestCore(
             ctx = ctx,
             strategy = strategy,

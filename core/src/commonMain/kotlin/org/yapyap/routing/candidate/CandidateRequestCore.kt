@@ -19,13 +19,11 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.RetryLoop
 import org.yapyap.routing.policy.SyncPeerPolicy
-import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -105,16 +103,16 @@ internal class CandidateRequestCore<K>(
     }
 
     /**
-     * [account] asserts it can serve [id] after all. When every candidate device has
-     * declined (the id is inert), its devices may be asked again; mid-round rotation
-     * is left alone, so one candidate cannot hog the requests while others never get a turn.
+     * [devices] can serve [id] after all. When every candidate device has declined (the id
+     * is inert), they may be asked again; mid-round rotation is left alone, so one candidate
+     * cannot hog the requests while others never get a turn.
      */
-    suspend fun reopen(id: K, account: AccountId) {
+    suspend fun reopen(id: K, devices: Collection<PeerId>) {
         val declined = strategy.ledger.declinedDevices(id)
         if (declined.isEmpty()) return
-        val candidates = candidateDevices(strategy.candidateAccounts(id))
+        val candidates = candidateDevices(id)
         if (candidates.any { it !in declined }) return
-        strategy.ledger.removeDeclined(id, ctx.devices.getAllPeerDevicesForAccount(account, Audience.EVERYONE))
+        strategy.ledger.removeDeclined(id, devices)
         strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
         wake()
     }
@@ -166,7 +164,7 @@ internal class CandidateRequestCore<K>(
         noteSilent(id, deviceId)
         val silent = unansweredLock.withLock { unanswered[id]?.toSet().orEmpty() }
         val declined = strategy.ledger.declinedDevices(id)
-        val untried = candidateDevices(strategy.candidateAccounts(id)).any { it !in declined && it !in silent }
+        val untried = candidateDevices(id).any { it !in declined && it !in silent }
         if (!untried) return
         strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
         wake()
@@ -186,8 +184,9 @@ internal class CandidateRequestCore<K>(
     /** A link to [deviceId] came up: ids it can answer are asked now, whatever their backoff. */
     private suspend fun onLinkUp(deviceId: PeerId) {
         try {
-            val account = ctx.devices.getAccountIdForDevice(deviceId) ?: return
-            strategy.ledger.advanceToNow(strategy.idsWithCandidate(account), ctx.clock.now())
+            val ids = strategy.idsWithCandidate(deviceId)
+            if (ids.isEmpty()) return
+            strategy.ledger.advanceToNow(ids, ctx.clock.now())
             wake()
         } catch (e: CancellationException) {
             throw e
@@ -229,7 +228,7 @@ internal class CandidateRequestCore<K>(
             forget(row.id)
             return
         }
-        val nextAttemptAt = now + ctx.routerConfig.value.candidateRetryDelayAfter(row.attempts)
+        val nextAttemptAt = now + strategy.retryDelay(row.attempts)
         // A running Call owns its row until the call ends. Postpone rather than skip: a row
         // left due would make the loop wake at once, over and over, for the whole call.
         if (executor is AttemptExecutor.Call<K> && runningLock.withLock { row.id in running }) {
@@ -254,7 +253,7 @@ internal class CandidateRequestCore<K>(
             return
         }
 
-        val candidateDevices = candidateDevices(strategy.candidateAccounts(row.id))
+        val candidateDevices = candidateDevices(row.id)
         val silent = unansweredLock.withLock { unanswered[row.id]?.toSet().orEmpty() }
         val nextDevice = peerPolicy.pickNextDevice(candidateDevices, row.declined, silent)
         if (nextDevice == null) {
@@ -435,10 +434,8 @@ internal class CandidateRequestCore<K>(
         }
     }
 
-    private suspend fun candidateDevices(accounts: List<AccountId>): List<PeerId> =
-        ctx.devices.getAllPeerDevicesForAccounts(accounts, Audience.EVERYONE)
-            .filter { it != ctx.localDeviceId }
-            .distinct()
+    private suspend fun candidateDevices(id: K): List<PeerId> =
+        strategy.candidateDevices(id).filter { it != ctx.localDeviceId }.distinct()
 
     private companion object {
         /** NACK reasons meaning "this device won't serve it", as opposed to "didn't get through". */

@@ -1,12 +1,12 @@
 package org.yapyap.routing.candidate
 
 import kotlinx.coroutines.flow.Flow
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.store.OutboxTag
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -107,11 +107,14 @@ internal sealed interface SuccessAction {
 internal interface CandidateStrategy<K> {
     val ledger: CandidateLedger<K>
 
-    /** Accounts that may hold [id]'s target; mapped to devices (link-filtered) by the core. */
-    suspend fun candidateAccounts(id: K): List<AccountId>
+    /** Devices that may serve [id], linked or not; the core leaves out the local device and picks a linked one. */
+    suspend fun candidateDevices(id: K): List<PeerId>
 
-    /** Ids [account] is a candidate for (link-up fast path). */
-    suspend fun idsWithCandidate(account: AccountId): List<K>
+    /** Ids [device] is a candidate for (link-up fast path). */
+    suspend fun idsWithCandidate(device: PeerId): List<K>
+
+    /** The wait before an id asked for [attempts] times is looked at again; a candidate's link coming up skips it. */
+    fun retryDelay(attempts: Int): Duration
 
     /** False once [id] is satisfied or gone: the core drops the row and stops asking. */
     suspend fun isWanted(id: K): Boolean

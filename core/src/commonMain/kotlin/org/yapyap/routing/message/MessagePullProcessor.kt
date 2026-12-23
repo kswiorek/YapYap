@@ -19,6 +19,7 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.SyncPeerPolicy
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
@@ -75,7 +76,8 @@ internal class MessagePullProcessor(
      * declined (the sync is inert), its devices may be asked again; mid-round rotation
      * is left alone, so one candidate cannot hog the requests while others never get a turn.
      */
-    suspend fun reopen(syncId: SyncId, account: AccountId) = core.reopen(syncId, account)
+    suspend fun reopen(syncId: SyncId, account: AccountId) =
+        core.reopen(syncId, ctx.devices.getAllPeerDevicesForAccount(account, Audience.EVERYONE))
 
     /** How one attempt's outbox entry ended. */
     suspend fun onAttemptOutcome(outcome: OutboxOutcome) = core.onAttemptOutcome(outcome)
@@ -91,9 +93,13 @@ private class MessagePullStrategy(
 ) : CandidateStrategy<SyncId>, OutboxAttemptStrategy<SyncId> {
     override val ledger: CandidateLedger<SyncId> = store.candidateLedger()
 
-    override suspend fun candidateAccounts(id: SyncId): List<AccountId> = syncs.syncCandidates(id)
+    override suspend fun candidateDevices(id: SyncId): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccounts(syncs.syncCandidates(id), Audience.EVERYONE)
 
-    override suspend fun idsWithCandidate(account: AccountId): List<SyncId> = syncs.syncsWithCandidate(account)
+    override suspend fun idsWithCandidate(device: PeerId): List<SyncId> =
+        ctx.devices.getAccountIdForDevice(device)?.let { syncs.syncsWithCandidate(it) }.orEmpty()
+
+    override fun retryDelay(attempts: Int): Duration = ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: SyncId): Boolean = syncs.syncRequest(id) != null
 
