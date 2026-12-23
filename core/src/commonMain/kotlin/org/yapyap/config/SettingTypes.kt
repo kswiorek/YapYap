@@ -22,9 +22,11 @@ public sealed interface Setting {
     public val title: String
     public val description: String
     public val group: String
+
+    /** Whether the app lets the user change it; a network setting is shown only. */
     public val editable: Boolean
 
-    /** The network's policy sets this value: it is shown locked, and the user's own value (if any) waits underneath. */
+    /** The network's policy sets this value, and the user's own value (if any) waits underneath. */
     public val setByNetwork: Boolean
 }
 

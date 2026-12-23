@@ -222,9 +222,8 @@ when (setting) {
 Rules:
 
 - Group rows by `setting.group`; render the group name as a `heading/xs` section label.
-- `setByNetwork == true` → the network's policy sets the value: render it locked with the note "Set by your network"
-  (`editable` is then false). A network field the policy leaves out is editable like any other
-  (docs/updates.md §1.5).
+- `setByNetwork == true` → the network's policy sets the value: add the note "Set by your network". Every network
+  field is read-only here (`editable` is false), set by the policy or not (docs/updates.md §1.5).
 - Validation is the backend's job: show `UpdateResult` failures as an inline error under the row,
   keep the previous value.
 - Period values accept `30s`, `5m`, `2h`, `7d`; show a small format hint.

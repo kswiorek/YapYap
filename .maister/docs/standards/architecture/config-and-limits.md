@@ -81,8 +81,8 @@ chained by the composition root from the transport limits and never configured n
 transport limits are constants). (3) **Network values** are layer config fields registered as `FieldSource.NETWORK` in
 `wiring/Settings.kt`: everything that shapes how the network performs and may need tuning (lifetimes, cadences, retry
 delays, the timeouts that decide a peer is gone, windows between devices), and both sides of any relation between two
-devices' values. The network's policy file sets them and then overrides the user; while it leaves one out it is an
-ordinary user setting (docs/updates.md §1.5, §3). Receivers enforce their own value. Nothing on the policy fetch path
+devices' values. The network's policy file sets them and then overrides the user; while it leaves one out, a
+value written by hand into `userSettings.toml` applies, and the app only shows it (docs/updates.md §1.5, §3). Receivers enforce their own value. Nothing on the policy fetch path
 (Tor start-up, SOCKS, probe, supervisor) is a network value. (4) **Local mechanics** — this device's own concurrency,
 safety-net polls and pacing — are plain config fields deliberately not in the settings `FIELDS`. Never invent a value
 because it sounds right: a bound either derives from something real or is a stated protocol contract.

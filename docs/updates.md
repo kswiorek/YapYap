@@ -21,8 +21,9 @@ and, where the platform allows it, installs them.
 4. **Every network value has bounds in the build.** A file with a value outside them, or one breaking a
    `ConfigInvariants` relation, is rejected whole and the last accepted policy stays.
 5. **The network overrides the user, never the reverse.** A network field the policy sets is locked to the policy's
-   value. A network field the policy leaves out, or every network field while the device has no policy, is an ordinary
-   user setting over the build's default. Only user fields are the user's alone. The one user-side way out is choosing
+   value. For a network field the policy leaves out, or every network field while the device has no policy, a value
+   the user wrote into `userSettings.toml` applies over the build's default. The app shows network fields but never
+   edits them: changing one is possible, not encouraged. Only user fields are the user's alone. The one user-side way out is choosing
    the file itself (`networkPolicyUrl`, §2.2), for when an admin loses it.
 6. **Updates use each platform's own mechanism.** Linux installs come from our dnf and apt repositories (Fedora is the
    main desktop platform; Discover and `dnf upgrade` update YapYap like any package). Windows downloads and runs the new
@@ -85,10 +86,9 @@ use, when it was last fetched, and the last rejection with its reason.
   whole. An accepted file goes to `ConfigStore.applyNetwork` and is
   cached in `state.toml`, so the next start begins with it before any fetch. `applyNetwork` already ignores ids that are
   not `NETWORK` fields, so a file can never set a user or internal value.
-- **Editing:** `ConfigStore.updateUser` accepts a `NETWORK` field while the policy does not set it (today it refuses
-  every non-`USER` field), and the settings show it editable; once a policy sets it, the user's stored value stays in
-  `userSettings.toml` but is overridden, and the setting shows the network's value locked with its source. A user value
-  that breaks an invariant together with the policy's values is refused like any other.
+- **Editing:** `ConfigStore.updateUser` takes `USER` fields only, and the settings show every `NETWORK` field
+  read-only. A user who wants another value edits `userSettings.toml` by hand; once a policy sets the field, that value
+  stays in the file but is overridden, and the setting says the network set it.
 - **Live values:** every network field must be read where it is used, through the config `StateFlow`, never captured at
   construction. The audit phase (§6, U1) checks each one.
 
@@ -102,8 +102,8 @@ use, when it was last fetched, and the last rejection with its reason.
 
 Classes:
 
-- **N, network:** set by the policy when it has the key, and then locked; otherwise a user setting over the build's
-  default (§1.5). The build carries its bounds. Everything that shapes how the network performs and may need tuning
+- **N, network:** set by the policy when it has the key; otherwise a value the user wrote into `userSettings.toml`, or the
+  build's default (§1.5). Shown in the app, never edited there. The build carries its bounds. Everything that shapes how the network performs and may need tuning
   goes here: cadences, retry delays, timeouts that decide when a peer counts as gone, and windows between devices.
 - **U, user:** a setting only this device's user decides, shown in settings.
 - **I, internal:** a plain config field (kind 4, local mechanics): this device's own pacing and resource use, with no
@@ -209,8 +209,8 @@ Two rules shape the N list beyond tuning:
 | `NetworkPolicyConfig` (refresh, retry, timeout, size), `updateCheckInterval` | **I** (new) | on the fetch path (§2.3, §4.1) |
 
 Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `autoDownloadMaxBytes`,
-`singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, each editable or
-locked with "Set by your network". All of them are in the Advanced pane, grouped by topic.
+`singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, read-only, with
+"Set by your network" on those the policy sets. All of them are in the Advanced pane, grouped by topic.
 
 Bounds for the N fields are the owner's call (the measured-values rule), set in U1; the lower bounds of the lifetimes
 follow from the invariants.
@@ -313,7 +313,7 @@ follow from the invariants.
 Each phase is its own commit with tests per the testing standards; docs in the same change.
 
 - [x] **U1 — Config audit applied.** §3 classes: the new N fields registered (with a list field type for
-  `iceServers`), network fields editable while no policy sets them, `singleDevicePerCall` in, the C fields moved into
+  `iceServers`), a user's value of a network field while no policy sets it, `singleDevicePerCall` in, the C fields moved into
   code, per-field bounds, the new two-device invariants; every N field read live. Delete
   `docs/update config diagram.mmd`. Tests: bounds
   refuse,
@@ -321,7 +321,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   applies to a network field the policy leaves out.
   *As built:*
     - **Precedence:** `ConfigStore` layers defaults, the user's values and the network's, in that order. `updateUser`
-      accepts a network field while the network does not set it. `Setting.setByNetwork` marks a locked value, and the
+      takes user fields only. `Setting.setByNetwork` marks a value the policy set, and the
       GUI adds "Set by your network." to its description. `userSettings.toml` holds the user's values of both kinds;
       `state.toml` is now the network cache only (it was a dump of the whole effective config, read back only to
       project the network fields; an old one reads as empty).

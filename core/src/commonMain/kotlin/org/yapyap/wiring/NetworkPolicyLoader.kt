@@ -95,7 +95,16 @@ internal class NetworkPolicyLoader(
             is PolicyParse.Parsed -> parsed.overrides
         }
         return when (val applied = sink.applyNetwork(overrides)) {
-            PolicyApplication.Applied -> null
+            PolicyApplication.Applied -> {
+                // Which values the file had when it was read: a page just published can still serve its old copy.
+                AppLog.info(
+                    component = LogComponent.CONFIG,
+                    event = LogEvent.NETWORK_POLICY_APPLIED,
+                    message = "Network policy applied",
+                    fields = mapOf("url" to url, "values" to overrides),
+                )
+                null
+            }
             is PolicyApplication.Rejected -> NetworkPolicyProblem.Rejected(applied.reasons)
         }
     }

@@ -6,9 +6,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.writeString
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NetworkPolicyProblem
 import org.yapyap.config.UpdateResult
@@ -189,12 +191,13 @@ class NetworkPolicyLoaderTest {
 
     @Test
     fun networkValue_overridesTheUsers_andTheUsersReturnsWhenThePolicyDropsIt() = runTest {
+        SystemFileSystem.sink(userFile).buffered().use {
+            it.writeString(ConfigStore.tomlText(mapOf("maxRelays" to ConfigValue.Number(4))))
+        }
         val harness = Harness(this, store())
-        assertEquals(UpdateResult.Success, harness.store.updateUser("maxRelays", ConfigValue.Number(4)))
         harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("maxRelays = 5")
         runCurrent()
         assertEquals(5, harness.store.routerConfig.value.maxRelays)
-        assertIs<UpdateResult.Failure>(harness.store.updateUser("maxRelays", ConfigValue.Number(3)))
 
         harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy()
         advanceTimeBy(NetworkPolicyConfig().refreshInterval + 1.minutes)

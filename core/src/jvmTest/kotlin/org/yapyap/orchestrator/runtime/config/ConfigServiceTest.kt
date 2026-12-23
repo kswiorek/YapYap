@@ -94,7 +94,7 @@ class ConfigServiceTest {
     }
 
     @Test
-    fun settings_withoutAPolicy_everyFieldIsTheUsers() = runBlocking {
+    fun settings_onlyUserFieldsAreEditable() = runBlocking {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -105,7 +105,7 @@ class ConfigServiceTest {
             assertEquals(FIELDS.size, byId.size)
             for (field in FIELDS) {
                 val setting = byId[field.id] ?: fail("missing setting for ${field.id}")
-                assertTrue(setting.editable, "${field.id} is editable without a policy")
+                assertEquals(field.source == FieldSource.USER, setting.editable, field.id)
                 assertFalse(setting.setByNetwork, "${field.id} is not set by a network")
             }
         } finally {
@@ -177,29 +177,30 @@ class ConfigServiceTest {
     }
 
     @Test
-    fun networkField_takesTheUsersValue_untilThePolicySetsIt() = runBlocking {
+    fun networkField_takesTheUserFilesValue_untilThePolicySetsIt() = runBlocking {
         val dir = newDir()
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
+            val userFile = Path(dir, "userSettings.toml")
+            val store = ConfigStore(userFile, Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store, MutableStateFlow(NetworkPolicyStatus("", null, null)))
             val field = networkPeriodField()
             val userValue = defaultPeriod(field) + 100.seconds
             val policyValue = defaultPeriod(field) + 200.seconds
 
-            assertEquals(UpdateResult.Success, service.update(field.id, ConfigValue.Period(userValue)))
+            // The app does not change it; the user's settings file does.
+            assertTrue(service.update(field.id, ConfigValue.Period(userValue)) is UpdateResult.Failure)
+            writeFile(userFile, ConfigStore.tomlText(mapOf(field.id to ConfigValue.Period(userValue))))
+            store.onUserSettingsFileChanged()
             awaitPeriod(service, field.id, userValue)
 
             store.applyNetwork(mapOf(field.id to ConfigValue.Period(policyValue)))
             awaitPeriod(service, field.id, policyValue)
-            val locked = service.settings.value.single { it.id == field.id }
-            assertTrue(locked.setByNetwork)
-            assertFalse(locked.editable)
-            assertTrue(service.update(field.id, ConfigValue.Period(userValue)) is UpdateResult.Failure)
+            assertTrue(service.settings.value.single { it.id == field.id }.setByNetwork)
 
             // The policy drops the key: the user's value, kept underneath, applies again.
             store.applyNetwork(emptyMap())
             awaitPeriod(service, field.id, userValue)
-            assertTrue(service.settings.value.single { it.id == field.id }.editable)
+            assertFalse(service.settings.value.single { it.id == field.id }.setByNetwork)
         } finally {
             deleteRecursively(dir)
         }

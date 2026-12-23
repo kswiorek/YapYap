@@ -21,7 +21,8 @@ import kotlin.time.Duration
 
 /**
  * [USER]: only this device's user sets it. [NETWORK]: the network's policy sets it when it has the key, and then it
- * overrides the user; while the policy leaves it out it is an ordinary user setting (docs/updates.md §1.5).
+ * overrides the user; while the policy leaves it out a value in the user's settings file applies, but the app shows it
+ * read-only (docs/updates.md §1.5).
  * [READ_ONLY]: shown, never set (no field uses it yet).
  */
 internal enum class FieldSource { USER, NETWORK, READ_ONLY }
@@ -47,11 +48,10 @@ internal sealed class Field(
     val group: String,
     val source: FieldSource,
 ) {
-    /** Whether the user may set it while the network sets the ids in [networkSet]. */
-    fun editable(networkSet: Set<String>): Boolean = when (source) {
+    /** Whether the app lets the user set it. A network field takes a user's value from the settings file only. */
+    val editable: Boolean = when (source) {
         FieldSource.USER -> true
-        FieldSource.NETWORK -> id !in networkSet
-        FieldSource.READ_ONLY -> false
+        FieldSource.NETWORK, FieldSource.READ_ONLY -> false
     }
 
     abstract fun read(cfg: RuntimeConfig): ConfigValue
@@ -300,13 +300,13 @@ internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfi
     return derivation.config
 }
 
-/** The settings shown for [overrides], each [FieldSource.NETWORK] field in [networkSet] locked to the network's value. */
+/** The settings shown for [overrides], marking each [FieldSource.NETWORK] field in [networkSet] as the network's. */
 internal fun buildSettings(overrides: Overrides, networkSet: Set<String>, defaults: RuntimeConfig): List<Setting> {
     val effective = deriveChecked(overrides, defaults).config
     return FIELDS.map { field ->
         field.setting(
             field.read(effective),
-            editable = field.editable(networkSet),
+            editable = field.editable,
             setByNetwork = field.source == FieldSource.NETWORK && field.id in networkSet,
         )
     }

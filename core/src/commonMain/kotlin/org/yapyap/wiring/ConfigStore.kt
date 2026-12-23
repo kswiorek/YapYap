@@ -83,14 +83,13 @@ internal class ConfigStore(
     }
 
     /**
-     * Set (or clear, when [value] is null) the user's value of a setting: any [FieldSource.USER] field, and a
-     * [FieldSource.NETWORK] field while the network does not set it.
+     * Set (or clear, when [value] is null) the user's value of a [FieldSource.USER] setting. A user's value of a
+     * [FieldSource.NETWORK] field comes only from an edit of `userSettings.toml` itself.
      */
     override suspend fun updateUser(id: String, value: ConfigValue?): UpdateResult = writeMutex.withLock {
         val field = FIELDS.firstOrNull { it.id == id }
             ?: return@withLock UpdateResult.Failure("Unknown setting: $id")
-        if (!field.editable(_networkOverrides.value.keys))
-            return@withLock UpdateResult.Failure("Setting '$id' is set by the network")
+        if (!field.editable) return@withLock UpdateResult.Failure("Setting '$id' is not changed in the app")
 
         val next = if (value == null) _userOverrides.value - id else _userOverrides.value + (id to value)
         refusalOf(id, userOnly(_userOverrides.value), userOnly(next), networkBase())
@@ -208,7 +207,7 @@ internal class ConfigStore(
     }
 
     companion object {
-        /** The settings file holds the user's values: every user field, and network fields the user set. */
+        /** The settings file holds the user's values: user fields, and network fields the user wrote into it. */
         val USER_FILE_SOURCES: Set<FieldSource> = setOf(FieldSource.USER, FieldSource.NETWORK)
 
         /** The network cache holds the network's values only. */
