@@ -769,10 +769,12 @@ Local mechanics, not shown to users. The values are starting points, to be set b
 | Field                                    | Start                            | Layer         |
 |------------------------------------------|----------------------------------|---------------|
 | `pushDesktopAckWait`                     | 10 s                             | router        |
-| `pushWakeAttemptTimeout`, message / call | 30 s / 5 s                       | router        |
-| `pushWakeArrivalWait`, message / call    | 60 s / 15 s                      | router        |
-| Wake retry backoff, message / call       | 30 s doubling to 1 h / 5 s fixed | router        |
+| `pushWakeMessageAttemptTimeout`, `…Call…` | 30 s / 5 s                      | router        |
+| `pushWakeMessageArrivalWait`, `…Call…`   | 60 s / 15 s                      | router        |
+| Wake retry: `candidateRetryDelay` (message), `pushWakeCallRetryDelay` | 30 s doubling to 1 h / 5 s fixed | router |
+| `pushWakeCallWindow`                     | 45 s, at most `callRingWindow`   | router        |
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
+| `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `readCatchUpWait`                        | 10 s                             | GUI           |
 | Idle timer / give-up                     | 30 s / 3 min                     | Android shell |
 | `catchUpHintWindow`                      | 2 min                            | GUI           |
@@ -838,7 +840,8 @@ moved around it:
 2. Migration 8 is the released one. `device_push_targets` is migration 9.
 3. `DeviceServicesPublisher` is the only publisher of the list: the ICE server from the settings and the push-gateway
    entry are each changed without touching the other.
-4. The relay's trimmed Java runtime gained `java.net.http`, which the push senders' HTTP client needs.
+4. The relay's trimmed Java runtime gained `java.net.http`, which the push senders' HTTP client needs. Gone again with
+   phase 2, which uses OkHttp.
 5. The release feed (`tools/pages/release-feed.jq`) takes the play flavor's APK, and still the unflavored one of releases
    up to 0.4. It publishes nothing for any platform while an expected file is missing.
 
@@ -856,7 +859,7 @@ became a setting. `wakeGap` must exceed `pollInterval`: `NetworkMonitorConfig` c
 `candidateMaxRetryDelay`, `signalLifetime` and `initialReliability` would be settings the network's policy can set. They
 are plain fields until decided.
 
-### - [ ] Phase 2: sending (D4–D8, D10–D13, D32, U4–U7)
+### - [x] Phase 2: sending (D4–D8, D10–D13, D32, U4–U7), done 2026-12-23
 
 Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layering.md`, `backend/persistence.md`,
 `backend/events.md`.
@@ -943,6 +946,11 @@ device's and a relay's do not; a call while a message entry waits; a phone that 
 `UNAVAILABLE` lets a provider be asked again later, and `DECLINED` does not.
 
 **Done when:** walkthroughs 1, 2, 7 and 10 (without the GUI line) pass as router tests.
+
+**As built:** `PushWakes` (`routing/push/`) files the entries and holds the strategy; `DefaultPushWakesTest` has the
+walkthroughs. The gateway answers late through `InboundHandleResult.Later`. The public-address check needs OkHttp, since
+Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. **Open:** §2.4 names no setting
+for a relay's Firebase key, so a relay forwards UnifiedPush only.
 
 ### - [ ] Phase 3: the phone (D14–D17, U1)
 

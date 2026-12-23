@@ -2,19 +2,9 @@ package org.yapyap
 
 import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
-import org.yapyap.protocol.envelopes.PushWakeUrgency
-import org.yapyap.transport.push.PushWakeMarker
 
-// The Android push vocabulary (docs/mobile/push-notifications.md, P6).
-
-/**
- * The urgency name for a wake's FCM data, for `:androidApp`'s service: it can't see core types, so it calls the
- * core marker parser through this bridge. A wake of unknown shape counts as a message, since there is something to sync.
- */
-fun pushWakeUrgencyName(data: Map<String, String>): String =
-    (PushWakeMarker.urgencyOf(data) ?: PushWakeUrgency.MESSAGE).name
+// The Android push vocabulary (docs/mobile/push-notifications.md §2).
 
 /** What [BackgroundRunner.onPushWake] did with a wake, for the delivering service's log. */
 enum class PushWakeHandling {
@@ -60,12 +50,11 @@ class UnifiedPushEndpoint(val url: String, val p256dh: ByteArray, val auth: Byte
 }
 
 /**
- * The registration asked of a UnifiedPush [distributor] (a package name), with the VAPID key of the gateway it goes
- * through, if any, and the distributor's answer: an [endpoint], a [failure], or neither while it is pending.
+ * The registration asked of a UnifiedPush [distributor] (a package name), and its answer: an [endpoint], a [failure],
+ * or neither while it is pending.
  */
 data class UnifiedPushRegistration(
     val distributor: String,
-    val vapidPublicKey: String?,
     val endpoint: UnifiedPushEndpoint? = null,
     val failure: FailedReason? = null,
 )
@@ -86,13 +75,9 @@ data class PushRegistration(
 
 /** Where this device's push wakes stand, for the settings screen. */
 sealed interface AndroidPushStatus {
-    /** The gateway currently waking this device, when the status names one in use. */
-    val inUseGatewayDeviceId: PeerId?
-        get() = when (this) {
-            is Fcm -> gatewayDeviceId
-            is UnifiedPush -> gatewayDeviceId
-            else -> null
-        }
+    /** The Firebase project this device is woken through, when it is by FCM. */
+    val inUseProjectId: String?
+        get() = (this as? Fcm)?.projectId
 
     /** The UnifiedPush distributor currently used, when the status names one. */
     val inUseDistributor: String?
@@ -109,21 +94,21 @@ sealed interface AndroidPushStatus {
     /** The user turned push off: this device is woken by its own sync only. */
     data object Off : AndroidPushStatus
 
-    /** Woken through FCM by [gatewayDeviceId]'s push gateway. */
-    data class Fcm(val gatewayDeviceId: PeerId) : AndroidPushStatus
+    /** Woken through FCM, by any device that offers the Firebase project [projectId]. */
+    data class Fcm(val projectId: String) : AndroidPushStatus
 
-    /** Woken through [distributor], by the senders themselves or by [gatewayDeviceId]'s push gateway. */
-    data class UnifiedPush(val distributor: String, val gatewayDeviceId: PeerId?) : AndroidPushStatus
+    /** Woken through [distributor]. */
+    data class UnifiedPush(val distributor: String) : AndroidPushStatus
 
     /** Registered with [distributor], which hasn't answered yet. */
     data class WaitingForDistributor(val distributor: String) : AndroidPushStatus
 
     /**
-     * [gatewayDeviceId]'s gateway is of another Firebase project than this process initialized, and Firebase switches
-     * projects only at a process start (P0). The project is saved, and the next start registers under it; until then
-     * the published target stays as it was.
+     * The Firebase project [projectId] is another than this process initialized, and Firebase switches projects only at
+     * a process start. The project is saved, and the next start registers under it; until then the published target
+     * stays as it was.
      */
-    data class RestartRequired(val gatewayDeviceId: PeerId) : AndroidPushStatus
+    data class RestartRequired(val projectId: String) : AndroidPushStatus
 
     data class Unavailable(val reason: PushUnavailable) : AndroidPushStatus
 

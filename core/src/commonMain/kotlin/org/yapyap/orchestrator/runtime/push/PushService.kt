@@ -3,42 +3,41 @@ package org.yapyap.orchestrator.runtime.push
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
- * Push wakes (docs/mobile/push-notifications.md): the push gateways the network offers, where this device is woken,
- * and this device's own gateway.
+ * Push (docs/mobile/push-notifications.md §2): the push providers the network offers, where this device is woken, and
+ * this device as a provider.
  *
- * A device is woken through one gateway it picks, or straight at a UnifiedPush endpoint; it publishes that choice as
- * its push target. Running a gateway means holding a Firebase project's service-account key, a VAPID key or both in
- * this device's keyring, and publishing the public half in this device's services. The keys never leave the keyring.
+ * A phone publishes where it is woken, never by whom: a Firebase project and its token there, or a UnifiedPush
+ * endpoint. Any provider that can reach that pushes to it. Being a provider for FCM means holding a service-account key
+ * in this device's keyring and publishing the project's public identifiers in this device's services; the key never
+ * leaves the keyring. Forwarding UnifiedPush needs no setup, only the `forwardUnifiedPush` setting.
  *
  * Every mutator checks before it writes and returns a refusal as a value; infrastructure failures throw. A call that
  * would publish what the chain already holds publishes nothing and returns `Published`.
  */
 public interface PushService {
-    /** Every push gateway an active device offers, by owner and then device. */
+    /** Every FCM provider an active device offers, by owner and then device. */
     public val gateways: StateFlow<List<PushGatewayView>>
 
     /** Where this device is woken. */
     public val localTarget: StateFlow<LocalPushTargetView>
 
-    /** This device's own gateway. */
+    /** This device as an FCM provider. */
     public val localGatewayStatus: StateFlow<LocalPushGatewayStatus>
 
     /**
-     * Wake this device through FCM, with [token] from the gateway [gatewayDeviceId]'s Firebase project. Refused as
-     * `TargetNotFound` when that device is unknown or banned, and `TargetNotEligible` when it offers no FCM gateway.
+     * Wake this device through FCM, with [token] from the Firebase project [projectId]. Refused as
+     * `TargetNotEligible` when no device offers that project.
      *
-     * @throws IllegalArgumentException when [token] is blank or longer than a token can be.
+     * @throws IllegalArgumentException when [token] or [projectId] is blank or longer than one can be.
      */
-    public suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal>
+    public suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal>
 
     /**
      * Wake this device through the UnifiedPush endpoint [endpointUrl], encrypted to [p256dhPublicKey] and
-     * [authSecret] (RFC 8291). Senders post to it themselves, or through [gatewayDeviceId] when it is set, which must
-     * offer a VAPID key (`TargetNotFound` or `TargetNotEligible` otherwise).
+     * [authSecret] (RFC 8291).
      *
      * @throws IllegalArgumentException when the endpoint is not https or too long, or a key has the wrong size.
      */
@@ -46,32 +45,22 @@ public interface PushService {
         endpointUrl: String,
         p256dhPublicKey: ByteArray,
         authSecret: ByteArray,
-        gatewayDeviceId: PeerId?,
     ): Outcome<GlobalEventRefusal>
 
     /** Stop waking this device by push; it still gets its messages by sync. */
     public suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>
 
     /**
-     * Run a push gateway for FCM under the Firebase project [config] names, with its service-account key file
-     * [serviceAccountJson], and for WebPush with this device's VAPID key, made now if there is none. The key file
-     * goes into the keyring and the identifiers, with the VAPID public key, onto the chain. Calling it again with
-     * the same identifiers and a new key file of that project replaces the key without a chain event.
+     * Push through FCM for the phones registered under the Firebase project [config] names, with the service-account
+     * key file [serviceAccountJson]. Google is asked first whether that key may, without pushing anything. The key
+     * goes into the keyring and the identifiers onto the chain; calling it again with the same identifiers and another
+     * key replaces the key without a chain event.
      */
     public suspend fun configureFcmGateway(
         config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal>
 
-    /**
-     * Run a push gateway for WebPush only, with this device's VAPID key, made now if there is none. A Firebase
-     * project this gateway offered is withdrawn, and its key is removed from the keyring.
-     */
-    public suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal>
-
-    /**
-     * Stop running a push gateway: the entry is withdrawn from this device's services and both keys are removed from
-     * the keyring. The devices that chose this gateway are no longer woken through it.
-     */
+    /** Stop pushing through FCM: the entry is withdrawn from this device's services, and its key leaves the keyring. */
     public suspend fun disableGateway(): Outcome<GlobalEventRefusal>
 }

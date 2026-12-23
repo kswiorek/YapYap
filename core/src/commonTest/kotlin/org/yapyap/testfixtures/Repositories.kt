@@ -33,6 +33,7 @@ import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -745,6 +746,8 @@ internal class FakeIdentityResolver(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 internal class FakeSignatureProvider : SignatureProvider {

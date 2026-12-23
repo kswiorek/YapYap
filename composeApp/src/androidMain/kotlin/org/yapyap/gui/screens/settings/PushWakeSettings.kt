@@ -7,15 +7,15 @@ import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 
 /**
- * What the push rows of the Notifications pane show (docs/mobile/push-notifications.md, P8), from the user's
+ * What the push rows of the Notifications pane show (docs/mobile/push-notifications.md §2), from the user's
  * [PushPrefs], where the [org.yapyap.AndroidPushManager] stands, the gateways the network offers and the distributors
  * installed.
  *
  * @property methods the push methods to choose from; empty when the build has only one. The foss build has only
  *   UnifiedPush, unless an FCM choice saved by the play build must be undone.
- * @property gateways the gateways the method in use may go through, or null when it goes through none. Empty when FCM
- *   needs one and the network has none; null with UnifiedPush and no VAPID gateway, since there it is optional.
- * @property automaticGateway no gateway the list shows is picked, so the app chooses.
+ * @property projects the Firebase projects the network offers, when FCM may be in use, else null. Empty when it needs
+ *   one and the network has none.
+ * @property automaticProject no project the list shows is picked, so the app chooses.
  * @property distributors the installed distributors when UnifiedPush may be in use, else null.
  * @property automaticDistributor no installed distributor is picked, so the app takes the default.
  * @property batteryAdvised whether to offer the battery exemption: UnifiedPush may be in use and the app has none. A
@@ -26,8 +26,8 @@ data class PushWakeSettings(
     val status: AndroidPushStatus,
     val method: PushProviderChoice,
     val methods: List<PushProviderChoice>,
-    val gateways: List<GatewayChoice>?,
-    val automaticGateway: Boolean,
+    val projects: List<ProjectChoice>?,
+    val automaticProject: Boolean,
     val distributors: List<DistributorChoice>?,
     val automaticDistributor: Boolean,
     val batteryAdvised: Boolean,
@@ -44,9 +44,16 @@ data class PushWakeSettings(
             val method = prefs.provider
             val unifiedPush = usesUnifiedPush(method, status, hasFcm)
             val fcm = !unifiedPush && method != PushProviderChoice.OFF
-            val inUseGateway = status.inUseGatewayDeviceId
-            val offered = gateways.filter { if (unifiedPush) it.vapidPublicKey != null else it.fcm != null }
-                .map { GatewayChoice(it, it.deviceId.id == prefs.preferredGatewayId, it.deviceId == inUseGateway) }
+            val projects = gateways.groupBy { it.fcm.projectId }
+                .map { (projectId, offering) ->
+                    ProjectChoice(
+                        projectId = projectId,
+                        offeredBy = offering.distinctBy { it.ownerAccountId }.map { it.ownerDisplayName },
+                        picked = projectId == prefs.preferredProjectId,
+                        inUse = projectId == status.inUseProjectId,
+                    )
+                }
+                .sortedBy { it.projectId }
             val inUseDistributor = status.inUseDistributor
             val distributors = installed.map {
                 DistributorChoice(
@@ -59,12 +66,8 @@ data class PushWakeSettings(
                 status = status,
                 method = method,
                 methods = if (hasFcm || method == PushProviderChoice.FCM) METHODS else emptyList(),
-                gateways = when {
-                    fcm -> offered
-                    unifiedPush -> offered.takeIf { it.isNotEmpty() }
-                    else -> null
-                },
-                automaticGateway = offered.none { it.picked },
+                projects = projects.takeIf { fcm },
+                automaticProject = projects.none { it.picked },
                 distributors = distributors.takeIf { unifiedPush },
                 automaticDistributor = distributors.none { it.picked },
                 batteryAdvised = unifiedPush && !batteryExempt,

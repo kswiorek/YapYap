@@ -13,6 +13,7 @@ import org.yapyap.orchestrator.push.GATEWAY_DEVICE
 import org.yapyap.orchestrator.push.LOCAL_DEVICE
 import org.yapyap.orchestrator.push.OTHER_GATEWAY_DEVICE
 import org.yapyap.orchestrator.push.PLAIN_DEVICE
+import org.yapyap.orchestrator.push.PROJECT_ID
 import org.yapyap.orchestrator.push.PushSetupWorld
 import org.yapyap.orchestrator.push.serviceAccount
 import org.yapyap.orchestrator.runtime.Outcome
@@ -22,7 +23,6 @@ import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
-import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -44,14 +44,12 @@ class DefaultPushServiceTest {
         )
     }
 
-    /** This device, and Gina offering an FCM gateway on [GATEWAY_DEVICE] and a WebPush one on [OTHER_GATEWAY_DEVICE]. */
+    /** This device, and Gina offering the same Firebase project on [GATEWAY_DEVICE] and [OTHER_GATEWAY_DEVICE]. */
     private suspend fun TestScope.fixture(confirmed: Boolean = true, start: Boolean = true): Fixture {
         val world = PushSetupWorld().also { it.seed(confirmed) }
-        world.store.replaceDeviceServices(GATEWAY_DEVICE, listOf(DeviceService.PushGateway(FCM_CONFIG, null)))
-        world.store.replaceDeviceServices(
-            OTHER_GATEWAY_DEVICE,
-            listOf(DeviceService.PushGateway(null, FakePushGatewayKeys.vapidPublicKeyOf(9))),
-        )
+        for (device in listOf(GATEWAY_DEVICE, OTHER_GATEWAY_DEVICE)) {
+            world.store.replaceDeviceServices(device, listOf(DeviceService.PushGateway(FCM_CONFIG)))
+        }
         val f = Fixture(world, MutableStateFlow(OnboardingState.IDLE))
         if (start) {
             f.service.start(backgroundScope)
@@ -60,27 +58,27 @@ class DefaultPushServiceTest {
         return f
     }
 
-    private fun unifiedPush(gateway: PeerId? = null, endpoint: String = "https://ntfy.sh/upAbC123?up=1") =
-        PushTarget.UnifiedPush(endpoint, p256dh, auth, gateway)
+    private fun unifiedPush(endpoint: String = "https://ntfy.sh/upAbC123?up=1") =
+        PushTarget.UnifiedPush(endpoint, p256dh, auth)
 
     @Test
     fun registerFcmTarget_gatewayOffersFcm_publishesTheTarget_andTheViewFollows() = runTest {
         val f = fixture()
 
-        val outcome = f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        val outcome = f.service.registerFcmTarget(PROJECT_ID, "token-1")
         runCurrent()
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf<PushTarget?>(PushTarget.Fcm(GATEWAY_DEVICE, "token-1")), f.world.projector.publishedTargets)
-        assertEquals(LocalPushTargetView.Fcm(GATEWAY_DEVICE), f.service.localTarget.value)
+        assertEquals(listOf<PushTarget?>(PushTarget.Fcm(PROJECT_ID, "token-1")), f.world.projector.publishedTargets)
+        assertEquals(LocalPushTargetView.Fcm(PROJECT_ID), f.service.localTarget.value)
     }
 
     @Test
     fun registerFcmTarget_sameTargetTwice_appendsOneEvent() = runTest {
         val f = fixture()
 
-        f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
-        val again = f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        f.service.registerFcmTarget(PROJECT_ID, "token-1")
+        val again = f.service.registerFcmTarget(PROJECT_ID, "token-1")
 
         assertEquals(Outcome.Published, again)
         assertEquals(1, f.world.projector.publishedTargets.size)
@@ -90,45 +88,24 @@ class DefaultPushServiceTest {
     fun registerFcmTarget_newToken_publishesIt() = runTest {
         val f = fixture()
 
-        f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
-        f.service.registerFcmTarget(GATEWAY_DEVICE, "token-2")
+        f.service.registerFcmTarget(PROJECT_ID, "token-1")
+        f.service.registerFcmTarget(PROJECT_ID, "token-2")
 
-        assertEquals(PushTarget.Fcm(GATEWAY_DEVICE, "token-2"), f.world.projector.publishedTargets.last())
+        assertEquals(PushTarget.Fcm(PROJECT_ID, "token-2"), f.world.projector.publishedTargets.last())
         assertEquals(2, f.world.projector.publishedTargets.size)
     }
 
     @Test
-    fun registerFcmTarget_deviceOffersNoGateway_isRefusedAsNotEligible() = runTest {
+    fun registerFcmTarget_projectNoActiveDeviceOffers_isRefusedAsNotEligible() = runTest {
         val f = fixture()
+        val refused = Outcome.Refused(GlobalEventRefusal.TargetNotEligible)
 
-        val outcome = f.service.registerFcmTarget(PLAIN_DEVICE, "token-1")
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
-        assertTrue(f.world.projector.publishedTargets.isEmpty())
-    }
-
-    @Test
-    fun registerFcmTarget_gatewayOffersOnlyWebPush_isRefusedAsNotEligible() = runTest {
-        val f = fixture()
-
-        val outcome = f.service.registerFcmTarget(OTHER_GATEWAY_DEVICE, "token-1")
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
-    }
-
-    @Test
-    fun registerFcmTarget_unknownOrBannedDevice_isRefusedAsNotFound() = runTest {
-        val f = fixture()
+        assertEquals(refused, f.service.registerFcmTarget("another-project", "token-1"))
         f.world.store.tombstoneDevice(GATEWAY_DEVICE)
+        assertEquals(Outcome.Published, f.service.registerFcmTarget(PROJECT_ID, "token-1"), "one provider is left")
+        f.world.store.tombstoneDevice(OTHER_GATEWAY_DEVICE)
 
-        assertEquals(
-            Outcome.Refused(GlobalEventRefusal.TargetNotFound),
-            f.service.registerFcmTarget(PeerId("nobody"), "token-1"),
-        )
-        assertEquals(
-            Outcome.Refused(GlobalEventRefusal.TargetNotFound),
-            f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1"),
-        )
+        assertEquals(refused, f.service.registerFcmTarget(PROJECT_ID, "token-2"))
     }
 
     @Test
@@ -136,7 +113,7 @@ class DefaultPushServiceTest {
         val f = fixture()
         f.onboarding.value = OnboardingState.SYNCING
 
-        val outcome = f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        val outcome = f.service.registerFcmTarget(PROJECT_ID, "token-1")
 
         assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
     }
@@ -145,7 +122,7 @@ class DefaultPushServiceTest {
     fun registerFcmTarget_deviceNotConfirmed_isRefusedAsNotReady() = runTest {
         val f = fixture(confirmed = false)
 
-        val outcome = f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        val outcome = f.service.registerFcmTarget(PROJECT_ID, "token-1")
 
         assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
     }
@@ -155,33 +132,32 @@ class DefaultPushServiceTest {
         val f = fixture()
         f.world.projector.refusal = PushSetupWorld.frontierUnavailable()
 
-        val outcome = f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        val outcome = f.service.registerFcmTarget(PROJECT_ID, "token-1")
 
         assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
     }
 
     @Test
-    fun registerUnifiedPushTarget_withoutGateway_publishesIt_andShowsOnlyTheHost() = runTest {
+    fun registerUnifiedPushTarget_publishesIt_andShowsOnlyTheHost() = runTest {
         val f = fixture()
 
-        val outcome = f.service.registerUnifiedPushTarget(unifiedPush().endpointUrl, p256dh, auth, null)
+        val outcome = f.service.registerUnifiedPushTarget(unifiedPush().endpointUrl, p256dh, auth)
         runCurrent()
 
         assertEquals(Outcome.Published, outcome)
         assertEquals(listOf<PushTarget?>(unifiedPush()), f.world.projector.publishedTargets)
-        assertEquals(LocalPushTargetView.UnifiedPush("ntfy.sh", null), f.service.localTarget.value)
+        assertEquals(LocalPushTargetView.UnifiedPush("ntfy.sh"), f.service.localTarget.value)
     }
 
     @Test
     fun registerUnifiedPushTarget_sameTargetTwice_appendsOneEvent() = runTest {
         val f = fixture()
 
-        f.service.registerUnifiedPushTarget(unifiedPush().endpointUrl, p256dh, auth, OTHER_GATEWAY_DEVICE)
+        f.service.registerUnifiedPushTarget(unifiedPush().endpointUrl, p256dh, auth)
         val again = f.service.registerUnifiedPushTarget(
             unifiedPush().endpointUrl,
             p256dh.copyOf(),
             auth.copyOf(),
-            OTHER_GATEWAY_DEVICE,
         )
 
         assertEquals(Outcome.Published, again)
@@ -189,22 +165,13 @@ class DefaultPushServiceTest {
     }
 
     @Test
-    fun registerUnifiedPushTarget_gatewayWithoutVapid_isRefusedAsNotEligible() = runTest {
-        val f = fixture()
-
-        val outcome = f.service.registerUnifiedPushTarget(unifiedPush().endpointUrl, p256dh, auth, GATEWAY_DEVICE)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
-    }
-
-    @Test
     fun localTarget_endpointWithPortAndUserInfo_showsHostAndPort() = runTest {
         val f = fixture()
 
-        f.service.registerUnifiedPushTarget("https://up:secret@push.example.org:8443/wpush/v2/x", p256dh, auth, null)
+        f.service.registerUnifiedPushTarget("https://up:secret@push.example.org:8443/wpush/v2/x", p256dh, auth)
         runCurrent()
 
-        assertEquals(LocalPushTargetView.UnifiedPush("push.example.org:8443", null), f.service.localTarget.value)
+        assertEquals(LocalPushTargetView.UnifiedPush("push.example.org:8443"), f.service.localTarget.value)
     }
 
     @Test
@@ -220,7 +187,7 @@ class DefaultPushServiceTest {
     @Test
     fun clearPushTarget_withTarget_publishesTheClear() = runTest {
         val f = fixture()
-        f.service.registerFcmTarget(GATEWAY_DEVICE, "token-1")
+        f.service.registerFcmTarget(PROJECT_ID, "token-1")
 
         f.service.clearPushTarget()
         runCurrent()
@@ -240,15 +207,12 @@ class DefaultPushServiceTest {
                     ownerAccountId = GATEWAY_ACCOUNT,
                     ownerDisplayName = "Gina",
                     fcm = FCM_CONFIG,
-                    vapidPublicKey = null,
                 ),
                 PushGatewayView(
                     deviceId = OTHER_GATEWAY_DEVICE,
                     ownerAccountId = GATEWAY_ACCOUNT,
                     ownerDisplayName = "Gina",
-                    fcm = null,
-                    vapidPublicKey = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
-                        .encode(FakePushGatewayKeys.vapidPublicKeyOf(9)),
+                    fcm = FCM_CONFIG,
                 ),
             ),
             f.service.gateways.value,
@@ -267,15 +231,6 @@ class DefaultPushServiceTest {
     }
 
     @Test
-    fun gateways_vapidKey_isUnpaddedBase64UrlOfTheUncompressedPoint() = runTest {
-        val f = fixture()
-
-        val key = f.service.gateways.value.single { it.deviceId == OTHER_GATEWAY_DEVICE }.vapidPublicKey
-
-        assertEquals(87, key?.length)
-    }
-
-    @Test
     fun localGatewayStatus_followsTheCommittedEntryAndTheRouterStats() = runTest {
         val f = fixture()
         assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
@@ -288,7 +243,6 @@ class DefaultPushServiceTest {
         assertEquals(
             LocalPushGatewayStatus.Active(
                 fcmProjectId = FCM_CONFIG.projectId,
-                hasVapid = true,
                 wakesForwarded = 4,
                 lastFailure = PushGatewayFailure.QUOTA_EXCEEDED,
                 lastFailureAt = at,
@@ -301,7 +255,7 @@ class DefaultPushServiceTest {
     @Test
     fun disableGateway_runningGateway_turnsTheStatusOff() = runTest {
         val f = fixture()
-        f.service.enableVapidOnlyGateway()
+        f.service.configureFcmGateway(FCM_CONFIG, serviceAccount())
         runCurrent()
 
         val outcome = f.service.disableGateway()
@@ -320,7 +274,6 @@ class DefaultPushServiceTest {
             Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded),
             f.service.configureFcmGateway(FCM_CONFIG, serviceAccount()),
         )
-        assertEquals(Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded), f.service.enableVapidOnlyGateway())
         assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), f.service.disableGateway())
         assertTrue(f.world.projector.publishedServices.isEmpty())
     }

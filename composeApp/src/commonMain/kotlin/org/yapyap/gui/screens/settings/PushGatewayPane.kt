@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,9 +57,6 @@ import yapyap.composeapp.generated.resources.push_gateway_disable
 import yapyap.composeapp.generated.resources.push_gateway_disable_body
 import yapyap.composeapp.generated.resources.push_gateway_disable_desc
 import yapyap.composeapp.generated.resources.push_gateway_disable_title
-import yapyap.composeapp.generated.resources.push_gateway_drop_fcm
-import yapyap.composeapp.generated.resources.push_gateway_drop_fcm_body
-import yapyap.composeapp.generated.resources.push_gateway_drop_fcm_title
 import yapyap.composeapp.generated.resources.push_gateway_failure_at
 import yapyap.composeapp.generated.resources.push_gateway_failure_auth
 import yapyap.composeapp.generated.resources.push_gateway_failure_day
@@ -70,7 +66,6 @@ import yapyap.composeapp.generated.resources.push_gateway_failure_rejected
 import yapyap.composeapp.generated.resources.push_gateway_failure_transient
 import yapyap.composeapp.generated.resources.push_gateway_failure_unregistered
 import yapyap.composeapp.generated.resources.push_gateway_fcm
-import yapyap.composeapp.generated.resources.push_gateway_fcm_off_desc
 import yapyap.composeapp.generated.resources.push_gateway_fcm_project
 import yapyap.composeapp.generated.resources.push_gateway_fcm_setup_desc
 import yapyap.composeapp.generated.resources.push_gateway_forwarded
@@ -90,7 +85,7 @@ import yapyap.composeapp.generated.resources.push_gateway_setup_json_filter
 import yapyap.composeapp.generated.resources.push_gateway_setup_key
 import yapyap.composeapp.generated.resources.push_gateway_setup_key_hint
 import yapyap.composeapp.generated.resources.push_gateway_setup_key_malformed
-import yapyap.composeapp.generated.resources.push_gateway_setup_key_mismatch
+import yapyap.composeapp.generated.resources.push_gateway_setup_key_other
 import yapyap.composeapp.generated.resources.push_gateway_setup_key_of
 import yapyap.composeapp.generated.resources.push_gateway_setup_keyring_note
 import yapyap.composeapp.generated.resources.push_gateway_setup_project_id
@@ -103,22 +98,15 @@ import yapyap.composeapp.generated.resources.push_gateway_status_active
 import yapyap.composeapp.generated.resources.push_gateway_status_off
 import yapyap.composeapp.generated.resources.push_gateway_toast_configured
 import yapyap.composeapp.generated.resources.push_gateway_toast_disabled
-import yapyap.composeapp.generated.resources.push_gateway_toast_vapid_only
-import yapyap.composeapp.generated.resources.push_gateway_turn_on
-import yapyap.composeapp.generated.resources.push_gateway_vapid
-import yapyap.composeapp.generated.resources.push_gateway_vapid_off
-import yapyap.composeapp.generated.resources.push_gateway_vapid_on
-import yapyap.composeapp.generated.resources.push_gateway_vapid_only
-import yapyap.composeapp.generated.resources.push_gateway_vapid_only_desc
 import yapyap.composeapp.generated.resources.settings_nav_push_gateway
 import yapyap.composeapp.generated.resources.time_am
 import yapyap.composeapp.generated.resources.time_pm
 import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
- * Settings → Push gateway (docs/mobile/push-notifications.md, P8): whether this device runs a push gateway for the
- * network's phones, what it forwarded, and the setup. Firebase needs the project's four identifiers and its service
- * account's key file, which goes into this device's keyring; WebPush needs nothing but the VAPID key the core makes.
+ * Settings → Push gateway (docs/mobile/push-notifications.md §2): whether this device pushes through Firebase for the
+ * network's phones, what it forwarded, and the setup: the project's four identifiers and a service account's key file,
+ * which goes into this device's keyring. Forwarding UnifiedPush needs no setup; its toggle is one of the core's settings.
  * Shown where `Capabilities.pushGateway` is set: the desktop.
  */
 @Composable
@@ -160,19 +148,6 @@ fun PushGatewayPane(session: YapSession, runtime: OrchestratorRuntime) {
                         icon = FontAwesomeIcons.Solid.Key,
                     )
                 }
-                SettingsRow(
-                    stringResource(Res.string.push_gateway_vapid_only),
-                    stringResource(Res.string.push_gateway_vapid_only_desc),
-                ) {
-                    YapButton(
-                        stringResource(Res.string.push_gateway_turn_on),
-                        onClick = controller::enableVapidOnly,
-                        compact = true,
-                        variant = YapButtonVariant.Secondary,
-                        loading = state.busy,
-                        icon = FontAwesomeIcons.Solid.BroadcastTower,
-                    )
-                }
             }
         }
 
@@ -185,43 +160,19 @@ fun PushGatewayPane(session: YapSession, runtime: OrchestratorRuntime) {
             ) {}
             SettingsRow(
                 stringResource(Res.string.push_gateway_fcm),
-                active.fcmProjectId?.let { stringResource(Res.string.push_gateway_fcm_project, it) }
-                    ?: stringResource(Res.string.push_gateway_fcm_off_desc),
+                stringResource(Res.string.push_gateway_fcm_project, active.fcmProjectId),
             ) {
                 if (!readOnly) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        YapButton(
-                            stringResource(
-                                if (active.fcmProjectId == null) {
-                                    Res.string.push_gateway_set_up
-                                } else {
-                                    Res.string.push_gateway_change
-                                },
-                            ),
-                            onClick = { controller.openSetup(published) },
-                            compact = true,
-                            variant = YapButtonVariant.Secondary,
-                            enabled = !state.busy,
-                            icon = FontAwesomeIcons.Solid.Key,
-                        )
-                        if (active.fcmProjectId != null) {
-                            YapButton(
-                                stringResource(Res.string.push_gateway_drop_fcm),
-                                onClick = { controller.ask(GatewayConfirm.DROP_FCM) },
-                                compact = true,
-                                variant = YapButtonVariant.Ghost,
-                                enabled = !state.busy,
-                            )
-                        }
-                    }
+                    YapButton(
+                        stringResource(Res.string.push_gateway_change),
+                        onClick = { controller.openSetup(published) },
+                        compact = true,
+                        variant = YapButtonVariant.Secondary,
+                        enabled = !state.busy,
+                        icon = FontAwesomeIcons.Solid.Key,
+                    )
                 }
             }
-            SettingsRow(
-                stringResource(Res.string.push_gateway_vapid),
-                stringResource(
-                    if (active.hasVapid) Res.string.push_gateway_vapid_on else Res.string.push_gateway_vapid_off,
-                ),
-            ) {}
             SettingsRow(
                 stringResource(Res.string.push_gateway_forwarded),
                 stringResource(Res.string.push_gateway_forwarded_desc, active.wakesForwarded),
@@ -254,7 +205,7 @@ fun PushGatewayPane(session: YapSession, runtime: OrchestratorRuntime) {
                 ) {
                     YapButton(
                         stringResource(Res.string.push_gateway_disable),
-                        onClick = { controller.ask(GatewayConfirm.DISABLE) },
+                        onClick = { controller.askDisable() },
                         compact = true,
                         variant = YapButtonVariant.Danger,
                         loading = state.busy,
@@ -267,29 +218,14 @@ fun PushGatewayPane(session: YapSession, runtime: OrchestratorRuntime) {
     state.form?.let { form ->
         SettingsDialog { GatewaySetupDialog(form, state.busy, controller, session, scope) }
     }
-    state.confirming?.let { confirming ->
+    if (state.confirmingDisable) {
         SettingsDialog {
             ConfirmDialog(
-                title = stringResource(
-                    when (confirming) {
-                        GatewayConfirm.DROP_FCM -> Res.string.push_gateway_drop_fcm_title
-                        GatewayConfirm.DISABLE -> Res.string.push_gateway_disable_title
-                    },
-                ),
-                body = stringResource(
-                    when (confirming) {
-                        GatewayConfirm.DROP_FCM -> Res.string.push_gateway_drop_fcm_body
-                        GatewayConfirm.DISABLE -> Res.string.push_gateway_disable_body
-                    },
-                ),
-                confirmLabel = stringResource(
-                    when (confirming) {
-                        GatewayConfirm.DROP_FCM -> Res.string.push_gateway_drop_fcm
-                        GatewayConfirm.DISABLE -> Res.string.push_gateway_disable
-                    },
-                ),
-                onConfirm = controller::confirm,
-                onCancel = controller::cancelConfirm,
+                title = stringResource(Res.string.push_gateway_disable_title),
+                body = stringResource(Res.string.push_gateway_disable_body),
+                confirmLabel = stringResource(Res.string.push_gateway_disable),
+                onConfirm = controller::confirmDisable,
+                onCancel = controller::cancelDisable,
             )
         }
     }
@@ -358,7 +294,7 @@ private fun GatewaySetupDialog(
                     modifier = Modifier.weight(1f),
                     placeholder = stringResource(Res.string.push_gateway_setup_key_hint),
                     visualTransformation = PasswordVisualTransformation(),
-                    isError = form.keyCheck == ServiceAccountCheck.Malformed || form.mismatchedKeyProject != null,
+                    isError = form.keyCheck == ServiceAccountCheck.Malformed,
                     enabled = !busy,
                 )
                 Spacer(Modifier.width(8.dp))
@@ -375,10 +311,10 @@ private fun GatewaySetupDialog(
                     InlineError(stringResource(Res.string.push_gateway_setup_key_malformed))
 
                 is ServiceAccountCheck.Key -> {
-                    val other = form.mismatchedKeyProject
+                    val other = form.otherKeyProject
                     if (other != null) {
                         val named = form.projectId.trim()
-                        InlineError(stringResource(Res.string.push_gateway_setup_key_mismatch, other, named))
+                        Note(stringResource(Res.string.push_gateway_setup_key_other, other, named))
                     } else {
                         Note(stringResource(Res.string.push_gateway_setup_key_of, key.projectId))
                     }
@@ -430,12 +366,8 @@ private suspend fun toast(session: YapSession, notice: GatewayNotice) {
         GatewayNotice.Configured ->
             session.showToast(getString(Res.string.push_gateway_toast_configured), ToastKind.Success)
 
-        GatewayNotice.VapidOnly ->
-            session.showToast(getString(Res.string.push_gateway_toast_vapid_only), ToastKind.Success)
-
         GatewayNotice.Disabled ->
             session.showToast(getString(Res.string.push_gateway_toast_disabled), ToastKind.Success)
-        is GatewayNotice.ConfigRefused -> session.showToast(RefusalText.pushGateway(notice.reason), ToastKind.Error)
         is GatewayNotice.PublishRefused -> session.showToast(RefusalText.global(notice.reason), ToastKind.Error)
         is GatewayNotice.Failed -> session.showToast(notice.message, ToastKind.Error)
     }

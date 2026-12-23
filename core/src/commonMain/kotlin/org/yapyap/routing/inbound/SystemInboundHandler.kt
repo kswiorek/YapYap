@@ -11,6 +11,7 @@ import org.yapyap.routing.message.MessageInbound
 import org.yapyap.routing.policy.NackAction
 import org.yapyap.routing.policy.nackActionFor
 import org.yapyap.routing.push.PushGatewayService
+import org.yapyap.routing.push.nackReasonOf
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 
@@ -159,8 +160,11 @@ internal class SystemInboundHandler(
             }
 
             is SystemPayload.PushWake -> {
-                pushGateway.onPushWake(env.source, payload)
-                InboundHandleResult.Success()
+                InboundHandleResult.Later {
+                    nackReasonOf(pushGateway.forward(env.source, payload.targetDeviceId))
+                        ?.let { InboundHandleResult.Rejected(it) }
+                        ?: InboundHandleResult.Success()
+                }
             }
         }
     }

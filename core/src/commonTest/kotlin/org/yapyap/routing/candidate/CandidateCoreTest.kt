@@ -116,7 +116,7 @@ class CandidateCoreTest {
     ) : CandidateStrategy<Uuid> {
         override suspend fun candidateDevices(id: Uuid): List<PeerId> = holders
         override suspend fun idsWithCandidate(device: PeerId): List<Uuid> = emptyList()
-        override fun retryDelay(attempts: Int): Duration = RouterConfig().candidateRetryDelayAfter(attempts)
+        override fun retryDelay(id: Uuid, attempts: Int): Duration = RouterConfig().candidateRetryDelayAfter(attempts)
         override suspend fun isWanted(id: Uuid): Boolean = id in wanted
     }
 

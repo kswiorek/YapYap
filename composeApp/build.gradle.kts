@@ -148,7 +148,8 @@ kotlin {
             // JetBrains Runtime API: hands a title-bar drag to the window manager (snapping, edge
             // gestures, moving partly off screen). Every call is guarded, so another JDK falls back.
             implementation(libs.jbr.api)
-            implementation(libs.ktor.client.java)
+            // The engine the core has already, and the only one: Ktor picks any it finds.
+            implementation(libs.ktor.client.okhttp)
             // Calls into GStreamer before the video player loads it (VideoSupport.jvm.kt).
             implementation(libs.jna)
             // Linux desktop integration: notifications and the XDG portal file dialogs.
@@ -384,14 +385,13 @@ compose.desktop {
             // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
             // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
             // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
-            // java.net.http for ktor-client-java, jdk.net for dbus-java's unix-socket transport, and
+            // jdk.net for dbus-java's unix-socket transport, and
             // jdk.security.auth for dbus-java SASL's UnixSystem (without it every keyring throws
             // BackendNotSupportedException). java.desktop brings java.xml/java.prefs/java.datatransfer.
             includeAllModules = false
             modules(
                 "java.instrument",
                 "java.management",
-                "java.net.http",
                 "java.security.sasl",
                 "java.sql",
                 "jdk.net",

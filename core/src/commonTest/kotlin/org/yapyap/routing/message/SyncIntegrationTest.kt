@@ -49,7 +49,7 @@ import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
 import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
-import org.yapyap.testfixtures.RecordingPushWakeDispatcher
+import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -178,7 +178,7 @@ class SyncIntegrationTest {
             torLinkKeeper = stack.torLinkKeeper,
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
-            pushWakes = RecordingPushWakeDispatcher(),
+            pushWakes = RecordingPushWakes(),
         )
     }
 

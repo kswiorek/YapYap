@@ -1,16 +1,14 @@
 package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.PushWakeUrgency
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.routing.router.RouterConfig
@@ -19,13 +17,10 @@ import org.yapyap.testfixtures.RecordingFcmClient
 import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.transport.push.PushSendResult
 import org.yapyap.transport.push.TEST_PROJECT_ID
-import org.yapyap.transport.push.VapidKeyPair
 import org.yapyap.transport.push.serviceAccountJson
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -38,9 +33,14 @@ class DefaultPushGatewayServiceTest {
         val webPush: RecordingWebPushClient,
         val credentials: FakePushGatewayCredentials,
         val service: DefaultPushGatewayService,
-    )
+    ) {
+        val stats: PushGatewayStats get() = service.stats.value
 
-    private suspend fun TestScope.gateway(
+        suspend fun ask(phone: PeerId = PHONE_DEVICE, source: PeerId = SENDER_DEVICE): WakeAnswer =
+            service.forward(source, phone)
+    }
+
+    private suspend fun gateway(
         deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
         routerConfig: RouterConfig = RouterConfig(),
         fcm: RecordingFcmClient = RecordingFcmClient(),
@@ -48,321 +48,208 @@ class DefaultPushGatewayServiceTest {
         credentials: FakePushGatewayCredentials? = null,
     ): Gateway {
         val world = PushTestWorld(deviceStatuses, routerConfig)
+        world.identity.fcmProviders[PROJECT] = listOf(LOCAL_DEVICE)
+        world.identity.pushTargets[PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "token-one")
         val slots = credentials ?: FakePushGatewayCredentials(fcmSlot = serviceAccountJson().encodeToByteArray())
-        val service = DefaultPushGatewayService(world.ctx, fcm, webPush, slots)
-        service.runIn(backgroundScope)
-        return Gateway(world, fcm, webPush, slots, service)
+        return Gateway(world, fcm, webPush, slots, DefaultPushGatewayService(world.ctx, fcm, webPush, slots))
     }
 
-    private fun fcmTarget(token: String = "token-one", gateway: PeerId = LOCAL_DEVICE) = PushTarget.Fcm(gateway, token)
-
-    private fun wake(target: PeerId = PHONE_DEVICE, urgency: PushWakeUrgency = PushWakeUrgency.MESSAGE) =
-        SystemPayload.PushWake(targetDeviceId = target, urgency = urgency)
-
     @Test
-    fun onPushWake_fcmTargetNamingThisGateway_forwardsWithTheMessageTtl() = runTest {
+    fun forward_fcmTargetOfAnOfferedProject_pushesAndAccepts() = runTest {
         val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.service.stats.value.forwarded == 1L }
+        assertTrue(g.service.serves(PHONE_DEVICE))
+        assertEquals(WakeAnswer.ACCEPTED, g.ask())
 
         val sent = g.fcm.wakes.single()
-        assertEquals(fcmTarget(), sent.target)
-        assertEquals(PushWakeUrgency.MESSAGE, sent.urgency)
-        assertEquals(g.world.config.binaryEnvelopeLifetime, sent.ttl)
+        assertEquals(PushTarget.Fcm(PROJECT, "token-one"), sent.target)
+        assertEquals(g.world.config.pushWakeTtl, sent.ttl)
         assertEquals(TEST_PROJECT_ID, sent.account.projectId)
-        assertNull(g.service.stats.value.lastFailure)
+        assertEquals(PushGatewayStats(forwarded = 1), g.stats)
     }
 
     @Test
-    fun onPushWake_call_forwardsWithTheCallTtl() = runTest {
+    fun forward_projectThisDeviceDoesNotOffer_declines() = runTest {
         val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+        g.world.identity.fcmProviders[PROJECT] = listOf(OTHER_GATEWAY_DEVICE)
 
-        g.service.onPushWake(SENDER_DEVICE, wake(urgency = PushWakeUrgency.CALL))
-        settleUntil { g.fcm.wakes.isNotEmpty() }
-
-        assertEquals(PushWakeUrgency.CALL, g.fcm.wakes.single().urgency)
-        assertEquals(g.world.config.pushWakeCallTtl, g.fcm.wakes.single().ttl)
-    }
-
-    @Test
-    fun onPushWake_targetNamesAnotherGateway_isDropped() = runTest {
-        val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget(gateway = OTHER_GATEWAY_DEVICE)
-        g.world.identity.pushTargets[SECOND_PHONE_DEVICE] = unifiedPushTarget(gateway = null)
-
-        g.service.onPushWake(SENDER_DEVICE, wake(PHONE_DEVICE))
-        g.service.onPushWake(SENDER_DEVICE, wake(SECOND_PHONE_DEVICE))
-        runCurrent()
-
+        assertFalse(g.service.serves(PHONE_DEVICE))
+        assertEquals(WakeAnswer.DECLINED, g.ask())
         assertTrue(g.fcm.wakes.isEmpty())
-        assertTrue(g.webPush.wakes.isEmpty())
     }
 
     @Test
-    fun onPushWake_targetWithoutPushTarget_isDropped() = runTest {
+    fun forward_unifiedPush_postsWhileForwardingIsOn() = runTest {
+        val on = gateway()
+        on.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget()
+        val off = gateway(routerConfig = RouterConfig(forwardUnifiedPush = false))
+        off.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget()
+
+        assertEquals(WakeAnswer.ACCEPTED, on.ask())
+        assertEquals(WakeAnswer.DECLINED, off.ask())
+
+        assertEquals(unifiedPushTarget(), on.webPush.wakes.single().target)
+        assertTrue(off.webPush.wakes.isEmpty())
+    }
+
+    @Test
+    fun forward_targetWithoutPushTarget_declines() = runTest {
         val g = gateway()
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        runCurrent()
-
-        assertTrue(g.fcm.wakes.isEmpty())
+        assertEquals(WakeAnswer.DECLINED, g.ask(SECOND_PHONE_DEVICE))
     }
 
     @Test
-    fun onPushWake_unknownOrBannedSource_isDropped() = runTest {
-        val g = gateway(deviceStatuses = mapOf(SENDER_DEVICE to IdentityStatus.BANNED))
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+    fun forward_unknownOrBannedSourceOrTarget_declines() = runTest {
+        val bannedSource = gateway(deviceStatuses = mapOf(SENDER_DEVICE to IdentityStatus.BANNED))
+        val bannedTarget = gateway(deviceStatuses = mapOf(PHONE_DEVICE to IdentityStatus.BANNED))
 
-        g.service.onPushWake(STRANGER_DEVICE, wake())
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        runCurrent()
-
-        assertTrue(g.fcm.wakes.isEmpty())
+        assertEquals(WakeAnswer.DECLINED, bannedSource.ask())
+        assertEquals(WakeAnswer.DECLINED, bannedSource.ask(source = STRANGER_DEVICE))
+        assertEquals(WakeAnswer.DECLINED, bannedTarget.ask())
+        assertTrue(bannedSource.fcm.wakes.isEmpty() && bannedTarget.fcm.wakes.isEmpty())
     }
 
     @Test
-    fun onPushWake_bannedTarget_isDropped() = runTest {
-        val g = gateway(deviceStatuses = mapOf(PHONE_DEVICE to IdentityStatus.BANNED))
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+    fun forward_noUsableKey_isUnavailable_andTheKeyIsReadAgainNextTime() = runTest {
+        val g = gateway(credentials = FakePushGatewayCredentials(fcmSlot = null))
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        runCurrent()
+        assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
+        g.credentials.fcmSlot = "not a key".encodeToByteArray()
+        assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
+        assertEquals(PushGatewayFailure.AUTH_FAILED, g.stats.lastFailure)
+        g.credentials.fcmSlot = serviceAccountJson().encodeToByteArray()
 
-        assertTrue(g.fcm.wakes.isEmpty())
+        assertEquals(WakeAnswer.ACCEPTED, g.ask())
     }
 
     @Test
-    fun onPushWake_noFcmKeyStored_isDropped_andTheKeyIsReadAgainOnTheNextWake() = runTest {
-        val credentials = FakePushGatewayCredentials(fcmSlot = null)
-        val g = gateway(credentials = credentials)
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
-
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { credentials.fcmReads == 1 }
-        assertTrue(g.fcm.wakes.isEmpty())
-
-        credentials.fcmSlot = serviceAccountJson().encodeToByteArray()
-        g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce)
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.fcm.wakes.isNotEmpty() }
-
-        assertEquals(2, credentials.fcmReads)
-    }
-
-    @Test
-    fun onPushWake_storedFcmKeyUnusable_isDropped() = runTest {
-        val credentials = FakePushGatewayCredentials(fcmSlot = """{"type":"service_account"}""".encodeToByteArray())
-        val g = gateway(credentials = credentials)
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
-
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { credentials.fcmReads == 1 }
-
-        assertTrue(g.fcm.wakes.isEmpty())
-    }
-
-    @Test
-    fun onPushWake_twoWakes_readTheKeyOnce_andShareOneParsedAccount() = runTest {
+    fun forward_twice_readsTheKeyOnce_andSharesOneParsedAccount() = runTest {
         val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
-        g.world.identity.pushTargets[SECOND_PHONE_DEVICE] = fcmTarget(token = "token-two")
 
-        g.service.onPushWake(SENDER_DEVICE, wake(PHONE_DEVICE))
-        g.service.onPushWake(SENDER_DEVICE, wake(SECOND_PHONE_DEVICE))
-        settleUntil { g.fcm.wakes.size == 2 }
+        g.ask()
+        g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce)
+        g.ask()
 
-        // One parsed account is what lets the FCM sender reuse its access token.
         assertEquals(1, g.credentials.fcmReads)
         assertSame(g.fcm.wakes[0].account, g.fcm.wakes[1].account)
     }
 
     @Test
-    fun onPushWake_unifiedPushTargetNamingThisGateway_postsWithTheGatewaysVapidKey() = runTest {
-        val vapid = VapidKeyPair.generate()
-        val g = gateway(credentials = FakePushGatewayCredentials(vapidSlot = vapid.encodePrivateKey()))
-        g.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(gateway = LOCAL_DEVICE)
-
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.webPush.wakes.isNotEmpty() }
-
-        val sent = g.webPush.wakes.single()
-        assertEquals(unifiedPushTarget(gateway = LOCAL_DEVICE), sent.target)
-        assertContentEquals(vapid.publicKey, sent.vapid?.publicKey)
-        assertEquals(g.world.config.binaryEnvelopeLifetime, sent.ttl)
-    }
-
-    @Test
-    fun reloadCredentials_afterTheKeyIsReplaced_theNextWakeSignsWithTheNewKey() = runTest {
-        val first = VapidKeyPair.generate()
-        val second = VapidKeyPair.generate()
-        val credentials = FakePushGatewayCredentials(vapidSlot = first.encodePrivateKey())
-        val g = gateway(credentials = credentials)
-        g.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(gateway = LOCAL_DEVICE)
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.webPush.wakes.size == 1 }
-
-        credentials.vapidSlot = second.encodePrivateKey()
-        g.service.reloadCredentials()
-        g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce)
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.webPush.wakes.size == 2 }
-
-        assertContentEquals(first.publicKey, g.webPush.wakes[0].vapid?.publicKey)
-        assertContentEquals(second.publicKey, g.webPush.wakes[1].vapid?.publicKey)
-        assertEquals(2, credentials.vapidReads)
-    }
-
-    @Test
-    fun onPushWake_unifiedPushWithoutVapidKey_isDropped() = runTest {
-        val credentials = FakePushGatewayCredentials()
-        val g = gateway(credentials = credentials)
-        g.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(gateway = LOCAL_DEVICE)
-
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { credentials.vapidReads == 1 }
-
-        assertTrue(g.webPush.wakes.isEmpty())
-    }
-
-    @Test
-    fun onPushWake_twoSendersWithinTheWindow_forwardsOnce_andAgainAfterIt() = runTest {
+    fun reloadCredentials_afterTheKeyIsReplaced_theNextPushSignsWithTheNewKey() = runTest {
         val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+        g.ask()
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        g.service.onPushWake(OTHER_GATEWAY_DEVICE, wake())
-        settleUntil { g.fcm.wakes.isNotEmpty() }
-        g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce - 1.milliseconds)
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        runCurrent()
+        g.credentials.fcmSlot = serviceAccountJson("client_email" to "other@push").encodeToByteArray()
+        g.service.reloadCredentials()
+        g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce)
+        g.ask()
+
+        assertEquals("other@push", g.fcm.wakes.last().account.clientEmail)
+    }
+
+    @Test
+    fun forward_repeatWithinTheWindow_isAcceptedWithoutAnotherPush() = runTest {
+        val g = gateway()
+
+        g.ask()
+        g.world.clock.advanceBy(g.world.config.pushGatewayCoalesce - 1.milliseconds)
+        assertEquals(WakeAnswer.ACCEPTED, g.ask(source = OTHER_GATEWAY_DEVICE))
         assertEquals(1, g.fcm.wakes.size)
 
         g.world.clock.advanceBy(1.milliseconds)
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.fcm.wakes.size == 2 }
+        g.ask()
+        assertEquals(2, g.fcm.wakes.size)
     }
 
     @Test
-    fun onPushWake_callWithinAMessagesWindow_isStillForwarded() = runTest {
-        val g = gateway()
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+    fun forward_whileAnotherIsBeingSent_takesItsResult() = runTest {
+        val first = CompletableDeferred<PushSendResult>()
+        val g = gateway(fcm = RecordingFcmClient(answer = { first.await() }))
 
-        g.service.onPushWake(SENDER_DEVICE, wake(urgency = PushWakeUrgency.MESSAGE))
-        g.service.onPushWake(SENDER_DEVICE, wake(urgency = PushWakeUrgency.CALL))
-        settleUntil { g.fcm.wakes.size == 2 }
+        val answers = List(2) { async { g.ask() } }
+        settleUntil { g.fcm.wakes.isNotEmpty() }
+        first.complete(PushSendResult.Delivered)
 
-        assertEquals(listOf(PushWakeUrgency.MESSAGE, PushWakeUrgency.CALL), g.fcm.wakes.map { it.urgency }.sorted())
+        assertEquals(listOf(WakeAnswer.ACCEPTED, WakeAnswer.ACCEPTED), answers.awaitAll())
+        assertEquals(1, g.fcm.wakes.size)
     }
 
     @Test
-    fun onPushWake_tokenUnregistered_isNotForwardedAgainUntilTheDevicePublishesAnother() = runTest {
-        val fcm = RecordingFcmClient(answer = { PushSendResult.TokenUnregistered })
-        val g = gateway(fcm = fcm)
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+    fun forward_whileAnotherThatFailsIsBeingSent_isSentItself() = runTest {
+        val first = CompletableDeferred<PushSendResult>()
+        var sends = 0
+        val g = gateway(fcm = RecordingFcmClient(answer = { if (sends++ == 0) first.await() else PushSendResult.Delivered }))
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.service.stats.value.lastFailure == PushGatewayFailure.TOKEN_UNREGISTERED }
-        g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce)
-        g.service.onPushWake(SENDER_DEVICE, wake())
+        // A call that arrives while a message's push is failing.
+        val message = async { g.ask() }
+        settleUntil { g.fcm.wakes.isNotEmpty() }
+        val call = async { g.ask() }
         runCurrent()
-        assertEquals(1, fcm.wakes.size)
+        first.complete(PushSendResult.TransientFailure(503, null))
 
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget(token = "token-renewed")
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { fcm.wakes.size == 2 }
-
-        assertEquals("token-renewed", fcm.wakes.last().target.token)
+        assertEquals(WakeAnswer.UNAVAILABLE, message.await())
+        assertEquals(WakeAnswer.ACCEPTED, call.await())
+        assertEquals(2, g.fcm.wakes.size)
     }
 
     @Test
-    fun onPushWake_sendNotAccepted_isRecordedAsTheLastFailure() = runTest {
-        val failure = PushSendResult.TransientFailure(statusCode = 503, detail = "UNAVAILABLE")
-        val g = gateway(fcm = RecordingFcmClient(answer = { failure }))
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+    fun forward_tokenUnregistered_declinesUntilTheDevicePublishesAnother() = runTest {
+        val g = gateway(fcm = RecordingFcmClient(answer = { PushSendResult.TokenUnregistered }))
 
-        g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.service.stats.value.lastFailure != null }
+        assertEquals(WakeAnswer.DECLINED, g.ask())
+        assertEquals(WakeAnswer.DECLINED, g.ask())
+        assertEquals(1, g.fcm.wakes.size)
 
-        assertEquals(
-            PushGatewayStats(0, PushGatewayFailure.TRANSIENT_FAILURE, g.world.clock.now()),
-            g.service.stats.value,
-        )
+        g.fcm.answer = { PushSendResult.Delivered }
+        g.world.identity.pushTargets[PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "token-two")
+        assertEquals(WakeAnswer.ACCEPTED, g.ask())
     }
 
     @Test
-    fun onPushWake_eachRefusal_isRecordedAsItsFailureKind() = runTest {
-        val kinds = listOf(
-            PushSendResult.TokenUnregistered to PushGatewayFailure.TOKEN_UNREGISTERED,
+    fun forward_eachFailureForNow_isUnavailable_andRecorded() = runTest {
+        val kinds = mapOf(
             PushSendResult.AuthFailed to PushGatewayFailure.AUTH_FAILED,
             PushSendResult.QuotaExceeded to PushGatewayFailure.QUOTA_EXCEEDED,
-            PushSendResult.Rejected(statusCode = 400, detail = "INVALID_ARGUMENT") to PushGatewayFailure.REJECTED,
-            PushSendResult.TransientFailure(statusCode = null, detail = "IOException") to
-                    PushGatewayFailure.TRANSIENT_FAILURE,
+            PushSendResult.Rejected(400, null) to PushGatewayFailure.REJECTED,
+            PushSendResult.TransientFailure(503, null) to PushGatewayFailure.TRANSIENT_FAILURE,
         )
         for ((result, failure) in kinds) {
             val g = gateway(fcm = RecordingFcmClient(answer = { result }))
-            g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
 
-            g.service.onPushWake(SENDER_DEVICE, wake())
-            settleUntil { g.service.stats.value.lastFailure != null }
-
-            assertEquals(failure, g.service.stats.value.lastFailure, "for $result")
+            assertEquals(WakeAnswer.UNAVAILABLE, g.ask(), "$result")
+            assertEquals(PushGatewayStats(0, failure, g.world.clock.now()), g.stats)
         }
     }
 
     @Test
-    fun onPushWake_moreWakesThanMaxInFlight_sendsTheRestAsSendsFinish() = runTest {
+    fun forward_pushServiceDoesNotAnswer_isUnavailableAfterTheTimeout() = runTest {
+        val g = gateway(fcm = RecordingFcmClient(answer = { awaitCancellation() }))
+
+        assertEquals(WakeAnswer.UNAVAILABLE, g.ask())
+        assertEquals(PushGatewayFailure.TRANSIENT_FAILURE, g.stats.lastFailure)
+    }
+
+    @Test
+    fun forward_morePhonesThanMaxInFlight_sendsTheRestAsPushesFinish() = runTest {
         val release = CompletableDeferred<Unit>()
-        val fcm = RecordingFcmClient(answer = {
-            release.await()
-            PushSendResult.Delivered
-        })
-        val g = gateway(routerConfig = RouterConfig(pushGatewayMaxInFlight = 2), fcm = fcm)
-        listOf(PHONE_DEVICE, SECOND_PHONE_DEVICE, THIRD_PHONE_DEVICE).forEachIndexed { i, device ->
-            g.world.identity.pushTargets[device] = fcmTarget(token = "token-$i")
-            g.service.onPushWake(SENDER_DEVICE, wake(device))
-        }
+        val g = gateway(
+            routerConfig = RouterConfig(pushGatewayMaxInFlight = 2),
+            fcm = RecordingFcmClient(answer = { release.await(); PushSendResult.Delivered }),
+        )
+        val phones = listOf(PHONE_DEVICE, SECOND_PHONE_DEVICE, THIRD_PHONE_DEVICE)
+        phones.forEach { g.world.identity.pushTargets[it] = PushTarget.Fcm(PROJECT, it.id) }
 
-        settleUntil { fcm.wakes.size == 2 }
-        repeat(5) { runCurrent() }
-        assertEquals(2, fcm.wakes.size)
-
+        val answers = phones.map { async { g.ask(it) } }
+        settleUntil { g.fcm.wakes.size == 2 }
+        runCurrent()
+        assertEquals(2, g.fcm.wakes.size)
         release.complete(Unit)
-        settleUntil { g.service.stats.value.forwarded == 3L }
+
+        assertEquals(List(3) { WakeAnswer.ACCEPTED }, answers.awaitAll())
     }
 
-    @Test
-    fun onPushWake_sendOutlivesItsWindow_isAbandoned() = runTest {
-        var cancelled = false
-        val fcm = RecordingFcmClient(answer = {
-            try {
-                awaitCancellation()
-            } finally {
-                cancelled = true
-            }
-        })
-        val g = gateway(fcm = fcm)
-        g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
-
-        g.service.onPushWake(SENDER_DEVICE, wake(urgency = PushWakeUrgency.CALL))
-        settleUntil { fcm.wakes.isNotEmpty() }
-        advanceTimeBy(g.world.config.pushGatewayCallCoalesce - 1.milliseconds)
-        runCurrent()
-        assertFalse(cancelled)
-
-        advanceTimeBy(2.milliseconds)
-        runCurrent()
-        assertTrue(cancelled)
-        assertEquals(0L, g.service.stats.value.forwarded)
-    }
-
-    @Test
-    fun stats_beforeAnyWake_areEmpty() = runTest {
-        val g = gateway()
-
-        assertEquals(PushGatewayStats(), g.service.stats.value)
+    private companion object {
+        const val PROJECT = "network-push"
     }
 }

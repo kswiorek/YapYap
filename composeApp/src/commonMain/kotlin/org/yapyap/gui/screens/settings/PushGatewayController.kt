@@ -14,7 +14,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
- * The push gateway pane's actions (docs/mobile/push-notifications.md, P8): the Firebase setup form with its checks
+ * The push gateway pane's actions (docs/mobile/push-notifications.md §2): the Firebase setup form with its checks
  * before anything is sent, turning the gateway to WebPush only, and turning it off, each of the last two after the
  * user confirms. One call at a time. A refused setup keeps the form open with the refusal in it; every other outcome
  * goes to [onNotice].
@@ -89,40 +89,25 @@ class PushGatewayController(
         }
     }
 
-    /**
-     * Runs the gateway for WebPush only: straight from a stopped gateway, and after [GatewayConfirm.DROP_FCM] from one
-     * with a Firebase project.
-     */
-    fun enableVapidOnly() = actions.run {
-        outcomeAction(
-            call = { push.enableVapidOnlyGateway() },
-            onFailure = ::failed,
-            onRefused = { onNotice(GatewayNotice.ConfigRefused(it)) },
-            onPublished = { onNotice(GatewayNotice.VapidOnly) },
-        )
+    /** Asks the user to confirm turning the gateway off. */
+    fun askDisable() {
+        _state.update { it.copy(confirmingDisable = true) }
     }
 
-    fun ask(confirm: GatewayConfirm) {
-        _state.update { it.copy(confirming = confirm) }
+    fun cancelDisable() {
+        _state.update { it.copy(confirmingDisable = false) }
     }
 
-    fun cancelConfirm() {
-        _state.update { it.copy(confirming = null) }
-    }
-
-    fun confirm() {
-        val confirming = _state.value.confirming ?: return
-        _state.update { it.copy(confirming = null) }
-        when (confirming) {
-            GatewayConfirm.DROP_FCM -> enableVapidOnly()
-            GatewayConfirm.DISABLE -> actions.run {
-                outcomeAction(
-                    call = { push.disableGateway() },
-                    onFailure = ::failed,
-                    onRefused = { onNotice(GatewayNotice.PublishRefused(it)) },
-                    onPublished = { onNotice(GatewayNotice.Disabled) },
-                )
-            }
+    fun confirmDisable() {
+        if (!_state.value.confirmingDisable) return
+        _state.update { it.copy(confirmingDisable = false) }
+        actions.run {
+            outcomeAction(
+                call = { push.disableGateway() },
+                onFailure = ::failed,
+                onRefused = { onNotice(GatewayNotice.PublishRefused(it)) },
+                onPublished = { onNotice(GatewayNotice.Disabled) },
+            )
         }
     }
 

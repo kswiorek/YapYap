@@ -169,7 +169,7 @@ line, and also prints every line to the console.
     - `IceServer(urls: List<String>, username: String?, credential: String?)` — urls `stun:`, `turn:` or `turns:`;
       sizes and counts bounded by protocol constants; checked when decoded.
     - `Unknown(kind: Byte, body: ByteArray)` — stored and re-encoded verbatim, ignored by readers.
-    - `PushGateway` — **TODO, see §9.3.**
+    - `PushGateway` — see §9.3.
 - **Storage:** `device_services(device_id, service_kind, body)`, primary key `(device_id, service_kind)`, owned by
   the orchestrator (`orchestrator/identity`), written only by the global fold's commit (a merge, per
   `backend/events.md`); readers decode `body` with the protocol codec. A new service kind is a new codec variant, not a
@@ -190,24 +190,13 @@ line, and also prints every line to the console.
   section changes, if the committed list differs. The coturn install itself is separate and optional (distribution
   package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it.
 
-### 9.3 TODO — fold the push gateway in when push merges
+### 9.3 The push gateway as a device service
 
-Push P1 has started on `mobile` with its own `SetPushGateway` (kind 9) and `device_push_gateways` table
-(`docs/mobile/push-notifications.md` there). When `mobile` and `headless` are merged, generalize:
-
-- `SetPushGateway` becomes the `DeviceService.PushGateway(fcm: FcmClientConfig?, vapidPublicKey: ByteArray?)` variant
-  of `SetDeviceServices`; `device_push_gateways` becomes rows of `device_services`; `PushService.gateways` reads the
-  `PushGateway` services. Withdrawal is the variant's absence.
-- `SetPushTarget` and `device_push_targets` **stay as they are**: a push target is something a device uses, not a
-  service it offers, and the router reads it on every wake.
-- P5's `PushGatewayBootstrap` merges into `DeviceServicesPublisher` (the relay's `[push]` import beside its ICE
-  entries); its gateway secret goes into the relay's key file (§6).
-- The push plan's `NodeMode.RELAY` is `NodeMode.HEADLESS_RELAY` in the code.
-- Until the merge, push keeps its own event; whichever branch lands second does the generalization.
-
-**Merged 2026-12-23:** `PushGateway` is entry kind 2 of `SetDeviceServices`, and `DeviceServicesPublisher` publishes it
-beside the ICE server. `PushGatewayBootstrap` still runs on its own; it goes with the import file in phase 2 of
-[`../mobile/push-notifications.md`](../mobile/push-notifications.md#build-order).
+As built when `mobile` and `headless` merged (2026-12-23): `PushGateway` is entry kind 2 of `SetDeviceServices`, and
+`DeviceServicesPublisher` publishes it beside the ICE server and withdraws an entry the keyring has no key for. The
+import file is gone. A relay forwards UnifiedPush by default (`forwardUnifiedPush` in `userSettings.toml`). Pushing
+through FCM needs a service-account key in its keyring, and **a relay has no way to receive one yet**: the settings for
+it are the owner's to define ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2.4).
 
 ## 10. CLI and control socket
 
@@ -308,7 +297,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   (phases U1–U9): network values
   from an HTTP policy file, the config audit, dnf/apt repositories, and relays as `.deb`/`.rpm` packages updated by a
   timer on 2 GB boards (the container stays for Home Assistant).
-- [ ] **H8 — Push gateway as a device service** (after `mobile` and `headless` merge). §9.3.
+- [x] **H8 — Push gateway as a device service** (2026-12-23). §9.3; giving a relay a Firebase key is still open.
 - [ ] **H9 — Verification on constrained hardware.** The packaged relay (the H6 image, real Tor, no loopback) in
   containers that stand in for a 1 GB RK3566 board (four Cortex-A55 cores at ~1.8 GHz), before any real board:
     - **Memory:** `podman run --memory=1g --memory-swap=1g`, then again at `--memory=600m --memory-swap=600m`; no swap

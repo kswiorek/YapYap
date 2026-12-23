@@ -11,23 +11,20 @@ import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /** A push target as the chain holds it. */
 sealed interface PublishedTarget {
     data object None : PublishedTarget
 
-    data class Fcm(val gatewayDeviceId: PeerId, val token: String) : PublishedTarget
+    data class Fcm(val projectId: String, val token: String) : PublishedTarget
 
-    data class UnifiedPush(val endpointUrl: String, val gatewayDeviceId: PeerId?) : PublishedTarget
+    data class UnifiedPush(val endpointUrl: String) : PublishedTarget
 }
 
 /** A gateway call [FakePushService] took, in order. */
 sealed interface GatewayCall {
     data class ConfigureFcm(val config: FcmClientConfig, val serviceAccountJson: String) : GatewayCall
-
-    data object EnableVapidOnly : GatewayCall
 
     data object Disable : GatewayCall
 }
@@ -37,7 +34,7 @@ sealed interface GatewayCall {
  * records every change; [refusal], when set, refuses every target call and [disableGateway].
  *
  * Its gateway records each call in [gatewayCalls] and moves [localGatewayStatus] as the core would. [configRefusal]
- * refuses the two configuring calls, [gatewayFailure] makes every gateway call throw, and while [gatewayGate] is set
+ * refuses the configuring call, [gatewayFailure] makes every gateway call throw, and while [gatewayGate] is set
  * a gateway call waits for it to complete.
  */
 class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushService {
@@ -58,17 +55,16 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
     var gatewayFailure: Exception? = null
     var gatewayGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal> =
-        publish(PublishedTarget.Fcm(gatewayDeviceId, token), LocalPushTargetView.Fcm(gatewayDeviceId))
+    override suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal> =
+        publish(PublishedTarget.Fcm(projectId, token), LocalPushTargetView.Fcm(projectId))
 
     override suspend fun registerUnifiedPushTarget(
         endpointUrl: String,
         p256dhPublicKey: ByteArray,
         authSecret: ByteArray,
-        gatewayDeviceId: PeerId?,
     ): Outcome<GlobalEventRefusal> = publish(
-        PublishedTarget.UnifiedPush(endpointUrl, gatewayDeviceId),
-        LocalPushTargetView.UnifiedPush("push.example", gatewayDeviceId),
+        PublishedTarget.UnifiedPush(endpointUrl),
+        LocalPushTargetView.UnifiedPush("push.example"),
     )
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> =
@@ -81,13 +77,6 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
         gatewayCall(GatewayCall.ConfigureFcm(config, serviceAccountJson))
         configRefusal?.let { return Outcome.Refused(it) }
         localGatewayStatus.value = active(config.projectId)
-        return Outcome.Published
-    }
-
-    override suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal> {
-        gatewayCall(GatewayCall.EnableVapidOnly)
-        configRefusal?.let { return Outcome.Refused(it) }
-        localGatewayStatus.value = active(fcmProjectId = null)
         return Outcome.Published
     }
 
@@ -104,9 +93,8 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
         gatewayFailure?.let { throw it }
     }
 
-    private fun active(fcmProjectId: String?) = LocalPushGatewayStatus.Active(
+    private fun active(fcmProjectId: String) = LocalPushGatewayStatus.Active(
         fcmProjectId = fcmProjectId,
-        hasVapid = true,
         wakesForwarded = 0,
         lastFailure = null,
         lastFailureAt = null,

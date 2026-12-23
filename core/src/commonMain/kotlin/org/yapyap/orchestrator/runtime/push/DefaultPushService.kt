@@ -19,9 +19,6 @@ import org.yapyap.orchestrator.push.PushGatewayGate
 import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.protocol.Base64Url
-import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.PushTarget
@@ -74,10 +71,11 @@ internal class DefaultPushService(
         collectJob = null
     }
 
-    override suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal> {
-        val target = PushTarget.Fcm(gatewayDeviceId, token)
+    override suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal> {
+        val target = PushTarget.Fcm(projectId, token)
         gate.publishRefusal()?.let { return Outcome.Refused(it) }
-        gatewayRefusal(gatewayDeviceId) { it.fcm != null }?.let { return it }
+        // The committed state, not the [gateways] view, which follows it a moment later.
+        if (identityReader.getPushProviders(target).isEmpty()) return Outcome.Refused(GlobalEventRefusal.TargetNotEligible)
         return publishTarget(target)
     }
 
@@ -85,11 +83,9 @@ internal class DefaultPushService(
         endpointUrl: String,
         p256dhPublicKey: ByteArray,
         authSecret: ByteArray,
-        gatewayDeviceId: PeerId?,
     ): Outcome<GlobalEventRefusal> {
-        val target = PushTarget.UnifiedPush(endpointUrl, p256dhPublicKey, authSecret, gatewayDeviceId)
+        val target = PushTarget.UnifiedPush(endpointUrl, p256dhPublicKey, authSecret)
         gate.publishRefusal()?.let { return Outcome.Refused(it) }
-        if (gatewayDeviceId != null) gatewayRefusal(gatewayDeviceId) { it.vapidPublicKey != null }?.let { return it }
         return publishTarget(target)
     }
 
@@ -106,29 +102,9 @@ internal class DefaultPushService(
         return pushGatewaySetup.configureFcm(config, serviceAccountJson)
     }
 
-    override suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal> {
-        gate.configRefusal()?.let { return Outcome.Refused(it) }
-        return pushGatewaySetup.enableVapidOnly()
-    }
-
     override suspend fun disableGateway(): Outcome<GlobalEventRefusal> {
         gate.publishRefusal()?.let { return Outcome.Refused(it) }
         return pushGatewaySetup.disable()
-    }
-
-    /** Null when [device] offers a push gateway that [serves]; the refusal otherwise. */
-    private suspend fun gatewayRefusal(
-        device: PeerId,
-        serves: (DeviceService.PushGateway) -> Boolean,
-    ): Outcome<GlobalEventRefusal>? {
-        val gateway = DeviceService.pushGatewayIn(identityReader.getActiveDeviceServices()[device].orEmpty())
-        return when {
-            gateway != null && serves(gateway) -> null
-            identityReader.getDeviceStatus(device) != IdentityStatus.ACTIVE ->
-                Outcome.Refused(GlobalEventRefusal.TargetNotFound)
-
-            else -> Outcome.Refused(GlobalEventRefusal.TargetNotEligible)
-        }
     }
 
     /** Publishes [target] as this device's push target, or nothing when the chain holds it already. */
@@ -165,7 +141,6 @@ internal class DefaultPushService(
                         ownerAccountId = owner.accountId,
                         ownerDisplayName = owner.displayName,
                         fcm = gateway.fcm,
-                        vapidPublicKey = gateway.vapidPublicKey?.let(Base64Url.unpadded::encode),
                     )
                 }
             }
@@ -179,8 +154,7 @@ internal class DefaultPushService(
             LocalPushGatewayStatus.Disabled
         } else {
             LocalPushGatewayStatus.Active(
-                fcmProjectId = entry.fcm?.projectId,
-                hasVapid = entry.vapidPublicKey != null,
+                fcmProjectId = entry.fcm.projectId,
                 wakesForwarded = stats.forwarded,
                 lastFailure = stats.lastFailure,
                 lastFailureAt = stats.lastFailureAt,
@@ -189,8 +163,8 @@ internal class DefaultPushService(
 
     private fun targetViewOf(target: PushTarget?): LocalPushTargetView = when (target) {
         null -> LocalPushTargetView.None
-        is PushTarget.Fcm -> LocalPushTargetView.Fcm(target.gatewayDeviceId)
-        is PushTarget.UnifiedPush -> LocalPushTargetView.UnifiedPush(hostOf(target.endpointUrl), target.gatewayDeviceId)
+        is PushTarget.Fcm -> LocalPushTargetView.Fcm(target.projectId)
+        is PushTarget.UnifiedPush -> LocalPushTargetView.UnifiedPush(hostOf(target.endpointUrl))
         // Never committed: the store keeps no target of a kind this version can't use.
         is PushTarget.Unknown -> LocalPushTargetView.None
     }

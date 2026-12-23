@@ -102,11 +102,11 @@ internal object ConfigInvariants {
             )
         }
 
-        // A call rings for callRingWindow after it starts; a push service holding the call's wake longer would
-        // wake the device to a call that no longer rings (docs/mobile/push-notifications.md, P4).
-        if (router.pushWakeCallTtl > orchestrator.callRingWindow) {
+        // A call rings for callRingWindow after it starts: waking a phone for it later is no use
+        // (docs/mobile/push-notifications.md §1.3).
+        if (router.pushWakeCallWindow > orchestrator.callRingWindow) {
             add(
-                "Call push wake TTL (${router.pushWakeCallTtl}) must not be longer than the call ring window " +
+                "Call push wake window (${router.pushWakeCallWindow}) must not be longer than the call ring window " +
                         "(${orchestrator.callRingWindow})",
             )
         }

@@ -19,7 +19,7 @@ import kotlin.coroutines.resumeWithException
  * It uses FCM registration tokens, which firebase-messaging 25.1 deprecated for Firebase installation IDs. The ID
  * flow needs the `firebase_messaging_installation_id_enabled` manifest flag, which turns the token calls off, and a
  * gateway that sends to `message.fid`, which takes no token; the push spike ran the token flow only. Moving to it is a
- * change of the gateway's sender and this bridge together (docs/mobile/push-notifications.md, P6 Status).
+ * change of the gateway's sender and this bridge together (docs/mobile/push-notifications.md, "What is built today").
  */
 @Suppress("DEPRECATION")
 class PlayFcmBridge(private val context: Context) : FcmBridge {

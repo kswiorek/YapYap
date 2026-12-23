@@ -25,6 +25,7 @@ internal class DefaultPacketOutbox(
         nextRetryAt: Instant,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
+        pushWake: PushWakeMark,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
@@ -36,6 +37,7 @@ internal class DefaultPacketOutbox(
                 relayMessage = false,
                 targetEndpoint = targetEndpoint,
                 relayBackup = relayBackup,
+                pushWake = pushWake,
                 tag = tag,
                 retryClass = retryClass,
             )
@@ -55,6 +57,7 @@ internal class DefaultPacketOutbox(
                     relayMessage = true,
                     targetEndpoint = null,
                     relayBackup = RelayBackup.NONE,
+                    pushWake = PushWakeMark.NONE,
                     tag = null,
                     retryClass = RetryClass.STANDARD,
                 )
@@ -93,6 +96,7 @@ internal class DefaultPacketOutbox(
         relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
+        pushWake: PushWakeMark,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
@@ -103,6 +107,7 @@ internal class DefaultPacketOutbox(
             target_onion_port = targetEndpoint?.port?.toLong(),
             is_relay = relayMessage,
             relay_backup = relayBackup.code,
+            push_wake = pushWake.code,
             retry_count = 0,
             expires_at = envelope.expiresAt,
             last_attempt_at = envelope.createdAt,
@@ -184,6 +189,34 @@ internal class DefaultPacketOutbox(
     override suspend fun claimRelayBackup(packetId: Uuid): Boolean =
         withContext(dbDispatcher) {
             queries.claimRelayBackup(packetId).value > 0L
+        }
+
+    override suspend fun markWakeOwed(packetId: Uuid): Boolean =
+        withContext(dbDispatcher) {
+            queries.markWakeOwed(packetId).value > 0L
+        }
+
+    override suspend fun clearWakes(tag: OutboxTag, targets: Collection<PeerId>) {
+        val id = tag.requireColumnId()
+        withContext(dbDispatcher) {
+            queries.clearWakesByTag(tag.kind.code, id, targets.map { it.id })
+        }
+    }
+
+    override suspend fun resetOwedWakes(target: PeerId) {
+        withContext(dbDispatcher) {
+            queries.resetOwedWakes(target.id)
+        }
+    }
+
+    override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean =
+        withContext(dbDispatcher) {
+            queries.hasOwedWake(target.id, now).executeAsOne()
+        }
+
+    override suspend fun targetsOwedWakes(): List<PeerId> =
+        withContext(dbDispatcher) {
+            queries.selectTargetsOwedWakes().executeAsList().map { PeerId(it) }
         }
 
     override suspend fun deferRetry(packetId: Uuid, nextRetryAt: Instant) {
@@ -326,6 +359,7 @@ internal class DefaultPacketOutbox(
             tag = OutboxTag.fromColumns(row.tag_kind, row.tag_id),
             retryClass = RetryClass.fromCode(row.retry_class),
             relayBackup = RelayBackup.entries.first { it.code == row.relay_backup },
+            pushWake = PushWakeMark.entries.first { it.code == row.push_wake },
         )
     }
 }

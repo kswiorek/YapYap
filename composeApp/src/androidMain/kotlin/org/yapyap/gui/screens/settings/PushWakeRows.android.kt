@@ -30,13 +30,11 @@ import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.AndroidPushStatus
 import org.yapyap.PushUnavailable
 import org.yapyap.YapYapApplication
-import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapRadioRow
 import org.yapyap.gui.copy.RefusalText
-import org.yapyap.gui.identity.DeviceNames
 import org.yapyap.gui.prefs.PushPrefs
 import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.gui.session.ToastKind
@@ -46,8 +44,6 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
-import org.yapyap.orchestrator.runtime.push.PushGatewayView
-import org.yapyap.protocol.PeerId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.push_wake_app_at
 import yapyap.composeapp.generated.resources.push_wake_automatic
@@ -61,15 +57,6 @@ import yapyap.composeapp.generated.resources.push_wake_distributor_desc
 import yapyap.composeapp.generated.resources.push_wake_distributor_none
 import yapyap.composeapp.generated.resources.push_wake_failed
 import yapyap.composeapp.generated.resources.push_wake_fcm
-import yapyap.composeapp.generated.resources.push_wake_gateway
-import yapyap.composeapp.generated.resources.push_wake_gateway_auto_desc
-import yapyap.composeapp.generated.resources.push_wake_gateway_desc_fcm
-import yapyap.composeapp.generated.resources.push_wake_gateway_desc_unified
-import yapyap.composeapp.generated.resources.push_wake_gateway_none
-import yapyap.composeapp.generated.resources.push_wake_gateway_offers_both
-import yapyap.composeapp.generated.resources.push_wake_gateway_offers_fcm
-import yapyap.composeapp.generated.resources.push_wake_gateway_offers_vapid
-import yapyap.composeapp.generated.resources.push_wake_gateway_subtitle
 import yapyap.composeapp.generated.resources.push_wake_in_use
 import yapyap.composeapp.generated.resources.push_wake_in_use_subtitle
 import yapyap.composeapp.generated.resources.push_wake_method
@@ -84,6 +71,11 @@ import yapyap.composeapp.generated.resources.push_wake_no_play_services
 import yapyap.composeapp.generated.resources.push_wake_not_running
 import yapyap.composeapp.generated.resources.push_wake_off
 import yapyap.composeapp.generated.resources.push_wake_pick_distributor
+import yapyap.composeapp.generated.resources.push_wake_project
+import yapyap.composeapp.generated.resources.push_wake_project_auto_desc
+import yapyap.composeapp.generated.resources.push_wake_project_desc
+import yapyap.composeapp.generated.resources.push_wake_project_none
+import yapyap.composeapp.generated.resources.push_wake_project_offered_by
 import yapyap.composeapp.generated.resources.push_wake_publish_refused
 import yapyap.composeapp.generated.resources.push_wake_refused_action
 import yapyap.composeapp.generated.resources.push_wake_refused_internal
@@ -92,11 +84,10 @@ import yapyap.composeapp.generated.resources.push_wake_refused_vapid
 import yapyap.composeapp.generated.resources.push_wake_restart
 import yapyap.composeapp.generated.resources.push_wake_status
 import yapyap.composeapp.generated.resources.push_wake_unified
-import yapyap.composeapp.generated.resources.push_wake_unified_gateway
 import yapyap.composeapp.generated.resources.push_wake_waiting
 
 /**
- * The push rows on Android: where the wakes stand, the method (play build only), the gateway and the UnifiedPush app,
+ * The push rows on Android: where the wakes stand, the method (play build only), the Firebase project or the UnifiedPush app,
  * and the battery exemption a UnifiedPush wake starts best with. Picks go to [org.yapyap.gui.prefs.PushPrefs], which
  * the [org.yapyap.AndroidPushManager] follows. The distributors and the exemption are read again whenever the app
  * comes back to the screen, since the user may have installed one or granted the other meanwhile.
@@ -129,7 +120,7 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
     val endpointHost = (target as? LocalPushTargetView.UnifiedPush)?.endpointHost
     SettingsRow(
         stringResource(Res.string.push_wake_status),
-        statusText(settings.status, gateways, installed, endpointHost),
+        statusText(settings.status, installed, endpointHost),
     ) {}
     if (settings.methods.isNotEmpty()) {
         SettingsRow(stringResource(Res.string.push_wake_method), stringResource(Res.string.push_wake_method_desc)) {
@@ -140,48 +131,35 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
             )
         }
     }
-    settings.gateways?.let { choices ->
-        val unifiedPush = settings.distributors != null
-        SectionHeading(
-            stringResource(Res.string.push_wake_gateway),
-            stringResource(
-                if (unifiedPush) Res.string.push_wake_gateway_desc_unified else Res.string.push_wake_gateway_desc_fcm,
-            ),
-        )
+    settings.projects?.let { choices ->
+        SectionHeading(stringResource(Res.string.push_wake_project), stringResource(Res.string.push_wake_project_desc))
         if (choices.isEmpty()) {
             BasicText(
-                stringResource(Res.string.push_wake_gateway_none),
+                stringResource(Res.string.push_wake_project_none),
                 style = yapType.bodySm.copy(color = colors.textMuted),
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         } else {
             Column {
-                YapRadioRow(settings.automaticGateway, { updatePush { it.copy(preferredGatewayId = null) } }) {
+                YapRadioRow(settings.automaticProject, { updatePush { it.copy(preferredProjectId = null) } }) {
                     ChoiceText(
                         stringResource(Res.string.push_wake_automatic),
-                        stringResource(Res.string.push_wake_gateway_auto_desc),
+                        stringResource(Res.string.push_wake_project_auto_desc),
                         Modifier.weight(1f),
                     )
                 }
                 choices.forEach { choice ->
-                    val gateway = choice.gateway
-                    YapRadioRow(choice.picked, { updatePush { it.copy(preferredGatewayId = gateway.deviceId.id) } }) {
-                        val subtitle = stringResource(
-                            Res.string.push_wake_gateway_subtitle,
-                            DeviceNames.from(gateway.deviceId),
-                            gatewayOffers(gateway),
-                        )
-                        PersonRow(
-                            gateway.ownerAccountId,
-                            gateway.ownerDisplayName,
-                            Modifier.weight(1f),
-                            avatarSize = 32.dp,
-                            nameStyle = yapType.bodySmMedium,
-                            subtitle = if (choice.inUse) {
-                                stringResource(Res.string.push_wake_in_use_subtitle, subtitle)
+                    YapRadioRow(choice.picked, { updatePush { it.copy(preferredProjectId = choice.projectId) } }) {
+                        val offeredBy =
+                            stringResource(Res.string.push_wake_project_offered_by, choice.offeredBy.joinToString())
+                        ChoiceText(
+                            choice.projectId,
+                            if (choice.inUse) {
+                                stringResource(Res.string.push_wake_in_use_subtitle, offeredBy)
                             } else {
-                                subtitle
+                                offeredBy
                             },
+                            Modifier.weight(1f),
                         )
                     }
                 }
@@ -269,44 +247,27 @@ private fun methodLabel(method: PushProviderChoice): String = stringResource(
 )
 
 @Composable
-private fun gatewayOffers(gateway: PushGatewayView): String = stringResource(
-    when {
-        gateway.fcm != null && gateway.vapidPublicKey != null -> Res.string.push_wake_gateway_offers_both
-        gateway.fcm != null -> Res.string.push_wake_gateway_offers_fcm
-        else -> Res.string.push_wake_gateway_offers_vapid
-    },
-)
-
-@Composable
 private fun statusText(
     status: AndroidPushStatus,
-    gateways: List<PushGatewayView>,
     installed: List<UnifiedPushApp>,
     endpointHost: String?,
 ): String {
-    fun owner(device: PeerId): String =
-        gateways.firstOrNull { it.deviceId == device }?.ownerDisplayName ?: DeviceNames.from(device)
-
     fun app(distributor: String): String = installed.firstOrNull { it.packageName == distributor }?.label ?: distributor
     return when (status) {
         AndroidPushStatus.NotRunning -> stringResource(Res.string.push_wake_not_running)
         AndroidPushStatus.Off -> stringResource(Res.string.push_wake_off)
-        is AndroidPushStatus.Fcm -> stringResource(Res.string.push_wake_fcm, owner(status.gatewayDeviceId))
+        is AndroidPushStatus.Fcm -> stringResource(Res.string.push_wake_fcm, status.projectId)
         is AndroidPushStatus.UnifiedPush -> {
             // The distributor's server, from the published endpoint, once the chain holds it.
             val server = endpointHost?.let { stringResource(Res.string.push_wake_app_at, app(status.distributor), it) }
                 ?: app(status.distributor)
-            when (val gateway = status.gatewayDeviceId) {
-                null -> stringResource(Res.string.push_wake_unified, server)
-                else -> stringResource(Res.string.push_wake_unified_gateway, server, owner(gateway))
-            }
+            stringResource(Res.string.push_wake_unified, server)
         }
 
         is AndroidPushStatus.WaitingForDistributor ->
             stringResource(Res.string.push_wake_waiting, app(status.distributor))
 
-        is AndroidPushStatus.RestartRequired ->
-            stringResource(Res.string.push_wake_restart, owner(status.gatewayDeviceId))
+        is AndroidPushStatus.RestartRequired -> stringResource(Res.string.push_wake_restart, status.projectId)
 
         is AndroidPushStatus.Unavailable -> stringResource(
             when (status.reason) {

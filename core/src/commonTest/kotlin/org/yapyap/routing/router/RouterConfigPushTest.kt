@@ -1,6 +1,5 @@
 package org.yapyap.routing.router
 
-import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.transport.push.FCM_MAX_TTL
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,35 +10,16 @@ import kotlin.time.Duration.Companion.days
 class RouterConfigPushTest {
 
     @Test
-    fun pushWakeTtl_message_isTheMessagesLifetime() {
-        val config = RouterConfig()
-
-        assertEquals(config.binaryEnvelopeLifetime, config.pushWakeTtl(PushWakeUrgency.MESSAGE))
-        assertEquals(config.pushWakeCallTtl, config.pushWakeTtl(PushWakeUrgency.CALL))
+    fun pushWakeTtl_isTheMessagesLifetime_cappedAtFcmsMaximum() {
+        assertEquals(RouterConfig().binaryEnvelopeLifetime, RouterConfig().pushWakeTtl)
+        assertEquals(FCM_MAX_TTL, RouterConfig(binaryEnvelopeLifetime = FCM_MAX_TTL + 1.days).pushWakeTtl)
     }
 
     @Test
-    fun pushWakeTtl_messageLifetimeBeyondFcmsMaximum_isCapped() {
-        val config = RouterConfig(binaryEnvelopeLifetime = 40.days)
-
-        assertEquals(FCM_MAX_TTL, config.pushWakeTtl(PushWakeUrgency.MESSAGE))
-    }
-
-    @Test
-    fun pushWindows_followTheUrgency() {
-        val config = RouterConfig()
-
-        assertEquals(config.pushWakeMessageCoalesce, config.pushWakeCoalesce(PushWakeUrgency.MESSAGE))
-        assertEquals(config.pushWakeCallCoalesce, config.pushWakeCoalesce(PushWakeUrgency.CALL))
-        assertEquals(config.pushGatewayMessageCoalesce, config.pushGatewayCoalesce(PushWakeUrgency.MESSAGE))
-        assertEquals(config.pushGatewayCallCoalesce, config.pushGatewayCoalesce(PushWakeUrgency.CALL))
-    }
-
-    @Test
-    fun init_nonPositivePushValues_areRefused() {
-        assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeMessageCoalesce = Duration.ZERO) }
-        assertFailsWith<IllegalArgumentException> { RouterConfig(pushGatewayCallCoalesce = Duration.ZERO) }
+    fun init_pushValuesOutOfRange_areRefused() {
+        assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeCallAttemptTimeout = Duration.ZERO) }
+        assertFailsWith<IllegalArgumentException> { RouterConfig(pushGatewaySendTimeout = Duration.ZERO) }
         assertFailsWith<IllegalArgumentException> { RouterConfig(pushGatewayMaxInFlight = 0) }
-        assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeCallTtl = Duration.ZERO) }
+        assertFailsWith<IllegalArgumentException> { RouterConfig(pushWakeCallWindow = Duration.ZERO) }
     }
 }

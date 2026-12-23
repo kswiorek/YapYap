@@ -1,7 +1,6 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.ByteWriter
-import org.yapyap.protocol.PeerId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -17,7 +16,6 @@ import kotlin.test.assertTrue
  */
 class PushTypesCodecTest {
 
-    private val gatewayDevice = PeerId("gateway-device")
     private val fcmConfig = FcmClientConfig(
         projectId = "yapyap-push",
         applicationId = "1:123456789012:android:0123456789abcdef",
@@ -28,8 +26,8 @@ class PushTypesCodecTest {
     private val authSecret = ByteArray(WEB_PUSH_AUTH_SECRET_BYTES) { (it + 1).toByte() }
     private val unknownTags = listOf(WireExtension(0x4000, byteArrayOf(7, 9)))
 
-    private fun unifiedPush(gateway: PeerId? = gatewayDevice) =
-        PushTarget.UnifiedPush("https://ntfy.sh/upAbCdEf?up=1", p256Point, authSecret, gateway)
+    private fun unifiedPush() =
+        PushTarget.UnifiedPush("https://ntfy.sh/upAbCdEf?up=1", p256Point, authSecret)
 
     /** A SET_DEVICE_SERVICES body written by hand: the kind byte, the count, then each (kind, body) entry. */
     private fun rawDeviceServices(vararg entries: Pair<Byte, ByteArray>, count: Int = entries.size): ByteArray {
@@ -59,19 +57,13 @@ class PushTypesCodecTest {
     // --- SetDeviceServices
 
     @Test
-    fun setDeviceServices_pushGatewayShapes_roundTrip() {
-        for (gateway in listOf(
-            DeviceService.PushGateway(fcmConfig, p256Point),
-            DeviceService.PushGateway(fcmConfig, null),
-            DeviceService.PushGateway(null, p256Point),
-        )) {
-            val original = GlobalEventPayload.SetDeviceServices(listOf(gateway))
+    fun setDeviceServices_pushGateway_roundTrips() {
+        val original = GlobalEventPayload.SetDeviceServices(listOf(DeviceService.PushGateway(fcmConfig)))
 
-            val decoded = GlobalEventPayload.decode(original.encode())
+        val decoded = GlobalEventPayload.decode(original.encode())
 
-            assertEquals(original, decoded, gateway.toString())
-            assertContentEquals(original.encode(), decoded.encode(), gateway.toString())
-        }
+        assertEquals(original, decoded)
+        assertContentEquals(original.encode(), decoded.encode())
     }
 
     @Test
@@ -87,7 +79,7 @@ class PushTypesCodecTest {
 
     @Test
     fun setDeviceServices_unknownEntryBesideGateway_roundTripsByteForByte() {
-        val gateway = DeviceService.PushGateway(fcmConfig, p256Point)
+        val gateway = DeviceService.PushGateway(fcmConfig)
         val bytes = rawDeviceServices(gatewayKind to gateway.encodeBody(), unknownKind to byteArrayOf(9, 8, 7))
 
         val decoded = GlobalEventPayload.decode(bytes)
@@ -102,7 +94,7 @@ class PushTypesCodecTest {
 
     @Test
     fun setDeviceServices_twoEntriesOfOneKind_refused() {
-        val body = DeviceService.PushGateway(null, p256Point).encodeBody()
+        val body = DeviceService.PushGateway(fcmConfig).encodeBody()
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.decode(rawDeviceServices(gatewayKind to body, gatewayKind to body))
         }
@@ -113,7 +105,7 @@ class PushTypesCodecTest {
         }
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.SetDeviceServices(
-                listOf(DeviceService.PushGateway(null, p256Point), DeviceService.PushGateway(fcmConfig, null)),
+                listOf(DeviceService.PushGateway(fcmConfig), DeviceService.PushGateway(fcmConfig.copy(projectId = "other"))),
             )
         }
     }
@@ -136,27 +128,9 @@ class PushTypesCodecTest {
     // --- PushGateway
 
     @Test
-    fun pushGateway_neitherFcmNorVapid_refused() {
-        assertFailsWith<IllegalArgumentException> { DeviceService.PushGateway(null, null) }
-        val writer = ByteWriter(2)
-        writer.writeByte(0)
-        writer.writeByte(0)
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(gatewayKind to writer.toByteArray()))
-        }
-    }
-
-    @Test
-    fun pushGateway_vapidKeyNotAnUncompressedPoint_refused() {
-        assertFailsWith<IllegalArgumentException> { DeviceService.PushGateway(null, p256Point.copyOf(64)) }
-        val compressedPrefix = p256Point.copyOf().also { it[0] = 0x02 }
-        assertFailsWith<IllegalArgumentException> { DeviceService.PushGateway(null, compressedPrefix) }
-    }
-
-    @Test
     fun pushGateway_bodyWithUnknownExtensions_roundTripsByteForByte() {
         val extensionBlock = byteArrayOf(0, 1, 0x40, 0x00, 0, 2, 7, 9)
-        val body = DeviceService.PushGateway(fcmConfig, p256Point).encodeBody() + extensionBlock
+        val body = DeviceService.PushGateway(fcmConfig).encodeBody() + extensionBlock
 
         val decoded = DeviceService.decode(gatewayKind, body)
 
@@ -173,7 +147,6 @@ class PushTypesCodecTest {
         assertFailsWith<IllegalArgumentException> { fcmConfig.copy(apiKey = tooLong) }
         assertFailsWith<IllegalArgumentException> { fcmConfig.copy(gcmSenderId = tooLong) }
         val writer = ByteWriter(MAX_PUSH_CONFIG_FIELD_BYTES * 2)
-        writer.writeByte(1)
         writer.writeString(tooLong)
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.decode(rawDeviceServices(gatewayKind to writer.toByteArray()))
@@ -190,9 +163,8 @@ class PushTypesCodecTest {
     @Test
     fun setPushTarget_everyTargetShape_roundTrips() {
         for (target in listOf(
-            PushTarget.Fcm(gatewayDevice, "f".repeat(142)),
-            unifiedPush(gateway = gatewayDevice),
-            unifiedPush(gateway = null),
+            PushTarget.Fcm(PROJECT, "f".repeat(142)),
+            unifiedPush(),
             null,
         )) {
             val original = GlobalEventPayload.SetPushTarget(target)
@@ -236,11 +208,12 @@ class PushTypesCodecTest {
 
     @Test
     fun fcmTarget_blankOrOverBoundToken_refused() {
-        assertFailsWith<IllegalArgumentException> { PushTarget.Fcm(gatewayDevice, " ") }
+        assertFailsWith<IllegalArgumentException> { PushTarget.Fcm(PROJECT, " ") }
+        assertFailsWith<IllegalArgumentException> { PushTarget.Fcm("", "token") }
         val tooLong = "t".repeat(MAX_PUSH_TOKEN_BYTES + 1)
-        assertFailsWith<IllegalArgumentException> { PushTarget.Fcm(gatewayDevice, tooLong) }
+        assertFailsWith<IllegalArgumentException> { PushTarget.Fcm(PROJECT, tooLong) }
         val writer = ByteWriter(MAX_PUSH_TOKEN_BYTES * 2)
-        writer.writePeerId(gatewayDevice)
+        writer.writeString(PROJECT)
         writer.writeString(tooLong)
         assertFailsWith<IllegalArgumentException> {
             GlobalEventPayload.decode(rawPushTarget(PushTargetKind.FCM.wireValue, writer.toByteArray()))
@@ -275,11 +248,15 @@ class PushTypesCodecTest {
     @Test
     fun pushTarget_toString_leavesOutTokenAndEndpoint() {
         val token = "secret-token-value"
-        val fcm = PushTarget.Fcm(gatewayDevice, token).toString()
+        val fcm = PushTarget.Fcm(PROJECT, token).toString()
         val webPush = unifiedPush().toString()
 
         assertFalse(token in fcm, fcm)
         assertFalse("ntfy.sh" in webPush, webPush)
-        assertTrue(gatewayDevice.id in fcm, fcm)
+        assertTrue(PROJECT in fcm, fcm)
+    }
+
+    private companion object {
+        const val PROJECT = "network-push"
     }
 }

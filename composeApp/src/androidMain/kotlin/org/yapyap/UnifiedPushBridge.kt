@@ -11,8 +11,8 @@ interface UnifiedPushBridge {
     /** The distributor the user set as the system's default, or the only one installed; null when one must be picked. */
     fun defaultDistributor(): String?
 
-    /** Registers with [distributor], under the VAPID key [vapidPublicKey] of the gateway its wakes go through, if any. */
-    fun register(distributor: String, vapidPublicKey: String?)
+    /** Registers with [distributor], without a VAPID key: an endpoint bound to one would take one provider's wakes only. */
+    fun register(distributor: String)
 
     /** Withdraws the registration; the distributor no longer delivers to its endpoint. */
     fun unregister()

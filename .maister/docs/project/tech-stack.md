@@ -54,11 +54,11 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   Ktor is built on (binary compatible: every member Ktor's engine uses resolves in 1.0.2), with its per-OS native
   classifiers; Android and iOS have their own engines
 - **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE;
-  also the push senders' RS256, ES256 and RFC 8291 WebPush encryption (P-256 ECDH, HKDF, AES-128-GCM)
+  also the push senders' RS256 and RFC 8291 WebPush encryption (P-256 ECDH, HKDF, AES-128-GCM)
 - **Ktor 3.6.2** (ktor-network, ktor-io) — network plumbing beneath transports
-- **ktor-client 3.6.2** (core: the Java engine on the desktop, OkHttp on Android, Darwin on iOS) +
+- **ktor-client 3.6.2** (core: OkHttp on the desktop and Android, Darwin on iOS) +
   **kotlinx-serialization-json 1.11.0** — the push senders in `transport/push` (FCM HTTP v1 and WebPush), JSON for
-  Google's OAuth2 and FCM bodies only, never YapYap's wire
+  Google's OAuth2 and FCM bodies only, never YapYap's wire. OkHttp because WebPush checks the address it connects to
 - **tomlkt 0.5.0** — TOML configuration
 - **java-keyring 1.0.4** — OS keychain-backed key storage
 
@@ -209,7 +209,7 @@ attach its GPU surface to a Wayland window, so Compose's own `Window` is used on
 run ProGuard 7.8 (`composeApp/proguard-rules.pro` keeps reflectively loaded classes and Okio's optimizer workaround);
 the post-ProGuard step strips signed dependency jars' META-INF signatures and non-target OS/arch native resources.
 The packaged runtime is a curated jlink module list instead of every JBR module (no JCEF/Chromium, JDK tools or locale
-data; includes the reflectively used `java.sql`, `java.net.http`, `jdk.net`, `jdk.security.auth`, ...). With these,
+data; includes the reflectively used `java.sql`, `jdk.net`, `jdk.security.auth`, ...). With these,
 the Linux RPM is ~86 MB (was ~320 MB).
 
 ### Hosting

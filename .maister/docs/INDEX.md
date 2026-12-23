@@ -451,7 +451,11 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-23 — `master` (headless relays, updates, network policy) merged into `mobile`, phase 0 of the
+**Last Updated**: 2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
+on the candidate loop, `outbox.push_wake`, targets that name a Firebase project instead of a gateway, late gateway
+answers with the `UNAVAILABLE` NACK, WebPush to public addresses only (OkHttp on the desktop), VAPID and the import file
+gone; guide §2/§6/§7, gui-api, global events, updates §3, design-constraints, delivery, architecture, tech-stack.
+2026-12-23 — `master` (headless relays, updates, network policy) merged into `mobile`, phase 0 of the
 push redesign: one `SetDeviceServices` (kind 11, as released in v0.4.0) with `IceServer` (1) and `PushGateway` (2),
 `device_push_targets` in migration 9, `DeviceServicesPublisher` the list's only publisher
 (`docs/mobile/push-notifications.md`, `docs/global events.md`, `docs/headless/plan.md` §9.3).

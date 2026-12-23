@@ -53,7 +53,6 @@ import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.push.DefaultPushGatewaySetup
-import org.yapyap.orchestrator.push.PushGatewayBootstrap
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
@@ -98,6 +97,7 @@ import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.push.DefaultFcmClient
 import org.yapyap.transport.push.DefaultWebPushClient
 import org.yapyap.transport.push.pushHttpClient
+import org.yapyap.transport.push.webPushHttpClient
 import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
@@ -115,9 +115,6 @@ internal class DataLayout(val dataDirectory: Path) {
     val filesDirectory = Path(dataDirectory, "files")
     val fileStoreDirectory = Path(filesDirectory, "store")
     val fileIncomingDirectory = Path(filesDirectory, "incoming")
-
-    /** A one-time push gateway setup for a node without a GUI, deleted once applied (docs/mobile/push-notifications.md). */
-    val pushGatewayImportFile = Path(dataDirectory, "push-gateway-import.toml")
 }
 
 /**
@@ -258,8 +255,12 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
-    // Push senders (docs/mobile/push-notifications.md): one HTTP client for both, closed on stop.
+    // Push senders (docs/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
+    // they get a client of their own, which connects to public addresses only.
     private val pushHttp = pushHttpClient()
+    private val webPushHttp = webPushHttpClient()
+    private val fcm = DefaultFcmClient(pushHttp, clock)
+    private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
 
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,
@@ -320,8 +321,8 @@ internal class NodeGraph(
         fileTransferStore = fileTransferStore,
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = filePullAttemptStore,
-        fcm = DefaultFcmClient(pushHttp, clock),
-        webPush = DefaultWebPushClient(pushHttp, clock),
+        fcm = fcm,
+        webPush = DefaultWebPushClient(webPushHttp),
         pushGatewayCredentials = DefaultPushGatewayCredentialsProvider(vault.keyStore),
     )
 
@@ -422,6 +423,8 @@ internal class NodeGraph(
         config = config.orchestratorConfig,
         projector = globalEventProjector,
         identityReader = identityStore,
+        keyStore = vault.keyStore,
+        pushKeys = pushGatewayKeys,
     )
 
     // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
@@ -510,24 +513,15 @@ internal class NodeGraph(
         projector = globalEventProjector,
     )
 
-    // Push gateway (docs/mobile/push-notifications.md): its keys in the keyring and its entry on the chain, set up
-    // through the runtime or, on a node without one, from the import file at start.
+    // This device as a push provider (docs/mobile/push-notifications.md §2.1), set up through the runtime.
     private val pushGatewaySetup = DefaultPushGatewaySetup(
         keyStore = vault.keyStore,
-        keys = DefaultPushGatewayKeys(),
+        keys = pushGatewayKeys,
         services = deviceServicesPublisher,
         identityReader = identityStore,
         localIdentity = localIdentity,
         pushGateway = router.pushGateway,
     )
-    private val pushGatewayBootstrap = PushGatewayBootstrap(
-        pushGatewaySetup = pushGatewaySetup,
-        imports = DefaultPushGatewayImportSource(layout.pushGatewayImportFile, layout.dataDirectory),
-        projector = globalEventProjector,
-        identityReader = identityStore,
-        localIdentity = localIdentity,
-    )
-
     private val transportStatusMonitor = TransportStatusMonitor(router.presence)
     private val identityWatch = LocalIdentityWatch(
         identityChanges = globalEventProjector.stateChanges,
@@ -628,7 +622,6 @@ internal class NodeGraph(
         onboardingProvider.start(scope)
         transportStatusMonitor.start(scope)
         recoveryResponder.start(scope)
-        pushGatewayBootstrap.start(scope)
         runtime?.start(scope)
         onProgress(BootProgress(BootPhase.READY, 0, 0))
     }
@@ -638,7 +631,6 @@ internal class NodeGraph(
     override suspend fun stop() {
         try {
             runtime?.stop()
-            pushGatewayBootstrap.stop()
             filePullCoordinator.stop()
             fileReceiveEngine.stop()
             router.stop()
@@ -648,6 +640,7 @@ internal class NodeGraph(
             media?.stop()
             // After the router too, whose push sends it cancelled and joined.
             pushHttp.close()
+            webPushHttp.close()
         }
     }
 }

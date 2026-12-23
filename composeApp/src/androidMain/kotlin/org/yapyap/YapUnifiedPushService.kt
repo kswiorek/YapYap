@@ -7,8 +7,6 @@ import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.protocol.Base64Url
-import org.yapyap.protocol.envelopes.PushWakeUrgency
-import org.yapyap.transport.push.PushWakeMarker
 
 private const val TAG = "YapYapPush"
 
@@ -50,10 +48,8 @@ class YapUnifiedPushService : PushService() {
             Log.w(TAG, "Dropped a UnifiedPush message that was not encrypted to this device")
             return
         }
-        // A wake of unknown shape still means there is something to sync, so it counts as a message.
-        val urgency = PushWakeMarker.urgencyOf(message.content) ?: PushWakeUrgency.MESSAGE
         val handling = app.background.onPushWake()
-        Log.i(TAG, "Push wake through UnifiedPush for a $urgency: $handling")
+        Log.i(TAG, "Push wake through UnifiedPush: $handling")
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

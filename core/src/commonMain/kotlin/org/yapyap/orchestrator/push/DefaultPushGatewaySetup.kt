@@ -20,9 +20,7 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.routing.router.LocalPushGateway
 
 /**
- * The push gateway's setup over the OS keyring ([keyStore]) and the global chain ([projector]). Keys are written
- * before the entry that names them is published, and the router's [pushGateway] is told to read them again, so no
- * member sees a gateway entry its keys can't serve yet.
+ * [PushGatewaySetup] over the keyring and [services], which publishes this device's list.
  */
 internal class DefaultPushGatewaySetup(
     private val keyStore: KeyStore,
@@ -36,211 +34,94 @@ internal class DefaultPushGatewaySetup(
     /** One change at a time: each reads the keyring and the chain before it writes either. */
     private val lock = Mutex()
 
-    private val gate = PushGatewayGate(null, identityReader, localIdentity)
-
-    /** The two slots as the keyring answered; null where a slot is empty. */
-    private class Stored(val serviceAccount: ByteArray?, val vapidPrivateKey: ByteArray?)
-
-    /** The VAPID key a change uses; [created] when it was made for this change and is not stored yet. */
-    private class VapidKey(val privateKey: ByteArray, val publicKey: ByteArray, val created: Boolean)
-
     override suspend fun configureFcm(
         config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> = lock.withLock {
-        configureFcmLocked(config, serviceAccountJson)
+        if (!keys.isServiceAccount(serviceAccountJson)) {
+            return@withLock Outcome.Refused(PushGatewayConfigRefusal.InvalidServiceAccountJson)
+        }
+        // Nobody else would tell the owner that the key doesn't work: a phone it fails to wake can't.
+        when (keys.checkFcmAccess(serviceAccountJson, config.projectId)) {
+            FcmAccess.GRANTED -> Unit
+            FcmAccess.DENIED -> return@withLock Outcome.Refused(PushGatewayConfigRefusal.AccessDenied)
+            FcmAccess.UNKNOWN -> return@withLock Outcome.Refused(PushGatewayConfigRefusal.AccessNotChecked)
+        }
+        val stored = when (val lookup = keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount)) {
+            is KeyLookup.Found -> lookup.key
+            KeyLookup.Absent -> null
+            KeyLookup.Unavailable -> return@withLock Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable)
+        }
+        store(config, serviceAccountJson.encodeToByteArray(), stored)
     }
 
-    override suspend fun enableVapidOnly(): Outcome<PushGatewayConfigRefusal> = lock.withLock { enableVapidOnlyLocked() }
-
-    override suspend fun disable(): Outcome<GlobalEventRefusal> = lock.withLock { disableLocked() }
-
-    override suspend fun reconcile() {
-        lock.withLock { reconcileLocked() }
-    }
-
-    private suspend fun configureFcmLocked(
+    /** Stores the key if it changed, then publishes the entry. A refused publish puts [stored] back. */
+    private suspend fun store(
         config: FcmClientConfig,
-        serviceAccountJson: String,
+        key: ByteArray,
+        stored: ByteArray?,
     ): Outcome<PushGatewayConfigRefusal> {
-        if (!gate.isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        val accountProject = keys.serviceAccountProjectId(serviceAccountJson)
-            ?: return Outcome.Refused(PushGatewayConfigRefusal.InvalidServiceAccountJson)
-        if (accountProject != config.projectId) return Outcome.Refused(PushGatewayConfigRefusal.ProjectIdMismatch)
-        val stored = readStored() ?: return Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable)
-        val vapid = vapidKeyFor(stored)
-        return apply(
-            stored = stored,
-            serviceAccount = serviceAccountJson.encodeToByteArray(),
-            vapid = vapid,
-            entry = DeviceService.PushGateway(config, vapid.publicKey),
-        )
-    }
-
-    private suspend fun enableVapidOnlyLocked(): Outcome<PushGatewayConfigRefusal> {
-        if (!gate.isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        val stored = readStored() ?: return Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable)
-        val vapid = vapidKeyFor(stored)
-        val outcome = apply(stored, serviceAccount = null, vapid, DeviceService.PushGateway(null, vapid.publicKey))
-        // The project is withdrawn now, so its key has no use left.
-        if (outcome == Outcome.Published && stored.serviceAccount != null) {
-            remove(KeySlot.PushGatewayFcmServiceAccount)
+        val replaced = !key.contentEquals(stored)
+        if (replaced) {
+            keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, key)
             pushGateway.reloadCredentials()
         }
-        return outcome
-    }
-
-    private suspend fun disableLocked(): Outcome<GlobalEventRefusal> {
-        if (!gate.isConfirmed()) return Outcome.Refused(GlobalEventRefusal.NotReady)
-        if (committedEntry() != null && !publishEntry(null)) {
-            return Outcome.Refused(GlobalEventRefusal.NotReady)
-        }
-        remove(KeySlot.PushGatewayFcmServiceAccount)
-        remove(KeySlot.PushGatewayVapidPrivate)
-        pushGateway.reloadCredentials()
-        AppLog.info(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.PUSH_GATEWAY_CHANGED,
-            message = "Push gateway disabled",
-        )
-        return Outcome.Published
-    }
-
-    private suspend fun reconcileLocked() {
-        if (!gate.isConfirmed()) return
-        val entry = committedEntry() ?: return
-        val account = keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount)
-        val vapid = keyStore.lookupKey(KeySlot.PushGatewayVapidPrivate)
-        if (account == KeyLookup.Unavailable || vapid == KeyLookup.Unavailable) {
-            // A miss now proves nothing about the keys, and withdrawing the gateway on it would be wrong.
-            AppLog.warn(
-                component = LogComponent.ORCHESTRATOR,
-                event = LogEvent.PUSH_GATEWAY_SETUP_FAILED,
-                message = "Push gateway not checked against the keyring: the keyring didn't answer",
-            )
-            return
-        }
-        val fcm = entry.fcm?.takeIf { config ->
-            keyOf(account)?.let { keys.serviceAccountProjectId(it.decodeToString()) } == config.projectId
-        }
-        val vapidPublicKey = entry.vapidPublicKey?.let { keyOf(vapid)?.let { key -> keys.vapidPublicKey(key) } }
-        if (fcm == entry.fcm && vapidPublicKey contentEquals entry.vapidPublicKey) return
-        val kept = if (fcm == null && vapidPublicKey == null) {
-            null
-        } else {
-            DeviceService.PushGateway(fcm, vapidPublicKey, entry.unknownExtensions)
-        }
-        if (!publishEntry(kept)) return
-        AppLog.warn(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.PUSH_GATEWAY_CHANGED,
-            message = "Push gateway entry brought in line with the keys the keyring holds",
-            fields = mapOf(
-                "fcmWithdrawn" to (entry.fcm != null && fcm == null),
-                "vapidWithdrawn" to (entry.vapidPublicKey != null && vapidPublicKey == null),
-                "vapidKeyReplaced" to (vapidPublicKey != null && !(vapidPublicKey contentEquals entry.vapidPublicKey)),
-                "gatewayWithdrawn" to (kept == null),
-            ),
-        )
-    }
-
-    /**
-     * Stores the keys that change, then publishes [entry] unless the chain holds it already. A refused publish puts
-     * the keyring back as [stored] had it.
-     */
-    private suspend fun apply(
-        stored: Stored,
-        serviceAccount: ByteArray?,
-        vapid: VapidKey,
-        entry: DeviceService.PushGateway,
-    ): Outcome<PushGatewayConfigRefusal> {
-        val publish = committedEntry() != entry
-        val newAccount = serviceAccount?.takeUnless { it.contentEquals(stored.serviceAccount) }
-        if (!publish && newAccount == null && !vapid.created) return Outcome.Published
-        newAccount?.let { keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, it) }
-        if (vapid.created) keyStore.putKey(KeySlot.PushGatewayVapidPrivate, vapid.privateKey)
-        pushGateway.reloadCredentials()
-        if (publish && !publishEntry(entry)) {
-            if (newAccount != null) restore(KeySlot.PushGatewayFcmServiceAccount, stored.serviceAccount)
-            if (vapid.created) restore(KeySlot.PushGatewayVapidPrivate, stored.vapidPrivateKey)
-            pushGateway.reloadCredentials()
+        if (!publish(DeviceService.PushGateway(config))) {
+            if (replaced) {
+                if (stored != null) keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, stored) else removeKey()
+                pushGateway.reloadCredentials()
+            }
             return Outcome.Refused(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady))
         }
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PUSH_GATEWAY_CHANGED,
             message = "Push gateway configured",
-            fields = mapOf(
-                "fcmProjectId" to entry.fcm?.projectId,
-                "serviceAccountReplaced" to (newAccount != null),
-                "vapidKeyCreated" to vapid.created,
-            ),
+            fields = mapOf("fcmProjectId" to config.projectId, "serviceAccountReplaced" to replaced),
         )
         return Outcome.Published
     }
 
-    /** The push-gateway entry the chain holds for this device, or null. */
-    private suspend fun committedEntry(): DeviceService.PushGateway? =
-        DeviceService.pushGatewayIn(identityReader.getDeviceServices(localIdentity.getLocalDeviceId()))
+    override suspend fun disable(): Outcome<GlobalEventRefusal> = lock.withLock {
+        if (!publish(null)) return@withLock Outcome.Refused(GlobalEventRefusal.NotReady)
+        removeKey()
+        pushGateway.reloadCredentials()
+        AppLog.info(
+            component = LogComponent.ORCHESTRATOR,
+            event = LogEvent.PUSH_GATEWAY_CHANGED,
+            message = "Push gateway disabled",
+        )
+        Outcome.Published
+    }
 
     /**
-     * Makes [entry] this device's push-gateway entry, or withdraws it when null.
-     * A refused publish is logged once here; false tells the caller the change did not land.
+     * Makes [entry] this device's push-gateway entry, or withdraws it when null; nothing is published when the chain
+     * holds that already. A refused publish is logged here; false tells the caller the change did not land.
      */
-    private suspend fun publishEntry(entry: DeviceService.PushGateway?): Boolean =
-        try {
+    private suspend fun publish(entry: DeviceService.PushGateway?): Boolean {
+        // Unknown fields a newer version published stay with the entry they came with.
+        val committed = DeviceService.pushGatewayIn(identityReader.getDeviceServices(localIdentity.getLocalDeviceId()))
+        if (committed?.fcm == entry?.fcm) return true
+        return try {
             services.publishPushGateway(entry)
             true
         } catch (e: DagException) {
-            refused(e)
+            AppLog.warn(
+                component = LogComponent.ORCHESTRATOR,
+                event = LogEvent.APPEND_REFUSED,
+                message = "Push gateway change not published while syncing",
+                fields = mapOf("reason" to e.message),
+            )
             false
         }
-
-    /** Both slots, or null when the keyring didn't answer for either. */
-    private suspend fun readStored(): Stored? {
-        val account = keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount)
-        val vapid = keyStore.lookupKey(KeySlot.PushGatewayVapidPrivate)
-        if (account == KeyLookup.Unavailable || vapid == KeyLookup.Unavailable) return null
-        return Stored(keyOf(account), keyOf(vapid))
     }
 
-    private fun keyOf(lookup: KeyLookup): ByteArray? = when (lookup) {
-        is KeyLookup.Found -> lookup.key
-        KeyLookup.Absent,
-        KeyLookup.Unavailable,
-            -> null
-    }
-
-    /** The stored VAPID key when it is usable, else a new one; a gateway always signs its WebPush posts. */
-    private suspend fun vapidKeyFor(stored: Stored): VapidKey {
-        stored.vapidPrivateKey?.let { key ->
-            keys.vapidPublicKey(key)?.let { return VapidKey(key, it, created = false) }
-        }
-        val key = keys.newVapidPrivateKey()
-        val publicKey = checkNotNull(keys.vapidPublicKey(key)) { "a new VAPID key must be usable" }
-        return VapidKey(key, publicKey, created = true)
-    }
-
-    private suspend fun restore(slot: KeySlot, previous: ByteArray?) {
-        if (previous != null) keyStore.putKey(slot, previous) else remove(slot)
-    }
-
-    private suspend fun remove(slot: KeySlot) {
-        if (keyStore.deleteKey(slot)) return
+    private suspend fun removeKey() {
+        if (keyStore.deleteKey(KeySlot.PushGatewayFcmServiceAccount)) return
         AppLog.warn(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PUSH_GATEWAY_SETUP_FAILED,
-            message = "A push gateway key stays in the keyring: the keyring didn't delete it",
-            fields = mapOf("slot" to slot.keyringName),
-        )
-    }
-
-    private fun refused(e: DagException) {
-        AppLog.warn(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.APPEND_REFUSED,
-            message = "Push gateway change not published while syncing",
-            fields = mapOf("reason" to e.message),
+            message = "The push gateway key stays in the keyring: the keyring didn't delete it",
         )
     }
 }

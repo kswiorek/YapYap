@@ -296,6 +296,8 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 private class RecordingProjectorRouter : NoopMessageCarrier() {
@@ -2964,7 +2966,7 @@ class DefaultGlobalEventProjectorTest {
     }
 
     private fun pushGateway(projectId: String = "yapyap-push"): DeviceService.PushGateway =
-        DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"), null)
+        DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"))
 
     /** An entry from a newer writer: kind 2 is reserved for ICE servers, which this version does not read. */
     private fun unknownEntry(): DeviceService = DeviceService.Unknown(77, byteArrayOf(7, 7))
@@ -3075,7 +3077,7 @@ class DefaultGlobalEventProjectorTest {
         h.genesis()
         runCurrent()
 
-        val target = PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token")
+        val target = PushTarget.Fcm("project", "fcm-token")
         h.tickTo(11_000L)
         h.projector.publishSetPushTarget(target)
         runCurrent()
@@ -3094,7 +3096,7 @@ class DefaultGlobalEventProjectorTest {
         h.genesis()
         runCurrent()
         h.tickTo(11_000L)
-        h.projector.publishSetPushTarget(PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token"))
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
         runCurrent()
 
         h.tickTo(12_000L)
@@ -3112,7 +3114,7 @@ class DefaultGlobalEventProjectorTest {
         h.genesis()
         runCurrent()
         h.tickTo(11_000L)
-        h.projector.publishSetPushTarget(PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token"))
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
         runCurrent()
 
         val node = storeFromGenesisDevice(
@@ -3153,7 +3155,7 @@ class DefaultGlobalEventProjectorTest {
         h.become(member, admin = false)
         h.tickTo(12_000L)
         h.projector.publishSetDeviceServices(listOf(pushGateway()))
-        h.projector.publishSetPushTarget(PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token"))
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
         runCurrent()
         assertTrue(member.deviceId in h.identityRepo.getActiveDeviceServices())
         assertNotNull(h.identityRepo.getPushTarget(member.deviceId))
@@ -3178,7 +3180,7 @@ class DefaultGlobalEventProjectorTest {
         h.startIn(backgroundScope)
         h.genesis()
         runCurrent()
-        val target = PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token")
+        val target = PushTarget.Fcm("project", "fcm-token")
         h.tickTo(11_000L)
         h.projector.publishSetDeviceServices(listOf(pushGateway()))
         h.projector.publishSetPushTarget(target)

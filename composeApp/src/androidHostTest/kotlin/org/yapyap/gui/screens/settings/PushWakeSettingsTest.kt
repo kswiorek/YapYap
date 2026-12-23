@@ -4,9 +4,9 @@ import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.AndroidPushStatus
 import org.yapyap.NTFY
 import org.yapyap.PROJECT_A
+import org.yapyap.PROJECT_B
 import org.yapyap.PushUnavailable
 import org.yapyap.SUNUP
-import org.yapyap.VAPID_KEY
 import org.yapyap.gateway
 import org.yapyap.gui.prefs.PushPrefs
 import org.yapyap.gui.prefs.PushProviderChoice
@@ -19,16 +19,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PushWakeSettingsTest {
-    private val fcmOnly = gateway("fcm-only", fcm = PROJECT_A)
-    private val vapidOnly = gateway("vapid-only", vapid = VAPID_KEY)
-    private val both = gateway("both", fcm = PROJECT_A, vapid = VAPID_KEY)
+    private val a1 = gateway("a1", fcm = PROJECT_A)
+    private val a2 = gateway("a2", fcm = PROJECT_A)
+    private val b1 = gateway("b1", fcm = PROJECT_B)
     private val ntfy = UnifiedPushApp(NTFY, "ntfy")
     private val sunup = UnifiedPushApp(SUNUP, "Sunup")
 
     private fun settings(
         prefs: PushPrefs = PushPrefs(),
         status: AndroidPushStatus = AndroidPushStatus.NotRunning,
-        gateways: List<PushGatewayView> = listOf(fcmOnly, vapidOnly, both),
+        gateways: List<PushGatewayView> = listOf(b1, a1, a2),
         installed: List<UnifiedPushApp> = listOf(ntfy),
         hasFcm: Boolean = true,
         batteryExempt: Boolean = false,
@@ -50,22 +50,33 @@ class PushWakeSettingsTest {
     }
 
     @Test
-    fun of_fcmInUse_listsTheFcmGateways_marksTheOneInUse_andHidesUnifiedPush() {
-        val shown = settings(status = AndroidPushStatus.Fcm(both.deviceId))
+    fun of_fcmInUse_listsTheProjects_marksTheOneInUse_andHidesUnifiedPush() {
+        val shown = settings(status = AndroidPushStatus.Fcm("project-a"))
 
-        assertEquals(listOf(fcmOnly, both), shown.gateways?.map { it.gateway })
-        assertEquals(listOf(false, true), shown.gateways?.map { it.inUse })
-        assertTrue(shown.automaticGateway)
+        assertEquals(
+            listOf(
+                ProjectChoice("project-a", listOf("Owner a1", "Owner a2"), picked = false, inUse = true),
+                ProjectChoice("project-b", listOf("Owner b1"), picked = false, inUse = false),
+            ),
+            shown.projects,
+        )
+        assertTrue(shown.automaticProject)
         assertNull(shown.distributors)
         assertFalse(shown.batteryAdvised)
     }
 
     @Test
-    fun of_autoFallenToUnifiedPush_listsTheVapidGatewaysAndTheDistributors() {
-        val shown = settings(status = AndroidPushStatus.UnifiedPush(NTFY, vapidOnly.deviceId))
+    fun of_twoDevicesOfOneOwner_nameTheOwnerOnce() {
+        val shown = settings(gateways = listOf(a1, a1.copy(deviceId = PeerId("a1-laptop"))))
 
-        assertEquals(listOf(vapidOnly, both), shown.gateways?.map { it.gateway })
-        assertEquals(listOf(true, false), shown.gateways?.map { it.inUse })
+        assertEquals(listOf("Owner a1"), shown.projects?.single()?.offeredBy)
+    }
+
+    @Test
+    fun of_autoFallenToUnifiedPush_listsTheDistributorsAndNoProjects() {
+        val shown = settings(status = AndroidPushStatus.UnifiedPush(NTFY))
+
+        assertNull(shown.projects)
         assertEquals(listOf(DistributorChoice(ntfy, picked = false, inUse = true)), shown.distributors)
         assertTrue(shown.automaticDistributor)
         assertTrue(shown.batteryAdvised)
@@ -75,7 +86,7 @@ class PushWakeSettingsTest {
     fun of_autoInTheFossBuild_isUnifiedPush() {
         val shown = settings(hasFcm = false)
 
-        assertEquals(listOf(vapidOnly, both), shown.gateways?.map { it.gateway })
+        assertNull(shown.projects)
         assertEquals(listOf(ntfy), shown.distributors?.map { it.app })
     }
 
@@ -90,33 +101,25 @@ class PushWakeSettingsTest {
     }
 
     @Test
-    fun of_unifiedPushWithoutAVapidGateway_showsNoGatewayList() {
-        val shown = settings(PushPrefs(provider = PushProviderChoice.UNIFIED_PUSH), gateways = listOf(fcmOnly))
-
-        assertNull(shown.gateways)
-        assertEquals(listOf(ntfy), shown.distributors?.map { it.app })
-    }
-
-    @Test
-    fun of_fcmWithoutAGateway_showsTheEmptyGatewayList() {
+    fun of_fcmWithoutAGateway_showsTheEmptyProjectList() {
         val shown = settings(
             PushPrefs(provider = PushProviderChoice.FCM),
             status = AndroidPushStatus.Unavailable(PushUnavailable.NO_FCM_GATEWAY),
-            gateways = listOf(vapidOnly),
+            gateways = emptyList(),
         )
 
-        assertEquals(emptyList(), shown.gateways)
+        assertEquals(emptyList(), shown.projects)
         assertNull(shown.distributors)
     }
 
     @Test
-    fun of_pickedGateway_isPicked_andAWithdrawnPickIsAutomatic() {
-        val picked = settings(PushPrefs(preferredGatewayId = both.deviceId.id))
-        assertEquals(listOf(false, true), picked.gateways?.map { it.picked })
-        assertFalse(picked.automaticGateway)
+    fun of_pickedProject_isPicked_andAWithdrawnPickIsAutomatic() {
+        val picked = settings(PushPrefs(preferredProjectId = "project-b"))
+        assertEquals(listOf(false, true), picked.projects?.map { it.picked })
+        assertFalse(picked.automaticProject)
 
-        val withdrawn = settings(PushPrefs(preferredGatewayId = "gone"))
-        assertTrue(withdrawn.automaticGateway)
+        val withdrawn = settings(PushPrefs(preferredProjectId = "gone"))
+        assertTrue(withdrawn.automaticProject)
     }
 
     @Test
@@ -143,17 +146,17 @@ class PushWakeSettingsTest {
     }
 
     @Test
-    fun of_restartRequired_marksNoGatewayInUse() {
-        val shown = settings(status = AndroidPushStatus.RestartRequired(PeerId("both")))
+    fun of_restartRequired_marksNoProjectInUse() {
+        val shown = settings(status = AndroidPushStatus.RestartRequired("project-b"))
 
-        assertTrue(shown.gateways.orEmpty().none { it.inUse })
+        assertTrue(shown.projects.orEmpty().none { it.inUse })
     }
 
     @Test
     fun of_off_showsNeitherList() {
         val shown = settings(PushPrefs(provider = PushProviderChoice.OFF), status = AndroidPushStatus.Off)
 
-        assertNull(shown.gateways)
+        assertNull(shown.projects)
         assertNull(shown.distributors)
         assertFalse(shown.batteryAdvised)
     }

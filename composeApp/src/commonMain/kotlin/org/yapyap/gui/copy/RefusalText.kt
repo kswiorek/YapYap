@@ -22,10 +22,10 @@ import yapyap.composeapp.generated.resources.refusal_friend_local
 import yapyap.composeapp.generated.resources.refusal_friend_not_applicable
 import yapyap.composeapp.generated.resources.refusal_friend_removed
 import yapyap.composeapp.generated.resources.refusal_friend_unknown
+import yapyap.composeapp.generated.resources.refusal_global_invalid_policy_url
 import yapyap.composeapp.generated.resources.refusal_global_not_own_device
 import yapyap.composeapp.generated.resources.refusal_global_onboarding_active
 import yapyap.composeapp.generated.resources.refusal_global_recovery_key_required
-import yapyap.composeapp.generated.resources.refusal_global_invalid_policy_url
 import yapyap.composeapp.generated.resources.refusal_global_self_service_required
 import yapyap.composeapp.generated.resources.refusal_global_target_not_eligible
 import yapyap.composeapp.generated.resources.refusal_global_target_not_found
@@ -39,10 +39,11 @@ import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
 import yapyap.composeapp.generated.resources.refusal_profile_no_space
+import yapyap.composeapp.generated.resources.refusal_push_gateway_access_denied
+import yapyap.composeapp.generated.resources.refusal_push_gateway_access_not_checked
 import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_key
 import yapyap.composeapp.generated.resources.refusal_push_gateway_keyring_unavailable
 import yapyap.composeapp.generated.resources.refusal_push_gateway_not_onboarded
-import yapyap.composeapp.generated.resources.refusal_push_gateway_project_mismatch
 import yapyap.composeapp.generated.resources.refusal_role_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_member
@@ -178,7 +179,8 @@ object RefusalText {
     private fun pushGatewayResource(r: PushGatewayConfigRefusal): StringResource = when (r) {
         PushGatewayConfigRefusal.NotOnboarded -> Res.string.refusal_push_gateway_not_onboarded
         PushGatewayConfigRefusal.InvalidServiceAccountJson -> Res.string.refusal_push_gateway_invalid_key
-        PushGatewayConfigRefusal.ProjectIdMismatch -> Res.string.refusal_push_gateway_project_mismatch
+        PushGatewayConfigRefusal.AccessDenied -> Res.string.refusal_push_gateway_access_denied
+        PushGatewayConfigRefusal.AccessNotChecked -> Res.string.refusal_push_gateway_access_not_checked
         PushGatewayConfigRefusal.KeyringUnavailable -> Res.string.refusal_push_gateway_keyring_unavailable
         is PushGatewayConfigRefusal.PublishFailed -> globalResource(r.reason)
     }

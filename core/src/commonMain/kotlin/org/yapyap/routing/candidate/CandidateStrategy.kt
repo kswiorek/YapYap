@@ -114,7 +114,7 @@ internal interface CandidateStrategy<K> {
     suspend fun idsWithCandidate(device: PeerId): List<K>
 
     /** The wait before an id asked for [attempts] times is looked at again; a candidate's link coming up skips it. */
-    fun retryDelay(attempts: Int): Duration
+    fun retryDelay(id: K, attempts: Int): Duration
 
     /** False once [id] is satisfied or gone: the core drops the row and stops asking. */
     suspend fun isWanted(id: K): Boolean
@@ -125,6 +125,9 @@ internal interface CandidateStrategy<K> {
      * UNAVAILABLE.
      */
     suspend fun onExhausted(id: K): Boolean = false
+
+    /** WAITING for [device] ran out without what [id] waited for; the next candidate is asked now. */
+    suspend fun onWaitExpired(id: K, device: PeerId) = Unit
 }
 
 /**
@@ -135,6 +138,12 @@ internal interface CandidateStrategy<K> {
 internal interface OutboxAttemptStrategy<K> {
     /** The request to send [id] to [device] now, with the tag its outcome routes by. */
     suspend fun buildAttempt(id: K, device: PeerId, now: Instant): BuiltAttempt?
+
+    /** Whether this device can serve [id] itself now, which spares the packet: it then goes before any candidate. */
+    suspend fun canServeHere(id: K): Boolean = false
+
+    /** Starts serving [id] here, without waiting for it; the outcome comes back as an outbox one, from this device. */
+    suspend fun serveHere(id: K): Unit = error("canServeHere() is false")
 
     /** Bookkeeping after [built] left through the outbox (e.g. persisting a request ref). */
     suspend fun afterEnqueue(id: K, built: BuiltAttempt) = Unit

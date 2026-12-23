@@ -92,59 +92,32 @@ internal sealed interface DeviceService {
     }
 
     /**
-     * A push gateway: it forwards `PushWake`s to FCM under the Firebase project [fcm] names, and posts WebPush
-     * with the VAPID key [vapidPublicKey] (a 65-byte uncompressed P-256 point). It offers at least one of the
-     * two; a gateway is withdrawn by leaving its entry out of the device's list.
+     * A push provider: it pushes through FCM to the phones registered under the Firebase project [fcm] names, whose
+     * own service-account key or one that project's owner let in never leaves its keyring.
      */
-    class PushGateway(
-        val fcm: FcmClientConfig?,
-        vapidPublicKey: ByteArray?,
+    data class PushGateway(
+        val fcm: FcmClientConfig,
         /** Fields from a newer writer that this version does not know, kept so the entry encodes back unchanged. */
         val unknownExtensions: List<WireExtension> = emptyList(),
     ) : DeviceService {
         override val kindWire: Byte = KIND
 
-        val vapidPublicKey: ByteArray? = vapidPublicKey?.copyOf()
-
-        init {
-            require(fcm != null || this.vapidPublicKey != null) { "a push gateway offers FCM, VAPID or both" }
-            this.vapidPublicKey?.let { requireP256Point("vapidPublicKey", it) }
-        }
-
         override fun encodeBody(): ByteArray {
-            val writer = ByteWriter(16 + P256_UNCOMPRESSED_POINT_BYTES)
-            writer.writeNullable(fcm) { it.encode(writer) }
-            writer.writeNullableByteArray(vapidPublicKey)
+            val writer = ByteWriter(64)
+            fcm.encode(writer)
             WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
-
-        override fun equals(other: Any?): Boolean =
-            other is PushGateway &&
-                    fcm == other.fcm &&
-                    vapidPublicKey.contentEquals(other.vapidPublicKey) &&
-                    unknownExtensions == other.unknownExtensions
-
-        override fun hashCode(): Int {
-            var result = fcm?.hashCode() ?: 0
-            result = 31 * result + (vapidPublicKey?.contentHashCode() ?: 0)
-            result = 31 * result + unknownExtensions.hashCode()
-            return result
-        }
-
-        override fun toString(): String =
-            "PushGateway(fcm=$fcm, vapid=${vapidPublicKey != null}, ${unknownExtensions.size} unknown extensions)"
 
         companion object {
             const val KIND: Byte = 2
 
             fun decodeBody(body: ByteArray): PushGateway {
                 val reader = ByteReader(body)
-                val fcm = reader.readNullable { FcmClientConfig.decode(reader) }
-                val vapidPublicKey = reader.readNullableByteArray(P256_UNCOMPRESSED_POINT_BYTES)
+                val fcm = FcmClientConfig.decode(reader)
                 val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return PushGateway(fcm, vapidPublicKey, unknownExtensions)
+                return PushGateway(fcm, unknownExtensions)
             }
         }
     }

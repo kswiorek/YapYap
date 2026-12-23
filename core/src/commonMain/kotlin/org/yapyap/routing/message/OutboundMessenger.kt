@@ -15,16 +15,16 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
-import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
-import org.yapyap.routing.push.PushWakeDispatcher
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.PeerSendOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -33,7 +33,7 @@ internal class OutboundMessenger(
     private val ctx: RoutingContext,
     private val outboxProcessor: OutboxProcessor,
     private val webRtcLinks: LinkKeeper,
-    private val pushWakes: PushWakeDispatcher,
+    private val pushWakes: PushWakes,
 ) {
     suspend fun sendMessage(
         target: AccountId,
@@ -93,13 +93,16 @@ internal class OutboundMessenger(
                         payload = payload,
                         tag = tag,
                         supplementRelays = true,
-                    )
+                        wake = wakeOnOffline,
+                    ).also {
+                        // No row to carry the wake: it is owed in memory, and the woken phone pulls the message.
+                        if (wakeOnOffline && it is PeerSendOutcome.Deferred && tag is OutboxTag.Message) {
+                            pushWakes.messageDeferred(peer, tag.messageId)
+                        }
+                    }
                 }
             }.awaitAll()
         }
-        // Whatever each send's outcome: a queued message goes out once the device's link comes up, and a deferred
-        // one reaches it by pull sync, which a woken device runs too.
-        if (wakeOnOffline) peers.forEach { pushWakes.wake(it, PushWakeUrgency.MESSAGE) }
         return aggregateSendResults(outcomes)
     }
 
@@ -129,13 +132,15 @@ internal class OutboundMessenger(
         target: PeerId,
         payload: DagPayload,
         supplementRelays: Boolean = true,
-    ): PeerSendOutcome = sendToPeer(target, payload, OutboxTag.Message(payload.messageId), supplementRelays)
+    ): PeerSendOutcome =
+        sendToPeer(target, payload, OutboxTag.Message(payload.messageId), supplementRelays, wake = false)
 
     private suspend fun sendToPeer(
         target: PeerId,
         payload: MessagePayload,
         tag: OutboxTag?,
         supplementRelays: Boolean,
+        wake: Boolean,
     ): PeerSendOutcome {
         // Knock the WebRTC keeper even when protection below fails: a deferred message still
         // benefits from a session that is opening while its crypto session lands. The knock is
@@ -171,6 +176,7 @@ internal class OutboundMessenger(
             binaryEnvelope,
             nextRetryAt,
             relayBackup = if (supplementRelays) RelayBackup.PENDING else RelayBackup.NONE,
+            pushWake = if (wake && ctx.devices.getPushTarget(target) != null) PushWakeMark.WANTED else PushWakeMark.NONE,
             tag = tag,
         )
         AppLog.debug(

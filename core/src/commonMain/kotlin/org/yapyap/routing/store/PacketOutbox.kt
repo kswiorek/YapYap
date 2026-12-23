@@ -21,6 +21,7 @@ internal interface PacketOutbox {
         nextRetryAt: Instant,
         targetEndpoint: TorEndpoint? = null,
         relayBackup: RelayBackup = RelayBackup.NONE,
+        pushWake: PushWakeMark = PushWakeMark.NONE,
         tag: OutboxTag? = null,
         retryClass: RetryClass = RetryClass.STANDARD,
     )
@@ -38,6 +39,24 @@ internal interface PacketOutbox {
      * when the row is gone (delivered, expired) or its backup is done or not applicable.
      */
     suspend fun claimRelayBackup(packetId: Uuid): Boolean
+
+    /**
+     * Moves [packetId]'s wake from [PushWakeMark.WANTED] to [PushWakeMark.OWED]; false when the row is gone, its wake
+     * is no longer wanted, or it was owed already.
+     */
+    suspend fun markWakeOwed(packetId: Uuid): Boolean
+
+    /** The rows carrying [tag] to [targets] want no wake any more. */
+    suspend fun clearWakes(tag: OutboxTag, targets: Collection<PeerId>)
+
+    /** [target] was heard from: its owed wakes are only wanted again, for the next time delivery looks doubtful. */
+    suspend fun resetOwedWakes(target: PeerId)
+
+    /** Whether a row to [target], not expired at [now], owes it a wake. */
+    suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean
+
+    /** Every device a row owes a wake, for the restart. */
+    suspend fun targetsOwedWakes(): List<PeerId>
 
     /** Removes [packetId]'s row; returns it, or null when it was already gone. */
     suspend fun remove(packetId: Uuid): OutboxEntry?
@@ -106,6 +125,21 @@ internal enum class RelayBackup(val code: Long) {
     DEPOSITED(2),
 }
 
+/**
+ * Whether the phone a message is for should be woken by push (docs/mobile/push-notifications.md §1.2). A wake is owed
+ * when delivery looks doubtful, as relay copies are, and no desktop of the account confirms the message.
+ */
+internal enum class PushWakeMark(val code: Long) {
+    /** Not a message a phone is woken for, or a desktop of its account has it. */
+    NONE(0),
+
+    /** To be woken once delivery looks doubtful. */
+    WANTED(1),
+
+    /** The phone is being woken for it. */
+    OWED(2),
+}
+
 internal data class OutboxEntry(
     val packetId: Uuid,
     val envelope: BinaryEnvelope,
@@ -117,6 +151,8 @@ internal data class OutboxEntry(
     val retryClass: RetryClass = RetryClass.STANDARD,
     /** The row's backup state when loaded; [PacketOutbox.claimRelayBackup] stays the gate. */
     val relayBackup: RelayBackup = RelayBackup.NONE,
+    /** The row's wake when loaded; [PacketOutbox.markWakeOwed] stays the gate. */
+    val pushWake: PushWakeMark = PushWakeMark.NONE,
 )
 
 /** A due outbox row without its envelope blob: id, target, attempt count, tag and retry class. */
@@ -172,6 +208,11 @@ internal sealed interface OutboxTag {
         override val kind: Kind get() = Kind.FILE_TRANSFER
     }
 
+    /** One request to a push provider to wake a phone. The push wakes correlate it by packet id. */
+    data object PushWake : OutboxTag {
+        override val kind: Kind get() = Kind.PUSH_WAKE
+    }
+
     /** The stored discriminator; codes are persisted, never renumbered. */
     enum class Kind(val code: Long) {
         MESSAGE(0),
@@ -179,6 +220,7 @@ internal sealed interface OutboxTag {
         SYNC(2),
         FILE_REQUEST(4),
         FILE_TRANSFER(5),
+        PUSH_WAKE(6),
         ;
 
         companion object {
@@ -195,7 +237,7 @@ internal sealed interface OutboxTag {
             is Message -> messageId.value
             is Sync -> syncId.value
             is FileTransfer -> transferId.value
-            Bootstrap, FileRequest -> null
+            Bootstrap, FileRequest, PushWake -> null
         }
 
     /** Tag queries match on the id; a tag without one correlates by packet id instead. */
@@ -211,6 +253,7 @@ internal sealed interface OutboxTag {
                 Kind.BOOTSTRAP -> Bootstrap
                 Kind.SYNC -> Sync(SyncId(checkNotNull(id) { "SYNC tag without an id" }))
                 Kind.FILE_REQUEST -> FileRequest
+                Kind.PUSH_WAKE -> PushWake
                 Kind.FILE_TRANSFER -> FileTransfer(TransferId(checkNotNull(id) { "FILE_TRANSFER tag without an id" }))
             }
         }

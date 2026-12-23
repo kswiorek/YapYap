@@ -51,33 +51,15 @@ internal val FCM_CONFIG = FcmClientConfig(PROJECT_ID, "1:42:android:abc", "AIza-
 internal fun serviceAccount(project: String = PROJECT_ID, key: String = "key-1"): String =
     """{"type":"service_account","project_id":"$project","private_key":"$key"}"""
 
-/**
- * Key formats without the real parsers: a service account is the JSON [serviceAccount] writes, and a VAPID private
- * key is `[PRIVATE, n]` with the public point `0x04, n, 0…`.
- */
+/** Judges keys without the real parsers or Google: a service account is the JSON [serviceAccount] writes. */
 internal class FakePushGatewayKeys : PushGatewayKeys {
-    private var next = 0
+    /** What Google answers about a key for a project. */
+    var access: (project: String) -> FcmAccess = { FcmAccess.GRANTED }
 
-    override suspend fun serviceAccountProjectId(serviceAccountJson: String): String? =
-        Regex(""""project_id":"([^"]+)"""").find(serviceAccountJson)
-            ?.takeIf { serviceAccountJson.startsWith("""{"type":"service_account"""") }
-            ?.groupValues?.get(1)
+    override suspend fun isServiceAccount(serviceAccountJson: String): Boolean =
+        serviceAccountJson.startsWith("""{"type":"service_account"""")
 
-    override suspend fun newVapidPrivateKey(): ByteArray = vapidPrivateKey(++next)
-
-    override suspend fun vapidPublicKey(privateKey: ByteArray): ByteArray? =
-        if (privateKey.size == 2 && privateKey[0] == PRIVATE) vapidPublicKeyOf(privateKey[1].toInt()) else null
-
-    companion object {
-        private const val PRIVATE: Byte = 0x7f
-
-        fun vapidPrivateKey(n: Int): ByteArray = byteArrayOf(PRIVATE, n.toByte())
-
-        fun vapidPublicKeyOf(n: Int): ByteArray = ByteArray(65).also {
-            it[0] = 0x04
-            it[1] = n.toByte()
-        }
-    }
+    override suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess = access(projectId)
 }
 
 /**
@@ -154,7 +136,7 @@ internal class PushSetupWorld {
     val projector = FakeGlobalEventProjector(store)
     val gateway = RecordingLocalPushGateway()
     val localIdentity = FakeIdentityResolver(localAccountId = LOCAL_ACCOUNT, localDeviceId = LOCAL_DEVICE)
-    val services = DeviceServicesPublisher(MutableStateFlow(OrchestratorConfig()), projector, store)
+    val services = DeviceServicesPublisher(MutableStateFlow(OrchestratorConfig()), projector, store, keyStore, keys)
     val setup = DefaultPushGatewaySetup(keyStore, keys, services, store, localIdentity, gateway)
 
     private var keyCounter = 0

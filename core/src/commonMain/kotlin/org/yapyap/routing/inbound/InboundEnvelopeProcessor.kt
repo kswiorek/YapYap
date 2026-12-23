@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -11,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
@@ -35,6 +38,7 @@ import org.yapyap.transport.tor.TorLinkId
 import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.uuid.Uuid
 
 internal class InboundEnvelopeProcessor(
     private val ctx: RoutingContext,
@@ -181,6 +185,8 @@ internal class InboundEnvelopeProcessor(
                     "receivedAt" to receivedAt,
                 ),
             )
+            // Its first copy is still being worked on, and is answered when that is done.
+            if (inbound.source to inbound.packetId in beingAnswered.value) return
             if (inbound.dispositionRequested) {
                 sendDispositionBestEffort("duplicate") {
                     systemSender.sendDispositionForDuplicate(
@@ -291,7 +297,50 @@ internal class InboundEnvelopeProcessor(
 
         applySideEffects(handleResult.sideEffects)
 
-        when (handleResult) {
+        if (handleResult is InboundHandleResult.Later) {
+            answerLater(inbound, handleResult, transport, provenSourceEndpoint, arrivalLink)
+        } else {
+            answer(inbound, handleResult, transport, provenSourceEndpoint, arrivalLink)
+        }
+    }
+
+    /** Packets whose [InboundHandleResult.Later] is still running, by hop identity as the deduplicator's. */
+    private val beingAnswered = MutableStateFlow<Set<Pair<PeerId, Uuid>>>(emptySet())
+
+    private suspend fun answerLater(
+        inbound: BinaryEnvelope,
+        later: InboundHandleResult.Later,
+        transport: RouterTransport,
+        provenSourceEndpoint: TorEndpoint?,
+        arrivalLink: TorLinkId?,
+    ) {
+        val packet = inbound.source to inbound.packetId
+        beingAnswered.update { it + packet }
+        suspend fun run() {
+            try {
+                val result = guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.ENVELOPE_HANDLE_FAILED,
+                    "Work an inbound packet asked for failed",
+                    fields = mapOf("packetId" to inbound.packetId, "packetType" to inbound.packetType),
+                ) { later.answer() } ?: InboundHandleResult.Deferred()
+                check(result !is InboundHandleResult.Later) { "an answer can't be put off twice" }
+                answer(inbound, result, transport, provenSourceEndpoint, arrivalLink)
+            } finally {
+                beingAnswered.update { it - packet }
+            }
+        }
+        dispositionScope?.launch { run() } ?: run()
+    }
+
+    private suspend fun answer(
+        inbound: BinaryEnvelope,
+        result: InboundHandleResult,
+        transport: RouterTransport,
+        provenSourceEndpoint: TorEndpoint?,
+        arrivalLink: TorLinkId?,
+    ) {
+        when (result) {
             is InboundHandleResult.Success ->
                 if (inbound.dispositionRequested) {
                     sendDispositionBestEffort("ack") {
@@ -327,13 +376,15 @@ internal class InboundEnvelopeProcessor(
                             inbound.packetId,
                             inbound.source,
                             inbound.packetType,
-                            handleResult.reason,
+                            result.reason,
                             transport,
                             endpointOverride = provenSourceEndpoint,
                             torReplyLink = arrivalLink,
                         )
                     }
                 }
+
+            is InboundHandleResult.Later -> error("answerLater runs it first")
         }
     }
 

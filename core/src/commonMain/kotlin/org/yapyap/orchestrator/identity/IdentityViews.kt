@@ -73,6 +73,9 @@ internal interface IdentityReader {
 
     /** The device's push target from the chain, or null when it has none this version can use. */
     suspend fun getPushTarget(deviceId: PeerId): PushTarget?
+
+    /** The devices that may be able to push to [target], as routing's `DeviceDirectory` answers it. */
+    suspend fun getPushProviders(target: PushTarget): List<PeerId>
 }
 
 /** Chain-derived identity writes. Handed only to the global fold's projector, the sole writer of these columns. */

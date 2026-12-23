@@ -6,7 +6,7 @@
 # A runtime with only the modules the relay's classpath uses (jdeps), no java.desktop.
 FROM docker.io/library/eclipse-temurin:21-jdk AS runtime
 RUN jlink \
-      --add-modules java.base,java.management,java.naming,java.net.http,java.sql,jdk.crypto.ec,jdk.unsupported \
+      --add-modules java.base,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.unsupported \
       --strip-debug --no-man-pages --no-header-files --compress=zip-6 --generate-cds-archive \
       --output /opt/jre
 

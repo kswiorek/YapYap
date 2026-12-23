@@ -14,6 +14,12 @@ import kotlinx.serialization.json.JsonObject
 internal expect fun pushHttpClient(): HttpClient
 
 /**
+ * [pushHttpClient] for WebPush endpoints, which are URLs that members supply: it connects to public addresses only
+ * ([isPublicAddress]), checked on the address it really connects to, and follows no redirect.
+ */
+internal expect fun webPushHttpClient(): HttpClient
+
+/**
  * Runs [request] and reads its answer. A failure to get one (anything but cancellation) is a
  * [PushSendResult.TransientFailure] whose detail is the exception's class: its message can quote the URL, and a
  * WebPush endpoint lets its holder push to the device.

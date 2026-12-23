@@ -31,6 +31,15 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.router.relayStoragePledgeBytes },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(relayStoragePledgeBytes = v)) },
     ),
+    ToggleField(
+        id = "forwardUnifiedPush",
+        title = "Wake UnifiedPush phones",
+        description = "Send the wake-up push to phones that use UnifiedPush instead of Google when another member asks. The push server sees this device's IP address. Phones start with it off.",
+        group = "Router",
+        source = FieldSource.USER,
+        readValue = { it.router.forwardUnifiedPush },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(forwardUnifiedPush = v)) },
+    ),
     NumberField(
         id = "autoDownloadMaxBytes",
         title = "Automatic download limit",

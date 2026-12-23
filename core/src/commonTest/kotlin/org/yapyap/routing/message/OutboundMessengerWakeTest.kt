@@ -4,8 +4,9 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.protection.sampleTextPayload
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.PushWakeUrgency
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.store.PushWakeMark
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -23,20 +24,23 @@ class OutboundMessengerWakeTest {
     )
 
     @Test
-    fun sendMessage_wakeOnOffline_asksToWakeEveryDeviceOfTheAccount() = runTest {
+    fun sendMessage_wakeOnOffline_marksTheRowsOfDevicesWithAPushTarget() = runTest {
+        stack.identity.pushTargets[phone] = PushTarget.Fcm("project", "token")
+
         stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakeOnOffline = true)
 
-        assertEquals(
-            listOf(phone to PushWakeUrgency.MESSAGE, laptop to PushWakeUrgency.MESSAGE),
-            stack.pushWakes.wakes,
-        )
+        assertEquals(mapOf(phone to PushWakeMark.WANTED, laptop to PushWakeMark.NONE), marks())
+        assertTrue(stack.pushWakes.calls.isEmpty())
     }
 
     @Test
-    fun sendMessage_withoutWake_wakesNobody() = runTest {
+    fun sendMessage_withoutWake_marksNothing() = runTest {
+        stack.identity.pushTargets[phone] = PushTarget.Fcm("project", "token")
+
         stack.outboundMessenger.sendMessage(peerAccount, sampleTextPayload(), Audience.USERS, wakeOnOffline = false)
 
-        assertTrue(stack.pushWakes.wakes.isEmpty())
-        assertEquals(2, stack.outbox.enqueued.size)
+        assertEquals(mapOf(phone to PushWakeMark.NONE, laptop to PushWakeMark.NONE), marks())
     }
+
+    private fun marks() = stack.outbox.enqueued.associate { it.target to stack.outbox.pushWakeOf(it.packetId) }
 }

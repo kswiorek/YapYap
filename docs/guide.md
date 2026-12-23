@@ -75,12 +75,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
   intro or recovery request is sent to a device id plus an out-of-band `TorEndpoint`.
 - Fans out per room; the router fans out per account. Whoever authors a room or global event reads the room's
   members after the fold commits, so a just-added member is included and a removed one is not.
-- Sets this device up as a push gateway (`orchestrator/push`): it writes the gateway's keys to the keyring and
-  changes only the push-gateway entry of the device's `SetDeviceServices` list, through `DeviceServicesPublisher`, the
-  list's only publisher. At start, in every node
-  mode, it applies a one-time import file and makes the committed entry match the keyring. `runtime.push` exposes
-  the gateways and this device's push target and gateway ([`mobile/push-notifications.md`](mobile/push-notifications.md)
-  P5).
+- Sets this device up as a push gateway (`orchestrator/push`): it writes the Firebase service-account key to the
+  keyring and changes only the push-gateway entry of the device's `SetDeviceServices` list, through
+  `DeviceServicesPublisher`, the list's only publisher, which at start makes the committed entry match the keyring.
+  `runtime.push` exposes the gateways and this device's push target and gateway
+  ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
 
 ### Router — "get this payload there"
@@ -109,10 +108,10 @@ lose the boundary that matters most here: who knows about devices and packets, a
   WebRTC reachability probe into `DirectLinkStatus` (`Presence.directLinkStatus`); both are public types the
   orchestrator and the GUI use as they are, and transport types stop at the router.
 - Wakes an offline device by push when the orchestrator asks (`wakeOnOffline` on `sendMessage` and `sendPresence`;
-  the orchestrator decides which content is worth a wake). With no open link to a device, the router sends a
-  `PushWake` to the gateway its push target names, or posts a gateway-less UnifiedPush endpoint itself. As a push
-  gateway it forwards a wake only between active devices and only for a target that names it, never as an open relay
-  (`routing/push`; [`mobile/push-notifications.md`](mobile/push-notifications.md) P4).
+  the orchestrator decides which content is worth a wake). `PushWakes` files what is owed, and the candidate loop that
+  syncs and files use asks one push gateway after the other until the phone links. As a push gateway it forwards a wake
+  only between active devices, never as an open relay (`routing/push`;
+  [`mobile/push-notifications.md`](mobile/push-notifications.md) §1).
 - Beside the outbox it owns a direct channel path: large files are pulled over per-fetch WebRTC data channels (fetch
   frames straight between the transport channel and the file code, no envelopes, no outbox rows, no
   routing rows — files now, AV later). The same per-account vocabulary applies; devices and channels stay inside.
@@ -127,7 +126,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - The push senders (`transport/push`: FCM HTTP v1 and WebPush over Ktor's HTTP client) are not session transports.
   Each call posts one wake to a push service, with the target and the gateway's credentials the caller hands in; the
   FCM sender keeps only its OAuth2 access token, in memory. Google's JSON is read with kotlinx.serialization there
-  and nowhere on YapYap's wire ([`mobile/push-notifications.md`](mobile/push-notifications.md) P3).
+  and nowhere on YapYap's wire. A WebPush endpoint is another member's input, so that sender follows no redirect and
+  connects only to public addresses ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2.2).
 - Details: [`transport.md`](transport.md).
 
 ### Services beside the layers
@@ -327,10 +327,14 @@ never a loss.
 
 A **push wake** (FCM or UnifiedPush, [`mobile/push-notifications.md`](mobile/push-notifications.md)) sits on top of
 both paths and is a latency optimization too. It carries no content and confirms nothing: it only boots a sleeping
-device, which then pulls what it missed. A wake lost, throttled by the push service, or dropped by a gateway that is
-offline or has no keys is a latency problem, never a loss: the device syncs at its next periodic run or start. Only
-content the user would be told about asks for a wake (a text message to another account, a call starting to ring);
-the orchestrator decides that, and the router never looks at the content to guess it.
+device, which then pulls what it missed. A wake that reaches nobody is a latency problem, never a loss: the device syncs
+at its next periodic run or start. Only content the user would be told about asks for a wake (a text message to another
+account, a call starting to ring); the orchestrator decides that, and the router never looks at the content to guess it.
+
+A wake is owed once a message could not be handed to the phone directly, unless a desktop of the same account confirms
+it (`outbox.push_wake`, so it survives a restart). It ends when the phone links. Until then the gateways that can reach
+the phone are asked in turn: one that declines, stays silent, or whose push brought no phone in time makes way for the
+next, and one whose push the service took is not asked again until something new is owed.
 
 - Sync is split along the same line as everything else. The orchestrator owns **what** is missing, which
   accounts may hold it, and what may be served to whom (`pending_syncs`, the serve gate). The router owns **asking**:
@@ -432,7 +436,7 @@ the orchestrator decides that, and the router never looks at the content to gues
   Bootstrap packets with an explicit endpoint are the first: Tor dials a stream for them on demand. Large-file
   fetches are the second: the requesting device opens a WebRTC session (signaled over Tor) and pulls the bytes
   on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads. The rule
-  covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping, a log-off or a push wake
+  covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
   takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing
   indicator and call presence go only over an open link, or not at all. An ACK or NACK answers over the link
   the packet came in on.
@@ -463,10 +467,9 @@ the orchestrator decides that, and the router never looks at the content to gues
 - The database is encrypted with the keyring-held master key.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.
-- A push gateway's two secrets, the Firebase service-account key and the VAPID private key, are keyring slots
-  (`KeySlot.PushGatewayFcmServiceAccount`, `KeySlot.PushGatewayVapidPrivate`), never in the database, the settings
-  or the chain. The chain carries only their public halves, in the gateway device's `SetDeviceServices` entry: the
-  four public Firebase identifiers and the VAPID public key. A push target's FCM token, or its WebPush endpoint with
+- A push gateway's one secret, the Firebase service-account key, is a keyring slot
+  (`KeySlot.PushGatewayFcmServiceAccount`), never in the database, the settings or the chain. The chain carries only
+  the project's four public identifiers, in the gateway device's `SetDeviceServices` entry. A push target's FCM token, or its WebPush endpoint with
   the `auth` secret, lets anyone push to the device, so it is never printed.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
@@ -553,10 +556,9 @@ Not done yet:
   flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets
   the release version. The
   iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
-  wakes and gateway, `runtime.push` and the headless gateway import), received on Android and set up in Settings. No
-  wake has been delivered on a real phone yet. A review led to a redesign (December 2026), not implemented yet:
-  [`mobile/push-notifications.md`](mobile/push-notifications.md). Until its phases land, this guide describes the
-  first build. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No wake has been delivered on a
+  real phone yet. A redesign (December 2026) is landing phase by phase; sending wakes follows it, and
+  [`mobile/push-notifications.md`](mobile/push-notifications.md) says what is still the first build. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's

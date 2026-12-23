@@ -117,6 +117,13 @@ internal class CandidateRequestCore<K>(
         wake()
     }
 
+    /** [id] is wanted anew: its silent candidates count as untried, and one is asked now unless one is WAITING. */
+    suspend fun askAgain(id: K) {
+        unansweredLock.withLock { unanswered.remove(id) }
+        strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
+        wake()
+    }
+
     /** How one attempt's outbox entry ended (Outbox executor only; Call maps its own outcomes). */
     suspend fun onAttemptOutcome(outcome: OutboxOutcome) {
         val outboxStrategy = (executor as? AttemptExecutor.Outbox<K>)?.strategy ?: return
@@ -228,7 +235,7 @@ internal class CandidateRequestCore<K>(
             forget(row.id)
             return
         }
-        val nextAttemptAt = now + strategy.retryDelay(row.attempts)
+        val nextAttemptAt = now + strategy.retryDelay(row.id, row.attempts)
         // A running Call owns its row until the call ends. Postpone rather than skip: a row
         // left due would make the loop wake at once, over and over, for the whole call.
         if (executor is AttemptExecutor.Call<K> && runningLock.withLock { row.id in running }) {
@@ -244,6 +251,7 @@ internal class CandidateRequestCore<K>(
             }
             strategy.ledger.clearWaiting(row.id)
             noteSilent(row.id, waiting.device)
+            strategy.onWaitExpired(row.id, waiting.device)
         }
 
         val exec = executor
@@ -256,6 +264,15 @@ internal class CandidateRequestCore<K>(
         val candidateDevices = candidateDevices(row.id)
         val silent = unansweredLock.withLock { unanswered[row.id]?.toSet().orEmpty() }
         val nextDevice = peerPolicy.pickNextDevice(candidateDevices, row.declined, silent)
+        // This device's own try comes first; one that failed is repeated only when nobody else can be asked.
+        if (exec is AttemptExecutor.Outbox<K> && ctx.localDeviceId !in row.declined &&
+            (ctx.localDeviceId !in silent || nextDevice == null) && exec.strategy.canServeHere(row.id)
+        ) {
+            // Recorded first: the outcome may be back before serveHere returns, and advances the row.
+            strategy.ledger.recordAttempt(row.id, nextAttemptAt)
+            exec.strategy.serveHere(row.id)
+            return
+        }
         if (nextDevice == null) {
             // Every known candidate refused (none merely unreachable): terminal for loops
             // that say so (file requests go UNAVAILABLE); sync never terminates this way.

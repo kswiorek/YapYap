@@ -21,6 +21,7 @@ import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -79,6 +80,7 @@ import org.yapyap.routing.store.OutboxEntry
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.testfixtures.FakeClock
@@ -151,6 +153,8 @@ internal open class JvmRouterIdentity(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
 
@@ -428,6 +432,7 @@ internal class InMemoryPacketOutbox : PacketOutbox {
         nextRetryAt: Instant,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
+        pushWake: PushWakeMark,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
@@ -441,6 +446,7 @@ internal class InMemoryPacketOutbox : PacketOutbox {
                 tag = tag,
                 retryClass = retryClass,
                 relayBackup = relayBackup,
+                pushWake = pushWake,
             )
         }
     }
@@ -451,6 +457,13 @@ internal class InMemoryPacketOutbox : PacketOutbox {
         rows[packetId] = row.copy(relayBackup = RelayBackup.DEPOSITED)
         true
     }
+
+    // No file is anything to wake a phone for.
+    override suspend fun markWakeOwed(packetId: Uuid): Boolean = false
+    override suspend fun clearWakes(tag: OutboxTag, targets: Collection<PeerId>) = Unit
+    override suspend fun resetOwedWakes(target: PeerId) = Unit
+    override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = false
+    override suspend fun targetsOwedWakes(): List<PeerId> = emptyList()
 
     override suspend fun remove(packetId: Uuid): OutboxEntry? = lock.withLock { rows.remove(packetId) }
 

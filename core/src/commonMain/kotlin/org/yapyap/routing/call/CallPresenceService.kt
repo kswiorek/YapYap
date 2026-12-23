@@ -20,13 +20,13 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.protocol.envelopes.PushWakeUrgency
+import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.link.PeerLinkUp
 import org.yapyap.routing.outbound.SystemSender
-import org.yapyap.routing.push.PushWakeDispatcher
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
@@ -50,7 +50,7 @@ internal class CallPresenceService(
     private val snapshots: CallPresenceSnapshotProvider,
     private val handles: CallHandles,
     private val media: CallMediaRouter,
-    private val pushWakes: PushWakeDispatcher,
+    private val pushWakes: PushWakes,
 ) : CallCarrier, CallPresenceInbound, RouterService {
     private val inboundMutable = MutableSharedFlow<CallInbound>(extraBufferCapacity = 64)
 
@@ -66,7 +66,8 @@ internal class CallPresenceService(
             .filter { it != ctx.localDeviceId }
             .distinct()
         // A device without a link is skipped below; a woken one gets the snapshot when its link comes up.
-        if (wakeOnOffline) devices.forEach { pushWakes.wake(it, PushWakeUrgency.CALL) }
+        if (wakeOnOffline) pushWakes.callRinging(devices)
+        if (presence.state == CallPresenceState.LEFT) pushWakes.callEnded(devices)
         coroutineScope {
             devices.map { device ->
                 async {

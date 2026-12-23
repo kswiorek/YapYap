@@ -44,30 +44,29 @@ Waking a phone takes a push service the core does not run: Google's FCM, or the 
 (ntfy, Sunup and others). That does not break "no dependent servers", because nothing depends on a push: a wake
 carries no content, is only a latency optimization, and a lost or refused one is made up by the pull path and the
 periodic sync (guide.md §6). There is no YapYap push server either. Any member running an always-on node may make it a
-push gateway with their own Firebase project and/or a VAPID key it generates itself. The secrets stay in that node's
-keyring, and the chain carries only public identifiers (`SetDeviceServices`). A network may have several gateways,
-or none.
+push gateway with a Firebase project; desktops and relays forward UnifiedPush without setup. The service-account key
+stays in that node's keyring, and the chain carries only public identifiers (`SetDeviceServices`). Gateways that can
+reach a phone are interchangeable: a phone publishes where it is woken, never by whom, so no gateway is a single point of
+failure. A network may have several, or none.
 
 The two push paths trade differently, and the user picks (both in the `play` build, UnifiedPush only in `foss`):
 
-- **FCM through a network's gateway:** a high-priority wake starts the app's foreground service even in Doze, on
-  any phone with Play services and no extra app. Google sees the wake's timing and the phone's token, not its
-  content or the sender (senders reach the gateway over Tor). It needs a member to run a gateway with a Firebase
-  project, and Google lowers the priority of wakes that lead to no notification, so only user-visible content wakes.
+- **FCM:** a high-priority wake runs the app even in Doze, on any phone with Play services and no extra app. Google sees
+  the wake's timing, the phone's token and which project pushed, not its content, the sender, or whether it was a call.
+  It needs a member to run a gateway with a Firebase project, and Google lowers the priority of wakes that lead to no
+  notification, so only user-visible content wakes.
 - **UnifiedPush:** no Google, for de-Googled phones and F-Droid. It needs a distributor app on the phone, and the
-  distributor's server sees the wake's timing. Distributors without VAPID (ntfy, NextPush) work with no gateway at
-  all: senders post to the endpoint directly, which shows the sender's address to that server. A phone that names a
-  VAPID gateway in its target hides it, and a distributor that requires VAPID needs one. Where Android refuses the
-  foreground start a distributor's wake asks for, the wake falls back to expedited background work.
+  distributor's server sees the wake's timing and the address of the gateway that posted, never the sender's. A
+  distributor that requires a VAPID key is not supported: an endpoint bound to one key takes one gateway only.
 
-Sources: docs (docs/mobile/push-notifications.md, Research & Architecture Notes and Settled Decisions 1–4, 6;
+Sources: docs (docs/mobile/push-notifications.md, Decisions and §2;
 guide.md §6–§7) · confidence 88.
 Evidence:
 
-- push-notifications.md (Settled Decision 4): "Push is strictly a latency optimization (`delivery.md`): a lost,
-  throttled, or offline gateway never causes message loss; pull sync and periodic fallback still deliver."
-- push-notifications.md (Settled Decision 2): `KeySlot.PushGatewayFcmServiceAccount` and
-  `KeySlot.PushGatewayVapidPrivate` "never enter SQLite, `userSettings.toml`, or the global chain."
+- guide.md §6: a wake that reaches nobody "is a latency problem, never a loss".
+- push-notifications.md §2.1: "The phone publishes its project, not a provider."
+- push-notifications.md §2.2: VAPID is removed; a gateway posts only to `https` URLs that resolve to a public address.
+- guide.md §7: `KeySlot.PushGatewayFcmServiceAccount` is "never in the database, the settings or the chain".
 - push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or
   distributed to end-user clients"; the four Firebase client fields are public identifiers.
 - push-notifications.md (Spike Findings): an FCM high-priority wake started the foreground service in deep Doze

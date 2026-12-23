@@ -23,7 +23,7 @@ import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.policy.SyncPeerPolicy
-import org.yapyap.routing.push.PushWakeDispatcher
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.InboundHandleResult
@@ -64,7 +64,7 @@ internal class MessageService(
     torLinkKeeper: LinkKeeper,
     webRtcLinkKeeper: LinkKeeper,
     override val frontiers: Flow<PingFrontiers>,
-    pushWakes: PushWakeDispatcher,
+    private val pushWakes: PushWakes,
 ) : MessageCarrier, MessageInbound, OutcomeConsumer {
 
     override val outcomeTags: Set<OutboxTag.Kind> = setOf(OutboxTag.Kind.MESSAGE, OutboxTag.Kind.SYNC)
@@ -190,6 +190,7 @@ internal class MessageService(
         outcomes.runIn(scope, LogComponent.ROUTER) { outcome ->
             when (val tag = outcome.tag) {
                 is OutboxTag.Message -> if (outcome is OutboxOutcome.Acked) {
+                    pushWakes.messageConfirmed(outcome.target, tag.messageId)
                     // A device we can't place in an account can't be shown as anyone's delivery.
                     val account = ctx.devices.getAccountIdForDevice(outcome.target) ?: return@runIn
                     deliveryFlow.emit(MessageAck(tag.messageId, account))
@@ -197,7 +198,7 @@ internal class MessageService(
 
                 is OutboxTag.Sync -> pullProcessor.onAttemptOutcome(outcome)
 
-                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer ->
+                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake ->
                     error("Not a message outcome: ${tag.kind}")
             }
         },

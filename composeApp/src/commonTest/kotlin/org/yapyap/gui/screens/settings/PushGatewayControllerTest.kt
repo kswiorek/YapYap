@@ -54,16 +54,17 @@ class PushGatewayControllerTest {
     }
 
     @Test
-    fun submit_keyOfAnotherProject_sendsNothingAndNamesIt() = runTest {
+    fun submit_keyOfAnotherProject_namesIt_andLetsGoogleDecide() = runTest {
         val controller = filled(keyProject = "someone-elses-project")
+        assertEquals("someone-elses-project", controller.state.value.form?.otherKeyProject)
 
         controller.submit()
         runCurrent()
 
-        val form = assertNotNull(controller.state.value.form)
-        assertEquals("someone-elses-project", form.mismatchedKeyProject)
-        assertFalse(form.complete)
-        assertTrue(push.gatewayCalls.isEmpty())
+        assertEquals(
+            listOf<GatewayCall>(GatewayCall.ConfigureFcm(config, serviceAccountJson("someone-elses-project"))),
+            push.gatewayCalls,
+        )
     }
 
     @Test
@@ -95,14 +96,14 @@ class PushGatewayControllerTest {
     }
 
     @Test
-    fun submit_projectIdMismatchFromTheCore_keepsTheFormWithTheRefusal() = runTest {
-        push.configRefusal = PushGatewayConfigRefusal.ProjectIdMismatch
+    fun submit_accessDeniedByGoogle_keepsTheFormWithTheRefusal() = runTest {
+        push.configRefusal = PushGatewayConfigRefusal.AccessDenied
         val controller = filled()
 
         controller.submit()
         runCurrent()
 
-        assertEquals(PushGatewayConfigRefusal.ProjectIdMismatch, controller.state.value.form?.refusal)
+        assertEquals(PushGatewayConfigRefusal.AccessDenied, controller.state.value.form?.refusal)
         assertTrue(notices.isEmpty())
         assertEquals(LocalPushGatewayStatus.Disabled, push.localGatewayStatus.value)
     }
@@ -196,50 +197,12 @@ class PushGatewayControllerTest {
     }
 
     @Test
-    fun enableVapidOnly_fromAStoppedGateway_turnsItOnAtOnce() = runTest {
+    fun confirmDisable_turnsTheGatewayOff() = runTest {
+        push.localGatewayStatus.value = LocalPushGatewayStatus.Active("my-network-push", 3, null, null)
         val controller = controller()
+        controller.askDisable()
 
-        controller.enableVapidOnly()
-        runCurrent()
-
-        assertEquals(listOf<GatewayCall>(GatewayCall.EnableVapidOnly), push.gatewayCalls)
-        assertEquals(listOf<GatewayNotice>(GatewayNotice.VapidOnly), notices)
-    }
-
-    @Test
-    fun enableVapidOnly_refused_reportsTheRefusal() = runTest {
-        push.configRefusal = PushGatewayConfigRefusal.KeyringUnavailable
-        val controller = controller()
-
-        controller.enableVapidOnly()
-        runCurrent()
-
-        assertEquals(
-            listOf<GatewayNotice>(GatewayNotice.ConfigRefused(PushGatewayConfigRefusal.KeyringUnavailable)),
-            notices,
-        )
-    }
-
-    @Test
-    fun confirm_dropFcm_runsTheGatewayForWebPushOnly() = runTest {
-        val controller = controller()
-        controller.ask(GatewayConfirm.DROP_FCM)
-        assertEquals(GatewayConfirm.DROP_FCM, controller.state.value.confirming)
-
-        controller.confirm()
-        runCurrent()
-
-        assertNull(controller.state.value.confirming)
-        assertEquals(listOf<GatewayCall>(GatewayCall.EnableVapidOnly), push.gatewayCalls)
-    }
-
-    @Test
-    fun confirm_disable_turnsTheGatewayOff() = runTest {
-        push.localGatewayStatus.value = LocalPushGatewayStatus.Active("my-network-push", true, 3, null, null)
-        val controller = controller()
-        controller.ask(GatewayConfirm.DISABLE)
-
-        controller.confirm()
+        controller.confirmDisable()
         runCurrent()
 
         assertEquals(listOf<GatewayCall>(GatewayCall.Disable), push.gatewayCalls)
@@ -248,24 +211,24 @@ class PushGatewayControllerTest {
     }
 
     @Test
-    fun confirm_disableRefused_reportsTheRefusal() = runTest {
+    fun confirmDisable_refused_reportsTheRefusal() = runTest {
         push.refusal = GlobalEventRefusal.OnboardingActive
         val controller = controller()
-        controller.ask(GatewayConfirm.DISABLE)
+        controller.askDisable()
 
-        controller.confirm()
+        controller.confirmDisable()
         runCurrent()
 
         assertEquals(listOf<GatewayNotice>(GatewayNotice.PublishRefused(GlobalEventRefusal.OnboardingActive)), notices)
     }
 
     @Test
-    fun cancelConfirm_changesNothing() = runTest {
+    fun cancelDisable_changesNothing() = runTest {
         val controller = controller()
-        controller.ask(GatewayConfirm.DISABLE)
+        controller.askDisable()
 
-        controller.cancelConfirm()
-        controller.confirm()
+        controller.cancelDisable()
+        controller.confirmDisable()
         runCurrent()
 
         assertTrue(push.gatewayCalls.isEmpty())

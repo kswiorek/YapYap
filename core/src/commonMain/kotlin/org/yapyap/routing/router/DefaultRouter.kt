@@ -49,7 +49,7 @@ import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.presence.PingProvider
 import org.yapyap.routing.presence.PresenceService
 import org.yapyap.routing.push.DefaultPushGatewayService
-import org.yapyap.routing.push.DefaultPushWakeDispatcher
+import org.yapyap.routing.push.DefaultPushWakes
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.FilePullAttemptStore
@@ -222,11 +222,19 @@ internal class DefaultRouter(
         relaySelection = relaySelectionPolicy,
     )
 
-    /** This device's push gateway: forwards members' wakes for devices that chose it. Idle on a device that runs none. */
+    /** This device as a push provider, for members' wakes and its own. */
     private val pushGatewayService = DefaultPushGatewayService(ctx, fcm, webPush, pushGatewayCredentials)
 
-    /** Wakes offline devices by push for user-visible messages and ringing calls. */
-    private val pushWakes = DefaultPushWakeDispatcher(ctx, systemSender, webPush, pushGatewayService)
+    /** Gets phones woken by push for user-visible messages and ringing calls. */
+    private val pushWakes = DefaultPushWakes(
+        ctx = ctx,
+        outbox = outboxProcessor,
+        rows = packetOutbox,
+        ownGateway = pushGatewayService,
+        availability = peerAvailabilityRegistry,
+        linkKeeper = torLinkKeeper,
+        maxIdlePoll = retryLoopMaxIdlePollSeconds,
+    )
 
     private val messageService = MessageService(
         ctx = ctx,
@@ -297,7 +305,7 @@ internal class DefaultRouter(
      * transports (see [start]).
      */
     private val services: List<RouterService> =
-        listOf(messageService, bootstrapService, fileService, callService, pushGatewayService, pushWakes)
+        listOf(messageService, bootstrapService, fileService, callService, pushWakes)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->

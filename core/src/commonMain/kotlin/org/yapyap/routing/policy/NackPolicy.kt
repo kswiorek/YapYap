@@ -29,6 +29,7 @@ internal fun nackActionFor(reason: PacketNackReason?): NackAction =
         PacketNackReason.UNSUPPORTED_TYPE,
         PacketNackReason.EXPIRED,
         PacketNackReason.DECLINED,
+        PacketNackReason.UNAVAILABLE,
             -> NackAction.REMOVE
 
         PacketNackReason.WRONG_TARGET -> NackAction.KEEP

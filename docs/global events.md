@@ -46,9 +46,9 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                        |
 | `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
 | `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
-| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; `PushGateway` public Firebase identifiers and/or VAPID public key; one entry per kind, unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
+| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; `PushGateway` public Firebase identifiers; one entry per kind, unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
 | `SetNetworkPolicySource` | the https url of the network's policy file (at most 256 bytes); empty returns to the upstream default                                                                                                                             | Admins only; the last valid one wins (§3 "The policy source follows the fold")    |
-| `SetPushTarget`         | the author device's push target (FCM: gateway device + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`, optional gateway device), or none to clear it                                                                       | The author device is the subject (`docs/mobile/push-notifications.md`)                               |
+| `SetPushTarget`         | the author device's push target (FCM: Firebase project ID + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`), or none to clear it | The author device is the subject (`docs/mobile/push-notifications.md`)                               |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
@@ -65,18 +65,19 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
     - **1, `IceServer`:** a STUN or TURN server's urls, username and credential
       ([`headless/plan.md`](headless/plan.md) §9).
     - **2, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
-      application id, API key, sender id) and/or its VAPID public key (a 65-byte uncompressed P-256 point), at least
-      one of the two.
-    - Every member reads every entry: the gateway's service-account key and VAPID private key stay in its keyring,
-      while a TURN credential is shared with the whole network by design.
+      application id, API key, sender id). Several devices may offer one project.
+    - Every member reads every entry: the gateway's service-account key stays in its keyring, while a TURN credential is
+      shared with the whole network by design.
 - `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
-    - **1, `Fcm`:** the gateway device that forwards to FCM, and the FCM token.
-    - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh`, `auth`, and an optional gateway device (needed when the
-      distributor wants VAPID, or to keep the sender's address from the push service).
+    - **1, `Fcm`:** the Firebase project ID the phone registered with, and its token there.
+    - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh` and `auth`.
+    - Neither names a gateway: any device that can reach the target may push to it.
     - A kind this version does not know decodes as `PushTarget.Unknown`. A token, or an endpoint with its `auth`
       secret, lets anyone push to the device, so neither is ever printed.
-- A `PushWake` (SYSTEM kind 9) names only the target device and the urgency, never a token: the gateway reads the
-  target's committed `SetPushTarget` and forwards only when it names this gateway.
+- A `PushWake` (SYSTEM kind 9) names only the target device, never a token or what it is for: the gateway reads the
+  target's committed `SetPushTarget` and pushes when it can reach it. It answers once the push service did: an ACK, a
+  NACK `DECLINED` when it can't push to that phone, or `UNAVAILABLE` (reason 7) when the push service failed. The
+  optional `sealedPayload` is reserved: senders leave it null and gateways ignore it.
 
 ## 2. Canonical order and the fold
 

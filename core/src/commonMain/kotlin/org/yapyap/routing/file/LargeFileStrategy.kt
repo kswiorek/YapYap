@@ -47,7 +47,8 @@ internal class LargeFileStrategy(
         return pullAttempts.idsOf(FilePullClass.LARGE).filter { id -> account in requests.requestCandidates(id) }
     }
 
-    override fun retryDelay(attempts: Int): Duration = ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
+    override fun retryDelay(id: FileId, attempts: Int): Duration =
+        ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: FileId): Boolean = requests.heldCoverage(id) != null
 

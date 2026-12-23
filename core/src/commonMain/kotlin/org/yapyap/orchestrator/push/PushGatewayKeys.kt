@@ -1,17 +1,24 @@
 package org.yapyap.orchestrator.push
 
 /**
- * The formats of the push gateway's two keys, as the push senders read them (docs/mobile/push-notifications.md, P3).
- * The orchestrator can't import the senders' transport layer, so the composition root implements this port. Nothing
- * here touches the keyring, and nothing returned or thrown quotes a key.
+ * What the setup asks about a Firebase service-account key (docs/mobile/push-notifications.md §2.1). The orchestrator
+ * can't import the sender's transport layer, so the composition root implements this port. Nothing here touches the
+ * keyring, and nothing returned or thrown quotes a key.
  */
 internal interface PushGatewayKeys {
-    /** The Firebase project of [serviceAccountJson] when it is a usable service-account key file, else null. */
-    suspend fun serviceAccountProjectId(serviceAccountJson: String): String?
+    /** Whether [serviceAccountJson] is a usable service-account key file. */
+    suspend fun isServiceAccount(serviceAccountJson: String): Boolean
 
-    /** A new VAPID private key (P-256), PKCS#8 DER: the form `KeySlot.PushGatewayVapidPrivate` holds. */
-    suspend fun newVapidPrivateKey(): ByteArray
+    /** Asks Google whether [serviceAccountJson], a usable key, may push for [projectId]. Nothing is pushed. */
+    suspend fun checkFcmAccess(serviceAccountJson: String, projectId: String): FcmAccess
+}
 
-    /** The VAPID public key (an uncompressed P-256 point) of [privateKey], or null when it is not a usable key. */
-    suspend fun vapidPublicKey(privateKey: ByteArray): ByteArray?
+internal enum class FcmAccess {
+    GRANTED,
+
+    /** Google refused the key, or it lacks the right to send for that project. */
+    DENIED,
+
+    /** Google didn't answer, so nothing is known. */
+    UNKNOWN,
 }

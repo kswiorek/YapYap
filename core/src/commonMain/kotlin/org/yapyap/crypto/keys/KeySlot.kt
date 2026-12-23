@@ -28,15 +28,9 @@ internal sealed class KeySlot(val keyringName: String) {
 
     /**
      * The Firebase service-account JSON of the push gateway this device runs: the gateway's FCM secret. Never in
-     * the database, the settings or on the chain (docs/mobile/push-notifications.md, Settled Decision 2).
+     * the database, the settings or on the chain (docs/mobile/push-notifications.md §2.1).
      */
     data object PushGatewayFcmServiceAccount : KeySlot("push:yapyap:gateway:fcm:service_account")
-
-    /**
-     * The PKCS#8 P-256 private key the push gateway this device runs signs VAPID with; its public half is on the
-     * chain.
-     */
-    data object PushGatewayVapidPrivate : KeySlot("push:yapyap:gateway:vapid:private")
 
     data class SignedPreKeyPrivate(val id: SignedPreKeyId) : KeySlot("encryption:${id.value}:private")
 
@@ -62,8 +56,7 @@ internal sealed class KeySlot(val keyringName: String) {
          * harmless, as fresh provisioning mints new ids and the master-key wipe retires the old DB.
          */
         val wellKnown: List<KeySlot>
-            get() = listOf(DatabaseMasterKey) + localIdentity +
-                    listOf(PushGatewayFcmServiceAccount, PushGatewayVapidPrivate)
+            get() = listOf(DatabaseMasterKey) + localIdentity + PushGatewayFcmServiceAccount
     }
 }
 

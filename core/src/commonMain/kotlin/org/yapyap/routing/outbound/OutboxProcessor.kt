@@ -6,13 +6,16 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -36,6 +39,7 @@ import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxEntry
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PacketOutbox
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.transport.TransportException
@@ -79,6 +83,14 @@ internal class OutboxProcessor(
      * Untagged entries have nobody waiting and are not reported.
      */
     val outcomes: SharedFlow<OutboxOutcome> = outcomeFlow.asSharedFlow()
+
+    private val doubtful = Channel<DoubtfulDelivery>(Channel.UNLIMITED)
+
+    /**
+     * Messages whose phone may have to be woken ([PushWakeMark.WANTED]): their delivery looks doubtful, for the
+     * reasons relays get copies. One consumer; kept until it collects, so a row found without a link at start counts.
+     */
+    val doubtfulDeliveries: Flow<DoubtfulDelivery> = doubtful.receiveAsFlow()
 
     /**
      * Dispatches in progress (packet id → target). There is no processing round
@@ -172,6 +184,7 @@ internal class OutboxProcessor(
         nextRetryAt: Instant,
         targetEndpoint: TorEndpoint? = null,
         relayBackup: RelayBackup = RelayBackup.NONE,
+        pushWake: PushWakeMark = PushWakeMark.NONE,
         tag: OutboxTag? = null,
         retryClass: RetryClass = RetryClass.STANDARD,
     ) {
@@ -180,6 +193,7 @@ internal class OutboxProcessor(
             nextRetryAt,
             targetEndpoint = targetEndpoint,
             relayBackup = relayBackup,
+            pushWake = pushWake,
             tag = tag,
             retryClass = retryClass,
         )
@@ -230,6 +244,12 @@ internal class OutboxProcessor(
             ),
         )
         return copies
+    }
+
+    /** Delivery of [entry] looks doubtful: makes the relay copies and reports the phone, where the row wants them. */
+    private suspend fun onDoubtful(entry: OutboxEntry, reason: String) {
+        if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, reason)
+        if (entry.pushWake == PushWakeMark.WANTED) doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target))
     }
 
     /**
@@ -406,17 +426,18 @@ internal class OutboxProcessor(
         val transport = outbound.transport
             ?: if (entry.targetEndpoint != null) RouterTransport.TOR else return null
         // A retry means the previous attempt went unacknowledged (also after a restart, when
-        // the in-memory ACK timer of [send] is gone). Only rows still owing a backup (PENDING:
-        // messages) make one; the claim gate in backUpToRelays enforces at-most-once.
-        if (entry.attempts > 0 && entry.relayBackup == RelayBackup.PENDING) {
-            backUpToRelays(entry.envelope, reason = "retry")
-        }
+        // the in-memory ACK timer of [send] is gone). The claim gate in backUpToRelays makes the
+        // relay copies at most once.
+        if (entry.attempts > 0) onDoubtful(entry, reason = "retry")
         // Only file chunk rows retry at the flat delay (design §6.2): OFFERs and REQUESTs use the
         // message schedule. The row's own retry_class decides, never the tag kind.
         val nextRetryAt = if (entry.retryClass == RetryClass.FLAT) {
             now + ctx.routerConfig.value.fileChunkRetryDelay
         } else {
             now + outbound.retryDelay
+        }.let {
+            // A wake is worth little late: the next provider is asked when the request expires, not a retry later.
+            if (entry.tag == OutboxTag.PushWake) minOf(it, envelope.expiresAt) else it
         }
         packetOutbox.recordAttempt(envelope.packetId, nextRetryAt, now)
         return ClaimedDispatch(entry, transport, now, nextRetryAt)
@@ -433,10 +454,7 @@ internal class OutboxProcessor(
         val until = now + ctx.routerConfig.value.noLinkRecheckDelay
         // An entry expiring sooner is looked at when it expires, so its expiry is reported then.
         entries.forEach { packetOutbox.deferRetry(it.packetId, minOf(until, it.envelope.expiresAt)) }
-        // Only rows still owing a backup (PENDING: messages) make one; the claim gate enforces
-        // at-most-once.
-        entries.filter { it.relayBackup == RelayBackup.PENDING }
-            .forEach { entry -> backUpToRelays(entry.envelope, reason = "no link") }
+        entries.forEach { onDoubtful(it, reason = "no link") }
         inFlightLock.withLock { entries.forEach { inFlight.remove(it.packetId) } }
         val peers = entries.map { it.envelope.target }.distinct()
         AppLog.debug(
@@ -455,7 +473,7 @@ internal class OutboxProcessor(
                 dispatcher.dispatch(envelope, dispatch.transport, dispatch.entry.targetEndpoint)
             }.onSuccess {
                 if (dispatch.transport == RouterTransport.TOR) notFoundPeers.update { it - envelope.target }
-                if (dispatch.entry.relayBackup == RelayBackup.PENDING) awaitAckOrBackUp(dispatch.entry)
+                awaitAck(dispatch.entry)
                 AppLog.debug(
                     component = LogComponent.ROUTER,
                     event = LogEvent.OUTBOX_RETRY_DISPATCHED,
@@ -513,14 +531,15 @@ internal class OutboxProcessor(
     /**
      * A link took the packet, but a link can look open after its peer vanished (Tor gives no
      * timely signal): unless the ACK removes the entry within `relayBackupAfter`, its relay
-     * copies are made then. Called only for rows still owing a backup (PENDING), so chunks
-     * and system packets start no timer; the claim gate enforces at-most-once.
+     * copies are made and its phone reported then. Only rows that want either start a timer,
+     * so chunks and system packets don't.
      */
-    private fun awaitAckOrBackUp(entry: OutboxEntry) {
+    private fun awaitAck(entry: OutboxEntry) {
+        if (entry.relayBackup != RelayBackup.PENDING && entry.pushWake != PushWakeMark.WANTED) return
         val scope = dispatchScope ?: return
         scope.launch {
             delay(ctx.routerConfig.value.relayBackupAfter)
-            backUpToRelays(entry.envelope, reason = "no ACK in time")
+            onDoubtful(entry, reason = "no ACK in time")
         }
     }
 
@@ -536,3 +555,6 @@ internal class OutboxProcessor(
         return refreshed
     }
 }
+
+/** A message to the phone [target] whose delivery looks doubtful; [packetId] is its outbox row. */
+internal data class DoubtfulDelivery(val packetId: Uuid, val target: PeerId)

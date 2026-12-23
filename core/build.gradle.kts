@@ -130,6 +130,10 @@ kotlin {
         if (enableAndroid) {
             androidMain.get().dependsOn(jvmCommonMain)
         }
+        jvmCommonMain.dependencies {
+            // The push senders' HTTP engine: the one that lets us check the address a WebPush endpoint resolves to.
+            implementation(libs.ktor.client.okhttp)
+        }
         commonMain {
             kotlin.srcDir(generateBuildInfo)
         }
@@ -164,7 +168,6 @@ kotlin {
                 implementation(libs.androidx.sqlite)
                 implementation(libs.sqlcipher.android)
                 implementation(libs.cryptography.provider.jdk.bc)
-                implementation(libs.ktor.client.okhttp)
             }
             // Host tests run on the local JVM: plain SQLite through JDBC, as the desktop tests do.
             getByName("androidHostTest").dependencies {
@@ -182,7 +185,6 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.cryptography.provider.jdk.bc)
-            implementation(libs.ktor.client.java)
             // ktor-client-webrtc brings webrtc-java 0.16; this lifts it to our line. Its natives are per-OS
             // classifier jars Gradle can't pick.
             implementation("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtcJava.get()}")

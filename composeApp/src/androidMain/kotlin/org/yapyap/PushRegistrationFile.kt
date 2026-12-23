@@ -81,14 +81,12 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
     @Serializable
     private data class StoredUnifiedPush(
         val distributor: String,
-        val vapidPublicKey: String? = null,
         val endpoint: StoredEndpoint? = null,
         val failure: String? = null,
     ) {
         fun toRegistration(): UnifiedPushRegistration =
             UnifiedPushRegistration(
                 distributor = distributor,
-                vapidPublicKey = vapidPublicKey,
                 endpoint = endpoint?.toEndpoint(),
                 failure = failure?.let { name -> FailedReason.entries.firstOrNull { it.name == name } },
             )
@@ -97,7 +95,6 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
             fun of(asked: UnifiedPushRegistration): StoredUnifiedPush =
                 StoredUnifiedPush(
                     distributor = asked.distributor,
-                    vapidPublicKey = asked.vapidPublicKey,
                     endpoint = asked.endpoint?.let(StoredEndpoint::of),
                     failure = asked.failure?.name,
                 )

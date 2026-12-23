@@ -76,7 +76,6 @@ internal class DatabaseFactory(
                 ),
                 device_push_targetsAdapter = Device_push_targets.Adapter(
                     device_idAdapter = PeerIdAdapter(),
-                    gateway_device_idAdapter = PeerIdAdapter(),
                 ),
                 device_routesAdapter = Device_routes.Adapter(
                     device_idAdapter = PeerIdAdapter(),

@@ -627,7 +627,7 @@ internal class DefaultIdentityStore(
                     is PushTarget.Fcm -> queries.putDevicePushTarget(
                         device_id = deviceId,
                         target_kind = target.kindWire.toLong(),
-                        gateway_device_id = target.gatewayDeviceId,
+                        project_id = target.projectId,
                         token_or_endpoint = target.token,
                         p256dh_pub_key = null,
                         auth_secret = null,
@@ -636,7 +636,7 @@ internal class DefaultIdentityStore(
                     is PushTarget.UnifiedPush -> queries.putDevicePushTarget(
                         device_id = deviceId,
                         target_kind = target.kindWire.toLong(),
-                        gateway_device_id = target.gatewayDeviceId,
+                        project_id = null,
                         token_or_endpoint = target.endpointUrl,
                         p256dh_pub_key = target.p256dhPublicKey,
                         auth_secret = target.authSecret,
@@ -662,10 +662,10 @@ internal class DefaultIdentityStore(
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? =
         withContext(dbDispatcher) {
             val queries = database.identityQueries
-            queries.selectDevicePushTarget(deviceId) { _, kind, gateway, tokenOrEndpoint, p256dh, auth ->
+            queries.selectDevicePushTarget(deviceId) { _, kind, project, tokenOrEndpoint, p256dh, auth ->
                 when (PushTargetKind.fromWireValue(kind.toByte())) {
                     PushTargetKind.FCM -> PushTarget.Fcm(
-                        gatewayDeviceId = requireNotNull(gateway) { "stored FCM push target without a gateway" },
+                        projectId = requireNotNull(project) { "stored FCM push target without a project" },
                         token = tokenOrEndpoint,
                     )
 
@@ -673,13 +673,24 @@ internal class DefaultIdentityStore(
                         endpointUrl = tokenOrEndpoint,
                         p256dhPublicKey = requireNotNull(p256dh) { "stored UnifiedPush target without p256dh" },
                         authSecret = requireNotNull(auth) { "stored UnifiedPush target without auth" },
-                        gatewayDeviceId = gateway,
                     )
 
                     null -> error("stored push target of unknown kind $kind")
                 }
             }.executeAsOneOrNull()
         }
+
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = when (target) {
+        is PushTarget.Fcm -> getActiveDeviceServices()
+            .filterValues { DeviceService.pushGatewayIn(it)?.fcm?.projectId == target.projectId }
+            .keys.toList()
+
+        is PushTarget.UnifiedPush -> withContext(dbDispatcher) {
+            database.identityQueries.selectActiveDeviceIds(FORWARDING_TYPES).executeAsList()
+        }
+
+        is PushTarget.Unknown -> emptyList()
+    }
 
     override suspend fun getAllDeviceIds(): List<PeerId> =
         withContext(dbDispatcher) {
@@ -805,4 +816,9 @@ internal class DefaultIdentityStore(
 
     private fun Signed_prekeys.toSignedPreKey(): SignedPreKey =
         SignedPreKey(id = spk_id, deviceId = device_id, publicKey = public_key, signature = signature)
+
+    private companion object {
+        /** The device types that forward UnifiedPush wakes unless their user turned it off; phones start with it off. */
+        val FORWARDING_TYPES = listOf(DeviceType.DESKTOP, DeviceType.HEADLESS)
+    }
 }

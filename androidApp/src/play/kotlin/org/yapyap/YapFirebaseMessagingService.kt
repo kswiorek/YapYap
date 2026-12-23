@@ -18,11 +18,10 @@ class YapFirebaseMessagingService : FirebaseMessagingService() {
      * notification, and then gives it no foreground-service start: the two priorities show that.
      */
     override fun onMessageReceived(message: RemoteMessage) {
-        val urgency = pushWakeUrgencyName(message.data)
         val handling = app.background.onPushWake()
         Log.i(
             TAG,
-            "Push wake through FCM for a $urgency: $handling; delivered at " +
+            "Push wake through FCM: $handling; delivered at " +
                 "${priority(message.priority)} priority, sent at ${priority(message.originalPriority)}",
         )
     }

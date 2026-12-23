@@ -7,45 +7,55 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.PushWakeUrgency
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.push.PushGatewayService
-import org.yapyap.routing.push.PushWakeDispatcher
+import org.yapyap.routing.push.PushWakes
+import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.transport.push.FcmClient
 import org.yapyap.transport.push.FcmServiceAccount
 import org.yapyap.transport.push.PushSendResult
-import org.yapyap.transport.push.VapidKeyPair
 import org.yapyap.transport.push.WebPushClient
 import kotlin.time.Duration
 
-/** Push wake dispatcher that records each wake and sends nothing. */
-internal class RecordingPushWakeDispatcher : PushWakeDispatcher {
+/** Push wakes that record what was asked for and wake nobody. */
+internal class RecordingPushWakes : PushWakes {
     private val lock = SynchronizedObject()
-    private val recorded = mutableListOf<Pair<PeerId, PushWakeUrgency>>()
+    private val recorded = mutableListOf<String>()
 
-    /** Every wake asked for, in order. */
-    val wakes: List<Pair<PeerId, PushWakeUrgency>> get() = synchronized(lock) { recorded.toList() }
+    /** Every call, in order, as `what device…`. */
+    val calls: List<String> get() = synchronized(lock) { recorded.toList() }
 
-    override fun wake(device: PeerId, urgency: PushWakeUrgency) {
-        synchronized(lock) { recorded += device to urgency }
+    private fun record(call: String) {
+        synchronized(lock) { recorded += call }
     }
+
+    override fun callRinging(devices: Collection<PeerId>) = record("ringing ${devices.joinToString { it.id }}")
+    override fun callEnded(devices: Collection<PeerId>) = record("ended ${devices.joinToString { it.id }}")
+    override fun messageDeferred(device: PeerId, messageId: MessageId) = record("deferred ${device.id}")
+    override fun messageConfirmed(device: PeerId, messageId: MessageId) = record("confirmed ${device.id}")
 }
 
-/** Push gateway that records each wake handed to it and forwards nothing. */
-internal class RecordingPushGatewayService : PushGatewayService {
+/** Push provider that serves the phones in [served] and answers each request with [answer]. */
+internal class FakePushGatewayService(
+    var served: Set<PeerId> = emptySet(),
+    var answer: suspend () -> WakeAnswer = { WakeAnswer.ACCEPTED },
+) : PushGatewayService {
     private val lock = SynchronizedObject()
-    private val recorded = mutableListOf<Pair<PeerId, SystemPayload.PushWake>>()
+    private val recorded = mutableListOf<Pair<PeerId, PeerId>>()
 
-    /** Every `(source, wake)` handed to [onPushWake], in order. */
-    val wakes: List<Pair<PeerId, SystemPayload.PushWake>> get() = synchronized(lock) { recorded.toList() }
+    /** Every `(source, phone)` asked for, in order. */
+    val forwarded: List<Pair<PeerId, PeerId>> get() = synchronized(lock) { recorded.toList() }
 
-    override suspend fun onPushWake(source: PeerId, wake: SystemPayload.PushWake) {
-        synchronized(lock) { recorded += source to wake }
+    override suspend fun serves(phone: PeerId): Boolean = phone in served
+
+    override suspend fun forward(source: PeerId, phone: PeerId): WakeAnswer {
+        synchronized(lock) { recorded += source to phone }
+        return answer()
     }
 }
 
@@ -68,13 +78,14 @@ internal class RecordingLocalPushGateway : LocalPushGateway {
 internal data class FcmWake(
     val account: FcmServiceAccount,
     val target: PushTarget.Fcm,
-    val urgency: PushWakeUrgency,
     val ttl: Duration,
 )
 
 /** FCM sender that records each wake and answers what [answer] returns (accepted by default). */
 internal class RecordingFcmClient(
     var answer: suspend (FcmWake) -> PushSendResult = { PushSendResult.Delivered },
+    /** What Google says about a key's access. */
+    var access: PushSendResult = PushSendResult.Delivered,
 ) : FcmClient {
     private val lock = SynchronizedObject()
     private val recorded = mutableListOf<FcmWake>()
@@ -85,21 +96,20 @@ internal class RecordingFcmClient(
     override suspend fun sendWake(
         account: FcmServiceAccount,
         target: PushTarget.Fcm,
-        urgency: PushWakeUrgency,
         ttl: Duration,
     ): PushSendResult {
-        val wake = FcmWake(account, target, urgency, ttl)
+        val wake = FcmWake(account, target, ttl)
         synchronized(lock) { recorded += wake }
         return answer(wake)
     }
+
+    override suspend fun checkAccess(account: FcmServiceAccount, projectId: String): PushSendResult = access
 }
 
 /** One WebPush wake as [RecordingWebPushClient] received it. */
 internal class WebPushWake(
     val target: PushTarget.UnifiedPush,
-    val urgency: PushWakeUrgency,
     val ttl: Duration,
-    val vapid: VapidKeyPair?,
 )
 
 /** WebPush sender that records each wake and answers what [answer] returns (accepted by default). */
@@ -114,11 +124,9 @@ internal class RecordingWebPushClient(
 
     override suspend fun sendWake(
         target: PushTarget.UnifiedPush,
-        urgency: PushWakeUrgency,
         ttl: Duration,
-        vapid: VapidKeyPair?,
     ): PushSendResult {
-        val wake = WebPushWake(target, urgency, ttl, vapid)
+        val wake = WebPushWake(target, ttl)
         synchronized(lock) { recorded += wake }
         return answer(wake)
     }
@@ -127,20 +135,12 @@ internal class RecordingWebPushClient(
 /** The push gateway's keyring slots as the test sets them; an empty slot reads null. Counts the reads. */
 internal class FakePushGatewayCredentials(
     var fcmSlot: ByteArray? = null,
-    var vapidSlot: ByteArray? = null,
 ) : PushGatewayCredentialsProvider {
     var fcmReads = 0
-        private set
-    var vapidReads = 0
         private set
 
     override suspend fun fcmServiceAccountJson(): ByteArray? {
         fcmReads++
         return fcmSlot
-    }
-
-    override suspend fun vapidPrivateKey(): ByteArray? {
-        vapidReads++
-        return vapidSlot
     }
 }

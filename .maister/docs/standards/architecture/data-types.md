@@ -57,8 +57,8 @@ Evidence:
 - protocol/identity/PublicKeys.kt: public keys print a hex prefix.
 
 ```kotlin
-data class Fcm(val gatewayDeviceId: PeerId, val token: String) : PushTarget {
-    override fun toString(): String = "Fcm(gatewayDeviceId=$gatewayDeviceId, token of ${token.length} chars)"
+data class Fcm(val projectId: String, val token: String) : PushTarget {
+    override fun toString(): String = "Fcm(projectId=$projectId, token of ${token.length} chars)"
 }
 ```
 

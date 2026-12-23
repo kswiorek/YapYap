@@ -79,7 +79,7 @@ class GlobalFoldPushTargetTest {
     )
 
     private fun fcmTarget(token: String = "token") =
-        GlobalEventPayload.SetPushTarget(PushTarget.Fcm(genesisDevice, token))
+        GlobalEventPayload.SetPushTarget(PushTarget.Fcm("project", token))
 
     private class World(val chain: Chain, val genesisId: MessageId)
 
@@ -172,7 +172,7 @@ class GlobalFoldPushTargetTest {
             member,
             account,
             GlobalEventPayload.SetDeviceServices(
-                listOf(DeviceService.PushGateway(FcmClientConfig("p", "1:2:android:3", "k", "2"), null)),
+                listOf(DeviceService.PushGateway(FcmClientConfig("p", "1:2:android:3", "k", "2"))),
             ),
         )
         val result = replay(world)

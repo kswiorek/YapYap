@@ -12,7 +12,6 @@ import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.gui.screens.settings.FakePushService
 import org.yapyap.gui.screens.settings.PublishedTarget
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.protocol.PeerId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,8 +40,8 @@ class AndroidPushManagerTest {
         run(manager, push)
 
         assertEquals(listOf(PROJECT_A), fcm.initialized)
-        assertEquals(listOf<PublishedTarget>(PublishedTarget.Fcm(PeerId("g1"), "token-1")), push.published)
-        assertEquals(AndroidPushStatus.Fcm(PeerId("g1")), manager.status.value)
+        assertEquals(listOf<PublishedTarget>(PublishedTarget.Fcm("project-a", "token-1")), push.published)
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
         assertEquals(PROJECT_A, store.stored.fcmConfig)
         assertTrue(unifiedPush.registrations.isEmpty())
     }
@@ -63,43 +62,67 @@ class AndroidPushManagerTest {
         manager.onFcmTokenRefreshed()
         runCurrent()
 
-        assertEquals(PublishedTarget.Fcm(PeerId("g1"), "token-2"), push.target)
+        assertEquals(PublishedTarget.Fcm("project-a", "token-2"), push.target)
         assertEquals(2, push.published.size)
         assertEquals(listOf(PROJECT_A), fcm.initialized)
     }
 
     @Test
-    fun reconcile_chosenGatewayWithdrawn_switchesToAnotherGatewayOfTheSameProject() = runTest {
+    fun reconcile_oneOfTwoGatewaysOfAProjectWithdrawn_changesNothing() = runTest {
         val fcm = FakeFcmBridge()
         val push = FakePushService(listOf(gateway("g1", fcm = PROJECT_A), gateway("g2", fcm = PROJECT_A)))
         val manager = manager(fcm)
         run(manager, push)
-        assertEquals(PublishedTarget.Fcm(PeerId("g1"), "token-1"), push.target)
 
         push.gateways.value = listOf(gateway("g2", fcm = PROJECT_A))
         runCurrent()
 
-        assertEquals(PublishedTarget.Fcm(PeerId("g2"), "token-1"), push.target)
-        assertEquals(AndroidPushStatus.Fcm(PeerId("g2")), manager.status.value)
-        assertEquals(listOf(PROJECT_A), fcm.initialized)
+        assertEquals(listOf<PublishedTarget>(PublishedTarget.Fcm("project-a", "token-1")), push.published)
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
     }
 
     @Test
-    fun reconcile_committedGateway_isKeptOverANewOne_preferredGateway_isTaken() = runTest {
-        val fcm = FakeFcmBridge()
-        val push = FakePushService(listOf(gateway("g2", fcm = PROJECT_A)))
-        val manager = manager(fcm)
+    fun reconcile_nothingRegistered_takesTheProjectWithTheMostGateways_tiesByLowestId() = runTest {
+        val most = FakePushService(
+            listOf(gateway("g1", PROJECT_A), gateway("g2", PROJECT_B), gateway("g3", PROJECT_B)),
+        )
+        run(manager(FakeFcmBridge()), most)
+        assertEquals(PublishedTarget.Fcm("project-b", "token-1"), most.target)
+
+        store.stored = PushRegistration()
+        val tied = FakePushService(listOf(gateway("g1", PROJECT_B), gateway("g2", PROJECT_A)))
+        run(manager(FakeFcmBridge()), tied)
+        assertEquals(PublishedTarget.Fcm("project-a", "token-1"), tied.target)
+    }
+
+    @Test
+    fun reconcile_registeredProject_isKeptOverOneWithMoreGateways_pickedProject_isTaken() = runTest {
+        val push = FakePushService(listOf(gateway("g1", fcm = PROJECT_A)))
+        val manager = manager(FakeFcmBridge())
         run(manager, push)
 
-        // g1 sorts first, but the committed target names g2.
-        push.gateways.value = listOf(gateway("g1", fcm = PROJECT_A), gateway("g2", fcm = PROJECT_A))
+        push.gateways.value = listOf(gateway("g1", PROJECT_A), gateway("g2", PROJECT_B), gateway("g3", PROJECT_B))
         runCurrent()
-        assertEquals(PublishedTarget.Fcm(PeerId("g2"), "token-1"), push.target)
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
 
-        prefs.value = PushPrefs(preferredGatewayId = "g1")
+        prefs.value = PushPrefs(preferredProjectId = "project-b")
         runCurrent()
 
-        assertEquals(PublishedTarget.Fcm(PeerId("g1"), "token-1"), push.target)
+        assertEquals(AndroidPushStatus.RestartRequired("project-b"), manager.status.value)
+        assertTrue(manager.restartPending)
+    }
+
+    @Test
+    fun reconcile_projectDescribedDifferentlyByAnotherGateway_needsNoRestart() = runTest {
+        val push = FakePushService(listOf(gateway("g2", fcm = PROJECT_A)))
+        val manager = manager(FakeFcmBridge())
+        run(manager, push)
+
+        push.gateways.value = listOf(gateway("g1", PROJECT_A.copy(apiKey = "AIza-other")), gateway("g2", PROJECT_A))
+        runCurrent()
+
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
+        assertFalse(manager.restartPending)
     }
 
     @Test
@@ -112,10 +135,10 @@ class AndroidPushManagerTest {
         push.gateways.value = listOf(gateway("g2", fcm = PROJECT_B))
         runCurrent()
 
-        assertEquals(AndroidPushStatus.RestartRequired(PeerId("g2")), manager.status.value)
+        assertEquals(AndroidPushStatus.RestartRequired("project-b"), manager.status.value)
         assertEquals(PROJECT_B, store.stored.fcmConfig)
         assertEquals(listOf(PROJECT_A), fcm.initialized)
-        assertEquals(PublishedTarget.Fcm(PeerId("g1"), "token-1"), push.target)
+        assertEquals(PublishedTarget.Fcm("project-a", "token-1"), push.target)
     }
 
     @Test
@@ -149,7 +172,7 @@ class AndroidPushManagerTest {
         runCurrent()
 
         assertFalse(manager.restartPending)
-        assertEquals(AndroidPushStatus.Fcm(PeerId("g1")), manager.status.value)
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
     }
 
     @Test
@@ -164,8 +187,8 @@ class AndroidPushManagerTest {
         val push = FakePushService(listOf(gateway("g1", fcm = PROJECT_A), gateway("g2", fcm = PROJECT_B)))
         run(manager, push)
 
-        // The gateway of the project already running wins over the first one: no restart.
-        assertEquals(PublishedTarget.Fcm(PeerId("g2"), "token-b"), push.target)
+        // The project already running wins over the lower ID: no restart.
+        assertEquals(PublishedTarget.Fcm("project-b", "token-b"), push.target)
         assertEquals(listOf(PROJECT_B), fcm.initialized)
     }
 
@@ -179,7 +202,7 @@ class AndroidPushManagerTest {
         run(manager, FakePushService(listOf(gateway("g1", fcm = PROJECT_A))))
 
         assertNull(store.stored.fcmConfig)
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY), unifiedPush.registrations)
     }
 
     @Test
@@ -194,14 +217,14 @@ class AndroidPushManagerTest {
 
         assertEquals(1, fcm.deletes)
         assertNull(store.stored.fcmConfig)
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY), unifiedPush.registrations)
         assertEquals(AndroidPushStatus.WaitingForDistributor(NTFY), manager.status.value)
 
         manager.onUnifiedPushEndpoint(endpoint("https://ntfy.sh/upA"))
         runCurrent()
 
-        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA", null), push.target)
-        assertEquals(AndroidPushStatus.UnifiedPush(NTFY, null), manager.status.value)
+        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA"), push.target)
+        assertEquals(AndroidPushStatus.UnifiedPush(NTFY), manager.status.value)
     }
 
     @Test
@@ -218,7 +241,7 @@ class AndroidPushManagerTest {
 
         assertEquals(AndroidPushStatus.Failed, manager.status.value)
         assertEquals(0, unifiedPush.unregisters)
-        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA", null), push.target)
+        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA"), push.target)
     }
 
     @Test
@@ -246,7 +269,7 @@ class AndroidPushManagerTest {
         run(manager, push)
 
         assertTrue(fcm.initialized.isEmpty())
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY), unifiedPush.registrations)
     }
 
     @Test
@@ -256,7 +279,7 @@ class AndroidPushManagerTest {
         run(manager, push)
         manager.onUnifiedPushEndpoint(endpoint("https://ntfy.sh/upA"))
         runCurrent()
-        assertEquals(AndroidPushStatus.UnifiedPush(NTFY, null), manager.status.value)
+        assertEquals(AndroidPushStatus.UnifiedPush(NTFY), manager.status.value)
 
         prefs.value = PushPrefs(provider = PushProviderChoice.FCM)
         runCurrent()
@@ -268,68 +291,20 @@ class AndroidPushManagerTest {
     }
 
     @Test
-    fun onUnifiedPushFailed_vapidRequired_registersOnceMoreThroughAGatewayVapidKey() = runTest {
-        val push = FakePushService(listOf(gateway("g1", vapid = VAPID_KEY)))
+    fun onUnifiedPushFailed_vapidRequired_saysSo_andIsNotAskedAgain() = runTest {
         val manager = manager(fcm = null)
-        run(manager, push)
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
+        val first = run(manager, FakePushService())
 
         manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
         runCurrent()
-        assertEquals(listOf(NTFY to null, NTFY to VAPID_KEY), unifiedPush.registrations)
+        first.cancel()
+        run(manager, FakePushService())
 
-        manager.onUnifiedPushEndpoint(endpoint("https://push.example/wpush/v2/x"))
-        runCurrent()
-        assertEquals(PublishedTarget.UnifiedPush("https://push.example/wpush/v2/x", PeerId("g1")), push.target)
-        assertEquals(AndroidPushStatus.UnifiedPush(NTFY, PeerId("g1")), manager.status.value)
-
-        // Refused even with the key: no third try.
-        manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
-        runCurrent()
-        assertEquals(2, unifiedPush.registrations.size)
+        assertEquals(listOf(NTFY), unifiedPush.registrations)
         assertEquals(
             AndroidPushStatus.DistributorRefused(NTFY, FailedReason.VAPID_REQUIRED),
             manager.status.value,
         )
-    }
-
-    @Test
-    fun onUnifiedPushFailed_vapidRequired_withoutVapidGateway_waitsForOne() = runTest {
-        val push = FakePushService()
-        val manager = manager(fcm = null)
-        run(manager, push)
-
-        manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
-        runCurrent()
-        assertEquals(1, unifiedPush.registrations.size)
-        assertEquals(
-            AndroidPushStatus.DistributorRefused(NTFY, FailedReason.VAPID_REQUIRED),
-            manager.status.value,
-        )
-
-        push.gateways.value = listOf(gateway("g1", vapid = VAPID_KEY))
-        runCurrent()
-
-        assertEquals(NTFY to VAPID_KEY, unifiedPush.registrations.last())
-    }
-
-    @Test
-    fun reconcile_vapidGatewayWithdrawn_registersAgainWithoutVapid() = runTest {
-        prefs.value = PushPrefs(preferredGatewayId = "g1")
-        val push = FakePushService(listOf(gateway("g1", vapid = VAPID_KEY)))
-        val manager = manager(fcm = null)
-        run(manager, push)
-        assertEquals(listOf<Pair<String, String?>>(NTFY to VAPID_KEY), unifiedPush.registrations)
-        manager.onUnifiedPushEndpoint(endpoint("https://push.example/wpush/v2/x"))
-        runCurrent()
-
-        push.gateways.value = emptyList()
-        runCurrent()
-
-        assertEquals(NTFY to null, unifiedPush.registrations.last())
-        // The endpoint of the old registration is not published again under the new one.
-        assertEquals(AndroidPushStatus.WaitingForDistributor(NTFY), manager.status.value)
-        assertNull(store.stored.unifiedPush?.endpoint)
     }
 
     @Test
@@ -363,7 +338,7 @@ class AndroidPushManagerTest {
         runCurrent()
 
         assertNull(store.stored.declinedDistributor)
-        assertEquals(SUNUP to null, unifiedPush.registrations.last())
+        assertEquals(SUNUP, unifiedPush.registrations.last())
     }
 
     @Test
@@ -392,20 +367,20 @@ class AndroidPushManagerTest {
         prefs.value = PushPrefs()
         runCurrent()
 
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null, NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY, NTFY), unifiedPush.registrations)
     }
 
     @Test
     fun reconcileWhileRunning_answeredRegistration_isNotSentAgain_andItsEndpointIsPublished() = runTest {
         store.stored = PushRegistration(
-            unifiedPush = UnifiedPushRegistration(NTFY, null, endpoint("https://ntfy.sh/upA")),
+            unifiedPush = UnifiedPushRegistration(NTFY, endpoint("https://ntfy.sh/upA")),
         )
         val push = FakePushService()
 
         run(manager(fcm = null), push)
 
         assertTrue(unifiedPush.registrations.isEmpty())
-        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA", null), push.target)
+        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA"), push.target)
     }
 
     @Test
@@ -437,7 +412,7 @@ class AndroidPushManagerTest {
         runCurrent()
 
         assertEquals(1, fcm.deletes)
-        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA", null), push.target)
+        assertEquals(PublishedTarget.UnifiedPush("https://ntfy.sh/upA"), push.target)
     }
 
     @Test
@@ -465,7 +440,7 @@ class AndroidPushManagerTest {
         runCurrent()
 
         assertNull(store.stored.declinedDistributor)
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null, NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY, NTFY), unifiedPush.registrations)
         assertEquals(AndroidPushStatus.WaitingForDistributor(NTFY), manager.status.value)
     }
 
@@ -482,7 +457,7 @@ class AndroidPushManagerTest {
         manager.recheck()
         runCurrent()
 
-        assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
+        assertEquals(listOf(NTFY), unifiedPush.registrations)
         assertEquals(AndroidPushStatus.WaitingForDistributor(NTFY), manager.status.value)
     }
 }

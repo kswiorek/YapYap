@@ -5,14 +5,15 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.envelopes.PushWakeUrgency
+import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.CallPresenceInbound
 import org.yapyap.routing.message.MessageInbound
+import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.testfixtures.RecordingPushGatewayService
+import org.yapyap.testfixtures.FakePushGatewayService
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,14 +58,23 @@ class SystemInboundPushWakeTest {
     )
 
     @Test
-    fun handle_pushWake_handsItToThisDevicesGatewayWithItsSource() = runTest {
-        val gateway = RecordingPushGatewayService()
+    fun handle_pushWake_answersWithWhatThePushServiceSaid() = runTest {
+        val gateway = FakePushGatewayService()
         val handler = SystemInboundHandler(UnusedMessages, UnusedCalls, gateway)
-        val wake = SystemPayload.PushWake(targetDeviceId = phone, urgency = PushWakeUrgency.CALL)
+        val answers = mapOf(
+            WakeAnswer.ACCEPTED to InboundHandleResult.Success(),
+            WakeAnswer.DECLINED to InboundHandleResult.Rejected(PacketNackReason.DECLINED),
+            WakeAnswer.UNAVAILABLE to InboundHandleResult.Rejected(PacketNackReason.UNAVAILABLE),
+        )
 
-        val result = handler.handle(systemEnvelope(wake))
+        for ((answer, expected) in answers) {
+            gateway.answer = { answer }
+            val later = assertIs<InboundHandleResult.Later>(
+                handler.handle(systemEnvelope(SystemPayload.PushWake(phone))),
+            )
+            assertEquals(expected, later.answer())
+        }
 
-        assertIs<InboundHandleResult.Success>(result)
-        assertEquals(listOf(source to wake), gateway.wakes)
+        assertEquals(List(3) { source to phone }, gateway.forwarded)
     }
 }

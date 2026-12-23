@@ -23,6 +23,7 @@ import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
 import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -269,6 +270,8 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 /**

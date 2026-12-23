@@ -94,17 +94,16 @@ No editable fields — changing identity is a network event, not a setting.
 how the node runs while the app is off screen. *Always on* keeps it in a foreground service; *Periodic* stops it a
 minute after the app leaves the screen and boots it for a short sync window every 15 to 45 minutes (WorkManager and
 JobScheduler's batching; less often in Doze). See [`../mobile/plan.md`](../mobile/plan.md) Phase 4. *Push* is
-Periodic plus a push wake when a message or a call comes ([`../mobile/push-notifications.md`](../mobile/push-notifications.md)
-P7).
+Periodic plus a push wake when a message or a call comes ([`../mobile/push-notifications.md`](../mobile/push-notifications.md)).
 
 While it is *Push*, the pane adds the push rows (`PushWakeRows`, where `Capabilities.pushNotifications` is set:
-Android; P8 there):
+Android):
 
 | Row                 | Control                                   | Source                                                          |
 |---------------------|-------------------------------------------|-----------------------------------------------------------------|
 | Push wakes          | status text                               | `AndroidPushManager.status`, the endpoint's host                |
 | Push method         | chips: Automatic / FCM / UnifiedPush      | `PushPrefs.provider`; play build only                           |
-| Push gateway        | radio list: Automatic + each gateway      | `PushPrefs.preferredGatewayId`, `push.gateways` for the method  |
+| Firebase project    | radio list: Automatic + each project      | `PushPrefs.preferredProjectId`, `push.gateways`; FCM only       |
 | UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
 | Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
 
@@ -212,11 +211,11 @@ Split into three sub-pages:
 
 1. **Members** — admin roster (see `04` S9).
 2. **Devices** — self-service devices/account.
-3. **Push gateway** — desktop only (`Capabilities.pushGateway`): whether this device wakes the network's phones,
-   what it forwarded and its last failure; Firebase set up through a form (the four public identifiers, filled in
-   by hand or from `google-services.json`, and the service-account key, pasted or picked, kept in the OS keyring),
-   or UnifiedPush only; "Remove Firebase" and "Turn off" confirm first
-   ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) P8).
+3. **Push gateway** — desktop only (`Capabilities.pushGateway`): whether this device wakes the network's phones
+   through Firebase, what it forwarded and its last failure; set up through a form (the four public identifiers,
+   filled in by hand or from `google-services.json`, and the service-account key, pasted or picked, kept in the OS
+   keyring), which Google checks on saving; "Turn off" confirms first. Forwarding UnifiedPush is the "Wake UnifiedPush
+   phones" switch in Advanced ([`../mobile/push-notifications.md`](../mobile/push-notifications.md) §2).
 4. **Advanced** — the generic renderer below.
 
 ---

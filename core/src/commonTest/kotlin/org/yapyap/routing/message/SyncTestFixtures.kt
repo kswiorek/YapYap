@@ -51,7 +51,7 @@ import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.NoopMessageCarrier
-import org.yapyap.testfixtures.RecordingPushWakeDispatcher
+import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -234,7 +234,7 @@ internal class SyncRoutingStack(
     val systemSender: SystemSender,
     val torLinkKeeper: LinkKeeper,
     val webRtcLinkKeeper: LinkKeeper,
-    val pushWakes: RecordingPushWakeDispatcher,
+    val pushWakes: RecordingPushWakes,
 )
 
 internal fun buildSyncRoutingStack(
@@ -287,7 +287,7 @@ internal fun buildSyncRoutingStack(
         linkKeeper = torLinkKeeper,
         relaySelection = NoRelaySelection,
     )
-    val pushWakes = RecordingPushWakeDispatcher()
+    val pushWakes = RecordingPushWakes()
     val outboundMessenger = OutboundMessenger(
         ctx,
         outboxProcessor = outboxProcessor,

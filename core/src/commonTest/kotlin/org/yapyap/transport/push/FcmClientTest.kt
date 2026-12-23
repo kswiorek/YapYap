@@ -15,9 +15,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -33,7 +31,7 @@ import kotlin.time.Duration.Companion.seconds
 /** FCM HTTP v1 against a fake Google: the OAuth2 exchange, the token cache, the wake message and the error map. */
 class FcmClientTest {
 
-    private val target = PushTarget.Fcm(PeerId("gateway-device"), "fcm-registration-token-of-the-phone")
+    private val target = PushTarget.Fcm(TEST_PROJECT_ID, "fcm-registration-token-of-the-phone")
 
     /** Google's token endpoint and FCM. Each answers from its queue, then with a fresh token or a sent message. */
     private class FakeGoogle {
@@ -70,8 +68,7 @@ class FcmClientTest {
 
     private suspend fun sendWake(
         account: FcmServiceAccount? = null,
-        urgency: PushWakeUrgency = PushWakeUrgency.MESSAGE,
-    ): PushSendResult = client.sendWake(account ?: testServiceAccount(), target, urgency, 1.hours)
+    ): PushSendResult = client.sendWake(account ?: testServiceAccount(), target, 1.hours)
 
     private fun fcmError(code: Int, status: String, errorCode: String? = null, message: String = "refused"): String {
         val details = if (errorCode == null) "" else
@@ -206,7 +203,7 @@ class FcmClientTest {
 
     @Test
     fun sendWake_message_postsAHighPriorityDataOnlyWake() = runTest {
-        sendWake(urgency = PushWakeUrgency.MESSAGE)
+        sendWake()
 
         val request = google.sendRequests.single()
         assertEquals("/v1/projects/$TEST_PROJECT_ID/messages:send", request.url.encodedPath)
@@ -214,17 +211,33 @@ class FcmClientTest {
         assertEquals(target.token, message["token"]!!.jsonPrimitive.content)
         assertEquals("HIGH", message["android"]!!.jsonObject["priority"]!!.jsonPrimitive.content)
         assertEquals("3600s", message["android"]!!.jsonObject["ttl"]!!.jsonPrimitive.content)
-        assertEquals(JsonObject(mapOf("v" to JsonPrimitive("1"), "u" to JsonPrimitive("m"))), message["data"])
+        assertEquals(JsonObject(mapOf("v" to JsonPrimitive("1"))), message["data"])
         assertNull(message["notification"], "a data-only message")
     }
 
     @Test
-    fun sendWake_call_carriesTheCallMarkerAndItsTtl() = runTest {
-        client.sendWake(testServiceAccount(), target, PushWakeUrgency.CALL, 60.seconds)
+    fun sendWake_keyOfAnotherProject_sendsForThePhonesProject() = runTest {
+        client.sendWake(testServiceAccount(), PushTarget.Fcm("alices-project", "token"), 1.hours)
 
-        val message = bodyJson(google.sendRequests.single())["message"]!!.jsonObject
-        assertEquals("c", message["data"]!!.jsonObject["u"]!!.jsonPrimitive.content)
-        assertEquals("60s", message["android"]!!.jsonObject["ttl"]!!.jsonPrimitive.content)
+        assertEquals("/v1/projects/alices-project/messages:send", google.sendRequests.single().url.encodedPath)
+    }
+
+    @Test
+    fun checkAccess_asksFcmToValidateOnly_andNamesNoPhone() = runTest {
+        assertEquals(PushSendResult.Delivered, client.checkAccess(testServiceAccount(), "alices-project"))
+
+        val request = google.sendRequests.single()
+        val body = bodyJson(request)
+        assertEquals("/v1/projects/alices-project/messages:send", request.url.encodedPath)
+        assertEquals("true", body["validate_only"]!!.jsonPrimitive.content)
+        assertNull(body["message"]!!.jsonObject["token"])
+    }
+
+    @Test
+    fun checkAccess_roleMissing_returnsAuthFailed() = runTest {
+        google.sendAnswers += HttpStatusCode.Forbidden to fcmError(403, "PERMISSION_DENIED")
+
+        assertEquals(PushSendResult.AuthFailed, client.checkAccess(testServiceAccount(), "alices-project"))
     }
 
     @Test
@@ -232,10 +245,10 @@ class FcmClientTest {
         val account = testServiceAccount()
 
         assertFailsWith<IllegalArgumentException> {
-            client.sendWake(account, target, PushWakeUrgency.MESSAGE, (-1).seconds)
+            client.sendWake(account, target, (-1).seconds)
         }
         assertFailsWith<IllegalArgumentException> {
-            client.sendWake(account, target, PushWakeUrgency.MESSAGE, 29.days)
+            client.sendWake(account, target, 29.days)
         }
     }
 

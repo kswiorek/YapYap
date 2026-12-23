@@ -78,8 +78,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   DAGs (all messages flow through them);
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
   onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `push/` sets this device up as a
-  push gateway (keyring keys plus its `SetDeviceServices` entry) and, through `PushGatewayBootstrap` in every node
-  mode, applies a one-time import file at start and reconciles the entry with the keyring
+  push gateway (the keyring key plus its `SetDeviceServices` entry, which `DeviceServicesPublisher` keeps in step with
+  the keyring)
 - **Key files**: `OrchestratorRuntime.kt`, `DagEngine.kt`, `fold/`, `pipeline/`, `onboarding/`, `sync/`, `runtime/`
 
 ### Router (`org.yapyap.routing.*`)
@@ -89,8 +89,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   files, calls, and `pushGateway`: this device's gateway stats and credential reload);
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
-  request/retry/payload; `push/` wakes offline devices by push (`PushWakeDispatcher`) and, on a gateway node,
-  forwards wakes to FCM or WebPush (`PushGatewayService`)
+  request/retry/payload; `push/` wakes offline devices by push (`PushWakes`, on the candidate loop syncs and files
+  use) and, as a gateway, forwards wakes to FCM or WebPush (`PushGatewayService`)
 - **Key files**: `Router.kt`, `outbound/`, `inbound/`, `sync/`, `DefaultRouter.kt`
 
 ### Transports (`org.yapyap.transport.*`)
@@ -98,7 +98,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/transport/`
 - **Purpose**: `SessionTransport<K>` implementations — Tor (long-lived streams via kmp-tor) and WebRTC (data channels
   via the Ktor WebRTC client, signaling over Tor). Beside them, the push senders (`transport/push`: `FcmClient` for
-  FCM HTTP v1, `WebPushClient` for WebPush with RFC 8291 encryption and VAPID), which post one wake per call over
+  FCM HTTP v1, `WebPushClient` for WebPush with RFC 8291 encryption, to public addresses only), which post one wake per call over
   Ktor's HTTP client; the router's push engine (`routing/push`) uses them
 
 ### Protocol (`org.yapyap.protocol.*`)
@@ -161,8 +161,8 @@ no content and only boots a sleeping phone to pull, so a lost wake is made up by
 - **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
   encrypted at-rest storage
 - **Push services** (optional, `docs/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push
-  gateway with its own Firebase project, and WebPush endpoints of UnifiedPush distributors (ntfy, Sunup and others),
-  posted by a gateway with its VAPID key or by the sender directly. Both carry only a wake marker; nothing depends on
+  gateway with a Firebase project, and WebPush endpoints of UnifiedPush distributors (ntfy, Sunup and others), posted
+  by any linked desktop or relay. Both carry only a wake marker; nothing depends on
   them (`.maister/docs/standards/global/design-constraints.md`)
 
 ## Database Schema

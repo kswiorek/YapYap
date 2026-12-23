@@ -1,6 +1,5 @@
 package org.yapyap.routing.router
 
-import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.routing.link.LinkKeeperConfig
 import org.yapyap.transport.push.FCM_MAX_TTL
 import kotlin.time.Duration
@@ -266,36 +265,36 @@ internal data class RouterConfig(
     /** Fraction of [relayStoragePledgeBytes] that relayed files may use; relayed messages get the rest. */
     val fileRelayShare: Double = 0.8,
     /**
-     * Push wakes, sender side (docs/mobile/push-notifications.md): an offline device is woken for messages at most
-     * once per this window, however many messages it is sent. A woken device opens its own link to us, and from then
-     * on it isn't woken at all. So the window covers the time from a wake to that link: in the P0 spike the woken
-     * phone's link came up about 4.6 s after the wake, and its own onion was online after at most 16 s (real-phone
-     * timings: P9 Status). Each send is also abandoned when its window ends, since the next wake would carry the same
-     * news.
+     * Push wakes (docs/mobile/push-notifications.md §1.2): how long a linked desktop of the account has to confirm a
+     * message before its phones are woken for it.
      */
-    val pushWakeMessageCoalesce: Duration = 30.seconds,
+    val pushDesktopAckWait: Duration = 10.seconds,
+    /** Push wakes: a request to a provider unanswered this long moves on to the next one. */
+    val pushWakeMessageAttemptTimeout: Duration = 30.seconds,
+    /** [pushWakeMessageAttemptTimeout] for a ringing call. */
+    val pushWakeCallAttemptTimeout: Duration = 5.seconds,
+    /** Push wakes: a phone not heard from this long after its push was accepted counts as not reached by it. */
+    val pushWakeMessageArrivalWait: Duration = 60.seconds,
+    /** [pushWakeMessageArrivalWait] for a ringing call. */
+    val pushWakeCallArrivalWait: Duration = 15.seconds,
+    /** Push wakes: wait before a call's wake that no provider took is tried again; a message's uses [candidateRetryDelay]. */
+    val pushWakeCallRetryDelay: Duration = 5.seconds,
     /**
-     * [pushWakeMessageCoalesce] for a ringing call. Kept apart from the message window, so a call always gets
-     * through a message's wake.
+     * How long phones are being woken for a call. It rings for the orchestrator's `callRingWindow`, after which a wake
+     * is no use (checked in `wiring/ConfigInvariants`).
      */
-    val pushWakeCallCoalesce: Duration = 5.seconds,
-    /**
-     * Push gateway side: a device is woken through this gateway at most once per this window, whichever members
-     * asked. Shorter than the senders' [pushWakeMessageCoalesce], so Tor's varying delay never makes a sender's next
-     * wake look early here. Each send is abandoned when its window ends.
-     */
-    val pushGatewayMessageCoalesce: Duration = 15.seconds,
-    /** [pushGatewayMessageCoalesce] for a ringing call. */
-    val pushGatewayCallCoalesce: Duration = 3.seconds,
-    /** Push gateway: wakes being sent to FCM or a WebPush endpoint at once. */
+    val pushWakeCallWindow: Duration = 45.seconds,
+    /** Push provider: a phone pushed to within this window is not pushed to again, whoever asks. */
+    val pushGatewayCoalesce: Duration = 5.seconds,
+    /** Push provider: how long the push service may take to answer. */
+    val pushGatewaySendTimeout: Duration = 20.seconds,
+    /** Push provider: pushes being sent to FCM or a WebPush endpoint at once. */
     val pushGatewayMaxInFlight: Int = 8,
     /**
-     * How long a push service holds a call's wake for a device it cannot reach. A call rings for the
-     * orchestrator's `callRingWindow` after it starts, so a wake held longer would wake the device to a call that no
-     * longer rings (checked in `wiring/ConfigInvariants`). A message's wake is held as long as the message lives
-     * ([binaryEnvelopeLifetime]).
+     * Whether this device pushes to phones that use UnifiedPush when another member asks. A user setting; phones start
+     * with it off (`wiring/runtimeDefaultsFor`). The push server sees the address of the device that posts.
      */
-    val pushWakeCallTtl: Duration = 45.seconds,
+    val forwardUnifiedPush: Boolean = true,
 ) {
     init {
         require(binaryEnvelopeLifetime > Duration.ZERO) { "binaryEnvelopeLifetime must be > 0" }
@@ -370,12 +369,16 @@ internal data class RouterConfig(
         require(fileRelayIdleTtl < fileTransferTtl) { "fileRelayIdleTtl must be shorter than the transfer TTL" }
         require(relayStoragePledgeBytes > 0) { "relayStoragePledgeBytes must be > 0" }
         require(fileRelayShare > 0.0 && fileRelayShare < 1.0) { "fileRelayShare must be in (0, 1)" }
-        require(pushWakeMessageCoalesce > Duration.ZERO) { "pushWakeMessageCoalesce must be > 0" }
-        require(pushWakeCallCoalesce > Duration.ZERO) { "pushWakeCallCoalesce must be > 0" }
-        require(pushGatewayMessageCoalesce > Duration.ZERO) { "pushGatewayMessageCoalesce must be > 0" }
-        require(pushGatewayCallCoalesce > Duration.ZERO) { "pushGatewayCallCoalesce must be > 0" }
+        require(pushDesktopAckWait >= Duration.ZERO) { "pushDesktopAckWait must be >= 0" }
+        require(pushWakeMessageAttemptTimeout > Duration.ZERO) { "pushWakeMessageAttemptTimeout must be > 0" }
+        require(pushWakeCallAttemptTimeout > Duration.ZERO) { "pushWakeCallAttemptTimeout must be > 0" }
+        require(pushWakeMessageArrivalWait > Duration.ZERO) { "pushWakeMessageArrivalWait must be > 0" }
+        require(pushWakeCallArrivalWait > Duration.ZERO) { "pushWakeCallArrivalWait must be > 0" }
+        require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
+        require(pushWakeCallWindow > Duration.ZERO) { "pushWakeCallWindow must be > 0" }
+        require(pushGatewayCoalesce >= Duration.ZERO) { "pushGatewayCoalesce must be >= 0" }
+        require(pushGatewaySendTimeout > Duration.ZERO) { "pushGatewaySendTimeout must be > 0" }
         require(pushGatewayMaxInFlight > 0) { "pushGatewayMaxInFlight must be > 0" }
-        require(pushWakeCallTtl > Duration.ZERO) { "pushWakeCallTtl must be > 0" }
     }
 
     /** The wait before a candidate request asked [attempts] times is looked at again (see [candidateRetryDelay]). */
@@ -383,26 +386,12 @@ internal data class RouterConfig(
         // Capped shift: an id nobody can serve keeps counting attempts, and an Int shift past 30 overflows.
         (candidateRetryDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(candidateMaxRetryDelay)
 
-    /** The sender's wake window for [urgency]: [pushWakeMessageCoalesce] or [pushWakeCallCoalesce]. */
-    fun pushWakeCoalesce(urgency: PushWakeUrgency): Duration = when (urgency) {
-        PushWakeUrgency.MESSAGE -> pushWakeMessageCoalesce
-        PushWakeUrgency.CALL -> pushWakeCallCoalesce
-    }
-
-    /** The push gateway's window for [urgency]: [pushGatewayMessageCoalesce] or [pushGatewayCallCoalesce]. */
-    fun pushGatewayCoalesce(urgency: PushWakeUrgency): Duration = when (urgency) {
-        PushWakeUrgency.MESSAGE -> pushGatewayMessageCoalesce
-        PushWakeUrgency.CALL -> pushGatewayCallCoalesce
-    }
-
     /**
-     * How long a push service holds a wake for [urgency]: the message's lifetime, or [pushWakeCallTtl]. Capped at
-     * FCM's maximum, which the FCM sender requires; a WebPush send gets the same value.
+     * How long a push service holds a push for a phone it can't reach: as long as a message lives, for a call too, or
+     * the service could tell the two apart. Capped at FCM's maximum, which the FCM sender requires.
      */
-    fun pushWakeTtl(urgency: PushWakeUrgency): Duration = when (urgency) {
-        PushWakeUrgency.MESSAGE -> binaryEnvelopeLifetime
-        PushWakeUrgency.CALL -> pushWakeCallTtl
-    }.coerceAtMost(FCM_MAX_TTL)
+    val pushWakeTtl: Duration
+        get() = binaryEnvelopeLifetime.coerceAtMost(FCM_MAX_TTL)
 
     /** Bytes of relayed file ciphertext this device admits ([fileRelayShare] of the pledge). */
     val fileRelayBudgetBytes: Long

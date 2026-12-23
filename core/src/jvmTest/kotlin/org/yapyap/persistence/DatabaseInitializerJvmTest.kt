@@ -71,6 +71,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
+        exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
         exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
         exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
         exec(
@@ -186,6 +187,7 @@ class DatabaseInitializerJvmTest {
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
         assertEquals(1L, longPragma("foreign_keys"))
         assertEquals(1L, count("SELECT count(*) FROM device_services"))
+        assertEquals(0L, count("SELECT count(push_wake) FROM outbox"))
         exec("INSERT INTO device_push_targets (device_id, target_kind, token_or_endpoint) VALUES ('d', 1, 'token')")
         assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
     }
@@ -209,9 +211,10 @@ class DatabaseInitializerJvmTest {
         )
     }
 
-    /** Undoes migration 9 on a current store: the push target table goes. */
+    /** Undoes migration 9 on a current store: the push target table and the outbox's wake mark go. */
     private fun revertPushTargets() {
         exec("DROP TABLE device_push_targets")
+        exec("ALTER TABLE outbox DROP COLUMN push_wake")
     }
 
     /** Undoes migration 8 on a current store: the device services table goes. */

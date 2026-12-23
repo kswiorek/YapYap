@@ -14,9 +14,9 @@ class ConnectorUnifiedPushBridge(private val context: Context) : UnifiedPushBrid
     override fun defaultDistributor(): String? =
         (UnifiedPush.resolveDefaultDistributor(context) as? ResolvedDistributor.Found)?.packageName
 
-    override fun register(distributor: String, vapidPublicKey: String?) {
+    override fun register(distributor: String) {
         UnifiedPush.saveDistributor(context, distributor)
-        UnifiedPush.register(context, vapid = vapidPublicKey)
+        UnifiedPush.register(context)
     }
 
     override fun unregister() {

@@ -26,7 +26,6 @@ class PushRegistrationFileTest {
             fcmConfig = PROJECT_A,
             unifiedPush = UnifiedPushRegistration(
                 distributor = NTFY,
-                vapidPublicKey = VAPID_KEY,
                 endpoint = endpoint("https://ntfy.sh/upA"),
                 failure = FailedReason.NETWORK,
             ),

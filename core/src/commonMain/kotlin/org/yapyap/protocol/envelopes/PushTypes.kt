@@ -2,7 +2,6 @@ package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
-import org.yapyap.protocol.PeerId
 
 // Push vocabulary (docs/mobile/push-notifications.md). The bounds are decode bounds, part of the format.
 
@@ -21,7 +20,7 @@ internal const val MAX_PUSH_TARGET_BYTES: Int = 8192
 /** Decode bound for [SystemPayload.PushWake.sealedPayload]. */
 internal const val MAX_PUSH_SEALED_PAYLOAD_BYTES: Int = 4096
 
-/** An uncompressed P-256 point (a WebPush `p256dh` key, a VAPID public key): `0x04` and two 32-byte coordinates. */
+/** An uncompressed P-256 point (a WebPush `p256dh` key): `0x04` and two 32-byte coordinates. */
 internal const val P256_UNCOMPRESSED_POINT_BYTES: Int = 65
 
 /** The WebPush `auth` secret (RFC 8291). */
@@ -74,8 +73,8 @@ internal enum class PushTargetKind(val wireValue: Byte) {
 }
 
 /**
- * Where a device is woken, carried by [GlobalEventPayload.SetPushTarget]. A sender never sees a raw FCM token
- * in a wake: it sends `PushWake` to the gateway the target names, which looks the token up on the chain.
+ * Where a device is woken, carried by [GlobalEventPayload.SetPushTarget]. It names no provider: any that can reach
+ * the target may push to it, and looks it up on the chain itself.
  *
  * Wire form: the kind byte, then the body as a length-prefixed byte array, so a decoder keeps the body of a kind
  * it does not know ([Unknown]) and writes it back unchanged.
@@ -85,50 +84,50 @@ internal enum class PushTargetKind(val wireValue: Byte) {
 internal sealed interface PushTarget {
     val kindWire: Byte
 
-    /** The gateway this target routes through, or null when its senders post to the endpoint directly. */
-    val gatewayDeviceId: PeerId?
-
     /** The body: what follows the kind byte and the length. */
     fun encodeBody(): ByteArray
 
-    /** Woken through FCM by the push gateway [gatewayDeviceId], which holds the Firebase project's key. */
-    data class Fcm(override val gatewayDeviceId: PeerId, val token: String) : PushTarget {
+    /**
+     * Woken through FCM with [token], which Google issued under the Firebase project [projectId]. Every device that
+     * offers that project ([DeviceService.PushGateway]) can push to it.
+     */
+    data class Fcm(val projectId: String, val token: String) : PushTarget {
         override val kindWire: Byte = PushTargetKind.FCM.wireValue
 
         init {
+            requirePushText("projectId", projectId, MAX_PUSH_CONFIG_FIELD_BYTES)
             requirePushText("token", token, MAX_PUSH_TOKEN_BYTES)
         }
 
         override fun encodeBody(): ByteArray {
-            val writer = ByteWriter(4 + token.length)
-            writer.writePeerId(gatewayDeviceId)
+            val writer = ByteWriter(8 + projectId.length + token.length)
+            writer.writeString(projectId)
             writer.writeString(token)
             return writer.toByteArray()
         }
 
-        override fun toString(): String = "Fcm(gatewayDeviceId=$gatewayDeviceId, token of ${token.length} chars)"
+        override fun toString(): String = "Fcm(projectId=$projectId, token of ${token.length} chars)"
 
         companion object {
             fun decodeBody(body: ByteArray): Fcm {
                 val reader = ByteReader(body)
-                val gatewayDeviceId = reader.readPeerId()
+                val projectId = reader.readBoundedString(MAX_PUSH_CONFIG_FIELD_BYTES)
                 val token = reader.readBoundedString(MAX_PUSH_TOKEN_BYTES)
                 reader.requireFullyRead()
-                return Fcm(gatewayDeviceId, token)
+                return Fcm(projectId, token)
             }
         }
     }
 
     /**
      * Woken through a UnifiedPush distributor's WebPush endpoint (RFC 8030), with the payload encrypted to
-     * [p256dhPublicKey] and [authSecret] (RFC 8291). The sender posts to the endpoint itself, or through the
-     * push gateway [gatewayDeviceId] when the target names one (a VAPID endpoint, hiding the sender's address).
+     * [p256dhPublicKey] and [authSecret] (RFC 8291). Posted to by any device that forwards UnifiedPush, never by a
+     * sender that doesn't, whose address the push server would learn.
      */
     class UnifiedPush(
         val endpointUrl: String,
         p256dhPublicKey: ByteArray,
         authSecret: ByteArray,
-        override val gatewayDeviceId: PeerId? = null,
     ) : PushTarget {
         override val kindWire: Byte = PushTargetKind.UNIFIED_PUSH.wireValue
 
@@ -151,7 +150,6 @@ internal sealed interface PushTarget {
             writer.writeString(endpointUrl)
             writer.writeByteArray(p256dhPublicKey)
             writer.writeByteArray(authSecret)
-            writer.writeNullableString(gatewayDeviceId?.id)
             return writer.toByteArray()
         }
 
@@ -159,18 +157,16 @@ internal sealed interface PushTarget {
             other is UnifiedPush &&
                     endpointUrl == other.endpointUrl &&
                     p256dhPublicKey.contentEquals(other.p256dhPublicKey) &&
-                    authSecret.contentEquals(other.authSecret) &&
-                    gatewayDeviceId == other.gatewayDeviceId
+                    authSecret.contentEquals(other.authSecret)
 
         override fun hashCode(): Int {
             var result = endpointUrl.hashCode()
             result = 31 * result + p256dhPublicKey.contentHashCode()
             result = 31 * result + authSecret.contentHashCode()
-            result = 31 * result + (gatewayDeviceId?.hashCode() ?: 0)
             return result
         }
 
-        override fun toString(): String = "UnifiedPush(gatewayDeviceId=$gatewayDeviceId)"
+        override fun toString(): String = "UnifiedPush"
 
         companion object {
             fun decodeBody(body: ByteArray): UnifiedPush {
@@ -178,9 +174,8 @@ internal sealed interface PushTarget {
                 val endpointUrl = reader.readBoundedString(MAX_PUSH_ENDPOINT_BYTES)
                 val p256dhPublicKey = reader.readByteArray(P256_UNCOMPRESSED_POINT_BYTES)
                 val authSecret = reader.readByteArray(WEB_PUSH_AUTH_SECRET_BYTES)
-                val gatewayDeviceId = reader.readNullableString()?.let { PeerId(it) }
                 reader.requireFullyRead()
-                return UnifiedPush(endpointUrl, p256dhPublicKey, authSecret, gatewayDeviceId)
+                return UnifiedPush(endpointUrl, p256dhPublicKey, authSecret)
             }
         }
     }
@@ -190,8 +185,6 @@ internal sealed interface PushTarget {
      * build one. Its body is kept so the event encodes back unchanged.
      */
     class Unknown(override val kindWire: Byte, body: ByteArray) : PushTarget {
-        override val gatewayDeviceId: PeerId? get() = null
-
         private val body: ByteArray = body.copyOf()
 
         init {
@@ -227,26 +220,6 @@ internal sealed interface PushTarget {
                 PushTargetKind.UNIFIED_PUSH -> UnifiedPush.decodeBody(body)
                 null -> Unknown(kindWire, body)
             }
-    }
-}
-
-/** What a [SystemPayload.PushWake] wakes the device for: a user-visible message or a ringing call. */
-public enum class PushWakeUrgency {
-    MESSAGE,
-    CALL;
-
-    internal val wireValue: Byte
-        get() = when (this) {
-            MESSAGE -> 1
-            CALL -> 2
-        }
-
-    internal companion object {
-        fun fromWireValue(value: Byte): PushWakeUrgency = when (value) {
-            1.toByte() -> MESSAGE
-            2.toByte() -> CALL
-            else -> error("Unsupported push wake urgency wire value: $value")
-        }
     }
 }
 

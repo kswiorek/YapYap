@@ -7,12 +7,11 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
 
 val PROJECT_A = FcmClientConfig("project-a", "1:111:android:aaa", "AIza-a", "111")
 val PROJECT_B = FcmClientConfig("project-b", "1:222:android:bbb", "AIza-b", "222")
-const val VAPID_KEY = "BVapidKeyOfTheGatewayAsUnpaddedBase64UrlOfTheUncompressedPointEightySevenCharsLong12345"
 const val NTFY = "io.heckel.ntfy"
 const val SUNUP = "org.unifiedpush.distributor.sunup"
 
-fun gateway(id: String, fcm: FcmClientConfig? = null, vapid: String? = null): PushGatewayView =
-    PushGatewayView(PeerId(id), AccountId("owner-$id"), "Owner $id", fcm, vapid)
+fun gateway(id: String, fcm: FcmClientConfig): PushGatewayView =
+    PushGatewayView(PeerId(id), AccountId("owner-$id"), "Owner $id", fcm)
 
 fun endpoint(url: String): UnifiedPushEndpoint = UnifiedPushEndpoint(url, ByteArray(65) { 4 }, ByteArray(16) { 1 })
 
@@ -50,7 +49,7 @@ class FakeUnifiedPushBridge(
     var installed: List<String> = listOf(NTFY),
     var default: String? = installed.singleOrNull(),
 ) : UnifiedPushBridge {
-    val registrations = mutableListOf<Pair<String, String?>>()
+    val registrations = mutableListOf<String>()
     var unregisters = 0
         private set
 
@@ -58,8 +57,8 @@ class FakeUnifiedPushBridge(
 
     override fun defaultDistributor(): String? = default
 
-    override fun register(distributor: String, vapidPublicKey: String?) {
-        registrations += distributor to vapidPublicKey
+    override fun register(distributor: String) {
+        registrations += distributor
     }
 
     override fun unregister() {

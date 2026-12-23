@@ -61,11 +61,12 @@ CREATE TABLE signed_prekeys (
 );
 
 -- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token or the
--- WebPush endpoint, by `target_kind` (the PushTarget kind byte); the WebPush keys are set only for UnifiedPush.
+-- WebPush endpoint, by `target_kind` (the PushTarget kind byte); `project_id` is set only for FCM, the WebPush keys
+-- only for UnifiedPush.
 CREATE TABLE device_push_targets (
     device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
     target_kind INTEGER NOT NULL,
-    gateway_device_id TEXT AS PeerId,
+    project_id TEXT,
     token_or_endpoint TEXT NOT NULL,
     p256dh_pub_key BLOB,
     auth_secret BLOB,
@@ -303,7 +304,7 @@ putDevicePushTarget:
 INSERT OR REPLACE INTO device_push_targets (
     device_id,
     target_kind,
-    gateway_device_id,
+    project_id,
     token_or_endpoint,
     p256dh_pub_key,
     auth_secret

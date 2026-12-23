@@ -40,8 +40,6 @@ class GuiApiBoundaryTest {
         "org.yapyap.protocol.envelopes.MediaSize",
         "org.yapyap.protocol.envelopes.MessageAttachment",
         "org.yapyap.protocol.envelopes.FcmClientConfig",
-        "org.yapyap.protocol.envelopes.PushWakeUrgency",
-        "org.yapyap.transport.push.PushWakeMarker",
         "org.yapyap.orchestrator.BootProgress",
         "org.yapyap.orchestrator.BootPhase",
         "org.yapyap.orchestrator.NodeMode",

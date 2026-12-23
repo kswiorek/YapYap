@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
@@ -180,6 +181,14 @@ internal sealed interface InboundHandleResult {
         val reason: PacketNackReason,
         override val sideEffects: List<InboundSideEffect> = emptyList(),
     ) : InboundHandleResult
+
+    /**
+     * What the sender is answered depends on work that takes a while: [answer] runs off the inbound path, and what it
+     * returns is answered then. A duplicate that comes meanwhile gets no answer.
+     */
+    class Later(val answer: suspend () -> InboundHandleResult) : InboundHandleResult {
+        override val sideEffects: List<InboundSideEffect> get() = emptyList()
+    }
 }
 
 /** How a tagged outbox entry left the outbox ([org.yapyap.routing.outbound.OutboxProcessor.outcomes]). */
@@ -272,8 +281,17 @@ internal interface DeviceDirectory {
     /** The endpoint the device declared (chain AddDevice or intro), or null when the device is unknown. */
     suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint?
 
+    /** The device's type, or null when the device is unknown. */
+    suspend fun getDeviceType(deviceId: PeerId): DeviceType?
+
     /** The device's push target from the chain, or null when it has none this version can use. */
     suspend fun getPushTarget(deviceId: PeerId): PushTarget?
+
+    /**
+     * The devices that may be able to push to [target], this one included: for FCM those that offer its Firebase
+     * project, for UnifiedPush every non-banned desktop and headless device, since forwarding is not announced.
+     */
+    suspend fun getPushProviders(target: PushTarget): List<PeerId>
 
     /**
      * Relay admission (docs/envelope-redesign.md §3.2): a device we know, whose own status and whose

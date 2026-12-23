@@ -80,7 +80,7 @@ class GlobalFoldDeviceServicesTest {
     )
 
     private fun gateway(projectId: String = "yapyap-push") = GlobalEventPayload.SetDeviceServices(
-        listOf(DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"), null)),
+        listOf(DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"))),
     )
 
     private class World(val chain: Chain, val genesisId: MessageId)

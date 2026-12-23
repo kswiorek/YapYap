@@ -18,7 +18,6 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.PushWakeUrgency
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -60,17 +59,23 @@ internal class DefaultFcmClient(
     override suspend fun sendWake(
         account: FcmServiceAccount,
         target: PushTarget.Fcm,
-        urgency: PushWakeUrgency,
         ttl: Duration,
     ): PushSendResult {
         require(ttl >= Duration.ZERO && ttl <= FCM_MAX_TTL) { "FCM ttl must be within 0..$FCM_MAX_TTL" }
-        val message = message(target, urgency, ttl).toString()
-        val refused = when (val first = attempt(account, message)) {
+        return send(account, target.projectId, wakeOf(target, ttl))
+    }
+
+    override suspend fun checkAccess(account: FcmServiceAccount, projectId: String): PushSendResult =
+        send(account, projectId, ACCESS_CHECK)
+
+    private suspend fun send(account: FcmServiceAccount, projectId: String, body: JsonObject): PushSendResult {
+        val message = body.toString()
+        val refused = when (val first = attempt(account, projectId, message)) {
             is Attempt.Done -> return first.result
             is Attempt.Unauthorized -> first.token
         }
         forget(refused)
-        return when (val second = attempt(account, message)) {
+        return when (val second = attempt(account, projectId, message)) {
             is Attempt.Done -> second.result
             is Attempt.Unauthorized -> {
                 forget(second.token)
@@ -79,13 +84,13 @@ internal class DefaultFcmClient(
         }
     }
 
-    private suspend fun attempt(account: FcmServiceAccount, message: String): Attempt {
+    private suspend fun attempt(account: FcmServiceAccount, projectId: String, message: String): Attempt {
         val token = when (val outcome = accessToken(account)) {
             is TokenOutcome.Ready -> outcome.token
             is TokenOutcome.Failed -> return Attempt.Done(outcome.result)
         }
         val exchange = pushHttpExchange {
-            http.post(sendUrl(account.projectId)) {
+            http.post(sendUrl(projectId)) {
                 header(HttpHeaders.Authorization, "Bearer ${token.value}")
                 setBody(TextContent(message, ContentType.Application.Json))
             }
@@ -151,7 +156,7 @@ internal class DefaultFcmClient(
         return AccessToken(account, value, issuedAt + expiresIn.seconds)
     }
 
-    private fun message(target: PushTarget.Fcm, urgency: PushWakeUrgency, ttl: Duration): JsonObject =
+    private fun wakeOf(target: PushTarget.Fcm, ttl: Duration): JsonObject =
         buildJsonObject {
             putJsonObject("message") {
                 put("token", target.token)
@@ -159,7 +164,7 @@ internal class DefaultFcmClient(
                     put("priority", "HIGH")
                     put("ttl", "${ttl.inWholeSeconds}s")
                 }
-                put("data", PushWakeMarker.json(urgency))
+                put("data", PushWakeMarker.json)
             }
         }
 
@@ -196,6 +201,15 @@ internal class DefaultFcmClient(
 
         /** Google's longest assertion lifetime: `exp` at most an hour after `iat`. */
         private val ASSERTION_LIFETIME: Duration = 1.hours
+
+        /** A message to a topic nobody subscribes to, which FCM only checks: it needs the right to send, and no token. */
+        private val ACCESS_CHECK: JsonObject = buildJsonObject {
+            put("validate_only", true)
+            putJsonObject("message") {
+                put("topic", "yapyap-access-check")
+                put("data", PushWakeMarker.json)
+            }
+        }
 
         private val RS256_HEADER: JsonObject = buildJsonObject {
             put("alg", "RS256")

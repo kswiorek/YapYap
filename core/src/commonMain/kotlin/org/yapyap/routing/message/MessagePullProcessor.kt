@@ -99,7 +99,8 @@ private class MessagePullStrategy(
     override suspend fun idsWithCandidate(device: PeerId): List<SyncId> =
         ctx.devices.getAccountIdForDevice(device)?.let { syncs.syncsWithCandidate(it) }.orEmpty()
 
-    override fun retryDelay(attempts: Int): Duration = ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
+    override fun retryDelay(id: SyncId, attempts: Int): Duration =
+        ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: SyncId): Boolean = syncs.syncRequest(id) != null
 

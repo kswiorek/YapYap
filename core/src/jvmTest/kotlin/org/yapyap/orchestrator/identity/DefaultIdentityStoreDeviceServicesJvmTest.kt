@@ -52,15 +52,12 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     private fun point(tag: Int) = ByteArray(65) { if (it == 0) 4 else (tag + it).toByte() }
 
     private fun fcmGateway(projectId: String = "yapyap-push") =
-        DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"), null)
+        DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"))
 
-    private fun vapidGateway() = DeviceService.PushGateway(null, point(1))
-
-    private fun unifiedPush(gateway: PeerId?) = PushTarget.UnifiedPush(
+    private fun unifiedPush() = PushTarget.UnifiedPush(
         endpointUrl = "https://push.example/up/abc",
         p256dhPublicKey = point(2),
         authSecret = ByteArray(16) { it.toByte() },
-        gatewayDeviceId = gateway,
     )
 
     @Test
@@ -77,9 +74,9 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
         val store = seededStore()
         store.replaceDeviceServices(peer, listOf(fcmGateway("first")))
 
-        store.replaceDeviceServices(peer, listOf(vapidGateway()))
+        store.replaceDeviceServices(peer, listOf(fcmGateway("another")))
 
-        assertEquals(mapOf(peer to listOf<DeviceService>(vapidGateway())), store.getActiveDeviceServices())
+        assertEquals(mapOf(peer to listOf<DeviceService>(fcmGateway("another"))), store.getActiveDeviceServices())
     }
 
     @Test
@@ -96,11 +93,11 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     fun replaceDeviceServices_twoDevices_areKeyedApart() = runTest {
         val store = seededStore()
 
-        store.replaceDeviceServices(local, listOf(vapidGateway()))
+        store.replaceDeviceServices(local, listOf(fcmGateway("another")))
         store.replaceDeviceServices(peer, listOf(fcmGateway()))
 
         assertEquals(
-            mapOf(local to listOf<DeviceService>(vapidGateway()), peer to listOf<DeviceService>(fcmGateway())),
+            mapOf(local to listOf<DeviceService>(fcmGateway("another")), peer to listOf<DeviceService>(fcmGateway())),
             store.getActiveDeviceServices(),
         )
     }
@@ -126,7 +123,7 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     @Test
     fun setDevicePushTarget_fcm_isReadBack() = runTest {
         val store = seededStore()
-        val target = PushTarget.Fcm(local, "fcm-token")
+        val target = PushTarget.Fcm("yapyap-push", "fcm-token")
 
         store.setDevicePushTarget(peer, target)
 
@@ -134,30 +131,47 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     }
 
     @Test
-    fun setDevicePushTarget_unifiedPushWithAndWithoutGateway_isReadBack() = runTest {
+    fun setDevicePushTarget_unifiedPush_isReadBack() = runTest {
         val store = seededStore()
 
-        store.setDevicePushTarget(peer, unifiedPush(gateway = local))
-        store.setDevicePushTarget(local, unifiedPush(gateway = null))
+        store.setDevicePushTarget(peer, unifiedPush())
 
-        assertEquals(unifiedPush(gateway = local), store.getPushTarget(peer))
-        assertEquals(unifiedPush(gateway = null), store.getPushTarget(local))
+        assertEquals(unifiedPush(), store.getPushTarget(peer))
+        assertNull(store.getPushTarget(local))
+    }
+
+    @Test
+    fun getPushProviders_fcm_areTheDevicesOfferingThatProject() = runTest {
+        val store = seededStore()
+        store.replaceDeviceServices(peer, listOf(fcmGateway()))
+        store.replaceDeviceServices(local, listOf(fcmGateway("another")))
+
+        assertEquals(listOf(peer), store.getPushProviders(PushTarget.Fcm("yapyap-push", "token")))
+        assertTrue(store.getPushProviders(PushTarget.Fcm("nobodys", "token")).isEmpty())
+    }
+
+    @Test
+    fun getPushProviders_unifiedPush_areTheDesktopsAndHeadlessDevices() = runTest {
+        val store = seededStore()
+        connection!!.driver.execute(null, "UPDATE devices SET device_type = 'ANDROID' WHERE device_id = '${peer.id}'", 0)
+
+        assertEquals(listOf(local), store.getPushProviders(unifiedPush()))
     }
 
     @Test
     fun setDevicePushTarget_newTarget_replacesTheOldOne() = runTest {
         val store = seededStore()
-        store.setDevicePushTarget(peer, PushTarget.Fcm(local, "fcm-token"))
+        store.setDevicePushTarget(peer, PushTarget.Fcm("yapyap-push", "fcm-token"))
 
-        store.setDevicePushTarget(peer, unifiedPush(gateway = null))
+        store.setDevicePushTarget(peer, unifiedPush())
 
-        assertEquals(unifiedPush(gateway = null), store.getPushTarget(peer))
+        assertEquals(unifiedPush(), store.getPushTarget(peer))
     }
 
     @Test
     fun setDevicePushTarget_null_clearsTheTarget() = runTest {
         val store = seededStore()
-        store.setDevicePushTarget(peer, PushTarget.Fcm(local, "fcm-token"))
+        store.setDevicePushTarget(peer, PushTarget.Fcm("yapyap-push", "fcm-token"))
 
         store.setDevicePushTarget(peer, null)
 
@@ -167,7 +181,7 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     @Test
     fun setDevicePushTarget_unknownKind_isRefusedAndKeepsTheTarget() = runTest {
         val store = seededStore()
-        val target = PushTarget.Fcm(local, "fcm-token")
+        val target = PushTarget.Fcm("yapyap-push", "fcm-token")
         store.setDevicePushTarget(peer, target)
 
         assertFailsWith<IllegalArgumentException> {
@@ -181,13 +195,13 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     fun tombstoneDevice_deletesItsServicesAndPushTarget() = runTest {
         val store = seededStore()
         store.replaceDeviceServices(peer, listOf(fcmGateway()))
-        store.setDevicePushTarget(peer, PushTarget.Fcm(local, "fcm-token"))
-        store.replaceDeviceServices(local, listOf(vapidGateway()))
+        store.setDevicePushTarget(peer, PushTarget.Fcm("yapyap-push", "fcm-token"))
+        store.replaceDeviceServices(local, listOf(fcmGateway("another")))
 
         store.tombstoneDevice(peer)
 
         assertEquals(IdentityStatus.BANNED, store.getDeviceStatus(peer))
         assertNull(store.getPushTarget(peer))
-        assertEquals(mapOf(local to listOf<DeviceService>(vapidGateway())), store.getActiveDeviceServices())
+        assertEquals(mapOf(local to listOf<DeviceService>(fcmGateway("another"))), store.getActiveDeviceServices())
     }
 }

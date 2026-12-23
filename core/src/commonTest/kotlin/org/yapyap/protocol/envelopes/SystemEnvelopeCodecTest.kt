@@ -242,17 +242,16 @@ class SystemEnvelopeCodecTest {
         assertTrue(SystemPayload.decode(ping) is SystemPayload.Ping)
         val logOff = SystemPayload.LogOff.encode()
         assertTrue(SystemPayload.decode(logOff) is SystemPayload.LogOff)
-        val wake = SystemPayload.PushWake(PeerId("phone"), PushWakeUrgency.MESSAGE).encode()
+        val wake = SystemPayload.PushWake(PeerId("phone")).encode()
         assertTrue(SystemPayload.decode(wake) is SystemPayload.PushWake)
     }
 
     @Test
     fun systemPayload_pushWake_withAndWithoutSealedPayload_roundTrip() {
         for (original in listOf(
-            SystemPayload.PushWake(PeerId("phone"), PushWakeUrgency.MESSAGE),
+            SystemPayload.PushWake(PeerId("phone")),
             SystemPayload.PushWake(
                 PeerId("phone"),
-                PushWakeUrgency.CALL,
                 ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES) { 3 },
             ),
         )) {
@@ -267,29 +266,24 @@ class SystemEnvelopeCodecTest {
     @Test
     fun systemPayload_pushWake_emptyOrOverBoundSealedPayload_refused() {
         assertFailsWith<IllegalArgumentException> {
-            SystemPayload.PushWake(PeerId("phone"), PushWakeUrgency.MESSAGE, ByteArray(0))
+            SystemPayload.PushWake(PeerId("phone"), ByteArray(0))
         }
         assertFailsWith<IllegalArgumentException> {
             SystemPayload.PushWake(
                 PeerId("phone"),
-                PushWakeUrgency.MESSAGE,
                 ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1),
             )
         }
         val writer = ByteWriter(MAX_PUSH_SEALED_PAYLOAD_BYTES + 32)
         writer.writeByte(SystemEnvelopeKind.PUSH_WAKE.wireValue)
         writer.writePeerId(PeerId("phone"))
-        writer.writeByte(PushWakeUrgency.CALL.wireValue)
         writer.writeNullableByteArray(ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1))
         assertFailsWith<IllegalArgumentException> { SystemPayload.decode(writer.toByteArray()) }
     }
 
     @Test
-    fun systemPayload_pushWake_decode_rejectsUnknownUrgencyAndTrailingBytes() {
-        val encoded = SystemPayload.PushWake(PeerId("phone"), PushWakeUrgency.MESSAGE).encode()
-        // layout: kind(1) + device id (u16 length + 5 bytes) + urgency(1) + sealed payload marker(1)
-        val unknownUrgency = encoded.copyOf().also { it[8] = 9 }
-        assertFails { SystemPayload.decode(unknownUrgency) }
+    fun systemPayload_pushWake_decode_rejectsTrailingBytes() {
+        val encoded = SystemPayload.PushWake(PeerId("phone")).encode()
         assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
     }
 

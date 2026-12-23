@@ -28,7 +28,7 @@ zip -q -d "$stage"/lib/sqlite-jdbc-*.jar $(unzip -Z1 "$stage"/lib/sqlite-jdbc-*.
 
 # The modules and options of the container image (Containerfile).
 "$JAVA_HOME/bin/jlink" \
-  --add-modules java.base,java.management,java.naming,java.net.http,java.sql,jdk.crypto.ec,jdk.unsupported \
+  --add-modules java.base,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.unsupported \
   --strip-debug --no-man-pages --no-header-files --compress=zip-6 --generate-cds-archive \
   --output "$stage/jre"
 

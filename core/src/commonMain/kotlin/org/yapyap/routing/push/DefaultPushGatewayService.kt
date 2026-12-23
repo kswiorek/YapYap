@@ -1,13 +1,10 @@
 package org.yapyap.routing.push
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -16,191 +13,144 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.logging.LogLevel
-import org.yapyap.logging.guarded
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.PushWakeUrgency
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.router.LocalPushGateway
+import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
-import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.push.FcmClient
 import org.yapyap.transport.push.FcmServiceAccount
 import org.yapyap.transport.push.PushSendResult
-import org.yapyap.transport.push.VapidKeyPair
 import org.yapyap.transport.push.WebPushClient
-import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
- * The push gateway. [onPushWake] checks a wake inline: the source and the target are ACTIVE, the target's committed
- * push target names this device, the target isn't marked unregistered, and no wake for the same target and urgency
- * went out within `RouterConfig.pushGatewayCoalesce`. What passes is handed to a background send, at most
- * `pushGatewayMaxInFlight` at once, each abandoned when its window ends.
+ * [PushGatewayService] and [LocalPushGateway]. Pushes to one phone go one at a time: a request that comes while
+ * another is being sent waits for that result, takes it when the push was accepted, and is sent itself otherwise. At
+ * most `RouterConfig.pushGatewayMaxInFlight` pushes run at once.
  *
- * The secrets are read from the keyring on first use and kept until [reloadCredentials]. Keeping the parsed
- * [FcmServiceAccount] is what lets the FCM sender reuse its access token. A read that finds nothing is tried again
- * on the next wake.
+ * The service-account key is read from the keyring on first use and kept until [reloadCredentials]; keeping the
+ * parsed [FcmServiceAccount] is what lets the FCM sender reuse its access token.
  */
 internal class DefaultPushGatewayService(
     private val ctx: RoutingContext,
     private val fcm: FcmClient,
     private val webPush: WebPushClient,
     private val credentials: PushGatewayCredentialsProvider,
-) : PushGatewayService, LocalPushGateway, RouterService {
+) : PushGatewayService, LocalPushGateway {
 
-    private class Send(
-        val source: PeerId,
-        val device: PeerId,
-        val target: PushTarget,
-        val urgency: PushWakeUrgency,
-        val window: Duration,
-    )
+    /** One phone's pushes; [acceptedAt] is the last one the push service took. */
+    private class Slot {
+        val lock = Mutex()
+        var acceptedAt: Instant? = null
+    }
 
-    private val sends = Channel<Send>(Channel.UNLIMITED)
-    private val windows = WakeCoalescer(ctx.clock)
+    private val slotsLock = Mutex()
+    private val slots = HashMap<PeerId, Slot>()
+    private val inFlight = Semaphore(ctx.routerConfig.value.pushGatewayMaxInFlight)
     private val stale = StalePushTargets()
     private val statsFlow = MutableStateFlow(PushGatewayStats())
 
     private val credentialsLock = Mutex()
     private var cachedFcmAccount: FcmServiceAccount? = null
-    private var cachedVapidKeys: VapidKeyPair? = null
 
     override val stats: StateFlow<PushGatewayStats> = statsFlow.asStateFlow()
 
-    override suspend fun onPushWake(source: PeerId, wake: SystemPayload.PushWake) {
-        val device = wake.targetDeviceId
-        val urgency = wake.urgency
-        if (!ctx.devices.isActive(source)) return drop(source, device, urgency, "source is not an active device")
-        if (!ctx.devices.isActive(device)) return drop(source, device, urgency, "target is not an active device")
-        val target = ctx.devices.getPushTarget(device)
-        if (target == null || target.gatewayDeviceId != ctx.localDeviceId) {
-            return drop(source, device, urgency, "target does not name this gateway")
-        }
-        if (stale.isStale(device, target)) return drop(source, device, urgency, "target is unregistered")
-        val window = ctx.routerConfig.value.pushGatewayCoalesce(urgency)
-        if (!windows.tryOpen(device, urgency, window)) {
-            return drop(source, device, urgency, "target was woken within the window")
-        }
-        sends.trySend(Send(source, device, target, urgency, window))
+    override suspend fun serves(phone: PeerId): Boolean = ctx.devices.getPushTarget(phone)?.let { serves(it) } == true
+
+    private suspend fun serves(target: PushTarget): Boolean = when (target) {
+        is PushTarget.Fcm -> ctx.localDeviceId in ctx.devices.getPushProviders(target)
+        is PushTarget.UnifiedPush -> ctx.routerConfig.value.forwardUnifiedPush
+        is PushTarget.Unknown -> false
     }
 
-    override fun runIn(scope: CoroutineScope): List<Job> = listOf(
-        scope.launch {
-            val inFlight = Semaphore(ctx.routerConfig.value.pushGatewayMaxInFlight)
-            for (send in sends) {
-                launch {
-                    val fields = mapOf("targetDeviceId" to send.device, "urgency" to send.urgency)
-                    val done = guarded(
-                        LogComponent.ROUTER,
-                        LogEvent.PUSH_WAKE_FAILED,
-                        "Push gateway failed to forward a wake",
-                        fields = fields,
-                        level = LogLevel.WARN,
-                    ) {
-                        // Past its window the next wake may go, and it carries the same news.
-                        withTimeoutOrNull(send.window) { inFlight.withPermit { forward(send) } }
-                    }
-                    if (done == null) {
-                        AppLog.warn(
-                            component = LogComponent.ROUTER,
-                            event = LogEvent.PUSH_WAKE_FAILED,
-                            message = "Push gateway abandoned a wake at the end of its window",
-                            fields = fields,
-                        )
-                    }
-                }
+    override suspend fun forward(source: PeerId, phone: PeerId): WakeAnswer {
+        if (!ctx.devices.isActive(source)) return decline(source, phone, "source is not an active device")
+        if (!ctx.devices.isActive(phone)) return decline(source, phone, "target is not an active device")
+        val target = ctx.devices.getPushTarget(phone) ?: return decline(source, phone, "target has no push target")
+        if (!serves(target)) return decline(source, phone, "this device can't push to the target")
+        if (stale.isStale(phone, target)) return decline(source, phone, "target is unregistered")
+        val slot = slotsLock.withLock { slots.getOrPut(phone) { Slot() } }
+        return slot.lock.withLock {
+            val now = ctx.clock.now()
+            val last = slot.acceptedAt
+            // A push accepted in the future (the clock went back) counts as long ago.
+            if (last != null && last <= now && now - last < ctx.routerConfig.value.pushGatewayCoalesce) {
+                return@withLock WakeAnswer.ACCEPTED
             }
-        },
-    )
-
-    private suspend fun forward(send: Send) {
-        val ttl = ctx.routerConfig.value.pushWakeTtl(send.urgency)
-        val result = when (val target = send.target) {
-            is PushTarget.Fcm -> {
-                val account = fcmAccount() ?: return drop(send.source, send.device, send.urgency, "no FCM key")
-                fcm.sendWake(account, target, send.urgency, ttl)
-            }
-            // Every configured gateway holds a VAPID key, so without one this device runs no gateway.
-            is PushTarget.UnifiedPush -> {
-                val vapid = vapidKeys() ?: return drop(send.source, send.device, send.urgency, "no VAPID key")
-                webPush.sendWake(target, send.urgency, ttl, vapid)
-            }
-            // Names no gateway, so onPushWake never lets one through.
-            is PushTarget.Unknown -> return
+            val result = withTimeoutOrNull(ctx.routerConfig.value.pushGatewaySendTimeout) {
+                inFlight.withPermit { push(target) }
+            } ?: PushSendResult.TransientFailure(statusCode = null, detail = "timeout")
+            answer(phone, target, slot, result)
         }
-        record(send, result)
     }
 
-    private suspend fun record(send: Send, result: PushSendResult) {
-        val fields = mapOf("targetDeviceId" to send.device, "urgency" to send.urgency, "result" to result)
-        val outcome = pushSendOutcomeOf(result)
-        if (outcome.delivered) {
-            statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
-            AppLog.debug(
-                component = LogComponent.ROUTER,
-                event = LogEvent.PUSH_WAKE_SENT,
-                message = "Push gateway forwarded a wake",
-                fields = fields,
-            )
-            return
+    private suspend fun push(target: PushTarget): PushSendResult {
+        val ttl = ctx.routerConfig.value.pushWakeTtl
+        return when (target) {
+            // Offered without a usable key: the keyring didn't answer, or the entry is about to be withdrawn.
+            is PushTarget.Fcm -> fcmAccount()?.let { fcm.sendWake(it, target, ttl) } ?: PushSendResult.AuthFailed
+            is PushTarget.UnifiedPush -> webPush.sendWake(target, ttl)
+            is PushTarget.Unknown -> error("serves() refuses a target of an unknown kind")
         }
-        val failure = checkNotNull(outcome.failure)
-        if (outcome.stale) {
-            stale.markStale(send.device, send.target)
-            AppLog.info(
-                component = LogComponent.ROUTER,
-                event = LogEvent.PUSH_WAKE_FAILED,
-                message = "Push target is unregistered; not pushed again until its device publishes another",
-                fields = fields,
-            )
-        } else {
-            AppLog.warn(
-                component = LogComponent.ROUTER,
-                event = LogEvent.PUSH_WAKE_FAILED,
-                message = "Push gateway wake not accepted",
-                fields = fields,
-            )
+    }
+
+    private suspend fun answer(phone: PeerId, target: PushTarget, slot: Slot, result: PushSendResult): WakeAnswer {
+        val fields = mapOf("phone" to phone, "result" to result)
+        val failure = when (result) {
+            PushSendResult.Delivered -> {
+                slot.acceptedAt = ctx.clock.now()
+                statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
+                AppLog.debug(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push accepted by its service", fields)
+                return WakeAnswer.ACCEPTED
+            }
+
+            PushSendResult.TokenUnregistered -> PushGatewayFailure.TOKEN_UNREGISTERED
+            PushSendResult.AuthFailed -> PushGatewayFailure.AUTH_FAILED
+            PushSendResult.QuotaExceeded -> PushGatewayFailure.QUOTA_EXCEEDED
+            is PushSendResult.Rejected -> PushGatewayFailure.REJECTED
+            is PushSendResult.TransientFailure -> PushGatewayFailure.TRANSIENT_FAILURE
         }
+        AppLog.warn(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push not accepted by its service", fields)
         val at = ctx.clock.now()
         statsFlow.update { it.copy(lastFailure = failure, lastFailureAt = at) }
+        if (failure != PushGatewayFailure.TOKEN_UNREGISTERED) return WakeAnswer.UNAVAILABLE
+        stale.markStale(phone, target)
+        return WakeAnswer.DECLINED
     }
 
-    override suspend fun reloadCredentials() {
-        credentialsLock.withLock {
-            cachedFcmAccount = null
-            cachedVapidKeys = null
-        }
-    }
-
-    private suspend fun fcmAccount(): FcmServiceAccount? = credentialsLock.withLock {
-        cachedFcmAccount ?: credentials.fcmServiceAccountJson()
-            ?.let { json -> parsed("FCM service account") { FcmServiceAccount.parse(json.decodeToString()) } }
-            ?.also { cachedFcmAccount = it }
-    }
-
-    private suspend fun vapidKeys(): VapidKeyPair? = credentialsLock.withLock {
-        cachedVapidKeys ?: credentials.vapidPrivateKey()
-            ?.let { pkcs8 -> parsed("VAPID private key") { VapidKeyPair.decodePrivateKey(pkcs8) } }
-            ?.also { cachedVapidKeys = it }
-    }
-
-    /** [parse]'s result, or null when the stored secret is unusable. The parsers' messages name a field, never the secret. */
-    private inline fun <T> parsed(what: String, parse: () -> T): T? = guarded(
-        component = LogComponent.ROUTER,
-        event = LogEvent.PUSH_WAKE_FAILED,
-        message = "The push gateway's stored $what is unusable",
-        block = parse,
-    )
-
-    private fun drop(source: PeerId, device: PeerId, urgency: PushWakeUrgency, reason: String) {
+    private fun decline(source: PeerId, phone: PeerId, reason: String): WakeAnswer {
         AppLog.debug(
             component = LogComponent.ROUTER,
             event = LogEvent.PUSH_WAKE_DROPPED,
-            message = "Push gateway dropped a wake: $reason",
-            fields = mapOf("source" to source, "targetDeviceId" to device, "urgency" to urgency),
+            message = "Push declined: $reason",
+            fields = mapOf("source" to source, "phone" to phone),
         )
+        return WakeAnswer.DECLINED
+    }
+
+    override suspend fun reloadCredentials() {
+        credentialsLock.withLock { cachedFcmAccount = null }
+    }
+
+    private suspend fun fcmAccount(): FcmServiceAccount? = credentialsLock.withLock {
+        cachedFcmAccount ?: credentials.fcmServiceAccountJson()?.let { parsed(it) }?.also { cachedFcmAccount = it }
+    }
+
+    /** Null when the stored key is unusable. The parser's messages name a field, never the secret. */
+    private suspend fun parsed(json: ByteArray): FcmServiceAccount? = try {
+        FcmServiceAccount.parse(json.decodeToString())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.warn(
+            component = LogComponent.ROUTER,
+            event = LogEvent.PUSH_WAKE_FAILED,
+            message = "The stored FCM service account is unusable",
+            fields = mapOf("error" to e.message),
+        )
+        null
     }
 }

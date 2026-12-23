@@ -4,7 +4,7 @@ import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The push gateway pane's vocabulary (docs/mobile/push-notifications.md, P8).
+// The push gateway pane's vocabulary (docs/mobile/push-notifications.md §2).
 
 /** What a pasted or picked service-account key file is, as far as the form can tell before sending it. */
 sealed interface ServiceAccountCheck {
@@ -34,8 +34,11 @@ data class GatewayForm(
 ) {
     val keyCheck: ServiceAccountCheck get() = FirebaseFiles.checkServiceAccount(serviceAccountJson)
 
-    /** The project the key file belongs to, when it is another than the project named. */
-    val mismatchedKeyProject: String?
+    /**
+     * The project the key file belongs to, when it is another than the project named. Such a key works once the named
+     * project's owner let its account push; saving asks Google whether it may.
+     */
+    val otherKeyProject: String?
         get() = (keyCheck as? ServiceAccountCheck.Key)?.projectId?.takeIf {
             projectId.isNotBlank() && it != projectId.trim()
         }
@@ -50,21 +53,12 @@ data class GatewayForm(
         )
     }.getOrNull()
 
-    /** All four identifiers are valid, with a key file of their project. */
+    /** All four identifiers are valid, with a key file. */
     val complete: Boolean
-        get() = toConfig() != null && keyCheck is ServiceAccountCheck.Key && mismatchedKeyProject == null
+        get() = toConfig() != null && keyCheck is ServiceAccountCheck.Key
 
     /** The key file holds the service account's private key, so it is never printed. */
     override fun toString(): String = "GatewayForm(projectId=$projectId)"
-}
-
-/** A gateway change the pane asks the user to confirm, since phones that use the gateway lose a way to be woken. */
-enum class GatewayConfirm {
-    /** Keep only WebPush: the Firebase project is withdrawn and its key deleted. */
-    DROP_FCM,
-
-    /** Withdraw the whole gateway and delete both keys. */
-    DISABLE,
 }
 
 /** How a gateway change the pane started ended, for it to tell the user. */
@@ -72,12 +66,7 @@ sealed interface GatewayNotice {
     /** The Firebase setup was saved: a new gateway, another project, or a new key of the same one. */
     data object Configured : GatewayNotice
 
-    /** The gateway now runs for WebPush only. */
-    data object VapidOnly : GatewayNotice
-
     data object Disabled : GatewayNotice
-
-    data class ConfigRefused(val reason: PushGatewayConfigRefusal) : GatewayNotice
 
     data class PublishRefused(val reason: GlobalEventRefusal) : GatewayNotice
 
@@ -87,11 +76,11 @@ sealed interface GatewayNotice {
 
 /**
  * @property form the Firebase setup dialog, open while not null.
- * @property confirming the confirmation shown, if any.
+ * @property confirmingDisable the confirmation to turn the gateway off is shown.
  * @property busy a gateway call is under way; the pane and the form take no other until it ends.
  */
 data class PushGatewayUiState(
     val form: GatewayForm? = null,
-    val confirming: GatewayConfirm? = null,
+    val confirmingDisable: Boolean = false,
     val busy: Boolean = false,
 )

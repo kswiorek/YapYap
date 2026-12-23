@@ -150,21 +150,21 @@ enum class BackgroundMode {
 /**
  * How this device asks to be woken by push (docs/mobile/push-notifications.md); only Android registers for push.
  *
- * @property preferredGatewayId the push gateway the user picked ([org.yapyap.protocol.PeerId.id]), used for FCM and
- *   for UnifiedPush whenever it offers that; null lets the app choose.
+ * @property preferredProjectId the Firebase project the user picked, used for FCM while any device offers it; null
+ *   lets the app choose.
  * @property unifiedPushDistributor the package of the UnifiedPush distributor the user picked; null takes the
  *   system's default distributor, or the only one installed.
  */
 @Serializable
 data class PushPrefs(
     val provider: PushProviderChoice = PushProviderChoice.AUTO,
-    val preferredGatewayId: String? = null,
+    val preferredProjectId: String? = null,
     val unifiedPushDistributor: String? = null,
 )
 
 @Serializable
 enum class PushProviderChoice {
-    /** FCM through a network gateway when this build and device have it and a gateway offers it, else UnifiedPush. */
+    /** FCM through a gateway of the network when this build and device have it and a gateway offers it, else UnifiedPush. */
     @SerialName("auto")
     AUTO,
 

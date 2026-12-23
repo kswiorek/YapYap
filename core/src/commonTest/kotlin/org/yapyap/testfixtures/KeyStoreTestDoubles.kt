@@ -195,6 +195,13 @@ internal class InMemoryIdentityStore(
 
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = pushTargets[deviceId.id]
 
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = when (target) {
+        is PushTarget.Fcm -> getActiveDeviceServices()
+            .filterValues { DeviceService.pushGatewayIn(it)?.fcm?.projectId == target.projectId }.keys.toList()
+
+        is PushTarget.UnifiedPush, is PushTarget.Unknown -> emptyList()
+    }
+
     override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? =
         devices[deviceId.id]?.let { device ->
             val activeSpk = getActiveSignedPreKeyForDevice(deviceId) ?: device.signedPreKey

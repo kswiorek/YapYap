@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.identity
 
+import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,8 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.IdentityWriter
+import org.yapyap.orchestrator.push.FakePushGatewayKeys
+import org.yapyap.orchestrator.push.serviceAccount
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.PeerId
@@ -32,6 +35,7 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.InMemoryKeyStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -92,7 +96,7 @@ class DeviceServicesPublisherTest {
     private val crypto = DefaultCryptoProvider()
     private val account = AccountId("local-account")
     private val turn = DeviceService.IceServer(listOf("turn:relay.example:3478"), "user", "secret")
-    private val pushGateway = DeviceService.PushGateway(FcmClientConfig("project", "1:2:android:3", "key", "2"), null)
+    private val pushGateway = DeviceService.PushGateway(FcmClientConfig("project", "1:2:android:3", "key", "2"))
     private val turnConfig = OrchestratorConfig(
         iceServerUrls = turn.urls,
         iceServerUsername = "user",
@@ -101,10 +105,11 @@ class DeviceServicesPublisherTest {
 
     private inner class Rig(scope: TestScope, initial: OrchestratorConfig, val device: DeviceIdentity) {
         val store = InMemoryIdentityStore()
+        val keyStore = InMemoryKeyStore()
         val config = MutableStateFlow(initial)
         val projector = CommittingServicesProjector(store) { device.deviceId }
 
-        val publisher = DeviceServicesPublisher(config, projector, store)
+        val publisher = DeviceServicesPublisher(config, projector, store, keyStore, FakePushGatewayKeys())
 
         init {
             publisher.start(scope.backgroundScope)
@@ -213,5 +218,51 @@ class DeviceServicesPublisherTest {
         advanceTimeBy(5.seconds)
 
         assertEquals(listOf(listOf(turn), listOf(turn, pushGateway), listOf(turn)), rig.projector.published)
+    }
+
+    private suspend fun TestScope.rigOffering(key: String?): Rig {
+        val rig = Rig(this, OrchestratorConfig(), buildAttestedDeviceIdentity(crypto, "local"))
+        key?.let { rig.keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, it.encodeToByteArray()) }
+        rig.store.insertLocalDevice(account, rig.device, provisional = false)
+        rig.store.replaceDeviceServices(rig.device.deviceId, listOf(pushGateway))
+        return rig
+    }
+
+    private suspend fun TestScope.foldChanges(rig: Rig) {
+        rig.projector.changes.emit(IdentityStateChange.DeviceAdded(account, rig.device.deviceId))
+        advanceTimeBy(5.seconds)
+    }
+
+    @Test
+    fun committedPushGateway_keyInTheKeyring_stays() = runTest {
+        val rig = rigOffering(serviceAccount())
+
+        foldChanges(rig)
+
+        assertTrue(rig.projector.published.isEmpty())
+    }
+
+    @Test
+    fun committedPushGateway_keyMissingOrUnusable_isWithdrawn() = runTest {
+        for (key in listOf(null, "not a key")) {
+            val rig = rigOffering(key)
+
+            foldChanges(rig)
+
+            assertEquals(listOf(emptyList<DeviceService>()), rig.projector.published, "$key")
+        }
+    }
+
+    @Test
+    fun committedPushGateway_keyringNotAnswering_staysUntilItDoes() = runTest {
+        val rig = rigOffering(null)
+        rig.keyStore.unavailable = true
+
+        foldChanges(rig)
+        assertTrue(rig.projector.published.isEmpty())
+        rig.keyStore.unavailable = false
+        foldChanges(rig)
+
+        assertEquals(1, rig.projector.published.size)
     }
 }

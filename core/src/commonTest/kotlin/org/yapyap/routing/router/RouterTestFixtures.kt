@@ -42,6 +42,7 @@ import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -109,6 +110,7 @@ import org.yapyap.routing.store.OutgoingSeal
 import org.yapyap.routing.store.OutgoingTransfer
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.routing.store.RelayCoverage
 import org.yapyap.routing.store.RelayHop
@@ -883,6 +885,10 @@ internal class FakeIdentityResolverForRouter(
     private val relayDevices: Set<PeerId> = emptySet(),
     /** Each device's committed push target; a test may change it, as a new `SetPushTarget` would. */
     val pushTargets: MutableMap<PeerId, PushTarget> = mutableMapOf(),
+    /** Each device's type; one not listed has none. */
+    val deviceTypes: MutableMap<PeerId, DeviceType> = mutableMapOf(),
+    /** The devices that offer each Firebase project. */
+    val fcmProviders: MutableMap<String, List<PeerId>> = mutableMapOf(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
     private val lock = SynchronizedObject()
 
@@ -965,6 +971,17 @@ internal class FakeIdentityResolverForRouter(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = synchronized(lock) { deviceTypes[deviceId] }
+
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = synchronized(lock) {
+        when (target) {
+            is PushTarget.Fcm -> fcmProviders[target.projectId].orEmpty()
+            is PushTarget.UnifiedPush ->
+                deviceTypes.filterValues { it == DeviceType.DESKTOP || it == DeviceType.HEADLESS }.keys.toList()
+
+            is PushTarget.Unknown -> emptyList()
+        }
+    }
 }
 
 @OptIn(InternalCoroutinesApi::class)
@@ -978,6 +995,7 @@ internal class TrackingPacketOutbox : PacketOutbox {
         val blobSize: Long,
         val targetEndpoint: TorEndpoint? = null,
         var relayBackup: RelayBackup = RelayBackup.NONE,
+        var pushWake: PushWakeMark = PushWakeMark.NONE,
         val tag: OutboxTag? = null,
         val retryClass: RetryClass = RetryClass.STANDARD,
     )
@@ -996,15 +1014,16 @@ internal class TrackingPacketOutbox : PacketOutbox {
         nextRetryAt: Instant,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
+        pushWake: PushWakeMark,
         tag: OutboxTag?,
         retryClass: RetryClass,
-    ) = store(envelope, nextRetryAt, false, targetEndpoint, relayBackup, tag, retryClass)
+    ) = store(envelope, nextRetryAt, false, targetEndpoint, relayBackup, pushWake, tag, retryClass)
 
     override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean {
         val size = envelope.encode().size.toLong()
         if (size > budgetBytes) return false
         pruneRelayOverCapacity(budgetBytes - size)
-        store(envelope, nextRetryAt, true, null, RelayBackup.NONE, null, RetryClass.STANDARD)
+        store(envelope, nextRetryAt, true, null, RelayBackup.NONE, PushWakeMark.NONE, null, RetryClass.STANDARD)
         return true
     }
 
@@ -1014,6 +1033,7 @@ internal class TrackingPacketOutbox : PacketOutbox {
         relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
+        pushWake: PushWakeMark,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
@@ -1028,6 +1048,7 @@ internal class TrackingPacketOutbox : PacketOutbox {
                 blobSize = blobSize,
                 targetEndpoint = targetEndpoint,
                 relayBackup = relayBackup,
+                pushWake = pushWake,
                 tag = tag,
                 retryClass = retryClass,
             )
@@ -1043,6 +1064,33 @@ internal class TrackingPacketOutbox : PacketOutbox {
         if (entry.relayBackup != RelayBackup.PENDING) return@synchronized false
         entry.relayBackup = RelayBackup.DEPOSITED
         true
+    }
+
+    fun pushWakeOf(packetId: Uuid): PushWakeMark? = synchronized(lock) { entries[packetId]?.pushWake }
+
+    override suspend fun markWakeOwed(packetId: Uuid): Boolean = synchronized(lock) {
+        val entry = entries[packetId] ?: return@synchronized false
+        if (entry.pushWake != PushWakeMark.WANTED) return@synchronized false
+        entry.pushWake = PushWakeMark.OWED
+        true
+    }
+
+    override suspend fun clearWakes(tag: OutboxTag, targets: Collection<PeerId>) = synchronized(lock) {
+        entries.values.filter { it.tag == tag && it.envelope.target in targets }
+            .forEach { it.pushWake = PushWakeMark.NONE }
+    }
+
+    override suspend fun resetOwedWakes(target: PeerId) = synchronized(lock) {
+        entries.values.filter { it.envelope.target == target && it.pushWake == PushWakeMark.OWED }
+            .forEach { it.pushWake = PushWakeMark.WANTED }
+    }
+
+    override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = synchronized(lock) {
+        entries.values.any { it.envelope.target == target && it.pushWake == PushWakeMark.OWED && it.expiresAt > now }
+    }
+
+    override suspend fun targetsOwedWakes(): List<PeerId> = synchronized(lock) {
+        entries.values.filter { it.pushWake == PushWakeMark.OWED }.map { it.envelope.target }.distinct()
     }
 
     override suspend fun remove(packetId: Uuid): OutboxEntry? = synchronized(lock) {
@@ -1176,6 +1224,7 @@ internal class TrackingPacketOutbox : PacketOutbox {
             tag = tag,
             retryClass = retryClass,
             relayBackup = relayBackup,
+            pushWake = pushWake,
         )
 }
 
@@ -1275,6 +1324,8 @@ internal class E2eeIdentityResolverForRouter(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
 }
 
 internal data class E2eeRouterTestStack(

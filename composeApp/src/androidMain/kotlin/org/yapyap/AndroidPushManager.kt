@@ -29,18 +29,18 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
  * gateways the network offers, and what FCM and the UnifiedPush distributor gave this app. It reconciles while a node
  * runs: when it reaches Running, when the gateways or the prefs change, when a token or a distributor's answer
  * arrives ([onFcmTokenRefreshed] and the `onUnifiedPush*` calls, from the platform services), and when the settings
- * ask ([recheck], [onDistributorPicked]). One pass at a time, on the latest of these. Publishing is idempotent in the core, so a pass that changes nothing publishes nothing.
+ * ask ([recheck], [onDistributorPicked]). One pass at a time, on the latest of these. Publishing is idempotent in the
+ * core, so a pass that changes nothing publishes nothing.
  *
- * - **FCM** ([fcm] is null in the foss flavor, which so never reaches Firebase): the gateway the user picked, else
- *   the one the committed target names, else one of the Firebase project this process already runs, else the first.
+ * - **FCM** ([fcm] is null in the foss flavor, which so never reaches Firebase): the Firebase project the user picked,
+ *   else the one this device is registered with, kept while any gateway offers it, else the one most gateways offer.
  *   The project is saved for the next process start ([initOnColdStart]). A project other than the one this process
  *   initialized needs a new process ([AndroidPushStatus.RestartRequired]).
- * - **UnifiedPush**: the distributor the user picked, else the one registered with, else the system's default. Its
- *   wakes go straight from the senders, or through the picked gateway when it offers a VAPID key. A distributor that
- *   answers `VAPID_REQUIRED` is asked once more through a gateway's VAPID key. A registration is sent again only when
- *   what is asked changes, or once per running node while it has no answer, since some distributors may hand out a
- *   new endpoint, and so a new chain event, for every registration.
- * - **Auto** takes FCM when this build and device have Play services and a gateway offers FCM, else UnifiedPush.
+ * - **UnifiedPush**: the distributor the user picked, else the one registered with, else the system's default. One that
+ *   wants a VAPID key is not supported. A registration is sent again only when the distributor changes, or once per
+ *   running node while it has no answer, since some distributors may hand out a new endpoint, and so a new chain event,
+ *   for every registration.
+ * - **Auto** takes FCM when this build and device have Play services and a gateway offers a project, else UnifiedPush.
  *   Whatever is not used is withdrawn: the FCM token deleted, the distributor unregistered, the target cleared.
  */
 class AndroidPushManager(
@@ -68,7 +68,7 @@ class AndroidPushManager(
 
     /**
      * Whether the saved Firebase project is another than the one this process initialized, which only a new process
-     * switches to (P0). Stays true after the node stops, unlike [AndroidPushStatus.RestartRequired]; the
+     * switches to. Stays true after the node stops, unlike [AndroidPushStatus.RestartRequired]; the
      * [BackgroundRunner] ends the process once it is idle.
      */
     val restartPending: Boolean
@@ -80,7 +80,7 @@ class AndroidPushManager(
 
     /**
      * Initializes Firebase for the saved project, from `Application.onCreate`: an FCM push that started this process is
-     * delivered right after it, and Firebase must be up by then (P0). Reads only the small registration file.
+     * delivered right after it, and Firebase must be up by then. Reads only the small registration file.
      */
     fun initOnColdStart() {
         val config = registration.value.fcmConfig ?: return
@@ -180,30 +180,29 @@ class AndroidPushManager(
 
         PushProviderChoice.FCM -> {
             val fcm = availableFcm()
-            val gateway = fcmGateway(prefs, gateways, push.localTarget.value)
+            val project = fcmProjectFor(prefs, gateways, push.localTarget.value)
             when {
                 fcm == null -> withdraw(push, AndroidPushStatus.Unavailable(PushUnavailable.NO_PLAY_SERVICES))
-                gateway == null -> withdraw(push, AndroidPushStatus.Unavailable(PushUnavailable.NO_FCM_GATEWAY))
-                else -> throughFcm(push, fcm, gateway)
+                project == null -> withdraw(push, AndroidPushStatus.Unavailable(PushUnavailable.NO_FCM_GATEWAY))
+                else -> throughFcm(push, fcm, project)
             }
         }
 
-        PushProviderChoice.UNIFIED_PUSH -> throughUnifiedPush(push, prefs, gateways)
+        PushProviderChoice.UNIFIED_PUSH -> throughUnifiedPush(push, prefs)
 
         PushProviderChoice.AUTO -> {
             val fcm = availableFcm()
-            val gateway = fcmGateway(prefs, gateways, push.localTarget.value)
-            if (fcm != null && gateway != null) {
-                throughFcm(push, fcm, gateway)
+            val project = fcmProjectFor(prefs, gateways, push.localTarget.value)
+            if (fcm != null && project != null) {
+                throughFcm(push, fcm, project)
             } else {
-                throughUnifiedPush(push, prefs, gateways)
+                throughUnifiedPush(push, prefs)
             }
         }
     }
 
     /** A UnifiedPush registration is withdrawn only once there is a token to replace it with. */
-    private suspend fun throughFcm(push: PushService, fcm: FcmBridge, gateway: PushGatewayView): AndroidPushStatus {
-        val config = checkNotNull(gateway.fcm)
+    private suspend fun throughFcm(push: PushService, fcm: FcmBridge, config: FcmClientConfig): AndroidPushStatus {
         update { it.copy(fcmConfig = config) }
         when (fcmProject) {
             null -> {
@@ -213,18 +212,14 @@ class AndroidPushManager(
 
             config -> Unit
 
-            else -> return AndroidPushStatus.RestartRequired(gateway.deviceId)
+            else -> return AndroidPushStatus.RestartRequired(config.projectId)
         }
         val token = fcm.token() as? FcmToken.Issued ?: return AndroidPushStatus.Failed
         stopUnifiedPush()
-        return published(push.registerFcmTarget(gateway.deviceId, token.value), AndroidPushStatus.Fcm(gateway.deviceId))
+        return published(push.registerFcmTarget(config.projectId, token.value), AndroidPushStatus.Fcm(config.projectId))
     }
 
-    private suspend fun throughUnifiedPush(
-        push: PushService,
-        prefs: PushPrefs,
-        gateways: List<PushGatewayView>,
-    ): AndroidPushStatus {
+    private suspend fun throughUnifiedPush(push: PushService, prefs: PushPrefs): AndroidPushStatus {
         stopFcm()
         val resend = resendUnanswered.also { resendUnanswered = false }
         val current = registration.value
@@ -235,25 +230,22 @@ class AndroidPushManager(
             unifiedPush.defaultDistributor(),
         ).firstOrNull { it in installed && it != current.declinedDistributor }
             ?: return withdraw(push, AndroidPushStatus.Unavailable(PushUnavailable.NO_DISTRIBUTOR))
-        val gateway = vapidGateway(distributor, current.unifiedPush, prefs, gateways)
         val asked = current.unifiedPush
-        if (asked == null || asked.distributor != distributor || asked.vapidPublicKey != gateway?.vapidPublicKey) {
-            return register(UnifiedPushRegistration(distributor, gateway?.vapidPublicKey))
-        }
+        if (asked == null || asked.distributor != distributor) return register(UnifiedPushRegistration(distributor))
         if (resend && asked.endpoint == null && asked.failure != FailedReason.VAPID_REQUIRED) {
             return register(asked.copy(failure = null))
         }
         asked.failure?.let { return AndroidPushStatus.DistributorRefused(distributor, it) }
         val endpoint = asked.endpoint ?: return AndroidPushStatus.WaitingForDistributor(distributor)
         return published(
-            push.registerUnifiedPushTarget(endpoint.url, endpoint.p256dh, endpoint.auth, gateway?.deviceId),
-            AndroidPushStatus.UnifiedPush(distributor, gateway?.deviceId),
+            push.registerUnifiedPushTarget(endpoint.url, endpoint.p256dh, endpoint.auth),
+            AndroidPushStatus.UnifiedPush(distributor),
         )
     }
 
     private fun register(asked: UnifiedPushRegistration): AndroidPushStatus {
         update { it.copy(unifiedPush = asked) }
-        unifiedPush.register(asked.distributor, asked.vapidPublicKey)
+        unifiedPush.register(asked.distributor)
         return AndroidPushStatus.WaitingForDistributor(asked.distributor)
     }
 
@@ -266,7 +258,7 @@ class AndroidPushManager(
 
     private suspend fun stopFcm() {
         if (registration.value.fcmConfig == null) return
-        // The token the gateway sends to dies with it; a failure (offline) leaves one nothing sends to any more.
+        // The token the gateways send to dies with it; a failure (offline) leaves one nothing sends to any more.
         if (fcmProject != null) runGuarded { fcm?.deleteToken() }
         update { it.copy(fcmConfig = null) }
     }
@@ -290,37 +282,28 @@ class AndroidPushManager(
         )
     }
 
-    private fun fcmGateway(
+    /**
+     * The Firebase project to register with, as one of its gateways describes it. Gateways may describe one project
+     * differently (another API key, say); the description in use is kept while one still offers it, so that this alone
+     * never asks for a restart.
+     */
+    private fun fcmProjectFor(
         prefs: PushPrefs,
         gateways: List<PushGatewayView>,
         committed: LocalPushTargetView,
-    ): PushGatewayView? {
-        val offering = gateways.filter { it.fcm != null }
-        val committedGateway = (committed as? LocalPushTargetView.Fcm)?.gatewayDeviceId
-        return offering.firstOrNull { it.deviceId.id == prefs.preferredGatewayId }
-            ?: offering.firstOrNull { it.deviceId == committedGateway }
-            ?: offering.firstOrNull { it.fcm == fcmProject }
-            ?: offering.firstOrNull()
-    }
-
-    /**
-     * The gateway a registration with [distributor] goes through, or null for senders to post to it themselves: the
-     * gateway the user picked, else the one [asked] already went through while it still offers that key, else, after
-     * a `VAPID_REQUIRED`, the first that offers one.
-     */
-    private fun vapidGateway(
-        distributor: String,
-        asked: UnifiedPushRegistration?,
-        prefs: PushPrefs,
-        gateways: List<PushGatewayView>,
-    ): PushGatewayView? {
-        val offering = gateways.filter { it.vapidPublicKey != null }
-        offering.firstOrNull { it.deviceId.id == prefs.preferredGatewayId }?.let { return it }
-        val same = asked?.takeIf { it.distributor == distributor } ?: return null
-        return when (val key = same.vapidPublicKey) {
-            null -> if (same.failure == FailedReason.VAPID_REQUIRED) offering.firstOrNull() else null
-            else -> offering.firstOrNull { it.vapidPublicKey == key }
-        }
+    ): FcmClientConfig? {
+        val offered = gateways.map { it.fcm }.groupBy { it.projectId }
+        val mostOffered = offered.entries
+            .sortedWith(compareByDescending<Map.Entry<String, List<FcmClientConfig>>> { it.value.size }.thenBy { it.key })
+            .firstOrNull()?.key
+        val projectId = listOfNotNull(
+            prefs.preferredProjectId,
+            (committed as? LocalPushTargetView.Fcm)?.projectId,
+            fcmProject?.projectId,
+            mostOffered,
+        ).firstOrNull { it in offered } ?: return null
+        val descriptions = offered.getValue(projectId)
+        return fcmProject?.takeIf { it in descriptions } ?: descriptions.first()
     }
 
     private fun published(outcome: Outcome<GlobalEventRefusal>, status: AndroidPushStatus): AndroidPushStatus =

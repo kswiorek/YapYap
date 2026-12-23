@@ -9,7 +9,7 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * What the push gateway's setup reads from the two files the Firebase console hands out
- * (docs/mobile/push-notifications.md, P5's headless setup): the app's `google-services.json`, which holds the four
+ * (docs/mobile/push-notifications.md §2.1): the app's `google-services.json`, which holds the four
  * public identifiers, and the service account's key file. Only enough is read to fill the form and check it before
  * it is sent; the core checks the key file itself again, and decodes its private key.
  */

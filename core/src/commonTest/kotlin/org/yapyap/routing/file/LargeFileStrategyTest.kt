@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PacketType
@@ -163,6 +164,8 @@ class LargeFileStrategyTest {
         override suspend fun getAccountStatus(accountId: AccountId) = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId) = null
         override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+        override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+        override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
     }
 
     private class Fixture(

@@ -279,16 +279,15 @@ internal sealed interface SystemPayload {
     }
 
     /**
-     * Asks a push gateway to wake [targetDeviceId] (docs/mobile/push-notifications.md). It names the device, never
-     * a token: the gateway forwards only when the target's push target on the chain names this gateway. Sent
-     * only for a user-visible message or a ringing call.
+     * Asks a push provider to wake [targetDeviceId] (docs/mobile/push-notifications.md §1). It names the device, never
+     * a token, which the provider looks up on the chain, and doesn't say what for. The ACK means the push service
+     * accepted the push; `DECLINED` and `UNAVAILABLE` send the asker on to another provider.
      *
      * [sealedPayload] is future-proofing, kept on purpose: always null and read by nobody today. It is reserved for
      * an end-to-end encrypted envelope carried inside the push, opaque to the gateway (Stage 2, undecided).
      */
     data class PushWake(
         val targetDeviceId: PeerId,
-        val urgency: PushWakeUrgency,
         val sealedPayload: ByteArray? = null,
     ) : SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.PUSH_WAKE
@@ -302,10 +301,9 @@ internal sealed interface SystemPayload {
         }
 
         override fun encode(): ByteArray {
-            val writer = ByteWriter(1 + 66 + 1 + 1 + 4 + (sealedPayload?.size ?: 0))
+            val writer = ByteWriter(1 + 66 + 1 + 4 + (sealedPayload?.size ?: 0))
             writer.writeByte(kind.wireValue)
             writer.writePeerId(targetDeviceId)
-            writer.writeByte(urgency.wireValue)
             writer.writeNullableByteArray(sealedPayload)
             return writer.toByteArray()
         }
@@ -313,12 +311,10 @@ internal sealed interface SystemPayload {
         override fun equals(other: Any?): Boolean =
             other is PushWake &&
                     targetDeviceId == other.targetDeviceId &&
-                    urgency == other.urgency &&
                     sealedPayload.contentEquals(other.sealedPayload)
 
         override fun hashCode(): Int {
             var result = targetDeviceId.hashCode()
-            result = 31 * result + urgency.hashCode()
             result = 31 * result + (sealedPayload?.contentHashCode() ?: 0)
             return result
         }
@@ -330,10 +326,9 @@ internal sealed interface SystemPayload {
                     "Expected PUSH_WAKE payload kind"
                 }
                 val targetDeviceId = reader.readPeerId()
-                val urgency = PushWakeUrgency.fromWireValue(reader.readByte())
                 val sealedPayload = reader.readNullableByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES)
                 reader.requireFullyRead()
-                return PushWake(targetDeviceId, urgency, sealedPayload)
+                return PushWake(targetDeviceId, sealedPayload)
             }
         }
     }
@@ -427,6 +422,12 @@ public enum class PacketNackReason(public val wireValue: Byte) {
      * Sender: remove — same target will not change its mind.
      */
     DECLINED(5),
+
+    /**
+     * The receiver would do what the packet asks, but what it needs for that fails right now (a push service that
+     * doesn't answer). Sender: remove, and ask another device; this one may be asked again later.
+     */
+    UNAVAILABLE(7),
 
     // --- Sender action: KEEP the outbox row. The context may heal; the fast-attempt
     //     budget self-limits the resend cadence. ---

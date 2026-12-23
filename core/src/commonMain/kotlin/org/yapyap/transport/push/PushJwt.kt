@@ -4,8 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import org.yapyap.protocol.Base64Url
 
 /**
- * The compact JWT form (RFC 7515/7519) both push senders sign: Google's service-account assertion (RS256) and the
- * VAPID token (ES256, RFC 8292). Unpadded base64url, as JWTs and WebPush keys use.
+ * The compact JWT form (RFC 7515/7519) the FCM sender signs Google's service-account assertion in
+ * (RS256). Unpadded base64url, as JWTs and WebPush keys use.
  */
 internal object PushJwt {
     val base64Url = Base64Url.unpadded

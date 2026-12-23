@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.LargeFileAbortReason
@@ -80,6 +81,8 @@ class LargeFileServiceTest {
         override suspend fun getAccountStatus(accountId: AccountId): IdentityStatus? = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
         override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+        override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+        override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
     }
 
     private class BytePlaintext(

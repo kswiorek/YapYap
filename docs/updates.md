@@ -154,6 +154,9 @@ Two rules shape the N list beyond tuning:
 | `callStatsInterval`, `callInputLevelInterval`                                                                                                                                                                                                   | —   | I      |                                                                                                                                                                                            |
 | `candidateRetryDelay`, `candidateMaxRetryDelay`, `signalLifetime`, `initialReliability`                                                                                                                                                         | —   | open   | constants until 2026-12-23 (push phase 1), now plain fields: retry pacing, a signal's wire lifetime and the score relay choice starts from would be N by the rule above; the owner decides |
 | `logOffTimeout`, `transferTicksPerSweep`, `candidateDuePage`                                                                                                                                                                                    | —   | I      | local pacing                                                                                                                                                                               |
+| push wakes: `pushDesktopAckWait`, `pushWakeMessageAttemptTimeout`, `pushWakeCallAttemptTimeout`, `pushWakeMessageArrivalWait`, `pushWakeCallArrivalWait`, `pushWakeCallRetryDelay`, `pushWakeCallWindow` | — | I | the push design calls them local mechanics (`mobile/push-notifications.md` §6); as retry pacing they could be N by the rule above, open like `candidateRetryDelay` |
+| push gateway: `pushGatewayCoalesce`, `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | — | I | how this device pushes for others |
+| `forwardUnifiedPush` | U | U | whether this device posts to other members' push servers, which see its address |
 
 ### OrchestratorConfig
 
@@ -213,7 +216,7 @@ Two rules shape the N list beyond tuning:
 | `NetworkPolicyConfig` (refresh, retry, timeout, size), `updateCheckInterval` | **I** (new) | on the fetch path (§2.3, §4.1)                   |
 | `NetworkMonitorConfig` (all)                                                 | **I** (new) | one monitor per process, outside `RuntimeConfig` |
 
-Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `autoDownloadMaxBytes`,
+Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `forwardUnifiedPush`, `autoDownloadMaxBytes`,
 `singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, read-only, with
 "Set by your network" on those the policy sets. All of them are in the Advanced pane, grouped by topic.
 

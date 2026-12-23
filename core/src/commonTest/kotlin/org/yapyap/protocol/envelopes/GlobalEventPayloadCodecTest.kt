@@ -211,9 +211,9 @@ class GlobalEventPayloadCodecTest {
             GlobalEventPayload.SetNetworkPolicySource("https://example.org/network.toml"),
             GlobalEventPayload.SetNetworkPolicySource(""),
             GlobalEventPayload.SetDeviceServices(
-                listOf(DeviceService.PushGateway(null, ByteArray(P256_UNCOMPRESSED_POINT_BYTES) { 4 })),
+                listOf(DeviceService.PushGateway(FcmClientConfig("project", "1:2:android:3", "key", "2"))),
             ),
-            GlobalEventPayload.SetPushTarget(PushTarget.Fcm(device.deviceId, "token")),
+            GlobalEventPayload.SetPushTarget(PushTarget.Fcm("project", "token")),
         )
     }
 

@@ -101,7 +101,8 @@ class RefusalTextTest {
         listOf(
             PushGatewayConfigRefusal.NotOnboarded,
             PushGatewayConfigRefusal.InvalidServiceAccountJson,
-            PushGatewayConfigRefusal.ProjectIdMismatch,
+            PushGatewayConfigRefusal.AccessDenied,
+            PushGatewayConfigRefusal.AccessNotChecked,
             PushGatewayConfigRefusal.KeyringUnavailable,
         ).forEach { assertTrue(RefusalText.pushGateway(it).isNotBlank(), "$it") }
         assertEquals(
