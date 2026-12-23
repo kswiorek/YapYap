@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -25,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -114,8 +114,8 @@ internal class OutboxProcessor(
     private val inFlight = HashMap<Uuid, PeerId>()
     private val inFlightLock = Mutex()
 
-    /** How many claimed sends have not finished; for [settle]. */
-    private val dispatching = MutableStateFlow(0)
+    /** The size of [inFlight], for [settle]; written under [inFlightLock] with it. */
+    private val inFlightCount = MutableStateFlow(0)
 
     /** Where sends run while [runIn] is active; null otherwise (sends then run inline, see [processDue]). */
     @Volatile
@@ -231,11 +231,12 @@ internal class OutboxProcessor(
      * peer, no ACK within `relayBackupAfter` of a send, or a retry (the earlier attempt went
      * unacknowledged). While a link delivers, relays carry nothing.
      */
-    suspend fun backUpToRelays(envelope: BinaryEnvelope, reason: String): Int {
+    suspend fun backUpToRelays(envelope: BinaryEnvelope, tag: OutboxTag?, reason: String): Int {
         if (!packetOutbox.claimRelayBackup(envelope.packetId)) return 0
         val copies = try {
             relayCopies(envelope).onEach { copy ->
-                packetOutbox.enqueue(copy, ctx.clock.now())
+                // Nobody waits for a copy, but one of read state must be told from user traffic like the original.
+                packetOutbox.enqueue(copy, ctx.clock.now(), tag = tag.takeIf { it == OutboxTag.ReadState })
             }.size
         } catch (e: CancellationException) {
             throw e
@@ -265,7 +266,7 @@ internal class OutboxProcessor(
 
     /** Delivery of [entry] looks doubtful: makes the relay copies and reports the phone, where the row wants them. */
     private suspend fun onDoubtful(entry: OutboxEntry, reason: String) {
-        if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, reason)
+        if (entry.relayBackup == RelayBackup.PENDING) backUpToRelays(entry.envelope, entry.tag, reason)
         if (entry.pushWake == PushWakeMark.WANTED) doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target, entry.tag))
     }
 
@@ -315,8 +316,10 @@ internal class OutboxProcessor(
      *
      * Not running ([runIn] inactive, e.g. tests driving it directly): the sends
      * run inline and this returns once they finish.
+     *
+     * @return whether any entry was started.
      */
-    suspend fun processDue() {
+    suspend fun processDue(): Boolean {
         val now = ctx.clock.now()
         val config = ctx.routerConfig.value
         val pruned = packetOutbox.pruneExpired(now)
@@ -352,7 +355,7 @@ internal class OutboxProcessor(
                     inFlight[due.packetId] = due.target
                     add(due)
                 }
-            }
+            }.also { inFlightCount.value = inFlight.size }
         }
         if (dueIds.isNotEmpty() || pruned.isNotEmpty()) {
             AppLog.debug(
@@ -366,12 +369,12 @@ internal class OutboxProcessor(
                 ),
             )
         }
-        if (started.isEmpty()) return
+        if (started.isEmpty()) return false
         // Envelopes load one row at a time, only for rows this pass claims.
         val hydrated = mutableMapOf<Uuid, OutboxEntry>()
         val claimed = started.mapNotNull { due ->
             val entry = packetOutbox.getByPacketId(due.packetId) ?: run {
-                inFlightLock.withLock { inFlight.remove(due.packetId) }
+                release(listOf(due.packetId))
                 return@mapNotNull null
             }
             hydrated[due.packetId] = entry
@@ -381,23 +384,38 @@ internal class OutboxProcessor(
             if (claimed.none { it.entry.packetId == due.packetId }) hydrated[due.packetId] else null
         }
         if (parked.isNotEmpty()) park(parked, now)
-        if (claimed.isEmpty()) return
-        dispatching.update { it + claimed.size }
+        if (claimed.isEmpty()) return true
         val scope = dispatchScope
         if (scope != null) {
             claimed.forEach { dispatch -> scope.launch { send(dispatch) } }
         } else {
             coroutineScope { claimed.map { dispatch -> async { send(dispatch) } }.awaitAll() }
         }
+        return true
+    }
+
+    private suspend fun release(packetIds: List<Uuid>) = inFlightLock.withLock {
+        inFlight -= packetIds.toSet()
+        inFlightCount.value = inFlight.size
     }
 
     /**
-     * Sends what is due now and returns once those sends have ended and every message sent for the first time was
-     * confirmed or handed to relays ([awaitingFirstAck]).
+     * Sends what is due and returns once it is on its way: each message sent for the first time was confirmed or, when
+     * that takes longer than [ackWait], handed to relays, and those copies were sent too.
      */
-    suspend fun settle() {
-        processDue()
-        combine(dispatching, awaitingFirstAck) { sending, unconfirmed -> sending == 0 && !unconfirmed }.first { it }
+    suspend fun settle(ackWait: Duration) {
+        sendAllDue()
+        withTimeoutOrNull(ackWait) { awaitingFirstAck.first { !it } }
+        firstAcks.value.forEach { id -> packetOutbox.getByPacketId(id)?.let { onDoubtful(it, reason = "stopping") } }
+        sendAllDue()
+    }
+
+    /** Until nothing is due: a send that finds no link leaves relay copies, which are due then. */
+    private suspend fun sendAllDue() {
+        do {
+            val started = processDue()
+            inFlightCount.first { it == 0 }
+        } while (started)
     }
 
     /**
@@ -482,7 +500,7 @@ internal class OutboxProcessor(
         // An entry expiring sooner is looked at when it expires, so its expiry is reported then.
         entries.forEach { packetOutbox.deferRetry(it.packetId, minOf(until, it.envelope.expiresAt)) }
         entries.forEach { onDoubtful(it, reason = "no link") }
-        inFlightLock.withLock { entries.forEach { inFlight.remove(it.packetId) } }
+        release(entries.map { it.packetId })
         val peers = entries.map { it.envelope.target }.distinct()
         AppLog.debug(
             component = LogComponent.ROUTER,
@@ -549,9 +567,8 @@ internal class OutboxProcessor(
             }
         } finally {
             withContext(NonCancellable) {
-                inFlightLock.withLock { inFlight.remove(envelope.packetId) }
+                release(listOf(envelope.packetId))
             }
-            dispatching.update { it - 1 }
             // A slot freed: entries held back by a cap (or made due meanwhile) go now.
             wake()
         }
@@ -578,10 +595,10 @@ internal class OutboxProcessor(
         }
     }
 
-    /** A message or file data that went out for the first time; a repeat, or asking for a sync, is no progress. */
+    /** A message or file data that went out for the first time; a repeat, asking for a sync, or read state is no progress. */
     private fun countTraffic(entry: OutboxEntry) {
         val type = entry.envelope.packetType
-        if (entry.attempts > 0 || entry.tag is OutboxTag.Sync) return
+        if (entry.attempts > 0 || entry.tag is OutboxTag.Sync || entry.tag == OutboxTag.ReadState) return
         if (type == PacketType.MESSAGE || type == PacketType.FILE) ctx.userTraffic.mark()
     }
 

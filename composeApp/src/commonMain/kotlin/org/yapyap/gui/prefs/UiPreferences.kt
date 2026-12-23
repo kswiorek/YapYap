@@ -429,15 +429,19 @@ enum class CameraQuality(val format: VideoFormat) {
 
 /** A [ReadPosition] in the preferences file, its message ids as strings. */
 @Serializable
-data class AlertedPosition(val tips: List<String>, val single: List<String>) {
-    fun toPosition(): ReadPosition = ReadPosition(tips.map(::messageId).toSet(), single.map(::messageId).toSet())
+data class AlertedPosition(
+    val tips: List<String> = emptyList(),
+    val partial: List<String> = emptyList(),
+    val holes: List<String> = emptyList(),
+) {
+    fun toPosition(): ReadPosition = ReadPosition(ids(tips), ids(partial), ids(holes))
 
-    private fun messageId(text: String) = MessageId(Uuid.parse(text))
+    private fun ids(texts: List<String>): Set<MessageId> = texts.map { MessageId(Uuid.parse(it)) }.toSet()
 
     companion object {
-        fun of(position: ReadPosition): AlertedPosition = AlertedPosition(
-            tips = position.tips.map { it.value.toString() },
-            single = position.single.map { it.value.toString() },
-        )
+        fun of(position: ReadPosition): AlertedPosition =
+            AlertedPosition(texts(position.tips), texts(position.partial), texts(position.holes))
+
+        private fun texts(ids: Set<MessageId>): List<String> = ids.map { it.value.toString() }
     }
 }

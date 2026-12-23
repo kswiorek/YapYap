@@ -13,8 +13,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.yapyap.gui.prefs.AlertedPosition
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
@@ -151,12 +153,13 @@ class MessageNotifierTest {
 
     private class RecordingNotificationSink : NotificationSink {
         val shown = Channel<Shown>(Channel.UNLIMITED)
-        override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+        override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
             shown.trySend(Shown(roomId, title, body, silent))
         }
 
         val cleared = mutableListOf<RoomId>()
-        override fun clear(roomId: RoomId) {
+        override fun clear(kind: NotificationKind, roomId: RoomId) {
+            assertEquals(NotificationKind.MESSAGE, kind, "a friend request's notification is not the messages' to take back")
             cleared += roomId
         }
     }
@@ -471,8 +474,17 @@ class MessageNotifierTest {
         deliver(text = "muted")
         awaitAlerted(room)
         prefs.update { it.copy(mutedRooms = emptyList()) }
-        messaging.markRead(room.roomId)
-        assertNothingNotifiedBeforeProbe()
+
+        deliver(inRoom = spaceRoom, text = "elsewhere")
+
+        assertEquals("elsewhere", nextNotification().body)
+    }
+
+    @Test
+    fun alerted_ofARoomNoLongerListed_isForgotten() = runTest {
+        prefs.update { it.copy(alerted = mapOf(roomKey(unlistedRoom.roomId) to AlertedPosition())) }
+        start()
+        assertTrue(prefs.prefs.value.alerted.isEmpty())
     }
 
     @Test

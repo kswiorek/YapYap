@@ -175,7 +175,7 @@ Two rules shape the N list beyond tuning:
 | `onboardingSessionLifetime`                                                                                                                                                                                                                                              | —   | I      | tied to `bootstrapIntroLifetime`                                                                                           |
 | `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
-| `unreadMaxWalk`, `readStateSendDelay`, `stopSendWait` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
+| `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay`, `stopSendWait` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
 
 ### CryptoSessionConfig
 

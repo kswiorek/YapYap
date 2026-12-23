@@ -11,6 +11,7 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.prefs.AlertedPosition
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
 import org.yapyap.gui.session.YapSession
@@ -113,9 +114,20 @@ class MessageNotifier(
             }
             handled[id] = now
         }
-        (handled.keys - rooms.map { it.details.roomId }.toSet()).forEach { gone ->
-            clear(gone)
+        // An empty list has not been loaded yet.
+        if (rooms.isNotEmpty()) forgetRoomsNotIn(rooms)
+    }
+
+    private fun forgetRoomsNotIn(rooms: List<RoomListItem>) {
+        val listed = rooms.map { it.details.roomId }.toSet()
+        (handled.keys - listed).forEach { gone ->
+            sink.clear(NotificationKind.MESSAGE, gone)
             handled -= gone
+        }
+        // Also of rooms that went away while the node was not running.
+        val keys = listed.map(::roomKey).toSet()
+        if (!keys.containsAll(prefs.prefs.value.alerted.keys)) {
+            prefs.update { it.copy(alerted = it.alerted.filterKeys(keys::contains)) }
         }
     }
 
@@ -124,7 +136,7 @@ class MessageNotifier(
         !room.openable || room.placement == RoomPlacement.OTHERS || room.placement == RoomPlacement.HIDDEN
 
     private fun clear(roomId: RoomId) {
-        sink.clear(roomId)
+        sink.clear(NotificationKind.MESSAGE, roomId)
         // Everything the room holds is read, which covers all that was alerted for.
         if (roomKey(roomId) in prefs.prefs.value.alerted) {
             prefs.update { it.copy(alerted = it.alerted - roomKey(roomId)) }
@@ -162,7 +174,7 @@ class MessageNotifier(
         val alert = last == null || now - last >= MESSAGE_BURST_WINDOW
         lastNotifiedAt[roomId] = now
         raiseNotification(
-            sink, sound, prefs.prefs.value.notifications, roomId,
+            sink, sound, prefs.prefs.value.notifications, NotificationKind.MESSAGE, roomId,
             getString(Res.string.notify_title, sender, title), body, alert = alert,
         )
     }

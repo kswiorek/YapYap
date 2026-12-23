@@ -5,6 +5,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
@@ -46,6 +49,11 @@ internal class MessageWindowSession(
     private var pendingJump: MessageId? = null
     private val flash = JumpFlash(scope, onHighlighted)
 
+    private val _jumping = MutableStateFlow(false)
+
+    /** Whether a jump is under way: from when it is asked for until the view has scrolled to its target or it failed. */
+    val jumping: StateFlow<Boolean> = _jumping.asStateFlow()
+
     /**
      * Opens a window in a job that lives until [cancel]: cancelling it closes the window in `finally`.
      * [onWindowOpened] runs inside that job once the window is open, [reveal] scrolls to and highlights an
@@ -58,7 +66,10 @@ internal class MessageWindowSession(
         onWindowOpened: suspend (RoomMessageWindow, CoroutineScope) -> Unit = { _, _ -> },
     ) {
         val previous = windowJob
-        if (clearPendingJump) pendingJump = null
+        if (clearPendingJump) {
+            pendingJump = null
+            _jumping.value = false
+        }
         // A close launched from cancel would never run once the scope is cancelled, leaving the room
         // registered as open and every later open refused, so the close runs in NonCancellable.
         windowJob = scope.launch {
@@ -119,6 +130,7 @@ internal class MessageWindowSession(
      * show goes to [onError]. A jump asked for before the window is open waits for it.
      */
     fun jumpTo(id: MessageId) {
+        _jumping.value = true
         val w = window ?: run {
             pendingJump = id
             return
@@ -126,6 +138,7 @@ internal class MessageWindowSession(
         scope.launch {
             val loaded = items().any { it.messageId == id }
             if (!loaded && !runGuarded { w.jumpTo(id) }.getOrDefault(false)) {
+                _jumping.value = false
                 onError(getString(Res.string.chat_message_unavailable))
                 return@launch
             }
@@ -138,6 +151,7 @@ internal class MessageWindowSession(
     /** The view has scrolled to the target. */
     fun scrolled() {
         onScrollTarget(null)
+        _jumping.value = false
     }
 
     /** Reloads the latest messages when the window was opened around an older one. */

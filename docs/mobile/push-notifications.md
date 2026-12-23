@@ -643,12 +643,15 @@ replaces the GUI's `lastReadAt` time and lives in the core's database, orchestra
 - Two frontiers merge by union, dropping tips that are ancestors of others. Merging is idempotent and order-free.
 - Thread replies count as read with their room, as today.
 - A message held without part of its history cannot be a tip, since that would cover earlier messages nobody has seen.
-  It is marked read alone until its history is complete. Such marks stay on the device; only tips travel.
-- A new device stores, per room, whether another device has said what was read there. Until then, or while a tip it was
-  told of is still on its way, what is older than the device counts as read.
+  Reading a room with such messages stores them as **partial** tips, with the **holes**: the messages missing then. A
+  partial tip covers everything before it except what lies past a hole, so a message that fills a hole later is new.
+  Both stay on the device; only tips travel.
+- A device stores, per room, whether it knows what the account had read before the device existed. It knows when the
+  account joined the room later than that, or when a device that knows has told it, and passes this on. Until then, or
+  while a tip it was told of is still on its way, what is older than the device counts as read.
 
-**Marking read** saves the room's current chainable frontier, and only when all of these hold: the room is open, the
-window is focused, the user is active (§5.1), and the view is at the bottom. Today an open room is marked read with
+**Marking read** saves where the room's held history ends now, and only when all of these hold: the room is open with
+nothing over it, the window is focused, the user is active (§5.1), and the view is at the bottom. Today an open room is marked read with
 nobody there, which would silence the phone. This is fixed first.
 
 **Starting points.** At the upgrade, everything held counts as read. In a room you join, everything before your join
@@ -1014,11 +1017,18 @@ Standards: `backend/persistence.md`, `backend/migrations.md`, `protocol/envelope
 
 **Tests that must exist:** a late message with an old timestamp is unread; merging in either order gives the same
 result; an unknown tip; concurrent branches; read state from another account is refused; an upgrade raises no alerts;
-the first message of a new DM is unread; a notification swiped away does not return with the next wake; an older hole
-does
+the first message of a new DM is unread; a notification swiped away does not return with the next wake; an older hole does
 not list its room as missing messages.
 
 **Done when:** reading on one desktop clears the unread mark on another, also through a relay with the first one off.
+
+**As built:** `orchestrator/read/`: `ReadTracker` counts and sends, `ReadPositions` is the only writer, `UnreadWalk`
+walks. Two tables, `read_positions` (does this device know the baseline) and `read_tips` (tips, partial tips and holes).
+A position from another device is stored at once and counted later, so the router waits for nothing. Read state travels
+under its own outbox tag, `ReadState`, which counts as no user traffic, or it would keep a phone awake. A linked send
+carries a relay copy too, made when its ACK stays out. Going away sends to every device that was not linked. At a stop,
+`MessageCarrier.settle` waits up to `stopSendWait`, half of it for ACKs and the rest for the relay copies. A wake's
+notification and a friend request's have separate kinds, so reading a DM doesn't take the request back.
 
 ### - [ ] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
 

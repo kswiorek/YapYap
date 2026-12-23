@@ -288,7 +288,7 @@ Evidence:
 
 What we serve a removed member is what we show of them: the boundary is the removal node's ancestor closure (the member
 era). ACTIVE row renders; REMOVED row renders only inside the closure of its `removal_node_id`; no row hides. The rule
-is enforced in SQL (`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq` — one recursive CTE over
+is enforced in SQL (`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq` — one recursive CTE over
 `message_parents` joined against `room_members`, shared by window pages, roomPreview, and the live-ingest check), so
 hidden rows never leave the DB: no per-message ancestry computation in Kotlin, no stored flags, no pagination holes,
 nothing for the GUI to re-derive. The serve gate is the matching trichotomy: ACTIVE → full serve; REMOVED → the ancestor

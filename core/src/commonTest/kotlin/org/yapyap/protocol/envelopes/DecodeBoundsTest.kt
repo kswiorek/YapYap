@@ -341,7 +341,7 @@ class DecodeBoundsTest {
 
     // --- read state
 
-    private fun readState() = ReadStatePayload(listOf(ReadStatePayload.RoomTips(RoomId(Uuid.random()), listOf(id()))))
+    private fun readState() = ReadStatePayload(listOf(ReadStatePayload.RoomTips(RoomId(Uuid.random()), listOf(id()), baselineKnown = true)))
 
     @Test
     fun readStateDecode_roomCountOutOfBounds_fails() =
@@ -349,7 +349,7 @@ class DecodeBoundsTest {
 
     @Test
     fun readStateDecode_tipCountOutOfBounds_fails() =
-        assertEveryBadCountFails(readState().encode(), countOffset = 1 + 4 + 16) { ReadStatePayload.decode(it) }
+        assertEveryBadCountFails(readState().encode(), countOffset = 1 + 4 + 16 + 1) { ReadStatePayload.decode(it) }
 
     // --- space offer
 

@@ -76,17 +76,16 @@ Evidence:
 - Owner (2026-12-05): time-related fields should not be bare longs or ints unless they go on the wire; everything else
   is Instant or Duration.
 - code: the GUI call-log reader (`composeApp/.../screens/shell/CallLogReader.kt`) uses `Instant`/`Duration` throughout;
-  `ChatRows.kt` `GROUP_WINDOW_MS` and `firstUnreadId(lastReadAtMillis: Long)` are the pattern being removed by a cleanup
-  pass.
+  `ChatRows.kt` `GROUP_WINDOW_MS` is the pattern to avoid.
 
 ```kotlin
 // Yes
 val GROUP_WINDOW: Duration = 5.minutes
-fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAt: Instant?, ...): MessageId?
+suspend fun unread(roomId: RoomId, read: ReadPosition, readBefore: Instant?): List<StoredMessage>
 
 // No
 const val GROUP_WINDOW_MS: Long = 5 * 60 * 1000L
-fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAtMillis: Long, ...): MessageId?
+suspend fun unread(roomId: RoomId, read: ReadPosition, readBeforeMillis: Long): List<StoredMessage>
 ```
 
 ### Keyring entries are KeySlots with stable names

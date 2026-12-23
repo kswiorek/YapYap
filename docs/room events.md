@@ -195,7 +195,7 @@ row's `removal_node_id`; no row → hidden (the stranger-injection case — no
 provenance at all; content is E2EE-opaque anyway, so the hide is defense-in-depth,
 not a confidentiality boundary); room not folded yet → no rows → hidden until the
 fold's `stateChanges` re-render. The rule is enforced in SQL
-(`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq` — one recursive
+(`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq` — one recursive
 CTE over `message_parents` joined against `room_members`, shared by the window
 pages, `roomPreview`, and the single-message live-ingest check), so hidden rows
 never leave the DB: no per-message ancestry computation in Kotlin, no stored flags,
@@ -798,7 +798,7 @@ comment. No extraction in prep — global first, `fold/graph/` stays deferred:
    triggers (§5); no genesis → skip commit; zero verdict/flag writes; global-ban interaction
    per the §10 decision.
 5. **Flags & GUI wiring**: the display policy lives in the render queries
-    (`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq`) — the
+    (`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq`) — the
     earlier `messageDisplayPolicy` function is deleted; the window pages,
     `roomPreview`, and the live ingest check all read renderable rows only, and
     `RoomService`'s status read serves the member list + removal banner (never

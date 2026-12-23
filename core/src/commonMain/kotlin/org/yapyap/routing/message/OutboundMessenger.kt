@@ -56,11 +56,10 @@ internal class OutboundMessenger(
             .filter { it != ctx.localDeviceId }
 
     /** Each device gets it on its own: a failure for one is logged there and doesn't hold the others back. */
-    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) {
-        for (device in ownDevices()) {
-            if (linkedOnly && ctx.peerLinks.linksOf(device).isEmpty()) continue
-            sendToPeer(device, state, tag = null, supplementRelays = !linkedOnly, wake = false)
-        }
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean {
+        val (targets, others) = ownDevices().partition { !linkedOnly || ctx.peerLinks.linksOf(it).isNotEmpty() }
+        targets.forEach { sendToPeer(it, state, tag = OutboxTag.ReadState, supplementRelays = true, wake = false) }
+        return others.isEmpty()
     }
 
     private suspend fun pushToAccount(
@@ -208,7 +207,7 @@ internal class OutboundMessenger(
         // unacknowledged (the outbox backs it up then). With none, back it up now: relays hold
         // a copy and forward it once the recipient surfaces, sender online or not.
         val relaysDeposited = if (supplementRelays && ctx.peerLinks.linksOf(target).isEmpty()) {
-            outboxProcessor.backUpToRelays(binaryEnvelope, reason = "no link")
+            outboxProcessor.backUpToRelays(binaryEnvelope, tag, reason = "no link")
         } else {
             0
         }

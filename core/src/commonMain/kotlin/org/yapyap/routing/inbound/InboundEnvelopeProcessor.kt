@@ -293,7 +293,12 @@ internal class InboundEnvelopeProcessor(
 
         // A deferred message counts: its sender is about to send it again.
         val carriesContent = inbound.packetType == PacketType.MESSAGE || inbound.packetType == PacketType.FILE
-        if (carriesContent && handleResult !is InboundHandleResult.Rejected) ctx.userTraffic.mark()
+        val progress = when (handleResult) {
+            is InboundHandleResult.Success -> handleResult.userTraffic
+            is InboundHandleResult.Deferred, is InboundHandleResult.Later -> true
+            is InboundHandleResult.Rejected -> false
+        }
+        if (carriesContent && progress) ctx.userTraffic.mark()
 
         // Before the side effects: a ping's echo (a side effect) should already go out on the
         // link adopted here.

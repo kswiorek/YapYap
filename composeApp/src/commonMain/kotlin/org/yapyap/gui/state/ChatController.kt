@@ -159,6 +159,9 @@ class ChatController(
 
     fun jumpTo(id: MessageId) = windowSession.jumpTo(id)
 
+    /** Whether a jump has not reached its message yet: the view is not where the user will look. */
+    val jumping: StateFlow<Boolean> get() = windowSession.jumping
+
     /** The view has scrolled to [ChatUiState.scrollTarget]. */
     fun scrolled() = windowSession.scrolled()
 

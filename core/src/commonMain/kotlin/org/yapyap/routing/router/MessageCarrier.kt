@@ -57,16 +57,16 @@ internal interface MessageCarrier {
     val ownDeviceLinks: Flow<Unit>
 
     /**
-     * Sends [state] to the account's other devices through the same outbox path as [sendMessage]: to all of them, relay
-     * backup included, or with [linkedOnly] only to those with an open link, without relay copies.
+     * Sends [state] to the account's other devices through the same outbox path as [sendMessage], relay backup included:
+     * to all of them, or with [linkedOnly] to those with an open link. True when that was every one.
      */
-    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean)
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean
 
     /**
-     * Sends what is due over the open links and returns once each packet is on its way and each first send is
-     * confirmed or given to relays. For a node about to stop; the caller bounds the wait.
+     * Sends what is due over the open links and returns once it is on its way. A message no device confirmed within
+     * [ackWait] is given to relays, as it would be later were the node not about to stop. The caller bounds the whole.
      */
-    suspend fun settle()
+    suspend fun settle(ackWait: Duration)
 
     /**
      * Push-path ACKs, resolved to the acknowledging account: a message pushed by [sendMessage]

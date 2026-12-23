@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
 import org.yapyap.gui.state.RoomFixtures.account
@@ -51,11 +52,12 @@ class FriendRequestNotifierTest {
             windowFocused = focused,
             directRoom = { dm },
             sink = object : NotificationSink {
-                override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+                override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
+                    assertEquals(NotificationKind.FRIEND_REQUEST, kind)
                     shown.trySend(Triple(roomId, title, body))
                 }
 
-                override fun clear(roomId: RoomId) = Unit
+                override fun clear(kind: NotificationKind, roomId: RoomId) = Unit
             },
             sound = NotificationSound { sounds++ },
         ).start()

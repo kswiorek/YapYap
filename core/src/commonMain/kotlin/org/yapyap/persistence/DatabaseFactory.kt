@@ -212,6 +212,7 @@ internal class DatabaseFactory(
                     room_idAdapter = RoomIdAdapter(),
                     message_idAdapter = MessageIdAdapter,
                 ),
+                read_positionsAdapter = Read_positions.Adapter(room_idAdapter = RoomIdAdapter()),
                 pending_syncsAdapter = Pending_syncs.Adapter(
                     sync_idAdapter = SyncIdAdapter,
                     room_idAdapter = RoomIdAdapter(),

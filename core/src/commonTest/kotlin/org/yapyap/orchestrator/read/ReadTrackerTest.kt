@@ -1,14 +1,6 @@
 package org.yapyap.orchestrator.read
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -37,6 +29,14 @@ import org.yapyap.testfixtures.RecordingSyncCoordinator
 import org.yapyap.testfixtures.SyncRequest
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.readTracker
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReadTrackerTest {
@@ -49,11 +49,11 @@ class ReadTrackerTest {
     private val pendingSyncs = FakePendingSyncRepository()
     private val syncs = RecordingSyncCoordinator()
     private val carrier = RecordingReadStateCarrier()
-    private val config = OrchestratorConfig(unreadMaxWalk = 100)
+    private val config = OrchestratorConfig(unreadMaxWalk = 100, unreadRecountDelay = Duration.ZERO)
     private val store = InMemoryReadTipStore()
-    private val positions = ReadPositions(store, UnreadWalk(messages, MutableStateFlow(config)))
+    private val positions = ReadPositions(store)
     private var joinedAt: MessageId? = null
-    private var deviceAddedAt: Instant? = null
+    private var deviceAddedAt: Instant? = epochSeconds(0)
 
     init {
         messages.roomRepository = rooms
@@ -103,12 +103,18 @@ class ReadTrackerTest {
         runCurrent()
     }
 
-    private fun unreadCount(): Int = tracker.unread.value.orEmpty()[room]?.count ?: 0
-
-    private suspend fun TestScope.receive(tip: MessageId) {
-        positions.receive(ReadStatePayload(listOf(ReadStatePayload.RoomTips(room, listOf(tip)))))
+    /** Delivers [state] as the account's other device would send it. */
+    private suspend fun TestScope.deliver(state: ReadStatePayload) {
+        positions.receive(ReadStatePayload.decode(state.encode()))
         runCurrent()
     }
+
+    private fun state(vararg tips: Uuid, baselineKnown: Boolean = true) =
+        ReadStatePayload(listOf(ReadStatePayload.RoomTips(room, tips.map(::MessageId), baselineKnown)))
+
+    private fun unreadCount(): Int = tracker.unread.value.orEmpty()[room]?.count ?: 0
+
+    private suspend fun TestScope.receive(tip: MessageId) = deliver(state(tip.value))
 
     @Test
     fun unread_messageFromSomeoneElse_countsUntilTheRoomIsRead() = runTest {
@@ -122,7 +128,7 @@ class ReadTrackerTest {
         runCurrent()
 
         assertNull(tracker.unread.value?.get(room))
-        assertEquals(ReadPosition(setOf(second), emptySet()), store.position(room).position)
+        assertEquals(ReadPosition(setOf(second), emptySet(), emptySet()), store.position(room).position)
     }
 
     @Test
@@ -175,12 +181,19 @@ class ReadTrackerTest {
     }
 
     @Test
-    fun unread_walkBoundHit_callsTheRestUnread() = runTest {
+    fun unread_walkBoundHit_countsAnOlderMessageItNeverReached() = runTest {
         start()
-        var tip = hold(message(0))
+        val base = hold(message(0))
+        var tip = base
+        repeat(150) { tip = hold(message(it + 1_000L, listOf(tip))) }
         tracker.markRead(room)
-        repeat(150) { tip = hold(message(it + 1L, listOf(tip))) }
-        assertEquals(100, unreadCount())
+        runCurrent()
+        assertEquals(0, unreadCount())
+
+        val late = hold(message(1, listOf(base)))
+
+        assertTrue(late in tracker.unreadMessages(room, ReadPosition.NOTHING).messages.map { it.messageId })
+        assertEquals(late, tracker.unread.value?.get(room)?.last)
     }
 
     @Test
@@ -189,15 +202,48 @@ class ReadTrackerTest {
         val base = hold(message(100))
         val parent = message(200, listOf(base))
         val orphan = hold(message(300, listOf(parent.messageId)), complete = false)
+        val after = hold(message(400, listOf(orphan)), complete = false)
         tracker.markRead(room)
         runCurrent()
         assertEquals(0, unreadCount())
-        assertEquals(ReadPosition(setOf(base), setOf(orphan)), store.position(room).position)
+        // However much follows the hole, the position stays this small.
+        assertEquals(
+            ReadPosition(setOf(base), setOf(after), setOf(parent.messageId)),
+            store.position(room).position,
+        )
 
         hold(parent)
 
         assertEquals(parent.messageId, tracker.unread.value?.get(room)?.first)
         assertEquals(1, unreadCount())
+        tracker.markRead(room)
+        runCurrent()
+        assertEquals(0, unreadCount())
+    }
+
+    @Test
+    fun unread_lateHoleReadElsewhereWithItsWholeHistory_isRead() = runTest {
+        start()
+        val hole = message(200)
+        val orphan = hold(message(300, listOf(hole.messageId)), complete = false)
+        tracker.markRead(room)
+        receive(orphan)
+        hold(hole)
+        assertEquals(0, unreadCount())
+    }
+
+    @Test
+    fun unread_anotherReplyAfterOneWasReadElsewhere_isAnotherValue() = runTest {
+        start()
+        val root = hold(message(100))
+        tracker.markRead(room)
+        val first = hold(message(200, listOf(root), threadRoot = root))
+        val before = tracker.unread.value?.get(room)
+        positions.receive(state(first.value))
+        val second = hold(message(300, listOf(first), threadRoot = root))
+        val after = tracker.unread.value?.get(room)
+        assertEquals(before?.count, after?.count)
+        assertEquals(second, after?.last)
     }
 
     @Test
@@ -220,7 +266,7 @@ class ReadTrackerTest {
     }
 
     @Test
-    fun unread_newDevice_countsOlderMessagesOnlyOnceAnotherDeviceSaidWhatIsRead() = runTest {
+    fun unread_newDevice_countsOlderMessagesOnlyOnceADeviceThatKnowsSaidWhatIsRead() = runTest {
         deviceAddedAt = epochSeconds(1_000)
         val old = hold(message(100))
         val older = hold(message(200, listOf(old)))
@@ -232,25 +278,45 @@ class ReadTrackerTest {
         val branch = hold(message(300, listOf(old)))
         assertEquals(0, unreadCount())
 
-        receive(older)
+        // Nor does a device that is new itself.
+        deliver(state(older.value, baselineKnown = false))
+        assertEquals(0, unreadCount())
 
+        receive(older)
         assertEquals(branch, tracker.unread.value?.get(room)?.first)
     }
 
     @Test
+    fun unread_newDeviceToldThatNothingWasRead_countsEverything() = runTest {
+        deviceAddedAt = epochSeconds(1_000)
+        hold(message(100))
+        start()
+        deliver(state())
+        assertEquals(1, unreadCount())
+    }
+
+    @Test
+    fun unread_beforeTheOwnDeviceNodeArrives_countsNothing() = runTest {
+        deviceAddedAt = null
+        hold(message(100))
+        start()
+        assertEquals(0, unreadCount())
+    }
+
+    @Test
     fun receive_inEitherOrder_givesTheSamePosition() = runTest {
+        start()
         val base = hold(message(100))
         val left = hold(message(200, listOf(base)))
         val right = hold(message(300, listOf(base)))
-        val other = InMemoryReadTipStore()
-        val otherPositions = ReadPositions(other, UnreadWalk(messages, MutableStateFlow(config)))
-        fun state(tip: MessageId) = ReadStatePayload(listOf(ReadStatePayload.RoomTips(room, listOf(tip))))
+        listOf(base, left, right).forEach { receive(it) }
+        val oneWay = store.position(room)
 
-        listOf(base, left, right).forEach { positions.receive(state(it)) }
-        listOf(right, base, left, right).forEach { otherPositions.receive(state(it)) }
+        store.replace(room, StoredReadPosition.NOTHING)
+        listOf(right, base, left, right).forEach { receive(it) }
 
-        assertEquals(setOf(left, right), store.position(room).position.tips)
-        assertEquals(store.position(room), other.position(room))
+        assertEquals(setOf(left, right), oneWay.position.tips)
+        assertEquals(oneWay, store.position(room))
     }
 
     @Test
@@ -268,14 +334,18 @@ class ReadTrackerTest {
 
     @Test
     fun receive_globalRoom_isIgnored() = runTest {
-        positions.receive(ReadStatePayload(listOf(ReadStatePayload.RoomTips(RoomId.GLOBAL, listOf(MessageId(Uuid.random()))))))
+        positions.receive(
+            ReadStatePayload(
+                listOf(ReadStatePayload.RoomTips(RoomId.GLOBAL, listOf(MessageId(Uuid.random())), baselineKnown = true)),
+            ),
+        )
         assertTrue(store.positions().isEmpty())
     }
 
     @Test
     fun start_storedUnknownTip_isRequestedAgain() = runTest {
         val missing = MessageId(Uuid.random())
-        store.replace(room, StoredReadPosition(ReadPosition(setOf(missing), emptySet()), baselineKnown = true))
+        store.replace(room, StoredReadPosition(ReadPosition(setOf(missing), emptySet(), emptySet()), baselineKnown = true))
         start()
         assertEquals(listOf(missing), syncs.requests.single().tips)
     }
@@ -320,10 +390,70 @@ class ReadTrackerTest {
     }
 
     @Test
+    fun markRead_everyDeviceLinked_owesNothingAtTheStop() = runTest {
+        carrier.allLinked = true
+        start()
+        hold(message(100))
+        tracker.markRead(room)
+        advanceTimeBy(10.seconds)
+        tracker.stop()
+        assertEquals(listOf(true), carrier.sent.map { it.linkedOnly })
+        assertEquals(0, carrier.settled)
+    }
+
+    @Test
+    fun markRead_failedSend_goesWithTheNextOne() = runTest {
+        start()
+        val first = hold(message(100))
+        carrier.failure = IllegalStateException("no")
+        tracker.markRead(room)
+        advanceTimeBy(10.seconds)
+        carrier.failure = null
+        tracker.stop()
+        assertEquals(listOf(first), carrier.sent.single().state.rooms.single().tips)
+    }
+
+    @Test
+    fun markRead_onOneDevice_clearsTheOther() = runTest {
+        // Another device of the account: its own store over the same messages.
+        val otherStore = InMemoryReadTipStore()
+        val otherCarrier = RecordingReadStateCarrier()
+        val other = readTracker(
+            messages, rooms, FakeIdentityResolver(me, PeerId("my-laptop")), ReadPositions(otherStore),
+            FakeInboundMessagePipeline(), FakeDagEngine(),
+            globalEvents = object : NoopGlobalEventProjector() {
+                override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = epochSeconds(0)
+            },
+            messageCarrier = otherCarrier, config = config,
+        )
+        start()
+        hold(message(100))
+        assertEquals(1, unreadCount())
+
+        other.markRead(room)
+        assertTrue(other.sendOwed())
+        otherCarrier.sent.forEach { deliver(it.state) }
+
+        assertNull(tracker.unread.value?.get(room))
+    }
+
+    @Test
+    fun ownDeviceLinks_roomNeverRead_tellsThatNothingWas() = runTest {
+        joinedAt = hold(message(100))
+        start()
+        carrier.ownDeviceLinks.emit(Unit)
+        advanceTimeBy(10.seconds)
+        assertEquals(
+            listOf(ReadStatePayload.RoomTips(room, emptyList(), baselineKnown = true)),
+            carrier.sent.single().state.rooms,
+        )
+    }
+
+    @Test
     fun ownDeviceLinks_getTheWholeStateOnce() = runTest {
         start()
         hold(message(100))
-        receive(messages.findHeldTips(room).single().payload.messageId)
+        receive(messages.findHeldHistory(room).frontier.single())
         carrier.ownDeviceLinks.emit(Unit)
         carrier.ownDeviceLinks.emit(Unit)
         advanceTimeBy(10.seconds)

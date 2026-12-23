@@ -60,7 +60,7 @@ class FakeMessagingService : MessagingService {
         unreadItems[roomId] = items
         unread.update {
             if (items.isEmpty()) it.orEmpty() - roomId
-            else it.orEmpty() + (roomId to RoomUnread(items.size, items.first().messageId))
+            else it.orEmpty() + (roomId to RoomUnread(items.size, items.first().messageId, items.last().messageId))
         }
     }
 
@@ -68,7 +68,7 @@ class FakeMessagingService : MessagingService {
         val items = unreadItems[roomId].orEmpty()
         return UnreadMessages(
             items.filter { it.messageId !in beyond.tips },
-            ReadPosition(items.map { it.messageId }.toSet(), emptySet()),
+            ReadPosition(items.map { it.messageId }.toSet(), emptySet(), emptySet()),
         )
     }
 

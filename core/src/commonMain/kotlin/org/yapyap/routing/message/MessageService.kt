@@ -122,12 +122,12 @@ internal class MessageService(
         .filter { it.peer in outboundMessenger.ownDevices() }
         .map { }
 
-    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) {
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean {
         lifecycle.requireStarted("sending read state")
-        outboundMessenger.sendReadState(state, linkedOnly)
+        return outboundMessenger.sendReadState(state, linkedOnly)
     }
 
-    override suspend fun settle() = outboxProcessor.settle()
+    override suspend fun settle(ackWait: Duration) = outboxProcessor.settle(ackWait)
 
     override suspend fun sendTypingIndicator(
         targets: Collection<AccountId>,
@@ -180,7 +180,7 @@ internal class MessageService(
             return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
         }
         intake.receive(state)
-        return InboundHandleResult.Success()
+        return InboundHandleResult.Success(userTraffic = false)
     }
 
     override suspend fun onSyncRequested(
@@ -229,7 +229,7 @@ internal class MessageService(
 
                 is OutboxTag.Sync -> pullProcessor.onAttemptOutcome(outcome)
 
-                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake ->
+                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake, OutboxTag.ReadState ->
                     error("Not a message outcome: ${tag.kind}")
             }
         },

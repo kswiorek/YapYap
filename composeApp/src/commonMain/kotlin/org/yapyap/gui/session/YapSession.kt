@@ -256,8 +256,8 @@ class YapSession(
     }
 
     /**
-     * One [MessageNotifier], one [CallNotifier] and one [FriendRequestNotifier] per running node: a restart builds a new runtime, and leaving
-     * Running cancels them.
+     * One [MessageNotifier], one [CallNotifier] and one [FriendRequestNotifier] per running node: a restart builds a
+     * new runtime, and leaving Running cancels them.
      */
     private fun notifyWhileRunning(orch: Orchestrator) {
         scope.launch {
@@ -286,6 +286,8 @@ class YapSession(
         runBeforeStop()
         runGuarded { prefsController.flush() }
         lifecycle.withLock { runGuarded { orchestrator?.stop() } }
+        // What changed while the node was stopping, such as how far notifications went.
+        runGuarded { prefsController.flush() }
         scope.cancel()
     }
 }

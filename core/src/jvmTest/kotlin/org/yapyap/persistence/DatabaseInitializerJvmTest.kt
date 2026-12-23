@@ -74,7 +74,10 @@ class DatabaseInitializerJvmTest {
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
         exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
-        exec("CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL)")
+        exec(
+            "CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL, " +
+                    "verification_state TEXT NOT NULL, is_orphaned INTEGER NOT NULL, ancestry_complete INTEGER NOT NULL)",
+        )
         exec("CREATE TABLE message_parents (message_id TEXT NOT NULL, parent_id TEXT NOT NULL)")
         exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
         exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
@@ -215,7 +218,7 @@ class DatabaseInitializerJvmTest {
             exec(
                 "INSERT INTO messages (message_id, room_id, sender_account_id, author_device_id, verification_state, " +
                         "created_at_epoch_seconds, payload_type, message_payload, is_orphaned, ancestry_complete) " +
-                        "VALUES ('$id', '$room', 'a', 'd', 'VERIFIED', 1, 'TEXT', x'00', 0, 1)",
+                        "VALUES ('$id', '$room', 'a', 'd', 'VERIFIED', 1, 'TEXT', x'00', ${if (id == "orphan") "1, 0" else "0, 1"})",
             )
             parents.forEach { exec("INSERT INTO message_parents (message_id, parent_id) VALUES ('$id', '$it')") }
         }
@@ -224,8 +227,13 @@ class DatabaseInitializerJvmTest {
         assertFalse(initializer.initialize(driver))
 
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
-        assertEquals(3L, count("SELECT count(*) FROM read_tips WHERE covers_ancestry = 1 AND baseline_known = 1"))
-        assertEquals(3L, count("SELECT count(*) FROM read_tips WHERE message_id IN ('left', 'right', 'orphan')"))
+        assertEquals(1L, count("SELECT count(*) FROM read_positions WHERE room_id = 'r' AND baseline_known = 1"))
+        assertEquals(1L, count("SELECT count(*) FROM read_positions"))
+        assertEquals(4L, count("SELECT count(*) FROM read_tips WHERE room_id = 'r'"))
+        assertEquals(2L, count("SELECT count(*) FROM read_tips WHERE message_id IN ('left', 'right') AND kind = 'TIP'"))
+        // What the orphan is missing arrives after the upgrade: that was not read.
+        assertEquals(1L, count("SELECT count(*) FROM read_tips WHERE message_id = 'orphan' AND kind = 'PARTIAL'"))
+        assertEquals(1L, count("SELECT count(*) FROM read_tips WHERE message_id = 'missing' AND kind = 'HOLE'"))
     }
 
     @Test
@@ -250,6 +258,7 @@ class DatabaseInitializerJvmTest {
     /** Undoes migration 10 on a current store: the read tips go. */
     private fun revertReadTips() {
         exec("DROP TABLE read_tips")
+        exec("DROP TABLE read_positions")
     }
 
     /** Undoes migration 9 on a current store: the push target table and the outbox's wake mark go. */

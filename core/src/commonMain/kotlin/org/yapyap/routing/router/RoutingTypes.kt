@@ -171,9 +171,13 @@ internal sealed interface InboundSideEffect {
 internal sealed interface InboundHandleResult {
     val sideEffects: List<InboundSideEffect>
 
-    /** Handled: ACKed when the sender asked for a disposition. */
+    /**
+     * Handled: ACKed when the sender asked for a disposition. [userTraffic] is false for a message that is no progress
+     * of the user's conversations, so it doesn't keep a node running.
+     */
     data class Success(
         override val sideEffects: List<InboundSideEffect> = emptyList(),
+        val userTraffic: Boolean = true,
     ) : InboundHandleResult
 
     data class Deferred(override val sideEffects: List<InboundSideEffect> = emptyList()) : InboundHandleResult

@@ -20,37 +20,46 @@ internal class UnreadWalk(
 ) {
     /**
      * The held nodes of [roomId], of every kind and author, that [read] doesn't cover, oldest first. Nothing written
-     * before [readBefore] counts, whatever its place in the history. A walk that hits its bound calls everything it
-     * has not found covered unread.
+     * before [readBefore] counts, whatever its place in the history. When the walk hits its bound, what it still had to
+     * visit and has not found covered counts too.
      */
     suspend fun unread(roomId: RoomId, read: ReadPosition, readBefore: Instant?): List<StoredMessage> {
         val queue = WalkQueue(roomId)
-        val covered = HashSet(read.tips)
+        // Covered with everything before it, or with everything before it but what lies past a hole.
+        val whole = HashSet(read.tips)
+        val partly = HashSet(read.partial)
+        fun covered(id: MessageId) = id in whole || id in partly
         val reached = HashSet<MessageId>()
-        messages.findHeldTips(roomId).forEach { queue.add(it) }
-        read.tips.forEach { queue.add(it) }
+        messages.findHeldHistory(roomId).tips.forEach { queue.add(it) }
+        // A hole that arrived meanwhile lies behind messages that are read, where nothing else would look for it.
+        (read.tips + read.partial + read.holes).forEach { queue.add(it) }
 
         val unread = LinkedHashMap<MessageId, StoredMessage>()
+        fun count(message: StoredMessage) {
+            if (readBefore == null || message.payload.createdAt >= readBefore) unread[message.payload.messageId] = message
+        }
+
         val slack = config.value.deliveryClockSkewSlack
-        var visits = 0
-        while (visits++ < config.value.unreadMaxWalk) {
-            val next = queue.newest() ?: break
-            if (queue.all { it in covered }) {
-                // Only read history is left: it matters as long as it can still reach something found unread.
-                val oldestUnread = unread.values.minOfOrNull { it.payload.createdAt } ?: break
-                if (next.payload.createdAt < oldestUnread - slack) break
-            }
+        repeat(config.value.unreadMaxWalk) {
+            val next = queue.newest()
+            val oldestUnread = unread.values.minOfOrNull { it.payload.createdAt }
+            // Only read history is left: it matters as long as it can still reach something found unread.
+            val done = next == null || queue.all(::covered) &&
+                    (oldestUnread == null || next.payload.createdAt < oldestUnread - slack)
+            if (next == null || done) return unread.values.sortedBy { it.cursor }
             queue.remove(next)
             val id = next.payload.messageId
-            if (id in covered) {
-                unread.remove(id)
-                // A parent dated after its child was visited already, and is visited again to correct it.
-                next.payload.prevIds.forEach { parent -> if (covered.add(parent)) queue.add(parent) }
-            } else if (readBefore == null || next.payload.createdAt >= readBefore) {
-                if (id !in read.single) unread[id] = next
-                next.payload.prevIds.forEach { parent -> if (reached.add(parent)) queue.add(parent) }
+            val parents = next.payload.prevIds
+            // A parent dated after its child was visited already, and is visited again to correct it.
+            when {
+                id in whole -> parents.forEach { if (whole.add(it)) queue.add(it) }
+                id in partly -> parents.forEach { if (it !in read.holes && partly.add(it)) queue.add(it) }
+                readBefore == null || next.payload.createdAt >= readBefore ->
+                    parents.forEach { if (reached.add(it)) queue.add(it) }
             }
+            if (covered(id)) unread.remove(id) else count(next)
         }
+        queue.rest().filterNot { covered(it.payload.messageId) }.forEach(::count)
         return unread.values.sortedBy { it.cursor }
     }
 
@@ -87,6 +96,8 @@ internal class UnreadWalk(
         }
 
         fun newest(): StoredMessage? = waiting.values.maxByOrNull { it.cursor }
+
+        fun rest(): Collection<StoredMessage> = waiting.values
 
         fun oldestCreatedAt(): Instant? = waiting.values.minOfOrNull { it.payload.createdAt }
 

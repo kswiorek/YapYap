@@ -299,7 +299,7 @@ internal class NodeGraph(
 
     // Built before the router too, which stores the read state of the account's other devices through them.
     private val unreadWalk = UnreadWalk(messageRepository, config.orchestratorConfig)
-    private val readPositions = ReadPositions(DefaultReadTipStore(database), unreadWalk)
+    private val readPositions = ReadPositions(DefaultReadTipStore(database))
 
     private val router = DefaultRouter(
         ctx = routingContext,

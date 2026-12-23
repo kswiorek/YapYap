@@ -37,29 +37,42 @@ internal class DefaultReadTipStore(
     private val queries = database.readTipQueries
 
     override suspend fun position(roomId: RoomId): StoredReadPosition =
-        withContext(dbDispatcher) { positionOf(queries.selectReadTips(roomId).executeAsList()) }
+        withContext(dbDispatcher) {
+            database.transactionWithResult {
+                val baselineKnown = queries.selectReadPosition(roomId).executeAsOneOrNull()
+                    ?: return@transactionWithResult StoredReadPosition.NOTHING
+                StoredReadPosition(positionOf(queries.selectReadTips(roomId).executeAsList()), baselineKnown)
+            }
+        }
 
     override suspend fun positions(): Map<RoomId, StoredReadPosition> =
         withContext(dbDispatcher) {
-            queries.selectAllReadTips().executeAsList().groupBy { it.room_id }.mapValues { (_, rows) -> positionOf(rows) }
+            database.transactionWithResult {
+                val tips = queries.selectAllReadTips().executeAsList().groupBy { it.room_id }
+                queries.selectAllReadPositions().executeAsList().associate {
+                    it.room_id to StoredReadPosition(positionOf(tips[it.room_id].orEmpty()), it.baseline_known)
+                }
+            }
         }
 
     override suspend fun replace(roomId: RoomId, position: StoredReadPosition) {
-        val (tips, single) = position.position
+        val (tips, partial, holes) = position.position
         withContext(dbDispatcher) {
             database.transaction {
+                queries.upsertReadPosition(roomId, position.baselineKnown)
                 queries.deleteReadTips(roomId)
-                tips.forEach { queries.insertReadTip(roomId, it, covers_ancestry = true, position.baselineKnown) }
-                (single - tips).forEach { queries.insertReadTip(roomId, it, covers_ancestry = false, position.baselineKnown) }
+                tips.forEach { queries.insertReadTip(roomId, it, ReadTipKind.TIP.name) }
+                partial.forEach { queries.insertReadTip(roomId, it, ReadTipKind.PARTIAL.name) }
+                holes.forEach { queries.insertReadTip(roomId, it, ReadTipKind.HOLE.name) }
             }
         }
     }
 
-    private fun positionOf(rows: List<Read_tips>): StoredReadPosition {
-        val (tips, single) = rows.partition { it.covers_ancestry }
-        return StoredReadPosition(
-            ReadPosition(tips.map { it.message_id }.toSet(), single.map { it.message_id }.toSet()),
-            baselineKnown = rows.any { it.baseline_known },
-        )
+    private fun positionOf(rows: List<Read_tips>): ReadPosition {
+        fun of(kind: ReadTipKind) = rows.filter { it.kind == kind.name }.map { it.message_id }.toSet()
+        return ReadPosition(of(ReadTipKind.TIP), of(ReadTipKind.PARTIAL), of(ReadTipKind.HOLE))
     }
 }
+
+/** The part of a [ReadPosition] a stored message id belongs to; the names are stored. */
+internal enum class ReadTipKind { TIP, PARTIAL, HOLE }

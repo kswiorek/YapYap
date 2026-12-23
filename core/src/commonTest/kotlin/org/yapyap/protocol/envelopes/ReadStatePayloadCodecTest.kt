@@ -11,12 +11,12 @@ import kotlin.test.assertIs
 import kotlin.uuid.Uuid
 
 class ReadStatePayloadCodecTest {
-    private fun room(tips: Int = 1) =
-        ReadStatePayload.RoomTips(RoomId(Uuid.random()), List(tips) { MessageId(Uuid.random()) })
+    private fun room(tips: Int = 1, baselineKnown: Boolean = false) =
+        ReadStatePayload.RoomTips(RoomId(Uuid.random()), List(tips) { MessageId(Uuid.random()) }, baselineKnown)
 
     @Test
     fun readState_roundTripsThroughMessagePayload() {
-        val state = ReadStatePayload(listOf(room(), room(tips = 3)))
+        val state = ReadStatePayload(listOf(room(), room(tips = 3), room(tips = 0, baselineKnown = true)))
 
         val decoded = assertIs<ReadStatePayload>(MessagePayload.decode(state.encode()))
 

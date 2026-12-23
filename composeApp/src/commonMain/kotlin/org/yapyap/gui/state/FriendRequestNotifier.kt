@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
 import org.yapyap.gui.session.YapSession
@@ -14,11 +15,11 @@ import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
-import kotlin.time.Clock
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.notify_friend_request_body
 import yapyap.composeapp.generated.resources.notify_friend_request_title
+import kotlin.time.Clock
 
 /**
  * Raises a system notification for each friend request that arrives while the node runs, unless the Pending tab has
@@ -70,7 +71,7 @@ class FriendRequestNotifier(
         val name = accounts.value.firstOrNull { it.accountId == account }?.displayName
             ?: getString(Res.string.files_unknown_sender)
         raiseNotification(
-            sink, sound, current.notifications, room,
+            sink, sound, current.notifications, NotificationKind.FRIEND_REQUEST, room,
             getString(Res.string.notify_friend_request_title),
             getString(Res.string.notify_friend_request_body, name),
         )

@@ -155,7 +155,8 @@ class RoomsController(
         val title = roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
         return roomListItem(
             details, readPreview(runtime.messaging, details), title, localId,
-            details.roomId in runtime.messaging.unread.value.orEmpty(), p.pinnedRooms, p.mutedRooms, p.hiddenRooms, placementOf(details, runtime.friends.relations.value, localId),
+            details.roomId in runtime.messaging.unread.value.orEmpty(), p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+            placementOf(details, runtime.friends.relations.value, localId),
         )
     }
 

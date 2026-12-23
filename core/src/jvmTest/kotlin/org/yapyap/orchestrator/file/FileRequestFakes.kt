@@ -5,6 +5,7 @@ import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
+import org.yapyap.orchestrator.store.HeldHistory
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
@@ -101,7 +102,7 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> = error("not used")
 
-    override suspend fun findHeldTips(roomId: RoomId): List<StoredMessage> = error("not used")
+    override suspend fun findHeldHistory(roomId: RoomId): HeldHistory = error("not used")
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> = error("not used")
     override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()
     override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
@@ -171,6 +172,8 @@ internal class FakeMessageRepository : MessageRepository {
     ): List<StoredMessage> = error("not used")
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean = error("not used")
+    override suspend fun renderableAmong(roomId: RoomId, messageIds: Collection<MessageId>): Set<MessageId> =
+        error("not used")
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
         error("not used")

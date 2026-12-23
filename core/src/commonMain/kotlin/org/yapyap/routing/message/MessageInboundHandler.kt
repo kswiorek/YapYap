@@ -23,8 +23,9 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * The MESSAGE family's inbound face: relay transit for packets whose final target is another
  * device, and locally the content dispatch — a [DagPayload] node goes to the orchestrator's
- * pipeline, a [SpaceOfferPayload.Offer], a [ReadStatePayload] and a pull-path [SyncPayload.Request] to [MessageInbound], whose
- * answer (stored or ignored, served or declined) is the packet's disposition. The type split is the guard: the DAG flow cannot carry a request.
+ * pipeline, a [SpaceOfferPayload.Offer], a [ReadStatePayload] and a pull-path [SyncPayload.Request] to
+ * [MessageInbound], whose answer (stored or ignored, served or declined) is the packet's disposition. The type split is
+ * the guard: the DAG flow cannot carry a request.
  */
 internal class MessageInboundHandler(
     private val ctx: RoutingContext,

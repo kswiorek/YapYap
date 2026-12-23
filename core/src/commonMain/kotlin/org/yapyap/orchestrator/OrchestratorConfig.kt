@@ -4,6 +4,7 @@ import org.yapyap.protocol.envelopes.DeviceService
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -116,11 +117,16 @@ internal data class OrchestratorConfig(
     val deliveryMaxWalk: Int = 5_000,
     /** Delivery tracking and read state: a walk goes this much further back than the oldest message it is about, for clock skew. */
     val deliveryClockSkewSlack: Duration = 10.minutes,
-    /** Read state: messages visited when working out what is unread in a room; everything further down counts as unread. */
+    /** Read state: messages visited when working out what is unread in a room; what it had left counts as unread. */
     val unreadMaxWalk: Int = 5_000,
+    /** Read state: how long changes to rooms gather before their unread messages are counted, so a sync counts rarely. */
+    val unreadRecountDelay: Duration = 250.milliseconds,
     /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
     val readStateSendDelay: Duration = 2.seconds,
-    /** How long a stopping node waits for the read state it just sent to leave; the shutdown has other work to fit in. */
+    /**
+     * How long a stopping node waits for the read state it just sent to leave; the shutdown has other work to fit in.
+     * Half of it is for the devices to confirm it, the rest to hand what they did not to relays.
+     */
     val stopSendWait: Duration = 3.seconds,
     /**
      * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
@@ -182,6 +188,7 @@ internal data class OrchestratorConfig(
         require(deliveryMaxWalk > 0) { "deliveryMaxWalk must be > 0" }
         require(deliveryClockSkewSlack >= Duration.ZERO) { "deliveryClockSkewSlack must be >= 0" }
         require(unreadMaxWalk > 0) { "unreadMaxWalk must be > 0" }
+        require(unreadRecountDelay >= Duration.ZERO) { "unreadRecountDelay must be >= 0" }
         require(readStateSendDelay >= Duration.ZERO) { "readStateSendDelay must be >= 0" }
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }

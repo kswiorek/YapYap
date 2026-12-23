@@ -21,7 +21,7 @@ actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
 
 /**
- * Android's notifications, on the messages channel: one per room, which the room's next message replaces. Tapping
+ * Android's notifications, on the messages channel: one per room and kind, which the room's next one replaces. Tapping
  * one opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
  * posted.
  */
@@ -38,7 +38,7 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
         )
     }
 
-    override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+    override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
         if (!context.mayPostNotifications()) return
         val notification = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
@@ -50,11 +50,15 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .setAutoCancel(true)
             .setContentIntent(RoomIntents.openIntent(context, roomId))
             .build()
-        manager.notify(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID, notification)
+        manager.notify(roomKey(roomId), notificationId(kind), notification)
     }
 
-    override fun clear(roomId: RoomId) =
-        manager.cancel(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID)
+    override fun clear(kind: NotificationKind, roomId: RoomId) = manager.cancel(roomKey(roomId), notificationId(kind))
+
+    private fun notificationId(kind: NotificationKind): Int = when (kind) {
+        NotificationKind.MESSAGE -> AndroidNotifications.MESSAGE_NOTIFICATION_ID
+        NotificationKind.FRIEND_REQUEST -> AndroidNotifications.FRIEND_REQUEST_NOTIFICATION_ID
+    }
 }
 
 /**

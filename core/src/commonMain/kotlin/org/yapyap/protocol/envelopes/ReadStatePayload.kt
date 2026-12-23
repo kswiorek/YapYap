@@ -32,6 +32,7 @@ internal data class ReadStatePayload(
         writer.writeInt(rooms.size)
         rooms.forEach { room ->
             writer.writeUuid(room.roomId.value)
+            writer.writeByte(if (room.baselineKnown) 1 else 0)
             writer.writeInt(room.tips.size)
             room.tips.forEach { writer.writeMessageId(it) }
         }
@@ -39,10 +40,13 @@ internal data class ReadStatePayload(
         return writer.toByteArray()
     }
 
-    /** The read tips of [roomId]. */
-    data class RoomTips(val roomId: RoomId, val tips: List<MessageId>) {
+    /**
+     * The read tips of [roomId]. With [baselineKnown] they are all the account has read there, as far as the sender
+     * can tell, and none means nothing; otherwise the sender is new itself and does not know what was read before it.
+     */
+    data class RoomTips(val roomId: RoomId, val tips: List<MessageId>, val baselineKnown: Boolean) {
         init {
-            require(tips.isNotEmpty()) { "read state names no tip" }
+            require(tips.isNotEmpty() || baselineKnown) { "read state says nothing of a room" }
             require(tips.size <= MAX_WIRE_ID_LIST) { "read tips exceed $MAX_WIRE_ID_LIST" }
         }
     }
@@ -51,7 +55,7 @@ internal data class ReadStatePayload(
         /** Rooms in one payload; a device that has read more sends several. */
         const val MAX_ROOMS: Int = 256
 
-        private const val MIN_ROOM_BYTES: Int = Uuid.SIZE_BYTES + 4
+        private const val MIN_ROOM_BYTES: Int = Uuid.SIZE_BYTES + 1 + 4
 
         fun decode(bytes: ByteArray): ReadStatePayload {
             val reader = ByteReader(bytes)
@@ -59,7 +63,13 @@ internal data class ReadStatePayload(
                 "Expected READ_STATE payload family"
             }
             val rooms = List(reader.readCount(MAX_ROOMS, MIN_ROOM_BYTES)) {
-                RoomTips(RoomId(reader.readUuid()), reader.readMessageIdList(MAX_WIRE_ID_LIST))
+                val roomId = RoomId(reader.readUuid())
+                val baselineKnown = when (val flag = reader.readByte().toInt()) {
+                    0 -> false
+                    1 -> true
+                    else -> throw IllegalArgumentException("Not a baseline flag: $flag")
+                }
+                RoomTips(roomId, reader.readMessageIdList(MAX_WIRE_ID_LIST), baselineKnown)
             }
             val extensions = WireExtensions.readTrailing(reader)
             reader.requireFullyRead()

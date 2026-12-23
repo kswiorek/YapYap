@@ -100,6 +100,7 @@ import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
+import org.yapyap.gui.state.catchUpHints
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -242,7 +243,7 @@ private fun ShellContent(
     }
     val shellFocused by session.windowFocused.collectAsState()
     val unread by runtime.messaging.unread.collectAsState()
-    val missingNewest by runtime.messaging.missingNewest.collectAsState()
+    val loadingNewest by remember(runtime) { catchUpHints(runtime.messaging.missingNewest) }.collectAsState(emptySet())
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
@@ -870,8 +871,10 @@ private fun ShellContent(
                     onError = { session.showToast(it, ToastKind.Error) },
                     onNotice = { session.showToast(it, ToastKind.Info) },
                     unread = unread.orEmpty()[roomId],
-                    windowFocused = shellFocused,
-                    missingNewest = roomId in missingNewest,
+                    unreadCounted = unread != null,
+                    inView = shellFocused && !overlayOpen && fullView == null && pendingOpen == null &&
+                            !(compact && showRight),
+                    loadingNewest = roomId in loadingNewest,
                     onRoomRef = ::select,
                     activePanel = panel.takeIf { showRight },
                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },

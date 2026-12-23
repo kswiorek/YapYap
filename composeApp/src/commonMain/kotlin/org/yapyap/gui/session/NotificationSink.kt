@@ -8,15 +8,18 @@ import org.yapyap.protocol.RoomId
  * notifications to stay quiet (the desktop plays its sound through [NotificationSound] instead).
  */
 interface NotificationSink {
-    fun notify(roomId: RoomId, title: String, body: String, silent: Boolean)
+    fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean)
 
-    /** Takes the notification of [roomId] back, where the platform can; one that is gone already is no error. */
-    fun clear(roomId: RoomId)
+    /** Takes the [kind] notification of [roomId] back, where the platform can; one that is gone already is no error. */
+    fun clear(kind: NotificationKind, roomId: RoomId)
 
     object NoOp : NotificationSink {
-        override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) = Unit
-        override fun clear(roomId: RoomId) = Unit
+        override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) = Unit
+        override fun clear(kind: NotificationKind, roomId: RoomId) = Unit
     }
 }
+
+/** What a notification is about. A room shows one of each kind at a time; the next one of its kind replaces it. */
+enum class NotificationKind { MESSAGE, FRIEND_REQUEST }
 
 expect fun platformNotificationSink(): NotificationSink

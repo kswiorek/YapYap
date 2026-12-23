@@ -48,21 +48,21 @@ private fun desktopNotifications(): NotificationSink? {
 }
 
 private class DesktopNotificationSink(private val service: FreedesktopNotifications) : NotificationSink {
-    /** The server's id of each room's notification, guarded by itself. */
-    private val shown = mutableMapOf<RoomId, UInt32>()
+    /** The server's id of each room's notification of each kind, guarded by itself. */
+    private val shown = mutableMapOf<Pair<NotificationKind, RoomId>, UInt32>()
 
-    override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
-        val replaces = synchronized(shown) { shown[roomId] ?: UInt32(0) }
+    override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
+        val replaces = synchronized(shown) { shown[kind to roomId] ?: UInt32(0) }
         val hints: Map<String, Variant<*>> =
             if (silent) mapOf("suppress-sound" to Variant(true)) else emptyMap()
         // The body may be read as markup, so the message text is escaped; -1 keeps the server's timeout.
         runGuarded {
             service.notify(APP_NAME, replaces, "", title, escapeMarkup(body), emptyList(), hints, -1)
-        }.getOrNull()?.let { id -> synchronized(shown) { shown[roomId] = id } }
+        }.getOrNull()?.let { id -> synchronized(shown) { shown[kind to roomId] = id } }
     }
 
-    override fun clear(roomId: RoomId) {
-        val id = synchronized(shown) { shown.remove(roomId) } ?: return
+    override fun clear(kind: NotificationKind, roomId: RoomId) {
+        val id = synchronized(shown) { shown.remove(kind to roomId) } ?: return
         // The server answers with an error for one the user has dismissed.
         runGuarded { service.closeNotification(id) }
     }
@@ -81,14 +81,14 @@ private fun trayNotifications(): NotificationSink? {
         trayIcon ?: createTrayIcon().also { if (it != null) trayIcon = it }
     }
     return object : NotificationSink {
-        override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+        override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
             currentTrayIcon()?.let { icon ->
                 SwingUtilities.invokeLater { icon.displayMessage(title, body, TrayIcon.MessageType.INFO) }
             }
         }
 
         /** A balloon goes by itself and cannot be taken back. */
-        override fun clear(roomId: RoomId) = Unit
+        override fun clear(kind: NotificationKind, roomId: RoomId) = Unit
     }
 }
 

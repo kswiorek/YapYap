@@ -64,30 +64,35 @@ class ReadTipQueriesJvmTest {
     @Test
     fun readTipStore_replace_keepsTheLastPositionOfEachRoom() = runTest {
         val store = DefaultReadTipStore(database)
-        val tip = id()
         assertEquals(StoredReadPosition.NOTHING, store.position(room))
-        store.replace(room, StoredReadPosition(ReadPosition(setOf(id()), setOf(id())), baselineKnown = false))
-        val last = StoredReadPosition(ReadPosition(setOf(tip, id()), setOf(tip, id())), baselineKnown = true)
+        val both = id()
+        store.replace(room, StoredReadPosition(ReadPosition(setOf(id()), setOf(id()), setOf(id())), baselineKnown = false))
+        val last = StoredReadPosition(ReadPosition(setOf(both, id()), setOf(id()), setOf(both)), baselineKnown = true)
         store.replace(room, last)
-        val other = StoredReadPosition(ReadPosition(emptySet(), setOf(id())), baselineKnown = false)
-        store.replace(otherRoom, other)
+        val nothingRead = StoredReadPosition(ReadPosition.NOTHING, baselineKnown = true)
+        store.replace(otherRoom, nothingRead)
 
-        // A tip that is also marked alone is stored once, as the tip.
-        val kept = last.copy(position = last.position.copy(single = last.position.single - tip))
-        assertEquals(kept, store.position(room))
-        assertEquals(mapOf(room to kept, otherRoom to other), store.positions())
+        assertEquals(last, store.position(room))
+        assertEquals(mapOf(room to last, otherRoom to nothingRead), store.positions())
     }
 
     @Test
-    fun findHeldTips_includesOrphansAndUnverifiedMessages() = runTest {
+    fun findHeldHistory_tellsTheFrontierTheOpenEndsAndTheHoles() = runTest {
         seed()
         val base = store()
         val left = store(listOf(base))
         val pending = store(listOf(base), state = VerificationState.PENDING)
-        val orphan = store(listOf(id()), orphaned = true)
+        val hole = id()
+        val orphan = store(listOf(hole), orphaned = true)
+        val beforeRejected = store(listOf(base))
+        store(listOf(beforeRejected), state = VerificationState.REJECTED)
         store(inRoom = otherRoom)
 
-        assertEquals(setOf(left, pending, orphan), messages.findHeldTips(room).map { it.payload.messageId }.toSet())
+        val held = messages.findHeldHistory(room)
+
+        assertEquals(setOf(left, beforeRejected), held.frontier)
+        assertEquals(setOf(left, pending, orphan, beforeRejected), held.tips.map { it.payload.messageId }.toSet())
+        assertEquals(setOf(hole), held.missing)
     }
 
     @Test

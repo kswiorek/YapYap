@@ -19,6 +19,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.routing.router.MessageCarrier
+import kotlin.time.Duration
 
 /** [ReadTipStore] in memory. */
 internal class InMemoryReadTipStore : ReadTipStore {
@@ -39,11 +40,19 @@ internal class RecordingReadStateCarrier : NoopMessageCarrier() {
     var settled = 0
     override val ownDeviceLinks = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
-    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean) {
+    /** Whether every other device of the account has a link. */
+    var allLinked = false
+
+    /** Set to make the next sends fail. */
+    var failure: Exception? = null
+
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean {
+        failure?.let { throw it }
         sent += Sent(state, linkedOnly)
+        return allLinked || !linkedOnly
     }
 
-    override suspend fun settle() {
+    override suspend fun settle(ackWait: Duration) {
         settled++
     }
 }
@@ -66,7 +75,7 @@ internal fun readTracker(
     val configs = MutableStateFlow(config)
     val walk = UnreadWalk(messages, configs)
     return ReadTracker(
-        positions = positions ?: ReadPositions(InMemoryReadTipStore(), walk),
+        positions = positions ?: ReadPositions(InMemoryReadTipStore()),
         walk = walk,
         messages = messages,
         rooms = rooms,

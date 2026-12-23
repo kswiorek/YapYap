@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.read
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -42,8 +43,8 @@ import kotlin.time.Instant
  * positions with the account's other devices (docs/mobile/push-notifications.md §4).
  *
  * A message is unread when another account sent it and the room's read position doesn't cover it. Two things count as
- * read without a stored position: what came before the account joined the room, and, until another device of the
- * account has said what it read there, what was written before this device existed.
+ * read without a stored position: what came before the account joined the room, and, until a device of the account that
+ * knows has said what was read there, what was written before this device existed.
  *
  * Positions go out soon after a change to the devices that are linked, whole to a device that links, and by [sendOwed]
  * to every device, through relays where it is not reachable.
@@ -77,7 +78,7 @@ internal class ReadTracker(
     private val stale = MutableStateFlow<Set<RoomId>>(emptySet())
     private val recount = Channel<Unit>(Channel.CONFLATED)
 
-    /** Rooms read here since they were last sent: to the linked devices, and to every device. */
+    /** Rooms read here that the linked devices were not sent yet, and that not every device was. */
     private val unsentToLinked = MutableStateFlow<Set<RoomId>>(emptySet())
     private val owed = MutableStateFlow<Set<RoomId>>(emptySet())
     private val readHere = Channel<Unit>(Channel.CONFLATED)
@@ -98,6 +99,7 @@ internal class ReadTracker(
                 }
             },
             scope.collecting(positions.received) { room ->
+                positions.advance(room) { it.copy(tips = walk.withoutAncestors(room, it.tips)) }
                 markStale(room)
                 requestUnknownTips(room, positions.position(room).position)
             },
@@ -118,19 +120,18 @@ internal class ReadTracker(
     /** Sends what the other devices have not been told, then stops. */
     suspend fun stop() {
         if (jobs.isEmpty()) return
-        guard("Sending read state before the stop") {
-            if (sendOwed()) withTimeoutOrNull(config.value.stopSendWait) { messageCarrier.settle() }
-        }
+        // Before the last send, so that nothing a cancelled one was sending is left out.
         jobs.forEach { it.cancelAndJoin() }
         jobs = emptyList()
+        guard("Sending read state before the stop") {
+            val wait = config.value.stopSendWait
+            if (sendOwed()) withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) }
+        }
     }
 
-    /**
-     * Marks everything [roomId] holds now as read. A message held without part of its history is marked alone, so an
-     * earlier one that arrives later still counts as new.
-     */
+    /** Marks everything [roomId] holds now as read; a message still missing counts as new when it arrives. */
     suspend fun markRead(roomId: RoomId) {
-        val changed = positions.advance(roomId) { current -> coveringAllHeld(roomId, current, readBefore(roomId)) }
+        val changed = positions.advance(roomId) { current -> coveringAllHeld(roomId, current) }
         if (!changed) return
         owed.update { it + roomId }
         unsentToLinked.update { it + roomId }
@@ -144,22 +145,23 @@ internal class ReadTracker(
     suspend fun unreadMessages(roomId: RoomId, beyond: ReadPosition): UnreadMessages {
         val readBefore = readBefore(roomId)
         // The position first: a message arriving between the two is returned again later rather than never.
-        val position = coveringAllHeld(roomId, beyond, readBefore)
-        val read = positions.position(roomId).position
-        val known = ReadPosition(read.tips + beyond.tips, read.single + beyond.single)
-        return UnreadMessages(unreadItems(roomId, known, readBefore), position)
+        val position = coveringAllHeld(roomId, beyond)
+        val beyondIds = unreadItems(roomId, beyond, readBefore).map { it.messageId }.toSet()
+        val unread = unreadItems(roomId, positions.position(roomId).position, readBefore)
+        return UnreadMessages(unread.filter { it.messageId in beyondIds }, position)
     }
 
-    /** Sends the positions that changed here to every other device of the account; false when there were none. */
+    /** Sends the positions that changed here to every other device that may not have them; false when there were none. */
     suspend fun sendOwed(): Boolean {
         val changed = owed.getAndUpdate { emptySet() }
-        if (changed.isEmpty()) return false
-        return try {
+        var sent = false
+        try {
             send(changed, linkedOnly = false)
-        } catch (e: Exception) {
-            owed.update { it + changed }
-            throw e
+            sent = true
+        } finally {
+            if (!sent) owed.update { it + changed }
         }
+        return changed.isNotEmpty()
     }
 
     // --- Counting -----------------------------------------------------------------------
@@ -171,28 +173,44 @@ internal class ReadTracker(
     }
 
     private suspend fun countRooms() {
-        guard("Counting unread messages") {
-            val all = rooms.allChatRoomIds()
-            _unread.value = all.mapNotNull { room -> unreadOf(room)?.let { room to it } }.toMap()
-        }
+        val counts = mutableMapOf<RoomId, RoomUnread>()
+        var listed = false
         recount.trySend(Unit)
         for (signal in recount) {
             guard("Reading which rooms miss messages") { _missingNewest.value = pendingSyncs.roomsMissingNewest() }
-            for (room in stale.getAndUpdate { emptySet() }) {
-                guard("Counting unread messages") {
-                    val unread = unreadOf(room)
-                    _unread.update { counted -> counted.orEmpty().let { if (unread == null) it - room else it + (room to unread) } }
+            if (!listed) {
+                guard("Listing the rooms to count") {
+                    val all = rooms.allChatRoomIds()
+                    stale.update { it + all }
+                    listed = true
                 }
             }
+            val failed = stale.getAndUpdate { emptySet() }.filterNot { recountRoom(it, counts) }
+            stale.update { it + failed }
+            // The first counts are told only once they are all there: a room left out would look read.
+            if (_unread.value != null || (listed && failed.isEmpty())) _unread.value = counts.toMap()
+            delay(config.value.unreadRecountDelay)
         }
+    }
+
+    /** Counts [roomId] into [counts]; false when that failed, which leaves the last count. */
+    private suspend fun recountRoom(roomId: RoomId, counts: MutableMap<RoomId, RoomUnread>): Boolean {
+        var counted = false
+        guard("Counting unread messages") {
+            val unread = unreadOf(roomId)
+            if (unread == null) counts -= roomId else counts[roomId] = unread
+            counted = true
+        }
+        return counted
     }
 
     private suspend fun unreadOf(roomId: RoomId): RoomUnread? {
         val items = unreadItems(roomId, positions.position(roomId).position, readBefore(roomId))
-        if (items.isEmpty()) return null
+        val last = items.lastOrNull() ?: return null
         return RoomUnread(
             count = items.size,
             first = items.firstOrNull { (it as? MessageDisplayItem.Text)?.threadRoot == null }?.messageId,
+            last = last.messageId,
         )
     }
 
@@ -201,29 +219,41 @@ internal class ReadTracker(
         val local = localIdentity.getLocalAccountId()
         val joinedAt = roomEvents.admissionOf(roomId, local)
         val known = if (joinedAt == null) read else read.copy(tips = read.tips + joinedAt)
-        return walk.unread(roomId, known, readBefore).mapNotNull { stored ->
-            val item = MessageDisplayItem.of(stored.payload)?.takeIf { it.accountId != local } ?: return@mapNotNull null
-            item.takeIf { messages.isRenderable(roomId, it.messageId) }
-        }
+        val items = walk.unread(roomId, known, readBefore)
+            .mapNotNull { stored -> MessageDisplayItem.of(stored.payload)?.takeIf { it.accountId != local } }
+        if (items.isEmpty()) return items
+        val shown = messages.renderableAmong(roomId, items.map { it.messageId })
+        return items.filter { it.messageId in shown }
     }
 
     /**
-     * When this device came to be, while it doesn't know what the account had read in [roomId] by then: no other
-     * device has said, or what it named is still on its way. Null once it is known.
+     * When this device came to be, while it doesn't know what the account had read in [roomId] by then: no device that
+     * knows has said, or what it named is still on its way. Null once it is known. Until this device's own node has
+     * arrived, nothing can be told apart from what is older.
      */
     private suspend fun readBefore(roomId: RoomId): Instant? {
         val (position, baselineKnown) = positions.position(roomId)
         if (baselineKnown && position.tips.all { messages.findById(it) != null }) return null
-        return globalEvents.deviceAddedAt(localIdentity.getLocalDeviceId())
+        return globalEvents.deviceAddedAt(localIdentity.getLocalDeviceId()) ?: Instant.DISTANT_FUTURE
+    }
+
+    /**
+     * Whether this device knows all the account has read in [roomId]: it was told, or the account joined the room when
+     * this device already existed.
+     */
+    private suspend fun knowsBaseline(roomId: RoomId, position: StoredReadPosition): Boolean {
+        if (position.baselineKnown) return true
+        val addedAt = globalEvents.deviceAddedAt(localIdentity.getLocalDeviceId()) ?: return false
+        val joinedAt = roomEvents.admissionOf(roomId, localIdentity.getLocalAccountId()) ?: return false
+        return messages.findById(joinedAt)?.let { it.payload.createdAt >= addedAt } ?: false
     }
 
     /** [position] moved on to cover everything [roomId] holds now. */
-    private suspend fun coveringAllHeld(roomId: RoomId, position: ReadPosition, readBefore: Instant?): ReadPosition {
-        val frontier = messages.findRoomFrontier(roomId).map { it.payload.messageId }
-        val tips = walk.withoutAncestors(roomId, position.tips + frontier)
-        // What was read alone stays so until its history is complete and the tips reach it.
-        val rest = unreadItems(roomId, ReadPosition(tips, emptySet()), readBefore)
-        return ReadPosition(tips, rest.map { it.messageId }.toSet())
+    private suspend fun coveringAllHeld(roomId: RoomId, position: ReadPosition): ReadPosition {
+        val held = messages.findHeldHistory(roomId)
+        val tips = walk.withoutAncestors(roomId, position.tips + held.frontier)
+        val partial = held.tips.map { it.payload.messageId }.toSet() - tips
+        return ReadPosition(tips, partial, holes = if (partial.isEmpty()) emptySet() else held.missing)
     }
 
     private suspend fun requestUnknownTips(roomId: RoomId, position: ReadPosition) {
@@ -244,7 +274,18 @@ internal class ReadTracker(
             // Reading along marks a room once per message: they go out together.
             delay(config.value.readStateSendDelay)
             guard("Sending read state to linked devices") {
-                send(unsentToLinked.getAndUpdate { emptySet() }, linkedOnly = true)
+                val changed = unsentToLinked.getAndUpdate { emptySet() }
+                // Taken off first, so that a room read again meanwhile stays owed.
+                owed.update { it - changed }
+                var sent = false
+                var allHaveIt = false
+                try {
+                    allHaveIt = send(changed, linkedOnly = true)
+                    sent = true
+                } finally {
+                    if (!sent) unsentToLinked.update { it + changed }
+                    if (!allHaveIt) owed.update { it + changed }
+                }
             }
         }
     }
@@ -254,22 +295,29 @@ internal class ReadTracker(
             // A device's two links come up one after the other: both are served by one send.
             delay(config.value.readStateSendDelay)
             deviceLinked.tryReceive()
-            guard("Sending read state to a device that linked") { send(positions.positions().keys, linkedOnly = true) }
+            guard("Sending read state to a device that linked") {
+                send(rooms.allChatRoomIds() + positions.positions().keys, linkedOnly = true)
+            }
         }
     }
 
-    /** Whether there was anything to send. */
-    private suspend fun send(roomIds: Set<RoomId>, linkedOnly: Boolean): Boolean {
-        val rooms = roomIds.mapNotNull { room ->
-            positions.position(room).position.tips.take(MAX_WIRE_ID_LIST).takeIf { it.isNotEmpty() }
-                ?.let { ReadStatePayload.RoomTips(room, it) }
+    /** Whether every other device of the account was sent it. */
+    private suspend fun send(roomIds: Collection<RoomId>, linkedOnly: Boolean): Boolean {
+        val rooms = roomIds.distinct().mapNotNull { room ->
+            val stored = positions.position(room)
+            val baselineKnown = knowsBaseline(room, stored)
+            // Only as many as one payload may carry; the newest were added last. Partial tips say nothing elsewhere.
+            stored.position.tips.toList().takeLast(MAX_WIRE_ID_LIST).takeIf { it.isNotEmpty() || baselineKnown }
+                ?.let { ReadStatePayload.RoomTips(room, it, baselineKnown) }
         }
-        rooms.chunked(ReadStatePayload.MAX_ROOMS).forEach { messageCarrier.sendReadState(ReadStatePayload(it), linkedOnly) }
-        return rooms.isNotEmpty()
+        return rooms.chunked(ReadStatePayload.MAX_ROOMS)
+            .map { messageCarrier.sendReadState(ReadStatePayload(it), linkedOnly) }
+            .all { it }
     }
 
     private fun <T> CoroutineScope.collecting(flow: Flow<T>, handle: suspend (T) -> Unit): Job =
-        launch { flow.collect { guard("Following what changes unread messages") { handle(it) } } }
+        // Subscribed when start returns: the router may deliver right after it.
+        launch(start = CoroutineStart.UNDISPATCHED) { flow.collect { guard("Following what changes unread messages") { handle(it) } } }
 
     private suspend fun guard(what: String, block: suspend () -> Unit) {
         guarded(LogComponent.ORCHESTRATOR, LogEvent.READ_STATE_FAILED, "$what failed") { block() }

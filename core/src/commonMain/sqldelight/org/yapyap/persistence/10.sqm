@@ -1,19 +1,52 @@
--- Read state (docs/mobile/push-notifications.md §4): the read tips of each room. Everything held at the upgrade counts
--- as read: the tips are the messages no other held message of their room follows.
+-- Read state (docs/mobile/push-notifications.md §4): what the account has read of each room. Everything held at the
+-- upgrade counts as read, and what is missing then does not: the tips are each room's frontier, the partial tips the
+-- other messages nothing held follows, and the holes the parents that are not held.
+
+CREATE TABLE read_positions (
+    room_id TEXT NOT NULL PRIMARY KEY,
+    baseline_known INTEGER NOT NULL
+);
 
 CREATE TABLE read_tips (
     room_id TEXT NOT NULL,
     message_id TEXT NOT NULL,
-    covers_ancestry INTEGER NOT NULL,
-    baseline_known INTEGER NOT NULL,
-    PRIMARY KEY (room_id, message_id)
+    kind TEXT NOT NULL,
+    PRIMARY KEY (room_id, message_id, kind)
 );
 
-INSERT INTO read_tips (room_id, message_id, covers_ancestry, baseline_known)
-SELECT m.room_id, m.message_id, 1, 1 FROM messages m
+INSERT INTO read_positions (room_id, baseline_known)
+SELECT DISTINCT room_id, 1 FROM messages WHERE room_id != '00000000000000000000000000000000';
+
+INSERT INTO read_tips (room_id, message_id, kind)
+SELECT m.room_id, m.message_id, 'TIP' FROM messages m
 WHERE m.room_id != '00000000000000000000000000000000'
+  AND m.ancestry_complete = 1
+  AND m.verification_state = 'VERIFIED'
   AND NOT EXISTS (
     SELECT 1 FROM message_parents mp
     JOIN messages c ON c.message_id = mp.message_id
-    WHERE mp.parent_id = m.message_id AND c.room_id = m.room_id
+    WHERE mp.parent_id = m.message_id
+      AND c.room_id = m.room_id
+      AND c.ancestry_complete = 1
+      AND c.verification_state = 'VERIFIED'
   );
+
+INSERT INTO read_tips (room_id, message_id, kind)
+SELECT m.room_id, m.message_id, 'PARTIAL' FROM messages m
+WHERE m.room_id != '00000000000000000000000000000000'
+  AND (m.ancestry_complete = 0 OR m.verification_state != 'VERIFIED')
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND NOT EXISTS (
+    SELECT 1 FROM message_parents mp
+    JOIN messages c ON c.message_id = mp.message_id
+    WHERE mp.parent_id = m.message_id
+      AND c.room_id = m.room_id
+      AND c.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  );
+
+INSERT INTO read_tips (room_id, message_id, kind)
+SELECT DISTINCT m.room_id, mp.parent_id, 'HOLE' FROM messages m
+JOIN message_parents mp ON mp.message_id = m.message_id
+WHERE m.room_id != '00000000000000000000000000000000'
+  AND m.is_orphaned = 1
+  AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.message_id = mp.parent_id);

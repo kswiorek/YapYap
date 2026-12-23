@@ -1,7 +1,7 @@
 package org.yapyap.routing.push
 
-import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -734,7 +734,7 @@ class DefaultPushWakesTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE)
         val sent = r.queue(PHONE_DEVICE)
 
-        val settled = async { r.processor.settle() }
+        val settled = async { r.processor.settle(ackWait = 10.seconds) }
         runCurrent()
         assertFalse(settled.isCompleted)
         r.ack(sent)
@@ -744,9 +744,37 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun settle_besideTheRunningOutbox_waitsForWhatItAlreadyClaimed() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+        val held = CompletableDeferred<Unit>()
+        r.world.webRtc.beforeSend = { held.await() }
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+
+        val settled = async { r.processor.settle(ackWait = 1.seconds) }
+        runCurrent()
+        assertFalse(settled.isCompleted, "the outbox's own loop is still sending it")
+        held.complete(Unit)
+        advanceTimeBy(2.seconds)
+
+        assertTrue(settled.isCompleted)
+    }
+
+    @Test
+    fun settle_unconfirmed_isGivenUpToTheBackupWithoutItsUsualWait() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+        r.queue(PHONE_DEVICE)
+
+        r.processor.settle(ackWait = 1.seconds)
+        runCurrent()
+
+        assertTrue(r.wakes.busy.value, "its delivery was reported as doubtful")
+    }
+
+    @Test
     fun settle_nothingToSend_returnsAtOnce() = runTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE)
-        r.processor.settle()
+        r.processor.settle(ackWait = 10.seconds)
     }
 
     @Test

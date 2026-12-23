@@ -1,12 +1,5 @@
 package org.yapyap.routing.message
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,9 +19,17 @@ import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
+import org.yapyap.routing.store.RelayBackup
 import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReadStateInboundTest {
@@ -41,7 +42,9 @@ class ReadStateInboundTest {
     private val otherAccount = AccountId("read-other-account")
 
     private val state =
-        ReadStatePayload(listOf(ReadStatePayload.RoomTips(RoomId(Uuid.random()), listOf(MessageId(Uuid.random())))))
+        ReadStatePayload(
+            listOf(ReadStatePayload.RoomTips(RoomId(Uuid.random()), listOf(MessageId(Uuid.random())), baselineKnown = true)),
+        )
 
     private class RecordingIntake : ReadStateIntake {
         val received = mutableListOf<ReadStatePayload>()
@@ -89,7 +92,7 @@ class ReadStateInboundTest {
             buildSyncRoutingStack(testDeviceIdentity(ownLaptop)).outboundMessenger.buildEnvelope(localDevice, state),
         )
 
-        assertIs<InboundHandleResult.Success>(result)
+        assertFalse(assertIs<InboundHandleResult.Success>(result).userTraffic)
         assertEquals(listOf(state), intake.received)
     }
 
@@ -114,15 +117,16 @@ class ReadStateInboundTest {
     @Test
     fun sendReadState_linkedOnly_reachesOnlyOwnDevicesWithALink() = runTest {
         val service = service(null)
-        service.sendReadState(state, linkedOnly = true)
+        assertFalse(service.sendReadState(state, linkedOnly = true))
         assertTrue(stack.outbox.enqueued.isEmpty())
 
         link(ownLaptop)
         link(otherDevice)
         service.sendReadState(state, linkedOnly = true)
         assertEquals(listOf(ownLaptop), stack.outbox.enqueued.map { it.target })
+        assertEquals(RelayBackup.PENDING, stack.outbox.relayBackupOf(stack.outbox.enqueued.single().packetId), "relays help when it gets lost")
 
-        service.sendReadState(state, linkedOnly = false)
+        assertTrue(service.sendReadState(state, linkedOnly = false))
         assertEquals(listOf(ownLaptop, ownLaptop, ownPhone), stack.outbox.enqueued.map { it.target })
     }
 
