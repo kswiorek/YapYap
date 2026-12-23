@@ -16,8 +16,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.uuid.Uuid
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 class SystemEnvelopeCodecTest {
 
@@ -285,6 +285,23 @@ class SystemEnvelopeCodecTest {
     fun systemPayload_pushWake_decode_rejectsTrailingBytes() {
         val encoded = SystemPayload.PushWake(PeerId("phone")).encode()
         assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
+    }
+
+    @Test
+    fun systemPayload_ownDeviceState_roundTrip() {
+        for (state in listOf(
+            SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()),
+            SystemPayload.OwnDeviceState(active = false, declinedCalls = List(3) { RoomId(Uuid.random()) }.toSet()),
+        )) {
+            assertEquals<SystemPayload>(state, SystemPayload.decode(state.encode()))
+        }
+    }
+
+    @Test
+    fun systemPayload_ownDeviceState_decode_rejectsTrailingBytesAndAnUnknownFlag() {
+        val encoded = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()).encode()
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded.copyOf().also { it[1] = 2 }) }
     }
 
     @Test

@@ -15,8 +15,11 @@ import org.yapyap.orchestrator.read.StoredReadPosition
 import org.yapyap.orchestrator.read.UnreadWalk
 import org.yapyap.orchestrator.store.PendingSyncRepository
 import org.yapyap.orchestrator.sync.SyncCoordinator
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.ReadStatePayload
+import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.routing.router.MessageCarrier
 import kotlin.time.Duration
@@ -90,3 +93,12 @@ internal fun readTracker(
         config = configs,
     )
 }
+
+/** A [ReadTracker] that never has anything unread, for a test that needs one only to exist. */
+internal fun quietReadTracker(): ReadTracker = readTracker(
+    messages = FakeMessageRepository(),
+    rooms = FakeRoomRepository(),
+    localIdentity = FakeIdentityResolver(AccountId("quiet-account"), PeerId("quiet-device")),
+    pipeline = FakeInboundMessagePipeline(),
+    dagEngine = FakeDagEngine(),
+)

@@ -51,6 +51,7 @@ import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PeerConnectionState
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
@@ -87,6 +88,7 @@ import kotlin.time.Instant
  */
 internal class DefaultCallService(
     private val callCarrier: CallCarrier,
+    private val ownDevices: OwnDevices,
     private val media: CallMedia,
     private val log: CallLog,
     private val localCallState: LocalCallState,
@@ -125,7 +127,15 @@ internal class DefaultCallService(
     private val mutex = Mutex()
     private val remotes = mutableMapOf<RoomId, MutableMap<CallHandle, Remote>>()
     private val roomTypes = mutableMapOf<RoomId, RoomType>()
-    private val declined = mutableSetOf<RoomId>()
+
+    /** Rooms whose call doesn't ring here: declined or left, here or on another device of the account. */
+    private val declined = mutableMapOf<RoomId, Decline>()
+
+    /**
+     * [here] is a decline of this device's own, which alone it tells the others. [keptUntil] keeps one for a call this
+     * device hasn't heard of yet until the call can't ring any more; it is past for a call known.
+     */
+    private class Decline(val here: Boolean, val keptUntil: Instant = Instant.DISTANT_PAST)
 
     // The send time of the newest presence applied from each device (the sender's clock): an older one is stale.
     private val lastSentAt = mutableMapOf<CallHandle, Instant>()
@@ -230,6 +240,15 @@ internal class DefaultCallService(
                     }
                 }
             },
+            scope.launch {
+                var known = emptySet<RoomId>()
+                ownDevices.declinedElsewhere.collect { rooms ->
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle a declined call") {
+                        onDeclinedElsewhere(rooms - known)
+                    }
+                    known = rooms
+                }
+            },
             scope.launch { superviseLeaves() },
             scope.launch {
                 while (true) {
@@ -284,6 +303,7 @@ internal class DefaultCallService(
             silenced = emptySet()
             canSpeak = true
             declined.clear()
+            ownDevices.setDeclined(emptySet())
             lastSentAt.clear()
             streamsEnabled.clear()
             streamVolumes.clear()
@@ -351,7 +371,7 @@ internal class DefaultCallService(
         published = emptyMap()
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
         // A call we just left does not ring us back while it is young; the room's next call rings again.
-        mutex.withLock { declined += own.roomId }
+        mutex.withLock { declined[own.roomId] = Decline(here = true) }
         announce(own, CallPresenceState.LEFT)
         if (logged) {
             val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
@@ -362,7 +382,16 @@ internal class DefaultCallService(
     }
 
     override suspend fun decline(roomId: RoomId) {
-        mutex.withLock { if (roomId in ringingFlow.value) declined += roomId }
+        mutex.withLock { if (roomId in ringingFlow.value) declined[roomId] = Decline(here = true) }
+        recompute()
+    }
+
+    /** The user declined the calls of [rooms] on another device: they don't ring here either. */
+    private suspend fun onDeclinedElsewhere(rooms: Set<RoomId>) {
+        mutex.withLock {
+            val until = clock.now() + config.value.callRingWindow
+            rooms.forEach { room -> declined.getOrPut(room) { Decline(here = false, keptUntil = until) } }
+        }
         recompute()
     }
 
@@ -708,13 +737,17 @@ internal class DefaultCallService(
             expireLocked(now)
             val rooms = remotes.keys + listOfNotNull(own?.roomId)
             val calls = rooms.associateWith { roomId -> roomCallLocked(roomId, local, own) }
-            declined.retainAll(calls.keys)
+            for ((room, decline) in declined.toMap()) {
+                if (room in calls) declined[room] = Decline(decline.here) else if (decline.keptUntil <= now) declined -= room
+            }
             val ringWindow = config.value.callRingWindow
-            val ringing = calls.values.filter { call ->
+            val young = calls.values.filter { call -> call.participants.all { now - it.joinedAt < ringWindow } }
+            // Told while the call may ring elsewhere, so that the room's next call rings again.
+            ownDevices.setDeclined(young.map { it.roomId }.filter { declined[it]?.here == true }.toSet())
+            val ringing = young.filter { call ->
                 roomTypes[call.roomId] in RINGING_ROOM_TYPES &&
                         call.roomId !in declined &&
-                        call.participants.none { it.account == local } &&
-                        call.participants.all { now - it.joinedAt < ringWindow }
+                        call.participants.none { it.account == local }
             }.map { it.roomId }.toSet()
             callsFlow.value = calls
             ringingFlow.value = ringing

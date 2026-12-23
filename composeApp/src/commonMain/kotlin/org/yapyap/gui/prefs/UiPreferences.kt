@@ -16,6 +16,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
 
 /**
@@ -37,6 +38,11 @@ data class UiPreferences(
      * come back at the next start. Keyed by the room's id string, as every per-room preference is.
      */
     val alerted: Map<String, AlertedPosition> = emptyMap(),
+    /**
+     * Rooms whose newest messages were missing when a run in the background ended, which this phone told of, so that it
+     * does so once until they are there.
+     */
+    val toldOfMissing: List<String> = emptyList(),
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
     /** Space rooms the local account keeps out of the sidebar; a space's room is hidden here, never left. */
@@ -131,7 +137,54 @@ data class NotificationPrefs(
      * its mode, since every saved file holds one.
      */
     val background: BackgroundMode = BackgroundMode.PUSH,
-)
+    /** Minutes without input after which the user counts as away from this computer. Desktop. */
+    val awayAfterMinutes: Int = 2,
+    /** Whether a locked screen counts as away at once. Desktop. */
+    val lockCountsAsAway: Boolean = true,
+    /** Whether this phone stays quiet while the user is active on one of their desktops. Phone. */
+    val quietWhileActiveOnPc: Boolean = true,
+    /** Which messages alert on this phone. Phone. */
+    val alertFor: AlertFor = AlertFor.ALL,
+    /** Where a notification shows what a message says. Phone. */
+    val messageText: MessageTextShown = MessageTextShown.ALWAYS,
+    /** Where a call rings when the user is active on another device. */
+    val ringHere: RingHere = RingHere.ALWAYS,
+) {
+    /** [awayAfterMinutes] as a duration; at least a minute, whatever the file says. */
+    val awayAfter: Duration get() = awayAfterMinutes.coerceAtLeast(1).minutes
+}
+
+@Serializable
+enum class AlertFor {
+    @SerialName("all")
+    ALL,
+
+    /** Only DMs and messages that mention the user. */
+    @SerialName("direct_and_mentions")
+    DIRECT_AND_MENTIONS,
+}
+
+@Serializable
+enum class MessageTextShown {
+    @SerialName("always")
+    ALWAYS,
+
+    @SerialName("not_on_lock_screen")
+    NOT_ON_LOCK_SCREEN,
+
+    @SerialName("never")
+    NEVER,
+}
+
+@Serializable
+enum class RingHere {
+    @SerialName("always")
+    ALWAYS,
+
+    /** Unless the user is active on another device and not on this one. */
+    @SerialName("unless_active_elsewhere")
+    UNLESS_ACTIVE_ELSEWHERE,
+}
 
 @Serializable
 enum class BackgroundMode {

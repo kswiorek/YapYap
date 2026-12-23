@@ -1,15 +1,22 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.prefs.AlertFor
 import org.yapyap.gui.prefs.AlertedPosition
+import org.yapyap.gui.prefs.MessageTextShown
+import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
@@ -22,12 +29,15 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.orchestrator.runtime.message.RoomUnread
+import org.yapyap.protocol.RoomType
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.mention_unknown_room
+import yapyap.composeapp.generated.resources.notify_new_message
 import yapyap.composeapp.generated.resources.notify_sent_file
 import yapyap.composeapp.generated.resources.notify_space_room
 import yapyap.composeapp.generated.resources.notify_title
@@ -49,15 +59,19 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * so a notification the user dismissed does not return at the next start.
  *
  * Nothing is raised while the room is muted, hidden (a space room kept out of the sidebar) or blocked, while desktop
- * notifications are off, or while the window has focus (and "notify when focused" is off); those messages count as
- * alerted, so they don't surface later. A room that is not in the unified room list [rooms] (control rooms, unlisted
+ * notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
+ * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
+ * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms] (control rooms, unlisted
  * rooms and rooms with a broken space link never are), not on the Main list (a message request raises only its entry's
  * count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
  * the room's notification silently (a replacing notification on libnotify and Android; the AWT tray fallback has no
  * replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on; with it off,
- * the notification is raised silent. One per running node: [YapSession] starts it.
+ * the notification is raised silent.
+ *
+ * Every message of a room that may notify also goes to [handOver], whatever this device shows itself: on a desktop the
+ * core wakes the user's phones for it if they are away. One per running node: [YapSession] starts it.
  */
 class MessageNotifier(
     private val scope: CoroutineScope,
@@ -66,7 +80,9 @@ class MessageNotifier(
     private val rooms: StateFlow<List<RoomListItem>>,
     private val spaces: StateFlow<List<SpaceDetails>>,
     private val prefs: UiPreferencesController,
-    private val windowFocused: StateFlow<Boolean>,
+    private val watched: StateFlow<Boolean>,
+    private val heldBack: Flow<HeldBack>,
+    private val handOver: suspend (RoomId, Collection<MessageId>) -> Unit,
     private val sink: NotificationSink,
     private val sound: NotificationSound,
     private val clock: () -> Duration = monotonicClock(),
@@ -83,7 +99,18 @@ class MessageNotifier(
         rooms = rooms,
         spaces = runtime.spaces.spaces,
         prefs = session.prefsController,
-        windowFocused = session.windowFocused,
+        watched = session.watched,
+        heldBack = if (session.onDesktop) {
+            flowOf(HeldBack.NOTHING)
+        } else {
+            phoneHoldsBack(
+                session.prefsController.prefs.map { it.notifications },
+                runtime.push.activeElsewhere,
+                session.wokenByPush,
+                runtime.messaging.missingNewest,
+            )
+        },
+        handOver = runtime.push::handOver,
         sink = session.notificationSink,
         sound = session.notificationSound,
     )
@@ -95,20 +122,21 @@ class MessageNotifier(
 
     fun start() {
         scope.launch {
-            combine(messaging.unread.filterNotNull(), rooms) { unread, rooms -> unread to rooms }
-                .conflate()
-                .collect { (unread, rooms) -> follow(unread, rooms) }
+            combine(messaging.unread.filterNotNull(), rooms, heldBack, watched) { unread, rooms, heldBack, watched ->
+                val holding = if (watched) HeldBack.NOTHING else heldBack
+                suspend { follow(unread, rooms, holding) }
+            }.conflate().collect { it() }
         }
     }
 
-    private suspend fun follow(unread: Map<RoomId, RoomUnread>, rooms: List<RoomListItem>) {
+    private suspend fun follow(unread: Map<RoomId, RoomUnread>, rooms: List<RoomListItem>, heldBack: HeldBack) {
         for (room in rooms) {
             val id = room.details.roomId
             val now = unread[id]
             if (id in handled && handled[id] == now) continue
             when {
                 now == null -> clear(id)
-                waits(room) -> continue
+                waits(room) || heldBack.holds(id) -> continue
                 // A failed read is tried again with the room's next change.
                 runGuarded { alert(room) }.isFailure -> continue
             }
@@ -147,16 +175,23 @@ class MessageNotifier(
         val id = room.details.roomId
         val alerted = prefs.prefs.value.alerted[roomKey(id)]?.toPosition() ?: ReadPosition.NOTHING
         val (messages, position) = messaging.unreadMessages(id, alerted)
-        if (mayNotify(room)) messages.lastOrNull()?.let { notify(room, it) }
+        if (mayNotifyOf(prefs.prefs.value, room)) {
+            if (messages.isNotEmpty()) handOver(id, messages.map { it.messageId })
+            if (notificationsAllowed(prefs.prefs.value.notifications, watched.value)) {
+                messages.lastOrNull { alertsFor(room, it) }?.let { notify(room, it) }
+            }
+        }
         prefs.update { it.copy(alerted = it.alerted + (roomKey(id) to AlertedPosition.of(position))) }
     }
 
-    private fun mayNotify(room: RoomListItem): Boolean {
-        val current = prefs.prefs.value
-        val key = roomKey(room.details.roomId)
-        return notificationsAllowed(current.notifications, windowFocused.value) &&
-                room.placement == RoomPlacement.MAIN && key !in current.mutedRooms && key !in current.hiddenRooms
-    }
+    /** Whether the "alert me for" preference covers [message]. */
+    private fun alertsFor(room: RoomListItem, message: MessageDisplayItem): Boolean =
+        when (prefs.prefs.value.notifications.alertFor) {
+            AlertFor.ALL -> true
+            AlertFor.DIRECT_AND_MENTIONS -> room.details.type == RoomType.DIRECT ||
+                    message is MessageDisplayItem.Text &&
+                    accounts.value.firstOrNull { it.isLocal }?.let { MentionMatcher.mentionsMe(message.text, it.accountId) } == true
+        }
 
     private suspend fun notify(room: RoomListItem, message: MessageDisplayItem) {
         val roomId = room.details.roomId
@@ -165,7 +200,9 @@ class MessageNotifier(
         val references = ReferenceNames(
             names, roomTitles, getString(Res.string.room_unknown_user), getString(Res.string.mention_unknown_room),
         )
-        val body = bodyOf(message, references) ?: return
+        val text = bodyOf(message, references) ?: return
+        val shown = prefs.prefs.value.notifications.messageText
+        val withoutText = getString(Res.string.notify_new_message)
         val sender = names[message.accountId] ?: getString(Res.string.files_unknown_sender)
         val spaceName = room.details.spaceId?.let { id -> spaces.value.firstOrNull { it.spaceId == id }?.name }
         val title = spaceName?.let { getString(Res.string.notify_space_room, it, room.title) } ?: room.title
@@ -175,7 +212,10 @@ class MessageNotifier(
         lastNotifiedAt[roomId] = now
         raiseNotification(
             sink, sound, prefs.prefs.value.notifications, NotificationKind.MESSAGE, roomId,
-            getString(Res.string.notify_title, sender, title), body, alert = alert,
+            title = getString(Res.string.notify_title, sender, title),
+            body = if (shown == MessageTextShown.NEVER) withoutText else text,
+            alert = alert,
+            lockedBody = withoutText.takeIf { shown == MessageTextShown.NOT_ON_LOCK_SCREEN },
         )
     }
 
@@ -188,4 +228,10 @@ class MessageNotifier(
         // Never notified: the core counts neither as unread.
         is MessageDisplayItem.Gap, is MessageDisplayItem.Call -> null
     }
+}
+
+/** Whether [room]'s messages deserve an alert on some device of the account: it is on the Main list, not muted and not hidden. */
+internal fun mayNotifyOf(prefs: UiPreferences, room: RoomListItem): Boolean {
+    val key = roomKey(room.details.roomId)
+    return room.placement == RoomPlacement.MAIN && key !in prefs.mutedRooms && key !in prefs.hiddenRooms
 }

@@ -9,6 +9,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -84,6 +86,7 @@ internal class DefaultPushWakes(
         class DesktopSilent(val delivery: DoubtfulDelivery) : Event
         class Deferred(val phone: PeerId, val messageId: MessageId) : Event
         class DeferredStillOwed(val phone: PeerId, val messageId: MessageId) : Event
+        class HandedOver(val messages: Collection<MessageId>) : Event
         class Confirmed(val device: PeerId, val messageId: MessageId) : Event
         class Ringing(val devices: Collection<PeerId>) : Event
         class RingingEnded(val devices: Collection<PeerId>) : Event
@@ -110,6 +113,9 @@ internal class DefaultPushWakes(
     }
 
     private val events = Channel<Event>(Channel.UNLIMITED)
+
+    /** How many of [events] were not handled yet. */
+    private val unhandled = MutableStateFlow(0)
     private val outcomes = OutcomeMailbox()
 
     /** Guards [wakes], [deferred], [attempts], [awaitingDesktop], [deferredAwaitingDesktop] and [confirmed]. */
@@ -132,6 +138,9 @@ internal class DefaultPushWakes(
     private val deferredAwaitingDesktop = HashSet<Pair<PeerId, MessageId>>()
 
     private val busyFlow = MutableStateFlow(false)
+
+    /** Whether a wake waits for its first try or for a provider's answer; written with [busy]. */
+    private val asking = MutableStateFlow(false)
 
     /** Whether a wake waits for its first try or is being tried ([NodeActivity.delivering]). */
     val busy: StateFlow<Boolean> = busyFlow.asStateFlow()
@@ -168,7 +177,14 @@ internal class DefaultPushWakes(
 
     override fun messageConfirmed(device: PeerId, messageId: MessageId) = post(Event.Confirmed(device, messageId))
 
+    override fun messagesHandedOver(messages: Collection<MessageId>) = post(Event.HandedOver(messages))
+
+    override suspend fun awaitAsked() {
+        combine(unhandled, asking) { events, asking -> events == 0 && !asking }.first { it }
+    }
+
     private fun post(event: Event) {
+        unhandled.update { it + 1 }
         events.trySend(event)
     }
 
@@ -191,6 +207,7 @@ internal class DefaultPushWakes(
                     guarded(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push wake not handled", level = LogLevel.WARN) {
                         handle(event, groupScope)
                     }
+                    unhandled.update { it - 1 }
                 }
             },
         )
@@ -223,6 +240,7 @@ internal class DefaultPushWakes(
                 }
             }
 
+            is Event.HandedOver -> onHandedOver(event.messages)
             is Event.Confirmed -> onConfirmed(event.device, event.messageId)
             is Event.Ringing -> {
                 val until = ctx.clock.now() + ctx.routerConfig.value.pushWakeCallWindow
@@ -260,11 +278,21 @@ internal class DefaultPushWakes(
         }
     }
 
-    /** Runs [block] under [lock], and then sets [busy] by what it left. */
+    private suspend fun onHandedOver(messages: Collection<MessageId>) {
+        val expiresAt = ctx.clock.now() + ctx.routerConfig.value.binaryEnvelopeLifetime
+        for (phone in devicesOfSameAccount(ctx.localDeviceId)) {
+            if (ctx.devices.getPushTarget(phone) == null || isAwake(phone)) continue
+            changing { messages.forEach { deferred.getOrPut(phone) { HashMap() }[it] = expiresAt } }
+            file(WakeKey(phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
+        }
+    }
+
+    /** Runs [block] under [lock], and then sets [busy] and [asking] by what it left. */
     private suspend fun <T> changing(block: () -> T): T = lock.withLock {
         block().also {
-            busyFlow.value = awaitingDesktop.isNotEmpty() || deferredAwaitingDesktop.isNotEmpty() ||
-                wakes.values.any { !it.tried || it.arriving || it.attempt in attempts }
+            asking.value = wakes.values.any { !it.tried || it.attempt in attempts }
+            busyFlow.value = asking.value || awaitingDesktop.isNotEmpty() || deferredAwaitingDesktop.isNotEmpty() ||
+                wakes.values.any { it.arriving }
         }
     }
 

@@ -4,6 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MAX_CALL_WATCHING
+import org.yapyap.protocol.MAX_DECLINED_CALLS
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
@@ -16,7 +17,7 @@ import kotlin.uuid.Uuid
 
 /**
  * The SYSTEM family's routing header — the whole packet: SYSTEM traffic is hop-to-hop control
- * (dispositions, pings, typing, log-off, call presence, push wakes), never relayed and never end-to-end
+ * (dispositions, pings, typing, log-off, call presence, push wakes, own-device state), never relayed and never end-to-end
  * encrypted, so it has no content. The hop signature authenticates it.
  */
 internal sealed interface SystemPayload {
@@ -333,6 +334,48 @@ internal sealed interface SystemPayload {
         }
     }
 
+    /**
+     * What a device tells the account's other devices of itself (docs/mobile/push-notifications.md §5.2), and nobody
+     * else: whether its user is [active] there and it takes care of their alerts, and the rooms whose call, still
+     * young enough to ring, its user declined or left. It is the whole state, so each one replaces the last.
+     */
+    data class OwnDeviceState(
+        val active: Boolean,
+        val declinedCalls: Set<RoomId>,
+    ) : SystemPayload {
+        init {
+            require(declinedCalls.size <= MAX_DECLINED_CALLS) { "declinedCalls exceeds $MAX_DECLINED_CALLS" }
+        }
+
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.OWN_DEVICE_STATE
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + 1 + 4 + declinedCalls.size * Uuid.SIZE_BYTES)
+            writer.writeByte(kind.wireValue)
+            writer.writeByte(if (active) 1 else 0)
+            writer.writeInt(declinedCalls.size)
+            declinedCalls.forEach { writer.writeUuid(it.value) }
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): OwnDeviceState {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.OWN_DEVICE_STATE) {
+                    "Expected OWN_DEVICE_STATE payload kind"
+                }
+                val active = when (val flag = reader.readByte().toInt()) {
+                    0 -> false
+                    1 -> true
+                    else -> throw IllegalArgumentException("Not an activity flag: $flag")
+                }
+                val declined = List(reader.readCount(MAX_DECLINED_CALLS, Uuid.SIZE_BYTES)) { RoomId(reader.readUuid()) }
+                reader.requireFullyRead()
+                return OwnDeviceState(active, declined.toSet())
+            }
+        }
+    }
+
     object LogOff : SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.LOG_OFF
         override fun encode(): ByteArray {
@@ -362,6 +405,7 @@ internal sealed interface SystemPayload {
                 SystemEnvelopeKind.LOG_OFF -> LogOff.decode(bytes)
                 SystemEnvelopeKind.CALL_PRESENCE -> CallPresence.decode(bytes)
                 SystemEnvelopeKind.PUSH_WAKE -> PushWake.decode(bytes)
+                SystemEnvelopeKind.OWN_DEVICE_STATE -> OwnDeviceState.decode(bytes)
             }
         }
     }
@@ -377,7 +421,8 @@ internal enum class SystemEnvelopeKind(val wireValue: Byte) {
     PING(6),
     LOG_OFF(7),
     CALL_PRESENCE(8),
-    PUSH_WAKE(9);
+    PUSH_WAKE(9),
+    OWN_DEVICE_STATE(10);
 
     companion object {
         fun fromWireValue(value: Byte): SystemEnvelopeKind =

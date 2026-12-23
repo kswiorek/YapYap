@@ -1,0 +1,30 @@
+package org.yapyap.routing.router
+
+import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
+
+/**
+ * What the account's devices tell each other while they are linked (docs/mobile/push-notifications.md §5): where its
+ * user is, and which ringing calls they declined. No other account learns any of it, and a device whose link closes
+ * is forgotten.
+ */
+internal interface OwnDevices {
+    /** Whether another desktop of the account is linked and says its user is active there. */
+    val activeElsewhere: StateFlow<Boolean>
+
+    /** The rooms whose call the user declined on another linked device, while that call is young enough to ring. */
+    val declinedElsewhere: StateFlow<Set<RoomId>>
+
+    /** Says whether the user is active here and this device takes care of their alerts. Only a desktop says so. */
+    fun setActive(active: Boolean)
+
+    /** Says which calls the user declined here; all of them, each time. */
+    fun setDeclined(rooms: Set<RoomId>)
+
+    /**
+     * Gets the account's phones woken for [messages], which this device received and its user is not here to see.
+     * Phones that are awake are left out: they hear that nobody is active, and alert by themselves.
+     */
+    fun wakePhones(messages: Collection<MessageId>)
+}

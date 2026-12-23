@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OnboardingState
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.push.FCM_CONFIG
 import org.yapyap.orchestrator.push.FakePushGatewayKeys
@@ -14,6 +15,7 @@ import org.yapyap.orchestrator.push.LOCAL_DEVICE
 import org.yapyap.orchestrator.push.OTHER_GATEWAY_DEVICE
 import org.yapyap.orchestrator.push.PLAIN_DEVICE
 import org.yapyap.orchestrator.push.PROJECT_ID
+import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.push.PushSetupWorld
 import org.yapyap.orchestrator.push.serviceAccount
 import org.yapyap.orchestrator.runtime.Outcome
@@ -23,6 +25,8 @@ import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
+import org.yapyap.testfixtures.FakeOwnDevices
+import org.yapyap.testfixtures.quietReadTracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,6 +38,7 @@ class DefaultPushServiceTest {
     private val auth = ByteArray(16) { it.toByte() }
 
     private class Fixture(val world: PushSetupWorld, val onboarding: MutableStateFlow<OnboardingState>) {
+        private val ownDevices = FakeOwnDevices()
         val service = DefaultPushService(
             identityReader = world.store,
             projector = world.projector,
@@ -41,6 +46,8 @@ class DefaultPushServiceTest {
             onboardingState = onboarding,
             pushGatewaySetup = world.setup,
             pushGateway = world.gateway,
+            ownDevices = ownDevices,
+            phoneHandover = PhoneHandover(ownDevices, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
         )
     }
 

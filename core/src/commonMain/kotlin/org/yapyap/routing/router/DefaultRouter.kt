@@ -42,6 +42,7 @@ import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.outbound.WebRtcSignaler
+import org.yapyap.routing.own.OwnDeviceService
 import org.yapyap.routing.policy.DefaultRelaySelectionPolicy
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.policy.LinkPreferencePolicy
@@ -304,13 +305,15 @@ internal class DefaultRouter(
         pushWakes,
     )
 
+    private val ownDeviceService = OwnDeviceService(ctx, systemSender, pushWakes)
+
     /**
      * The services started once the transports are up, uniformly; those owning outbox traffic
      * are fed outcomes by the tag kinds they declare. Presence is not here: it starts before the
      * transports (see [start]).
      */
     private val services: List<RouterService> =
-        listOf(messageService, bootstrapService, fileService, callService, pushWakes)
+        listOf(messageService, bootstrapService, fileService, callService, pushWakes, ownDeviceService)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -327,7 +330,7 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGatewayService),
+            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGatewayService, ownDeviceService),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,
@@ -355,6 +358,7 @@ internal class DefaultRouter(
     override val files: FileCarrier get() = fileService
     override val calls: CallCarrier get() = callService
     override val pushGateway: LocalPushGateway get() = pushGatewayService
+    override val ownDevices: OwnDevices get() = ownDeviceService
 
     // --- lifecycle ----------------------------------------------------------------------
 

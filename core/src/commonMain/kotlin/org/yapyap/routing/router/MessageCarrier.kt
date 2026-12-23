@@ -64,7 +64,8 @@ internal interface MessageCarrier {
 
     /**
      * Sends what is due over the open links and returns once it is on its way. A message no device confirmed within
-     * [ackWait] is given to relays, as it would be later were the node not about to stop. The caller bounds the whole.
+     * [ackWait] is given to relays, as it would be later were the node not about to stop, and the wakes phones are owed have been asked for. The caller bounds the
+     * whole.
      */
     suspend fun settle(ackWait: Duration)
 

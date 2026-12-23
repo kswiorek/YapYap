@@ -386,7 +386,6 @@ class ReadTrackerTest {
         advanceTimeBy(10.seconds)
         tracker.stop()
         assertTrue(carrier.sent.isEmpty())
-        assertEquals(0, carrier.settled)
     }
 
     @Test
@@ -398,7 +397,7 @@ class ReadTrackerTest {
         advanceTimeBy(10.seconds)
         tracker.stop()
         assertEquals(listOf(true), carrier.sent.map { it.linkedOnly })
-        assertEquals(0, carrier.settled)
+        assertEquals(1, carrier.settled, "what was sent may still be on its way")
     }
 
     @Test

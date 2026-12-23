@@ -97,6 +97,8 @@ class GuiApiBoundaryTest {
         "org.yapyap.config.NumberUnit",
         "org.yapyap.config.TextSetting",
         "org.yapyap.config.ToggleSetting",
+        "org.yapyap.config.ChoiceSetting",
+        "org.yapyap.config.SettingGroups",
         "org.yapyap.config.PeriodSetting",
         "org.yapyap.config.NetworkPolicyStatus",
         "org.yapyap.config.AvailableUpdate",

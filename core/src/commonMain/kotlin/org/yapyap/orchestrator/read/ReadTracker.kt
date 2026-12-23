@@ -117,7 +117,7 @@ internal class ReadTracker(
         )
     }
 
-    /** Sends what the other devices have not been told, then stops. */
+    /** Sends what the other devices have not been told, waits for everything on its way to them, and stops. */
     suspend fun stop() {
         if (jobs.isEmpty()) return
         // Before the last send, so that nothing a cancelled one was sending is left out.
@@ -125,7 +125,8 @@ internal class ReadTracker(
         jobs = emptyList()
         guard("Sending read state before the stop") {
             val wait = config.value.stopSendWait
-            if (sendOwed()) withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) }
+            sendOwed()
+            withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) }
         }
     }
 

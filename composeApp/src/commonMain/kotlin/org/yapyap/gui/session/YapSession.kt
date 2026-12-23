@@ -1,28 +1,39 @@
 package org.yapyap.gui.session
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.FriendRequestNotifier
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.MissingMessagesNotifier
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.RoomId
 import org.yapyap.wiring.OrchestratorFactory
 import yapyap.composeapp.generated.resources.Res
@@ -38,7 +49,7 @@ import kotlin.time.Clock
  * [UiPreferencesController], the [MessageNotifier] and the [CallNotifier], which run while the node
  * does, with or without a window. One per process — created in main()/Application/MainViewController, never in
  * composition. The entry point builds [orchestratorFactory] (each platform's takes its own inputs)
- * on the same [dataDirectory].
+ * on the same [dataDirectory], and passes an [InputMonitor] on a desktop only.
  */
 class YapSession(
     private val orchestratorFactory: OrchestratorFactory,
@@ -48,6 +59,7 @@ class YapSession(
     val notificationSound: NotificationSound = NotificationSound.NoOp,
     val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
     val updater: AppUpdater = AppUpdater.None,
+    inputMonitor: InputMonitor? = null,
     readPrefs: () -> String?,
     writePrefs: (String) -> Unit,
 ) {
@@ -73,15 +85,52 @@ class YapSession(
     private val lifecycle = Mutex()
 
     private val _windowFocused = MutableStateFlow(true)
+    private val _wokenByPush = MutableStateFlow(false)
 
     /**
-     * Whether the app window has focus (on Android: whether the activity is resumed); message
-     * notifications are suppressed while it does.
+     * Whether the app window has focus (on Android: whether the activity is resumed). Whether somebody is there to
+     * look at it is [watched].
      */
     val windowFocused: StateFlow<Boolean> = _windowFocused.asStateFlow()
 
     fun setWindowFocused(focused: Boolean) {
         _windowFocused.value = focused
+        // The user has seen what the wake was for.
+        if (focused) _wokenByPush.value = false
+    }
+
+    /** Whether this is a desktop, whose user can be away from it with the app open. */
+    val onDesktop: Boolean = inputMonitor != null
+
+    /** Whether the user is away from this desktop, by its input and lock; never on a phone. */
+    private val userAway: StateFlow<Boolean> =
+        inputMonitor?.away(prefsController.prefs.map { it.notifications })
+            ?.stateIn(scope, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
+
+    /** Whether somebody looks at the app: its window has focus and the user is not away. Nothing notifies meanwhile. */
+    val watched: StateFlow<Boolean> = combine(windowFocused, userAway) { focused, away -> focused && !away }
+        .stateIn(scope, SharingStarted.Eagerly, windowFocused.value)
+
+    /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
+    fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {
+        val activeHere = if (onDesktop) userAway.map { !it } else windowFocused
+        return combine(
+            prefsController.prefs.map { it.notifications.ringHere }.distinctUntilChanged(),
+            runtime.push.activeElsewhere,
+            activeHere,
+        ) { ringHere, elsewhere, here ->
+            when (ringHere) {
+                RingHere.ALWAYS -> true
+                RingHere.UNLESS_ACTIVE_ELSEWHERE -> here || !elsewhere
+            }
+        }.distinctUntilChanged()
+    }
+
+    /** Whether a push woke this phone since the user last opened the app or the node last stopped. */
+    val wokenByPush: StateFlow<Boolean> get() = _wokenByPush
+
+    fun setWokenByPush() {
+        _wokenByPush.value = true
     }
 
     private val _roomToOpen = MutableStateFlow<RoomId?>(null)
@@ -256,8 +305,8 @@ class YapSession(
     }
 
     /**
-     * One [MessageNotifier], one [CallNotifier] and one [FriendRequestNotifier] per running node: a restart builds a
-     * new runtime, and leaving Running cancels them.
+     * The notifiers, one of each per running node, and on a desktop whether its user is active, told to the core: a
+     * restart builds a new runtime, and leaving Running cancels them.
      */
     private fun notifyWhileRunning(orch: Orchestrator) {
         scope.launch {
@@ -265,11 +314,26 @@ class YapSession(
                 if (state != OrchestratorState.Running) return@collectLatest
                 val runtime = runGuarded { orch.runtime() }.getOrNull() ?: return@collectLatest
                 coroutineScope {
+                    if (onDesktop) {
+                        // At once, so that the core takes what the notifier finds.
+                        launch(start = CoroutineStart.UNDISPATCHED) { userAway.collect { runtime.push.setActive(!it) } }
+                    }
                     // The notifier's own room list: the shell's lives only while a window shows it.
                     val rooms = RoomsController(this, runtime, prefsController).also { it.start() }
                     MessageNotifier(this, runtime, this@YapSession, rooms.items).start()
                     CallNotifier(this, runtime, this@YapSession, rooms.items).start()
                     FriendRequestNotifier(this, runtime, this@YapSession).start()
+                    if (!onDesktop) {
+                        val missing = MissingMessagesNotifier(
+                            this, runtime.messaging, rooms.items, prefsController, watched, notificationSink,
+                        )
+                        missing.start()
+                        val unregister = onBeforeStop(missing::atRunEnd)
+                        coroutineContext.job.invokeOnCompletion {
+                            unregister()
+                            _wokenByPush.value = false
+                        }
+                    }
                 }
             }
         }

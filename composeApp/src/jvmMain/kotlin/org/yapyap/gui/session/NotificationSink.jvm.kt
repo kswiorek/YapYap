@@ -51,13 +51,13 @@ private class DesktopNotificationSink(private val service: FreedesktopNotificati
     /** The server's id of each room's notification of each kind, guarded by itself. */
     private val shown = mutableMapOf<Pair<NotificationKind, RoomId>, UInt32>()
 
-    override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
+    override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
         val replaces = synchronized(shown) { shown[kind to roomId] ?: UInt32(0) }
         val hints: Map<String, Variant<*>> =
-            if (silent) mapOf("suppress-sound" to Variant(true)) else emptyMap()
+            if (content.silent) mapOf("suppress-sound" to Variant(true)) else emptyMap()
         // The body may be read as markup, so the message text is escaped; -1 keeps the server's timeout.
         runGuarded {
-            service.notify(APP_NAME, replaces, "", title, escapeMarkup(body), emptyList(), hints, -1)
+            service.notify(APP_NAME, replaces, "", content.title, escapeMarkup(content.body), emptyList(), hints, -1)
         }.getOrNull()?.let { id -> synchronized(shown) { shown[kind to roomId] = id } }
     }
 
@@ -81,9 +81,9 @@ private fun trayNotifications(): NotificationSink? {
         trayIcon ?: createTrayIcon().also { if (it != null) trayIcon = it }
     }
     return object : NotificationSink {
-        override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
+        override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
             currentTrayIcon()?.let { icon ->
-                SwingUtilities.invokeLater { icon.displayMessage(title, body, TrayIcon.MessageType.INFO) }
+                SwingUtilities.invokeLater { icon.displayMessage(content.title, content.body, TrayIcon.MessageType.INFO) }
             }
         }
 

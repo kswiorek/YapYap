@@ -16,6 +16,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.TrashAlt
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.config.SettingGroups
 import org.yapyap.config.UpdateResult
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapButton
@@ -40,15 +41,13 @@ import yapyap.composeapp.generated.resources.toast_op_failed
 @Composable
 fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetRequest: () -> Unit) {
     val colors = yapColors
-    val scope = rememberCoroutineScope()
     val settings by runtime.config.settings.collectAsState(initial = emptyList())
-    val opFailed = stringResource(Res.string.toast_op_failed)
     PaneTitle(stringResource(Res.string.settings_nav_advanced))
     LabelValueRow(stringResource(Res.string.settings_data_dir), session.dataDirectory.toString())
     if (settings.isEmpty()) {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }
-    val grouped = remember(settings) { settings.groupBy { it.group } }
+    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE }.groupBy { it.group } }
     grouped.forEach { (group, rows) ->
         BasicText(
             group.uppercase(),
@@ -56,14 +55,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
         )
         rows.forEach { setting ->
-            BackendRow(setting) { value ->
-                scope.launch {
-                    // update() returns refusals as values, never exceptions.
-                    runGuarded { runtime.config.update(setting.id, value) }
-                        .onSuccess { if (it is UpdateResult.Failure) session.showToast(it.reason, ToastKind.Error) }
-                        .onFailure { session.showToast(it.message ?: opFailed, ToastKind.Error) }
-                }
-            }
+            BackendRow(session, runtime, setting)
         }
     }
     NetworkPolicySection(session, runtime)

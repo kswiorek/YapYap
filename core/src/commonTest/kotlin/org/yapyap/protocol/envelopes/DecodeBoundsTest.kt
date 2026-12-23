@@ -6,6 +6,7 @@ import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MAX_ACCESS_BIT_BYTES
 import org.yapyap.protocol.MAX_CALL_WATCHING
+import org.yapyap.protocol.MAX_DECLINED_CALLS
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
@@ -136,6 +137,17 @@ class DecodeBoundsTest {
         for (bad in listOf(Int.MAX_VALUE, -1, MAX_CALL_WATCHING + 1)) {
             assertFailsWith<IllegalArgumentException>("watching $bad") {
                 SystemPayload.CallPresence.decode(bytes.withIntAt(countOffset, bad))
+            }
+        }
+    }
+
+    @Test
+    fun ownDeviceStateDecode_declinedCountOutOfBounds_fails() {
+        val bytes = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()).encode()
+
+        for (bad in listOf(Int.MAX_VALUE, -1, MAX_DECLINED_CALLS + 1)) {
+            assertFailsWith<IllegalArgumentException>("declined $bad") {
+                SystemPayload.OwnDeviceState.decode(bytes.withIntAt(1 + 1, bad))
             }
         }
     }

@@ -128,6 +128,10 @@ internal data class OrchestratorConfig(
      * Half of it is for the devices to confirm it, the rest to hand what they did not to relays.
      */
     val stopSendWait: Duration = 3.seconds,
+    /** When this desktop gets the user's phones woken for messages it received (docs/mobile/push-notifications.md §5.3). */
+    val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
+    /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
+    val handOverOnQuit: Boolean = false,
     /**
      * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
      * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
@@ -193,4 +197,16 @@ internal data class OrchestratorConfig(
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
+}
+
+/** When a desktop hands the messages it received over to the user's phones. */
+internal enum class NotifyMyPhone {
+    /** Once the user is away from this desktop and not active on another one. */
+    WHEN_AWAY,
+
+    /** At once, active or not. */
+    ALWAYS,
+
+    /** Never: while this desktop runs it is the one that alerts. Senders wake the phones when it is off. */
+    WHEN_OFF,
 }

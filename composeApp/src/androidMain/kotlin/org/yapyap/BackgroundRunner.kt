@@ -108,6 +108,7 @@ class BackgroundRunner(
         if (windowFocused.value && node.orchestrators.value?.state?.value == OrchestratorState.Running) {
             return PushWakeHandling.IGNORED
         }
+        node.setWokenByPush()
         synchronized(lock) {
             restarts.value++
             if (wakeRuns.count > 0) return PushWakeHandling.EXTENDED
@@ -123,7 +124,11 @@ class BackgroundRunner(
      */
     suspend fun wakeRun() {
         synchronized(lock) { wakeAsked = false }
-        countedRun(wakeRuns) { node.startIfStopped() }
+        countedRun(wakeRuns) {
+            // Again: this may be a new process, or a node that stopped since the wake.
+            node.setWokenByPush()
+            node.startIfStopped()
+        }
     }
 
     /**

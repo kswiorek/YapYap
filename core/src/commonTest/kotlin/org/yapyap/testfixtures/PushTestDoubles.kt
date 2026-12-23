@@ -38,6 +38,8 @@ internal class RecordingPushWakes : PushWakes {
     override fun callRinging(devices: Collection<PeerId>) = record("ringing ${devices.joinToString { it.id }}")
     override fun callEnded(devices: Collection<PeerId>) = record("ended ${devices.joinToString { it.id }}")
     override fun messageDeferred(device: PeerId, messageId: MessageId) = record("deferred ${device.id}")
+    override fun messagesHandedOver(messages: Collection<MessageId>) = record("handed over ${messages.size}")
+    override suspend fun awaitAsked() = Unit
     override fun messageConfirmed(device: PeerId, messageId: MessageId) = record("confirmed ${device.id}")
 }
 

@@ -169,6 +169,57 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun handedOver_ownPhoneWithoutALink_isWokenOnceForAllOfThem() = runTest {
+        val r = rig()
+        r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
+
+        r.wakes.messagesHandedOver(List(3) { MessageId(Uuid.random()) })
+        runCurrent()
+
+        val request = r.asked.single()
+        assertEquals(SystemPayload.PushWake(OWN_PHONE_DEVICE), SystemPayload.decode(request.routingHeader))
+    }
+
+    @Test
+    fun handedOver_ownPhoneIsAwake_wakesNobody() = runTest {
+        val r = rig(PROVIDER_A, OWN_PHONE_DEVICE)
+        r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
+        r.availability.markReachable(OWN_PHONE_DEVICE, r.clock.now())
+
+        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+        advanceTimeBy(5.minutes)
+
+        assertTrue(r.asked.isEmpty())
+    }
+
+    @Test
+    fun awaitAsked_waitsForTheProvidersAnswer_notForThePhone() = runTest {
+        val r = rig()
+        r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
+        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+
+        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        runCurrent()
+        assertTrue(waiting.isActive)
+        r.answer()
+        runCurrent()
+
+        assertFalse(waiting.isActive)
+    }
+
+    @Test
+    fun awaitAsked_noProviderLinked_doesNotWait() = runTest {
+        val r = rig(linked = emptyArray())
+        r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
+        r.wakes.messagesHandedOver(listOf(MessageId(Uuid.random())))
+
+        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        runCurrent()
+
+        assertFalse(waiting.isActive)
+    }
+
+    @Test
     fun message_twoToOnePhone_areOneWake() = runTest {
         val r = rig()
 

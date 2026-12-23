@@ -100,7 +100,8 @@ import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
-import org.yapyap.gui.state.catchUpHints
+import org.yapyap.gui.state.CATCH_UP_HINT_WINDOW
+import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -241,9 +242,10 @@ private fun ShellContent(
     val members = remember(runtime) {
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
-    val shellFocused by session.windowFocused.collectAsState()
+    val shellWatched by session.watched.collectAsState()
     val unread by runtime.messaging.unread.collectAsState()
-    val loadingNewest by remember(runtime) { catchUpHints(runtime.messaging.missingNewest) }.collectAsState(emptySet())
+    val ringsHere by remember(runtime) { session.ringsHere(runtime) }.collectAsState(false)
+    val loadingNewest by remember(runtime) { catchingUp(runtime.messaging.missingNewest, CATCH_UP_HINT_WINDOW) }.collectAsState(emptySet())
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
@@ -872,7 +874,7 @@ private fun ShellContent(
                     onNotice = { session.showToast(it, ToastKind.Info) },
                     unread = unread.orEmpty()[roomId],
                     unreadCounted = unread != null,
-                    inView = shellFocused && !overlayOpen && fullView == null && pendingOpen == null &&
+                    inView = shellWatched && !overlayOpen && fullView == null && pendingOpen == null &&
                             !(compact && showRight),
                     loadingNewest = roomId in loadingNewest,
                     onRoomRef = ::select,
@@ -1224,7 +1226,7 @@ private fun ShellContent(
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.
         // A read-only device cannot join, so nothing rings for it.
         // Only a room on Main rings; a call elsewhere shows inside its room.
-        val ringingRoom = if (voice && !readOnly) ringableRooms(ringing, allItems).firstOrNull() else null
+        val ringingRoom = if (voice && !readOnly && ringsHere) ringableRooms(ringing, allItems).firstOrNull() else null
         if (ringingRoom != null) {
             val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(

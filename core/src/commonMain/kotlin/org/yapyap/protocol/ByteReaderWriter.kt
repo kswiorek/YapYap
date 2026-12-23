@@ -305,5 +305,8 @@ internal const val MAX_PING_ROOMS: Int = 1024
 /** Decode bound for the watched accounts of one CallPresence. */
 internal const val MAX_CALL_WATCHING: Int = 64
 
+/** Ringing calls one own-device state may name as declined. */
+internal const val MAX_DECLINED_CALLS: Int = 64
+
 /** Decode bound for the initial member list of a ROOM_CREATED event. */
 internal const val MAX_ROOM_CREATED_MEMBERS: Int = 1024

@@ -591,6 +591,7 @@ class CallAudioLiveIntegrationTest {
         val micSpy = RecordingMicMedia(media)
         val service = DefaultCallService(
             callCarrier = router.calls,
+            ownDevices = router.ownDevices,
             media = micSpy,
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = localCall,

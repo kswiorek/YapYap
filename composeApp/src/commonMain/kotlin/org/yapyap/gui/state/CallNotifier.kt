@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,8 +21,8 @@ import yapyap.composeapp.generated.resources.room_empty_title
 import yapyap.composeapp.generated.resources.room_unknown_user
 
 /**
- * Hands the calls to the platform's [sink]: the first ringing call of a room on the Main list while the window is not
- * focused (the in-app dialog rings otherwise), and the call this device is in. Clears both when it stops, with the node. One per running node:
+ * Hands the calls to the platform's [sink]: the first ringing call of a room on the Main list while [ringsHere] and the
+ * window is not focused (the in-app dialog rings otherwise), and the call this device is in. Clears both when it stops, with the node. One per running node:
  * [YapSession] starts it.
  */
 class CallNotifier(
@@ -32,6 +33,7 @@ class CallNotifier(
     private val accounts: StateFlow<List<AccountView>>,
     private val rooms: StateFlow<List<RoomListItem>>,
     private val windowFocused: StateFlow<Boolean>,
+    private val ringsHere: Flow<Boolean>,
     private val sink: CallSink,
 ) {
     constructor(
@@ -47,14 +49,15 @@ class CallNotifier(
         accounts = runtime.identity.accounts,
         rooms = rooms,
         windowFocused = session.windowFocused,
+        ringsHere = session.ringsHere(runtime),
         sink = session.callSink,
     )
 
     fun start() {
         scope.launch {
             try {
-                combine(ringing, live, windowFocused, accounts, rooms) { ringing, live, focused, _, _ ->
-                    val roomId = ringableRooms(ringing, rooms.value).firstOrNull()?.takeUnless { focused } ?: return@combine null
+                combine(ringing, live, handedToSink(), accounts, rooms) { ringing, live, handed, _, _ ->
+                    val roomId = ringableRooms(ringing, rooms.value).firstOrNull()?.takeIf { handed } ?: return@combine null
                     val caller = live[roomId]?.participants?.firstOrNull()?.account
                     val names = names()
                     RingingCall(roomId, title(roomId), caller?.let(names::get) ?: getString(Res.string.room_unknown_user))
@@ -73,6 +76,8 @@ class CallNotifier(
             }
         }
     }
+
+    private fun handedToSink(): Flow<Boolean> = combine(windowFocused, ringsHere) { focused, rings -> rings && !focused }
 
     private fun names() = accounts.value.associate { it.accountId to it.displayName }
 

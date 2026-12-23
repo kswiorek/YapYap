@@ -1,6 +1,8 @@
 package org.yapyap.wiring
 
 import org.yapyap.config.NumberUnit
+import org.yapyap.config.SettingGroups
+import org.yapyap.orchestrator.NotifyMyPhone
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
 import kotlin.math.roundToLong
@@ -68,6 +70,31 @@ internal val FIELDS: List<Field> = listOf(
         source = FieldSource.USER,
         readValue = { it.orchestrator.singleDevicePerCall },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(singleDevicePerCall = v)) },
+    ),
+    ChoiceField(
+        id = "notifyMyPhone",
+        title = "Notify my phone",
+        description = "When this PC wakes your phone for a message it received.",
+        group = SettingGroups.MY_PHONE,
+        source = FieldSource.USER,
+        titles = mapOf(
+            "when_away" to "When I'm away",
+            "always" to "Always",
+            "when_off" to "Only when this PC is off",
+        ),
+        readValue = { it.orchestrator.notifyMyPhone.name.lowercase() },
+        writeValue = { cfg, v ->
+            cfg.copy(orchestrator = cfg.orchestrator.copy(notifyMyPhone = NotifyMyPhone.valueOf(v.uppercase())))
+        },
+    ),
+    ToggleField(
+        id = "handOverOnQuit",
+        title = "Send unread messages to my phone when I quit",
+        description = "Quitting YapYap here wakes your phone for the messages you have not read yet.",
+        group = SettingGroups.MY_PHONE,
+        source = FieldSource.USER,
+        readValue = { it.orchestrator.handOverOnQuit },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(handOverOnQuit = v)) },
     ),
     TextField(
         id = "iceServerUrls",

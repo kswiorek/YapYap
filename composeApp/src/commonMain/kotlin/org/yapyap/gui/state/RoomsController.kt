@@ -26,6 +26,7 @@ import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
 import kotlin.time.Clock
+import kotlin.uuid.Uuid
 
 /**
  * One room of the unified list, standalone or in a space ([RoomDetails.spaceId]). Every shell surface (sidebars,
@@ -56,6 +57,9 @@ data class RoomListItem(
 }
 
 fun roomKey(id: RoomId): String = id.value.toString()
+
+/** The room [key] names, as [roomKey] wrote it; null for anything else. */
+fun roomOfKey(key: String): RoomId? = Uuid.parseOrNull(key)?.let(::RoomId)
 
 /**
  * The rooms that call for attention: on the Main list, neither muted nor hidden (the rooms the notifier alerts for).

@@ -3,6 +3,8 @@ package org.yapyap.wiring
 import net.peanuuutz.tomlkt.TomlLiteral
 import net.peanuuutz.tomlkt.toBoolean
 import net.peanuuutz.tomlkt.toLong
+import org.yapyap.config.ChoiceOption
+import org.yapyap.config.ChoiceSetting
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NumberSetting
 import org.yapyap.config.NumberUnit
@@ -210,6 +212,44 @@ internal class PeriodField(
     override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Period).value.toString()
 
     override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Period(Duration.parse(literal.toString()))
+}
+
+/** A field over the options of [titles], keyed by the id each is stored under. */
+internal class ChoiceField(
+    id: String,
+    title: String,
+    description: String,
+    group: String,
+    source: FieldSource,
+    val titles: Map<String, String>,
+    private val readValue: (RuntimeConfig) -> String,
+    private val writeValue: ((RuntimeConfig, String) -> RuntimeConfig)? = null,
+) : Field(id, title, description, group, source) {
+    override fun read(cfg: RuntimeConfig): ConfigValue = ConfigValue.Choice(readValue(cfg))
+
+    override fun write(cfg: RuntimeConfig, value: ConfigValue): WriteResult {
+        val setter = writeValue ?: return WriteResult.Invalid("$id is read-only")
+        val v = (value as? ConfigValue.Choice)?.value
+            ?: return WriteResult.Invalid("$id expects one of its options")
+        if (v !in titles) return WriteResult.Invalid("$id must be one of ${titles.keys.joinToString()}")
+        return try {
+            WriteResult.Ok(setter(cfg, v))
+        } catch (e: IllegalArgumentException) {
+            WriteResult.Invalid(e.message ?: "invalid value for $id")
+        }
+    }
+
+    override fun setting(value: ConfigValue, editable: Boolean, setByNetwork: Boolean): Setting = ChoiceSetting(
+        id = id, title = title, description = description, group = group,
+        editable = editable,
+        setByNetwork = setByNetwork,
+        value = (value as ConfigValue.Choice).value,
+        options = titles.map { (option, shown) -> ChoiceOption(option, shown) },
+    )
+
+    override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Choice).value
+
+    override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Choice(literal.toString())
 }
 
 /** What [ConfigStore.applyNetwork] did with a network policy. */

@@ -13,6 +13,9 @@ interface BackgroundNode {
     /** What the running node is busy with; nothing while none runs. */
     val activity: Flow<NodeActivity>
 
+    /** A push woke this device: what the run finds is news, whatever an earlier sync kept quiet about. */
+    fun setWokenByPush()
+
     /** Boots the node unless it is up or on its way; a node still stopping boots again once it has stopped. */
     suspend fun startIfStopped()
 

@@ -25,6 +25,7 @@ import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.runtime.account.AccountService
@@ -71,6 +72,7 @@ import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.NodeActivity
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.Presence
 import kotlin.time.Clock
 
@@ -162,6 +164,7 @@ internal class DefaultOrchestratorRuntime(
     smallFileMaxBytes: StateFlow<Long>,
     pushGatewaySetup: PushGatewaySetup,
     pushGateway: LocalPushGateway,
+    ownDevices: OwnDevices,
     readTracker: ReadTracker,
 ) : OrchestratorRuntime {
 
@@ -175,6 +178,7 @@ internal class DefaultOrchestratorRuntime(
 
     override val calls = DefaultCallService(
         callCarrier = callCarrier,
+        ownDevices = ownDevices,
         media = callMedia,
         log = callLog,
         localCallState = localCallState,
@@ -327,6 +331,8 @@ internal class DefaultOrchestratorRuntime(
         onboardingState = onboardingProvider.state,
         pushGatewaySetup = pushGatewaySetup,
         pushGateway = pushGateway,
+        ownDevices = ownDevices,
+        phoneHandover = PhoneHandover(ownDevices, readTracker, orchestratorConfig),
     )
 
     // Read-only roster: rows + router presence + fold events.
@@ -354,6 +360,7 @@ internal class DefaultOrchestratorRuntime(
 
     suspend fun stop() {
         calls.stop()
+        push.stop()
         messaging.stop()
         rooms.stop()
         admin.stop()
@@ -363,6 +370,5 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
         friends.stop()
-        push.stop()
     }
 }

@@ -69,5 +69,7 @@
 
     <string name="notify_title">%1$s in %2$s</string>
     <string name="notify_space_room">%1$s / %2$s</string>
+    <string name="notify_new_message">New message</string>
+    <string name="notify_missing_messages">You may have new messages</string>
     <string name="notify_sent_file">sent a file</string>
 </resources>

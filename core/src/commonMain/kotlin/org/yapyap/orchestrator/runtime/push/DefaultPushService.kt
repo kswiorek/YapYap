@@ -15,14 +15,18 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.push.PushGatewayGate
 import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.LocalPushGateway
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PushGatewayStats
 
 /**
@@ -37,6 +41,8 @@ internal class DefaultPushService(
     private val onboardingState: StateFlow<OnboardingState>,
     private val pushGatewaySetup: PushGatewaySetup,
     private val pushGateway: LocalPushGateway,
+    private val ownDevices: OwnDevices,
+    private val phoneHandover: PhoneHandover,
 ) : PushService {
 
     private val _gateways = MutableStateFlow<List<PushGatewayView>>(emptyList())
@@ -57,6 +63,7 @@ internal class DefaultPushService(
 
     fun start(scope: CoroutineScope) {
         if (collectJob?.isActive == true) return
+        phoneHandover.start(scope)
         collectJob = scope.launch {
             refresh()
             launch { projector.stateChanges.collect { refresh() } }
@@ -66,10 +73,19 @@ internal class DefaultPushService(
         }
     }
 
-    fun stop() {
+    /** Before the read state's stop, which waits for what this hands over to be sent. */
+    suspend fun stop() {
         collectJob?.cancel()
         collectJob = null
+        phoneHandover.stop()
     }
+
+    override val activeElsewhere: StateFlow<Boolean> get() = ownDevices.activeElsewhere
+
+    override fun setActive(active: Boolean) = phoneHandover.setActive(active)
+
+    override suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>) =
+        phoneHandover.onAlertable(roomId, messages)
 
     override suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal> {
         val target = PushTarget.Fcm(projectId, token)

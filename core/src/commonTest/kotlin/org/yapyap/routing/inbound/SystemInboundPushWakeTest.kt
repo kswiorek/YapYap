@@ -12,6 +12,7 @@ import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.CallPresenceInbound
 import org.yapyap.routing.message.MessageInbound
+import org.yapyap.routing.own.OwnDeviceInbound
 import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.testfixtures.FakePushGatewayService
@@ -19,6 +20,7 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class SystemInboundPushWakeTest {
@@ -47,6 +49,13 @@ class SystemInboundPushWakeTest {
         override suspend fun onLogOff(source: PeerId) = error("not used")
     }
 
+    private object UnusedOwnDevices : OwnDeviceInbound {
+        override suspend fun onOwnDeviceState(source: PeerId, state: SystemPayload.OwnDeviceState, sentAt: Instant) =
+            error("not used")
+
+        override suspend fun onOwnDeviceLogOff(source: PeerId) = error("not used")
+    }
+
     private fun systemEnvelope(payload: SystemPayload): BinaryEnvelope = BinaryEnvelope(
         packetId = Uuid.random(),
         packetType = PacketType.SYSTEM,
@@ -63,7 +72,7 @@ class SystemInboundPushWakeTest {
     @Test
     fun handle_pushWake_answersWithWhatThePushServiceSaid() = runTest {
         val gateway = FakePushGatewayService()
-        val handler = SystemInboundHandler(UnusedMessages, UnusedCalls, gateway)
+        val handler = SystemInboundHandler(UnusedMessages, UnusedCalls, gateway, UnusedOwnDevices)
         val answers = mapOf(
             WakeAnswer.ACCEPTED to InboundHandleResult.Success(),
             WakeAnswer.DECLINED to InboundHandleResult.Rejected(PacketNackReason.DECLINED),

@@ -97,6 +97,20 @@ class SettingsTest {
     }
 
     @Test
+    fun choiceSettings_everyOption_survivesTheFile_andNothingElseIsTaken() {
+        val fields = FIELDS.filterIsInstance<ChoiceField>()
+        assertTrue(fields.isNotEmpty())
+        for (field in fields) {
+            for (option in field.titles.keys) {
+                val overrides: Overrides = mapOf(field.id to ConfigValue.Choice(option))
+                assertEquals(overrides, ConfigStore.overridesFrom(Toml.parseToTomlTable(ConfigStore.tomlText(overrides))))
+                assertEquals(ConfigValue.Choice(option), field.read(derive(overrides, RuntimeConfig())))
+            }
+            assertIs<WriteResult.Invalid>(field.write(RuntimeConfig(), ConfigValue.Choice("sometimes")))
+        }
+    }
+
+    @Test
     fun wholeNumberSettings_refuseWhatTheirConfigCannotHold() {
         for (id in listOf("fastRetryBudget", "maxRelays")) {
             val field = FIELDS.first { it.id == id }

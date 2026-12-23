@@ -19,6 +19,7 @@ internal object AndroidNotifications {
     const val NODE_NOTIFICATION_ID = 3
     const val UPDATE_NOTIFICATION_ID = 4
     const val FRIEND_REQUEST_NOTIFICATION_ID = 5
+    const val MISSING_MESSAGES_NOTIFICATION_ID = 6
     const val ROOM_URI_SCHEME = "yapyap-room"
 
     fun createChannel(

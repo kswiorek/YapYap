@@ -28,6 +28,7 @@ import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.NodeActivity
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.Router
@@ -98,6 +99,7 @@ internal open class NoopRouter(
     override val files: FileCarrier = NoopFileCarrier(),
     override val calls: CallCarrier = NoopCallCarrier(),
     override val pushGateway: LocalPushGateway = RecordingLocalPushGateway(),
+    override val ownDevices: OwnDevices = FakeOwnDevices(),
 ) : Router {
     override suspend fun start() = Unit
     override suspend fun stop() = Unit

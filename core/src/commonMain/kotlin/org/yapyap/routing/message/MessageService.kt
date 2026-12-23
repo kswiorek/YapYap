@@ -127,7 +127,10 @@ internal class MessageService(
         return outboundMessenger.sendReadState(state, linkedOnly)
     }
 
-    override suspend fun settle(ackWait: Duration) = outboxProcessor.settle(ackWait)
+    override suspend fun settle(ackWait: Duration) {
+        outboxProcessor.settle(ackWait)
+        pushWakes.awaitAsked()
+    }
 
     override suspend fun sendTypingIndicator(
         targets: Collection<AccountId>,

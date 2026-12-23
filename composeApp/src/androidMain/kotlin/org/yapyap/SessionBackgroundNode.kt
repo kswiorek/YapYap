@@ -20,6 +20,8 @@ class SessionBackgroundNode(private val session: YapSession) : BackgroundNode {
 
     override val activity: Flow<NodeActivity> = activityOf(session.orchestratorFlow)
 
+    override fun setWokenByPush() = session.setWokenByPush()
+
     /** On the main thread, like every other caller of [YapSession.start]. */
     override suspend fun startIfStopped() {
         withContext(Dispatchers.Main) { session.startIfStopped() }

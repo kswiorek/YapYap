@@ -23,7 +23,7 @@ import kotlin.time.Clock
 
 /**
  * Raises a system notification for each friend request that arrives while the node runs, unless the Pending tab has
- * shown it already, desktop notifications are off, or the window has focus (and "notify when focused" is off): the
+ * shown it already, desktop notifications are off, or the user watches the window (and "notify when focused" is off): the
  * requests waiting at start only count on the Friends badge. The notification names the DM with the requester, so a
  * tap opens it. One per running node: [YapSession] starts it.
  */
@@ -32,7 +32,7 @@ class FriendRequestNotifier(
     private val relations: Flow<Relations>,
     private val accounts: StateFlow<List<AccountView>>,
     private val prefs: StateFlow<UiPreferences>,
-    private val windowFocused: StateFlow<Boolean>,
+    private val watched: StateFlow<Boolean>,
     private val directRoom: suspend (AccountId) -> RoomId?,
     private val sink: NotificationSink,
     private val sound: NotificationSound,
@@ -43,7 +43,7 @@ class FriendRequestNotifier(
         relations = runtime.friends.relations,
         accounts = runtime.identity.accounts,
         prefs = session.prefsController.prefs,
-        windowFocused = session.windowFocused,
+        watched = session.watched,
         directRoom = runtime.rooms::directRoom,
         sink = session.notificationSink,
         sound = session.notificationSound,
@@ -66,7 +66,7 @@ class FriendRequestNotifier(
 
     private suspend fun notify(account: AccountId) {
         val current = prefs.value
-        if (!notificationsAllowed(current.notifications, windowFocused.value)) return
+        if (!notificationsAllowed(current.notifications, watched.value)) return
         val room = directRoom(account) ?: return
         val name = accounts.value.firstOrNull { it.accountId == account }?.displayName
             ?: getString(Res.string.files_unknown_sender)

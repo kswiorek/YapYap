@@ -299,6 +299,7 @@ class DefaultRouterLiveIntegrationTest {
         val bobRooms = callRoomRepository(room, aliceAccount, bobAccount)
         val aliceService = DefaultCallService(
             callCarrier = aliceRouter.calls,
+            ownDevices = aliceRouter.ownDevices,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = aliceLocalCall,
@@ -312,6 +313,7 @@ class DefaultRouterLiveIntegrationTest {
         )
         val bobService = DefaultCallService(
             callCarrier = bobRouter.calls,
+            ownDevices = bobRouter.ownDevices,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = bobLocalCall,

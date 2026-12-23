@@ -37,6 +37,7 @@ import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -81,6 +82,7 @@ class DefaultCallServiceSpaceTest {
         val config = MutableStateFlow(OrchestratorConfig())
         val service = DefaultCallService(
             callCarrier = carrier,
+            ownDevices = FakeOwnDevices(),
             media = media,
             log = RecordingCallLog(),
             localCallState = LocalCallState(rooms, clock, config),

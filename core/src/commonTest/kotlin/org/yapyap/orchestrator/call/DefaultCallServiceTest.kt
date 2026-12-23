@@ -46,6 +46,7 @@ import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -88,6 +89,7 @@ class DefaultCallServiceTest {
         val roomChanges: MutableSharedFlow<RoomStateChange>,
         val config: MutableStateFlow<OrchestratorConfig>,
         val service: DefaultCallService,
+        val ownDevices: FakeOwnDevices,
     ) {
         /** Moves the fake clock and the test scheduler together, one second at a time, so the tick sees both. */
         fun advanceSeconds(seconds: Int) {
@@ -151,8 +153,10 @@ class DefaultCallServiceTest {
         val log = RecordingCallLog()
         val configFlow = MutableStateFlow(config)
         val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
+        val ownDevices = FakeOwnDevices()
         val service = DefaultCallService(
             callCarrier = carrier,
+            ownDevices = ownDevices,
             media = media,
             log = log,
             localCallState = LocalCallState(rooms, clock, configFlow),
@@ -166,7 +170,7 @@ class DefaultCallServiceTest {
         )
         service.start(backgroundScope)
         runCurrent()
-        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service)
+        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service, ownDevices)
     }
 
     private fun presence(
@@ -507,6 +511,60 @@ class DefaultCallServiceTest {
 
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun decline_youngCall_isToldTheOtherDevicesUntilTheCallEnds() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.decline(textRoom)
+        h.settle()
+        assertEquals(setOf(textRoom), h.ownDevices.declined)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        assertEquals(emptySet(), h.ownDevices.declined)
+    }
+
+    @Test
+    fun declinedElsewhere_ringingCall_stopsRingingHere_andIsNotToldOn() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        assertTrue(h.service.ringing.value.isEmpty())
+        assertEquals(emptySet(), h.ownDevices.declined, "only the device it was declined on says so")
+    }
+
+    @Test
+    fun declinedElsewhere_callNotHeardOfYet_neverRings_andTheNextCallDoes() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(5)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+        assertTrue(h.service.ringing.value.isEmpty())
+
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun declinedElsewhere_callNeverHeardOf_isForgottenAfterTheRingWindow() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(h.config.value.callRingWindow.inWholeSeconds.toInt() + 1)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
         assertEquals(setOf(textRoom), h.service.ringing.value)
     }
 

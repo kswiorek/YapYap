@@ -3,6 +3,8 @@ package org.yapyap.orchestrator.runtime.push
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
@@ -63,4 +65,23 @@ public interface PushService {
 
     /** Stop pushing through FCM: the entry is withdrawn from this device's services, and its key leaves the keyring. */
     public suspend fun disableGateway(): Outcome<GlobalEventRefusal>
+
+    /**
+     * Whether another desktop of the account is linked and says its user is active there, so it takes care of their
+     * alerts. False while a desktop has "Notify my phone" set to always.
+     */
+    public val activeElsewhere: StateFlow<Boolean>
+
+    /**
+     * Says whether the user is active on this desktop: somebody uses the computer and it isn't locked. Only a desktop
+     * says so. Going away hands the messages passed to [handOver] over to the user's phones, as the setting
+     * `notifyMyPhone` wants, and sends the other devices what was read here.
+     */
+    public fun setActive(active: Boolean)
+
+    /**
+     * The unread [messages] of [roomId] deserve an alert, wherever the user is. If the user isn't here to see them, or
+     * leaves before reading them, their phones are woken, once for each message.
+     */
+    public suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>)
 }

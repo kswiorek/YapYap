@@ -593,6 +593,7 @@ internal class NodeGraph(
             smallFileMaxBytes = config.smallFileMaxBytes,
             pushGatewaySetup = pushGatewaySetup,
             pushGateway = router.pushGateway,
+            ownDevices = router.ownDevices,
             readTracker = ReadTracker(
                 positions = readPositions,
                 walk = unreadWalk,
