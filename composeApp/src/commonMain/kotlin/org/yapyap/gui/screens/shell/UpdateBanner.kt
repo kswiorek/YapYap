@@ -16,7 +16,6 @@ import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.session.UpdateMethod
 import org.yapyap.gui.state.UpdateNotice
@@ -102,7 +101,7 @@ private fun UpdateRow(text: String, action: String?, onAction: () -> Unit, onDis
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(text, style = yapType.bodySm.copy(color = colors.textDefault), modifier = Modifier.weight(1f))
-        if (action != null) YapButton(action, onAction, variant = YapButtonVariant.Secondary, compact = true)
+        if (action != null) YapButton(action, onAction, compact = true)
         if (onDismiss != null) {
             YapIconButton(
                 icon = FontAwesomeIcons.Solid.Times,

@@ -67,7 +67,7 @@ fun YapButton(
         }
 
         YapButtonVariant.Danger -> when {
-            pressed -> colors.dangerHover
+            pressed || hovered -> colors.dangerHover
             else -> colors.danger
         }
 
@@ -80,12 +80,12 @@ fun YapButton(
     val fg = when (variant) {
         YapButtonVariant.Primary, YapButtonVariant.Secondary, YapButtonVariant.Danger -> colors.textStrong
         YapButtonVariant.Ghost -> colors.textSubtle
-    }
+    }.let { if (enabled) it else it.copy(alpha = it.alpha / 2) }
     Box(
         modifier = modifier
             .yapTouchTarget()
             .clip(RoundedCornerShape(YapRadius.sm))
-            .background(bg.copy(alpha = if (enabled) 1f else 0.5f))
+            .background(bg.copy(alpha = if (enabled) bg.alpha else bg.alpha / 2))
             .border(1.dp, colors.buttonOutline, RoundedCornerShape(YapRadius.sm))
             .clickable(interactionSource = interaction, indication = null, enabled = enabled && !loading) { onClick() }
             .padding(if (compact) PaddingValues(horizontal = 10.dp, vertical = 4.dp) else contentPadding)

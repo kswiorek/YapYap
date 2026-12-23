@@ -265,6 +265,7 @@ follow from the invariants.
 - **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The GUI compares the
   version in the image's launcher configuration with the running one (on focus and every few minutes) and offers "Restart to update", which starts `jpackage.app-path` and exits. The feed (§4.1) is not needed for this; it
   only covers a machine that has not run `dnf` yet ("a new version is out").
+- Links and files open with `xdg-open` (the RPM requires `xdg-utils`), not through AWT, whose Linux support needs GTK.
 - A `.deb` desktop package and an apt entry can come later from the same pipeline; Fedora goes first.
 
 ### 4.3 Windows: the MSI from inside the app

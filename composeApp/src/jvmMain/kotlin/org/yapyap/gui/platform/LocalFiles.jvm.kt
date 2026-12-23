@@ -12,6 +12,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragData
 import androidx.compose.ui.draganddrop.dragData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.yapyap.orchestrator.file.FileSource
@@ -24,6 +25,7 @@ import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -31,7 +33,15 @@ import kotlinx.io.files.Path as IoPath
 
 actual suspend fun openFile(source: FileSource, name: String, mimeType: String?) {
     val file = source.localFile()
-    withContext(Dispatchers.IO) { Desktop.getDesktop().open(file) }
+    withContext(Dispatchers.IO) {
+        val opening = xdgOpen(file.absolutePath)
+        if (opening == null) {
+            Desktop.getDesktop().open(file)
+        } else {
+            val exit = runInterruptible { opening.waitFor() }
+            if (exit != 0) throw IOException("xdg-open failed with $exit")
+        }
+    }
 }
 
 actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeType: String?): Boolean {
