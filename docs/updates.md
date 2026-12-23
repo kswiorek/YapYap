@@ -252,9 +252,30 @@ follow from the invariants.
 
 ### 4.2 Linux desktop: a dnf repository
 
-- CI signs the jpackage RPM (`rpmsign`, a GPG key in a GitHub secret), runs `createrepo_c --baseurl` so the packages
-  stay as GitHub release assets and only the signed metadata goes to Pages (well under Pages' 1 GB), and publishes a
-  `yapyap.repo` with `gpgcheck=1`, `repo_gpgcheck=1` and the key's URL.
+- CI signs the jpackage RPM (`rpmsign`, a GPG key in a GitHub secret). That full RPM is the GitHub release's, for
+  whoever installs by hand. The Pages workflow makes the repository from it: the desktop packages below, signed
+  metadata (the relay's packages stay release assets, named with `createrepo_c --baseurl`), and a `yapyap.repo` with
+  `gpgcheck=1`, `repo_gpgcheck=1` and the key's URL.
+- **The repository splits the desktop RPM** (`tools/pages/split-rpm.sh`), so that an update downloads what changed and
+  not all 90 MB. Delta RPMs are no way to do it: Fedora dropped them in Fedora 40 and its dnf5 cannot apply them.
+
+  | Package          | Holds                                              | Size  | Changes with                   |
+    |------------------|----------------------------------------------------|-------|--------------------------------|
+  | `yapyap`         | our own modules, the launcher and its options      | 11 MB | every release                  |
+  | `yapyap-libs`    | the smaller libraries, which ProGuard cuts to what we use | 16 MB | some releases           |
+  | `yapyap-runtime` | the Java runtime, Skiko, WebRTC, Tor and other large libraries | 63 MB | an upgrade of one of them |
+
+    - A package whose content is the live site's keeps its version and its very file; jars count without their entries'
+      timestamps, which every build changes. `yapyap` requires the exact versions it was built with.
+    - jpackage's launcher asks `rpm` for the files of its own package and starts only if `libapplauncher.so` and the
+      `lib/app` and `lib/runtime` folders are among them, so `yapyap` owns those too.
+    - `rpm/packages.json` on the site says what the live packages hold. If it cannot be read, the site build fails and
+      the old site stays: starting over would make everyone download everything. Only a 404 starts a new repository.
+    - The release before the newest stays in the repository, because dnf goes by metadata up to 6 hours old. A withdrawn
+      release goes.
+    - The full RPM obsoletes `yapyap-libs` and `yapyap-runtime`, so it installs over the split packages, and the next
+      update from the repository splits it again (one full download).
+    - A new large library is added to the rules in `split-content.py`; without that it lands in `yapyap-libs`.
 - A user adds it once, then `dnf upgrade` and Discover (through PackageKit) update YapYap:
 
   ```bash
@@ -390,10 +411,14 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   Discover on Fedora.
   *As built (open: the key, and an upgrade of the desktop app through Discover):* `tools/pages/sign-rpms.sh` signs in
   the release workflows and `build-site.sh` writes `rpm/`, `yapyap.repo` and `yapyap.asc`. The repository lists the
-  newest complete release only. The secret is `PACKAGE_SIGNING_KEY`, an ASCII-armored private key without a passphrase;
+  newest complete release and the desktop app's one before it. The secret is `PACKAGE_SIGNING_KEY`, an ASCII-armored
+  private key without a passphrase;
   without it, or for a release built before it was set, the site carries the policy and the feed but no repositories.
   Checked in containers with a throwaway key and stand-in releases: signed metadata and packages verify, unsigned ones
-  are refused, `dnf` installs and upgrades (Fedora 45).
+  are refused, `dnf` installs and upgrades (Fedora 45). The split packages (2026-12-23) were checked the same way, with
+  stand-in releases made from 0.3.6 and 0.4.0: from the full 0.4.0 to the split packages (86 MB), then 25 MB with
+  changed
+  libraries and 11 MB without, a full RPM over the split ones and back, and removal.
 - [ ] **U6 — Windows updater.** `upgradeUuid`, per-user install, download, hash check, `msiexec`.
   *As built (open: never run on Windows):* `DesktopUpdater` downloads the MSI directly, not over Tor (as `dnf` and a
   browser do), checks its SHA-256, stops the node and starts a script that waits for the app to be gone, runs

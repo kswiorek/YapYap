@@ -1,9 +1,10 @@
-# jpackage's RPM spec template (JetBrains Runtime 25, jdk.jpackage template.spec) with one change:
-# the menu entry ships as a packaged file in /usr/share/applications instead of being registered by
+# jpackage's RPM spec template (JetBrains Runtime 25, jdk.jpackage template.spec) with two changes.
+# 1. The menu entry ships as a packaged file in /usr/share/applications instead of being registered by
 # xdg-desktop-menu in the post-install script, which fails silently under PackageKit (Discover).
 # The launcher's own copy under the app's lib directory stays in the payload: an older package's
 # pre-uninstall script runs xdg-desktop-menu uninstall only when that copy belongs to one package,
 # so during an upgrade from it the entry installed here is left alone.
+# 2. It replaces the packages the dnf repository splits it into (tools/pages/split-rpm.sh), whose files it holds too.
 # Compare with the runtime's template when the JetBrains Runtime is upgraded.
 Summary: APPLICATION_SUMMARY
 Name: APPLICATION_PACKAGE
@@ -21,6 +22,8 @@ Prefix: APPLICATION_PREFIX
 %endif
 
 Provides: APPLICATION_PACKAGE
+Obsoletes: yapyap-libs
+Obsoletes: yapyap-runtime
 
 %if "xAPPLICATION_GROUP" != "x"
 Group: APPLICATION_GROUP
