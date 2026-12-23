@@ -59,7 +59,7 @@ abstract class GenerateBuildInfo : DefaultTask() {
             |
             |/** What this build was made with (core/build.gradle.kts writes it from the Gradle properties). */
             |internal object BuildInfo {
-            |    /** `appVersion`: the release this build is. */
+            |    /** `appVersion`: the release this build is (1.2.3), or the beta of it (1.2.3-beta4). */
             |    const val VERSION: String = "${appVersion.get()}"
             |
             |    /** `updateCheck`: false in a build whose store updates it (F-Droid), which then never asks for releases. */

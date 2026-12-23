@@ -127,8 +127,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
   each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`). `versionCode` is
-  the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 10203)
-  times ten, plus 1 for arm64 and 2 for x86_64
+  the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 1020399
+  and its beta 4 is 1020304) times ten, plus 1 for arm64 and 2 for x86_64
 - Release build (mobile plan Phase 9): R8 shrinks, optimizes and obfuscates it, resources shrunk too. The libraries
   bring their own keep rules (org.webrtc, SQLCipher, kmp-tor, WorkManager, ktor, kotlinx-serialization, coroutines,
   Coil, Media3); `androidApp/proguard-rules.pro` adds BouncyCastle's JCA provider package, whose algorithm classes
@@ -172,7 +172,7 @@ need System Settings → Privacy & Security → Open Anyway on first launch. `de
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
 `android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
 the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
-a `v*` tag (the tag supplies the version or the run fails without three numbers; untagged dispatch uses
+a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
 `gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
 secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
 resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release

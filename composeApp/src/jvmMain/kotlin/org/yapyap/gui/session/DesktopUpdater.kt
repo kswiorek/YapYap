@@ -16,7 +16,9 @@ import kotlin.io.path.readLines
 /** Where the RPM installs the app; the portable image runs from anywhere else. */
 private val RPM_DIRECTORY: Path = Path.of("/opt/yapyap")
 
-private const val VERSION_OPTION = "-Djpackage.app-version="
+/** The app's version among the launcher's options (composeApp/build.gradle.kts). */
+private const val VERSION_PROPERTY = "yapyap.version"
+private const val VERSION_OPTION = "-D$VERSION_PROPERTY="
 
 /** The launcher hands its second stage work through this variable; a child that inherits it starts bare `java`. */
 private const val LAUNCHER_STAGE_VARIABLE = "_JPACKAGE_LAUNCHER"
@@ -25,7 +27,7 @@ private const val DOWNLOAD_TIMEOUT_MILLIS = 30_000
 
 /**
  * The packaged desktop app's updates (docs/updates.md §4.2, §4.3, §4.5). [launcher] is the app's own executable and
- * [runningVersion] its version, both from jpackage's launcher; [args] are this run's, which a restart keeps.
+ * [runningVersion] its version, both from the launcher; [args] are this run's, which a restart keeps.
  * [exitThen] stops the node, runs its argument and ends the process.
  */
 internal class DesktopUpdater(
@@ -121,7 +123,7 @@ internal class DesktopUpdater(
         /** This process's updater, or [AppUpdater.None] when jpackage's launcher did not start it (`gradlew run`). */
         fun ofThisProcess(args: List<String>, exitThen: (() -> Unit) -> Unit): AppUpdater {
             val launcher = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return AppUpdater.None
-            val version = System.getProperty("jpackage.app-version") ?: return AppUpdater.None
+            val version = System.getProperty(VERSION_PROPERTY) ?: return AppUpdater.None
             val method = methodFor(
                 System.getProperty("os.name").orEmpty(),
                 launcher,

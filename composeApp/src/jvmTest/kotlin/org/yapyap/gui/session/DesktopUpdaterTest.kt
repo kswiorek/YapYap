@@ -47,9 +47,9 @@ class DesktopUpdaterTest {
         assertNull(DesktopUpdater.installedVersion(launcher))
 
         dir.resolve("lib/app").createDirectories().resolve("YapYap.cfg").writeText(
-            "[Application]\napp.mainclass=org.yapyap.MainKt\n\n[JavaOptions]\njava-options=-Djpackage.app-version=0.4.0\n",
+            "[Application]\napp.mainclass=org.yapyap.MainKt\n\n[JavaOptions]\njava-options=-Djpackage.app-version=0.4.2\njava-options=-Dyapyap.version=0.4.0-beta2\n",
         )
-        assertEquals("0.4.0", DesktopUpdater.installedVersion(launcher))
+        assertEquals("0.4.0-beta2", DesktopUpdater.installedVersion(launcher))
     }
 
     @Test

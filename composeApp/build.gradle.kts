@@ -325,6 +325,14 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 val appVersion = providers.gradleProperty("appVersion").get()
+val appReleaseNumbers = gradle.extra["appReleaseNumbers"] as String
+
+// Windows Installer upgrades only to a higher version and compares three plain numbers, so the last one also ranks a
+// beta below its release: 1.2.3 is 1.2.399 and its beta 4 is 1.2.304.
+fun windowsPackageVersion(): String {
+    val (major, minor, patch) = appReleaseNumbers.split('.').map(String::toInt)
+    return "$major.$minor.${patch * 100 + gradle.extra["appBuildNumber"] as Int}"
+}
 
 val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
 val isArm64Host = System.getProperty("os.arch").orEmpty().lowercase().let { "aarch64" in it || "arm64" in it }
@@ -339,6 +347,8 @@ compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
+        // The version as the app compares it (DesktopUpdater): a package's own can be written differently.
+        jvmArgs("-Dyapyap.version=$appVersion")
         // Run and package on the JetBrains Runtime: only it lets the custom title bar hand a drag to
         // the window manager (WindowMove in jbr-api). Found locally or provisioned by foojay.
         javaHome = javaToolchains.launcherFor {
@@ -366,7 +376,7 @@ compose.desktop {
                 targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
             }
             packageName = "YapYap"
-            packageVersion = appVersion
+            packageVersion = appReleaseNumbers
             // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
             // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
             // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
@@ -388,7 +398,7 @@ compose.desktop {
             // drawable res). Formats are per-OS: .icns macOS, .ico Windows, .png Linux.
             macOS {
                 iconFile.set(project.file("icons/icon-macos.icns"))
-                packageVersion = macosPackageVersion(appVersion)
+                packageVersion = macosPackageVersion(appReleaseNumbers)
                 bundleID = "org.yapyap.YapYap"
                 appCategory = "public.app-category.social-networking"
                 // JVM and device entitlements for the app signature (Compose's ad-hoc signer on Apple Silicon, the
@@ -413,6 +423,7 @@ compose.desktop {
             }
             windows {
                 iconFile.set(project.file("icons/icon-windows.ico"))
+                packageVersion = windowsPackageVersion()
                 // Never change it: the installer finds the version it replaces by it (docs/updates.md §4.3).
                 upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
                 // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
@@ -421,6 +432,8 @@ compose.desktop {
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))
+                // rpm and dpkg rank 1.2.3~beta4 below 1.2.3.
+                packageVersion = appVersion.replace('-', '~')
                 // The desktop entry's Categories: without one the menu files it under Lost & Found.
                 menuGroup = "Network;InstantMessaging;Chat;"
                 appCategory = "net"
@@ -487,7 +500,7 @@ tasks.register<Exec>("packageReleaseLinuxRpm") {
         "--app-image", appImage.get().asFile.path,
         "--resource-dir", resources.path,
         "--name", appName,
-        "--app-version", app.nativeDistributions.packageVersion!!,
+        "--app-version", app.nativeDistributions.linux.packageVersion!!,
         "--linux-menu-group", app.nativeDistributions.linux.menuGroup!!,
         "--linux-app-category", app.nativeDistributions.linux.appCategory!!,
         // From an app image jpackage writes the menu entry only when asked.

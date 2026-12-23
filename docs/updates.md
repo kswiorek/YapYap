@@ -224,9 +224,21 @@ follow from the invariants.
   repositories (§4.2, §4.4).
 - A GitHub release carries whatever was built, even when one build failed; rerunning that build adds its files. The
   feed and the repositories wait for all of them.
-- A tag with a suffix (`v1.2.3-beta`) publishes a GitHub pre-release: the feed, the repositories, the relay image's
-  `latest` tag and the Home Assistant add-on all ignore it (its image is `1.2.3-beta`). It still builds as version 1.2.3, so the release after it
-  needs a higher number.
+- A beta's tag (`v1.2.3-beta4`; `v1.2.3-beta` is beta 1; any other suffix fails the build) publishes a GitHub
+  pre-release: the feed, the repositories, the relay image's `latest` tag and the Home Assistant add-on all ignore it
+  (its image is `1.2.3-beta4`), so nobody is offered a beta, nor the next one. It ranks below the release it is named
+  for, so whoever runs it is offered 1.2.3. Each package says so in its own way (`settings.gradle.kts` reads the
+  version, `tools/release/app-version.sh` the tag):
+
+  | Where                                  | `1.2.3-beta4` | `1.2.3`   |
+  |----------------------------------------|---------------|-----------|
+  | The app and the update check           | `1.2.3-beta4` | `1.2.3`   |
+  | RPM and `.deb`                         | `1.2.3~beta4` | `1.2.3`   |
+  | MSI and exe (three plain numbers only) | `1.2.304`     | `1.2.399` |
+  | Android's `versionCode`, before the ABI| `1020304`     | `1020399` |
+
+  Windows' list of installed apps therefore shows `1.2.399`; the files are named for the release. A dmg carries
+  `1.2.3` either way, since macOS compares nothing.
 - **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
   so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
   member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and
@@ -360,7 +372,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - **The site:** `.github/workflows/pages.yml` builds it whole on master (`tools/pages/build-site.sh`) when
       `network.toml` changes and after each release workflow. `release-feed.jq` publishes the newest release only once
       every expected file is uploaded, so a release whose Windows build failed is offered to nobody until that is
-      rerun. A tag with a suffix (`v1.2.3-beta`) is never offered.
+      rerun. A tag with a suffix (`v1.2.3-beta4`) is never offered.
     - **Core:** `ReleaseFeedLoader` (wiring) reads `RELEASE_FEED_URL` through the policy's Tor fetcher (now
       `TorFetcher`) with `ReleaseFeedConfig` (6 h, 15 min, 2 min, 64 KiB: placeholders) and exposes
       `OrchestratorRuntime.updates`, without a port of its own (like the policy's status). A relay does not read it.
@@ -370,8 +382,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       RPM install points to the system's updates, macOS to the dmg, a portable image and Android to the release page;
       Android also posts one notification per version. A development run says nothing. Dismissing lasts until the next
       start.
-    - **Restart prompt:** the version on disk is `jpackage.app-version` in the image's `lib/app/YapYap.cfg`, so the
-      build writes no file of its own. The restart drops `_JPACKAGE_LAUNCHER` from the environment: a launcher that
+    - **Restart prompt:** the version on disk is the `yapyap.version` option in the image's `lib/app/YapYap.cfg`, so
+      the build writes no file of its own. The restart drops `_JPACKAGE_LAUNCHER` from the environment: a launcher that
       inherits it starts a bare `java`.
 - [ ] **U5 — dnf repository.** RPM signing, `createrepo_c`, Pages, `yapyap.repo`; check an upgrade with `dnf` and
   Discover on Fedora.

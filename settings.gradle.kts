@@ -61,6 +61,16 @@ val enableAndroid = providers.gradleProperty("enableAndroid")
     .get()
 gradle.extra["enableAndroid"] = enableAndroid
 
+// The version this build is: 1.2.3, or 1.2.3-beta4 for a beta of it (docs/updates.md §4.1). Its two parts are for the
+// packages whose format takes numbers only, which must rank a beta below its release: the numbers, and a build number of
+// the beta's own, or 99 for the release.
+val appVersion = providers.gradleProperty("appVersion").get()
+val appVersionMatch = Regex("""(\d{1,2}\.\d{1,2}\.\d{1,2})(?:-beta([1-9]\d?))?""").matchEntire(appVersion)
+    ?.takeIf { it.groupValues[2] != "99" }
+    ?: error("appVersion must be major.minor.patch, each 0-99, or that and -beta1 to -beta98: $appVersion")
+gradle.extra["appReleaseNumbers"] = appVersionMatch.groupValues[1]
+gradle.extra["appBuildNumber"] = appVersionMatch.groupValues[2].ifEmpty { "99" }.toInt()
+
 include(":core")
 include(":composeApp")
 include(":headless")

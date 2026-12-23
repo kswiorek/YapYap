@@ -75,6 +75,13 @@ class ReleaseFeedLoaderTest {
         assertNull(offered("0.9.9", running = "0.10.0"))
     }
 
+    @Test
+    fun beta_isOfferedItsOwnRelease_andNoOlderOne() {
+        assertEquals("0.4.0", offered("0.4.0", running = "0.4.0-beta2"))
+        assertEquals("0.4.1", offered("0.4.1", running = "0.4.0-beta2"))
+        assertNull(offered("0.3.9", running = "0.4.0-beta2"))
+    }
+
     private fun offered(version: String, running: String): String? =
         assertIs<FeedParse.Parsed>(parseReleaseFeed(feed(version), running, PLATFORM)).update?.version
 

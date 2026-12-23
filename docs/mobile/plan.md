@@ -265,7 +265,7 @@ Steps:
 1. Decide STUN defaults (`stun.l.google.com` currently in `WebRtcBackendConfig.iceServers`; F-Droid may tag
    `NonFreeNet`): keep and explain, replace with other public servers, or ship none/user-configured (direct links
    only on open networks). If changed, update config/docs and verify before tag.
-2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (optional suffix such as `-beta`) and
+2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (or `-beta<n>` after it for a beta) and
    push the tag; both release workflows resolve the version from the tag and pass `-PappVersion` (no need to bump
    `gradle.properties` `appVersion`; keep it near the latest release for local/untagged builds). If a release
    already exists race occurs, rerun the workflow.

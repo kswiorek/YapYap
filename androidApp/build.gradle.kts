@@ -9,11 +9,10 @@ plugins {
 
 val appVersion = providers.gradleProperty("appVersion").get()
 
-// Each release counts up: 1.2.3 is 10203. Times ten, which leaves the last digit to the ABI (see the splits).
-val releaseNumber = appVersion.split('.').map(String::toInt).let { parts ->
-    require(parts.size == 3 && parts.all { it in 0..99 }) { "appVersion must be major.minor.patch, each 0-99: $appVersion" }
-    parts[0] * 10_000 + parts[1] * 100 + parts[2]
-}
+// Each build counts up: 1.2.3 is 1020399 and its beta 4 is 1020304 (settings.gradle.kts). Times ten, which leaves the
+// last digit to the ABI (see the splits).
+val releaseNumber = (gradle.extra["appReleaseNumbers"] as String).split('.').map(String::toInt)
+    .let { (major, minor, patch) -> (major * 10_000 + minor * 100 + patch) * 100 + gradle.extra["appBuildNumber"] as Int }
 
 // The ABIs the APKs carry, each with the versionCode digit of its own APK. The universal APK has 0, so where an
 // installer picks among a release's APKs (F-Droid takes the highest versionCode a device can run) it takes the one

@@ -25,22 +25,9 @@ jobs:
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
           cache-cleanup: never
 
-      # The tag names the version: v1.2.3 or v1.2.3-beta releases 1.2.3 (Android's versionCode needs all three
-      # numbers). A tag without one fails rather than releasing another version; a run without a tag takes
-      # gradle.properties' appVersion.
       - name: Resolve the app version
         shell: bash
-        run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            version="$(printf '%s' "${GITHUB_REF_NAME#v}" | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
-            if [ -z "$version" ]; then
-              echo "::error::Cannot read a version from tag '$GITHUB_REF_NAME'. Use a tag like v1.2.3."
-              exit 1
-            fi
-          else
-            version=$(grep '^appVersion=' gradle.properties | cut -d= -f2)
-          fi
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+        run: tools/release/app-version.sh
 
       # The release key lives in the repository's secrets, never in the repository: the keystore file in base64.
       - name: Decode the release keystore
@@ -104,7 +91,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          # A tag with a suffix (v1.2.3-beta) must not become the repository's latest release.
+          # A tag with a suffix (v1.2.3-beta4) must not become the repository's latest release.
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: dist/*
           generate_release_notes: true
