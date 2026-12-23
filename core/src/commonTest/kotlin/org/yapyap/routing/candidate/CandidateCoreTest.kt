@@ -4,10 +4,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,11 +33,12 @@ import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlin.time.Duration
 import kotlin.uuid.Uuid
 
 /**
@@ -62,8 +65,10 @@ class CandidateCoreTest {
         private val rows = mutableMapOf<Uuid, Row>()
         var findDueCalls = 0
 
-        override suspend fun start(id: Uuid, firstAttemptAt: Instant) {
-            rows.getOrPut(id) { Row(nextAttemptAt = firstAttemptAt) }
+        override suspend fun start(id: Uuid, firstAttemptAt: Instant): Boolean {
+            if (id in rows) return false
+            rows[id] = Row(nextAttemptAt = firstAttemptAt)
+            return true
         }
 
         override suspend fun drop(id: Uuid) {
@@ -117,7 +122,10 @@ class CandidateCoreTest {
         override suspend fun candidateDevices(id: Uuid): List<PeerId> = holders
         override suspend fun idsWithCandidate(device: PeerId): List<Uuid> = emptyList()
         override fun retryDelay(id: Uuid, attempts: Int): Duration = RouterConfig().candidateRetryDelayAfter(attempts)
-        override suspend fun isWanted(id: Uuid): Boolean = id in wanted
+        override suspend fun isWanted(id: Uuid): Boolean = (id in wanted).also { onWantedAsked(id) }
+
+        /** Runs after each answer of [isWanted], before the core acts on it. */
+        var onWantedAsked: suspend (Uuid) -> Unit = {}
     }
 
     private class FixedPeerPolicy(var nextDevice: PeerId? = null) : SyncPeerPolicy {
@@ -133,6 +141,7 @@ class CandidateCoreTest {
         val core: CandidateRequestCore<Uuid>,
         val attempts: InMemoryAttempts,
         val strategy: FakeStrategy,
+        val policy: FixedPeerPolicy,
         val clock: FakeClock,
     ) {
         private var job: Job? = null
@@ -189,16 +198,17 @@ class CandidateCoreTest {
         )
         val attempts = InMemoryAttempts()
         val strategy = FakeStrategy(holderDevices, attempts)
+        val policy = FixedPeerPolicy(nextDevice = holderDevice)
         val core = CandidateRequestCore(
             ctx = ctx,
             strategy = strategy,
-            peerPolicy = FixedPeerPolicy(nextDevice = holderDevice),
+            peerPolicy = policy,
             executor = AttemptExecutor.Call(MutableStateFlow(maxConcurrent), run),
             maxIdlePoll = MutableStateFlow(50.milliseconds),
             linkKeeper = linkKeeper,
         )
         val scope = CoroutineScope(SupervisorJob())
-        return CoreHarness(scope, core, attempts, strategy, clock)
+        return CoreHarness(scope, core, attempts, strategy, policy, clock)
     }
 
     @Test
@@ -281,6 +291,90 @@ class CandidateCoreTest {
                 while (runs < 2 || h.attempts.contains(id)) delay(10.milliseconds)
             }
             assertEquals(2, runs, "the untried candidate is asked without waiting out the backoff")
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun cancel_runningCall_endsIt_andTheIdIsAskedForAnewAtOnce() = runBlocking {
+        val entered = Channel<Unit>(Channel.UNLIMITED)
+        val h = coreHarness { _, _ ->
+            entered.send(Unit)
+            awaitCancellation()
+        }
+        try {
+            val id = Uuid.random()
+            h.strategy.wanted = setOf(id)
+            h.core.start(id, now)
+            h.start()
+            withTimeout(10.seconds) { entered.receive() }
+
+            h.core.cancel(id)
+            assertFalse(h.attempts.contains(id))
+            assertTrue(h.core.activity.value.isEmpty())
+            h.core.askAnew(id)
+
+            withTimeout(10.seconds) { entered.receive() }
+            assertEquals(mapOf(id to AskingState.ASKED), h.core.activity.value)
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun askAnew_whileTheUnwantedIdIsBeingDropped_keepsIt() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        val h = coreHarness { _, _ ->
+            asked.complete(Unit)
+            awaitCancellation()
+        }
+        try {
+            val id = Uuid.random()
+            h.strategy.onWantedAsked = {
+                if (h.strategy.wanted.isEmpty()) {
+                    h.strategy.wanted = setOf(id)
+                    h.core.askAnew(id)
+                }
+            }
+            h.core.start(id, now)
+            h.start()
+
+            withTimeout(10.seconds) { asked.await() }
+            assertTrue(h.attempts.contains(id))
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun activity_endsWhenNobodyIsLeftToAsk() = runBlocking {
+        val h = coreHarness { _, _ -> CallOutcome.Declined }
+        try {
+            val id = Uuid.random()
+            h.strategy.wanted = setOf(id)
+            h.core.start(id, now)
+            assertEquals(mapOf(id to AskingState.DUE), h.core.activity.value)
+            h.policy.nextDevice = null
+            h.start()
+
+            withTimeout(10.seconds) { h.core.activity.first { it.isEmpty() } }
+            assertTrue(h.attempts.contains(id), "it rests, it isn't dropped")
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun start_anIdThatRests_isNoActivity() = runBlocking {
+        val h = coreHarness { _, _ -> CallOutcome.Satisfied }
+        try {
+            val id = Uuid.random()
+            h.attempts.start(id, now)
+
+            h.core.start(id, now)
+
+            assertTrue(h.core.activity.value.isEmpty())
         } finally {
             h.stop()
         }

@@ -31,8 +31,8 @@ internal data class CandidateWaiting(val device: PeerId, val until: Instant)
  * declined children into this view; the loop never assembles the join itself.
  */
 internal interface CandidateLedger<K> {
-    /** Starts tracking [id] (idempotent: a known id keeps its state). */
-    suspend fun start(id: K, firstAttemptAt: Instant)
+    /** Starts tracking [id]; false when it is known already, and then keeps its state. */
+    suspend fun start(id: K, firstAttemptAt: Instant): Boolean
 
     /** Stops tracking [id]; its declined devices go with it. */
     suspend fun drop(id: K)
@@ -63,6 +63,15 @@ internal interface CandidateLedger<K> {
     suspend fun clearWaiting(id: K)
 }
 
+/** How far asking for an id is that doesn't rest ([CandidateRequestCore.activity]). */
+internal enum class AskingState {
+    /** Its next attempt is about to be made. */
+    DUE,
+
+    /** An attempt is out: its request has no outcome yet, or its call runs. */
+    ASKED,
+}
+
 /** One built outbox attempt: the envelope plus the tag its outcome routes by. */
 internal data class BuiltAttempt(
     val envelope: BinaryEnvelope,
@@ -78,9 +87,10 @@ internal sealed interface AttemptExecutor<K> {
     class Outbox<K>(val outbox: OutboxProcessor, val strategy: OutboxAttemptStrategy<K>) : AttemptExecutor<K>
 
     /**
-     * Run the attempt as a call (a large-file pull). At most [maxConcurrent] run at once (read live,
+     * Run the attempt as a call (a large-file pull, a wake). At most [maxConcurrent] run at once (read live,
      * so a settings change applies to the next call); the core records the attempt
-     * (recordAttempt) before calling, so a crash mid-call never re-asks at once.
+     * (recordAttempt) before calling, so a crash mid-call never re-asks at once. [run] is cancelled when the loop
+     * stops, or by [CandidateRequestCore.cancel].
      */
     class Call<K>(val maxConcurrent: Flow<Int>, val run: suspend (id: K, device: PeerId) -> CallOutcome) :
         AttemptExecutor<K>
@@ -107,7 +117,10 @@ internal sealed interface SuccessAction {
 internal interface CandidateStrategy<K> {
     val ledger: CandidateLedger<K>
 
-    /** Devices that may serve [id], linked or not; the core leaves out the local device and picks a linked one. */
+    /**
+     * Devices that may serve [id], linked or not; the peer policy picks one that can be asked. This device is one of
+     * them only where the attempt is a call that can be made here.
+     */
     suspend fun candidateDevices(id: K): List<PeerId>
 
     /** Ids [device] is a candidate for (link-up fast path). */
@@ -125,9 +138,6 @@ internal interface CandidateStrategy<K> {
      * UNAVAILABLE.
      */
     suspend fun onExhausted(id: K): Boolean = false
-
-    /** WAITING for [device] ran out without what [id] waited for; the next candidate is asked now. */
-    suspend fun onWaitExpired(id: K, device: PeerId) = Unit
 }
 
 /**
@@ -138,12 +148,6 @@ internal interface CandidateStrategy<K> {
 internal interface OutboxAttemptStrategy<K> {
     /** The request to send [id] to [device] now, with the tag its outcome routes by. */
     suspend fun buildAttempt(id: K, device: PeerId, now: Instant): BuiltAttempt?
-
-    /** Whether this device can serve [id] itself now, which spares the packet: it then goes before any candidate. */
-    suspend fun canServeHere(id: K): Boolean = false
-
-    /** Starts serving [id] here, without waiting for it; the outcome comes back as an outbox one, from this device. */
-    suspend fun serveHere(id: K): Unit = error("canServeHere() is false")
 
     /** Bookkeeping after [built] left through the outbox (e.g. persisting a request ref). */
     suspend fun afterEnqueue(id: K, built: BuiltAttempt) = Unit

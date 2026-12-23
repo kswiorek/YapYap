@@ -22,7 +22,6 @@ import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.routing.router.MessageCarrier
-import kotlin.time.Duration
 
 /** [ReadTipStore] in memory. */
 internal class InMemoryReadTipStore : ReadTipStore {
@@ -40,7 +39,6 @@ internal class RecordingReadStateCarrier : NoopMessageCarrier() {
     data class Sent(val state: ReadStatePayload, val linkedOnly: Boolean)
 
     val sent = mutableListOf<Sent>()
-    var settled = 0
     override val ownDeviceLinks = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
     /** Whether every other device of the account has a link. */
@@ -53,10 +51,6 @@ internal class RecordingReadStateCarrier : NoopMessageCarrier() {
         failure?.let { throw it }
         sent += Sent(state, linkedOnly)
         return allLinked || !linkedOnly
-    }
-
-    override suspend fun settle(ackWait: Duration) {
-        settled++
     }
 }
 

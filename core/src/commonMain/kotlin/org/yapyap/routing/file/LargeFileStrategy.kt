@@ -41,6 +41,7 @@ internal class LargeFileStrategy(
 
     override suspend fun candidateDevices(id: FileId): List<PeerId> =
         ctx.devices.getAllPeerDevicesForAccounts(requests.requestCandidates(id), Audience.EVERYONE)
+            .filter { it != ctx.localDeviceId }
 
     override suspend fun idsWithCandidate(device: PeerId): List<FileId> {
         val account = ctx.devices.getAccountIdForDevice(device) ?: return emptyList()

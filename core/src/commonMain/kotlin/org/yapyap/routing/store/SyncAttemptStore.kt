@@ -113,9 +113,7 @@ internal class DefaultSyncAttemptStore(
 private class SyncCandidateLedger(
     private val store: SyncAttemptStore,
 ) : CandidateLedger<SyncId> {
-    override suspend fun start(id: SyncId, firstAttemptAt: Instant) {
-        store.start(id, firstAttemptAt)
-    }
+    override suspend fun start(id: SyncId, firstAttemptAt: Instant): Boolean = store.start(id, firstAttemptAt)
     override suspend fun drop(id: SyncId) = store.drop(id)
     override suspend fun earliestDueAt(): Instant? = store.earliestDueAt()
     override suspend fun findDue(now: Instant, limit: Int): List<CandidateEntry<SyncId>> =

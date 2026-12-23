@@ -45,7 +45,8 @@ routing/
   policy/                 outbound/relay/sync policies
   candidate/              shared candidate-asking loop: CandidateStrategy (what every loop
                           plugs in, including its CandidateLedger), OutboxAttemptStrategy (the packet half, carried by the
-                          outbox executor), CandidateRequestCore (engine)
+                          outbox executor), CandidateRequestCore (engine: outbox attempts
+                          for syncs and small files, calls for large files and push wakes)
   store/                  routing-owned stores, OutboxTag (sealed, typed ids), PacketStoreMaintenance
   message/                MessageService (+ inbound face, pull processor, messenger, ports)
   bootstrap/              BootstrapService (+ sender, inbound handler)

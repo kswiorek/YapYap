@@ -12,7 +12,7 @@ import org.yapyap.routing.own.OwnDeviceInbound
 import org.yapyap.routing.policy.NackAction
 import org.yapyap.routing.policy.nackActionFor
 import org.yapyap.routing.push.PushGatewayService
-import org.yapyap.routing.push.nackReasonOf
+import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 
@@ -182,4 +182,11 @@ internal class SystemInboundHandler(
             }
         }
     }
+}
+
+/** The NACK a provider answers with, or null for an ACK. */
+private fun nackReasonOf(answer: WakeAnswer): PacketNackReason? = when (answer) {
+    WakeAnswer.ACCEPTED -> null
+    WakeAnswer.DECLINED -> PacketNackReason.DECLINED
+    WakeAnswer.UNAVAILABLE -> PacketNackReason.UNAVAILABLE
 }

@@ -490,6 +490,50 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun phoneArrivesWhileTheProviderIsAsked_aWakeFiledRightAfter_asksAtOnce() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.phoneArrives()
+        runCurrent()
+        r.world.closeLink(PHONE_DEVICE)
+        advanceTimeBy(1.milliseconds)
+
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        runCurrent()
+
+        assertEquals(listOf(PROVIDER_A, PROVIDER_A), r.providersAsked)
+    }
+
+    @Test
+    fun messageWhileThePhoneMayArrive_isTheSameWake_andThePushStillCountsAsWithoutResult() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.answer()
+        advanceTimeBy(1.seconds)
+
+        r.queue(PHONE_DEVICE)
+        advanceTimeBy(60.minutes)
+
+        assertEquals(1, r.asked.size)
+    }
+
+    @Test
+    fun ownGateway_andTheOthersFail_isTriedFirstAgain() = runTest {
+        val r = rig(PROVIDER_A)
+        r.ownGateway.served = setOf(PHONE_DEVICE)
+        r.ownGateway.answer = { WakeAnswer.UNAVAILABLE }
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.answer(PacketNackReason.UNAVAILABLE)
+
+        advanceTimeBy(r.config.candidateRetryDelayAfter(1) + 1.seconds)
+
+        assertEquals(2, r.ownGateway.forwarded.size)
+    }
+
+    @Test
     fun provider_staysSilent_theNextIsAskedWhenTheRequestExpires() = runTest {
         val r = rig()
         r.queue(PHONE_DEVICE)
@@ -808,17 +852,17 @@ class DefaultPushWakesTest {
     @Test
     fun busy_untilTheProviderAcceptedAndThePhoneHadTimeToArrive() = runTest {
         val r = rig(PROVIDER_A)
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
 
         r.queue(PHONE_DEVICE)
         runCurrent()
-        assertTrue(r.wakes.busy.value, "the provider is asked")
+        assertTrue(r.wakes.busy.first(), "the provider is asked")
         r.answer()
         runCurrent()
-        assertTrue(r.wakes.busy.value, "the phone may be on its way")
+        assertTrue(r.wakes.busy.first(), "the phone may be on its way")
         advanceTimeBy(r.config.pushWakeMessageArrivalWait + 1.seconds)
 
-        assertFalse(r.wakes.busy.value, "waits for its next attempt")
+        assertFalse(r.wakes.busy.first(), "waits for its next attempt")
     }
 
     @Test
@@ -829,11 +873,11 @@ class DefaultPushWakesTest {
         r.queue(PHONE_DEVICE, message)
         val toDesktop = r.queue(DESKTOP_DEVICE, message)
         runCurrent()
-        assertTrue(r.wakes.busy.value)
+        assertTrue(r.wakes.busy.first())
         r.ack(toDesktop)
         advanceTimeBy(r.config.pushDesktopAckWait + 1.seconds)
 
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
     }
 
     @Test
@@ -843,7 +887,7 @@ class DefaultPushWakesTest {
         r.queue(PHONE_DEVICE)
         advanceTimeBy(1.seconds)
 
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
     }
 
     @Test
@@ -855,7 +899,7 @@ class DefaultPushWakesTest {
         r.phoneArrives()
         advanceTimeBy(1.seconds)
 
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
     }
 
     @Test
@@ -871,10 +915,10 @@ class DefaultPushWakesTest {
 
         r.answer()
         advanceTimeBy(r.config.pushWakeMessageArrivalWait - 1.seconds)
-        assertTrue(r.wakes.busy.value)
+        assertTrue(r.wakes.busy.first())
         advanceTimeBy(2.seconds)
 
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
     }
 
     @Test
@@ -889,7 +933,7 @@ class DefaultPushWakesTest {
         r.answer(PacketNackReason.DECLINED)
         advanceTimeBy(1.seconds)
 
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
     }
 
     @Test
@@ -943,7 +987,7 @@ class DefaultPushWakesTest {
         r.processor.settle(ackWait = 1.seconds)
         runCurrent()
 
-        assertTrue(r.wakes.busy.value, "its delivery was reported as doubtful")
+        assertTrue(r.wakes.busy.first(), "its delivery was reported as doubtful")
     }
 
     @Test
@@ -962,7 +1006,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(2.milliseconds)
 
         assertFalse(r.processor.awaitingFirstAck.first())
-        assertTrue(r.wakes.busy.value)
+        assertTrue(r.wakes.busy.first())
     }
 
     @Test
@@ -1002,11 +1046,11 @@ class DefaultPushWakesTest {
         val r = rig(PROVIDER_A, DESKTOP_DEVICE)
         r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
         runCurrent()
-        assertTrue(r.wakes.busy.value)
+        assertTrue(r.wakes.busy.first())
 
         r.world.openLink(PHONE_DEVICE)
         runCurrent()
-        assertFalse(r.wakes.busy.value)
+        assertFalse(r.wakes.busy.first())
         r.world.closeLink(PHONE_DEVICE)
         advanceTimeBy(5.minutes)
 

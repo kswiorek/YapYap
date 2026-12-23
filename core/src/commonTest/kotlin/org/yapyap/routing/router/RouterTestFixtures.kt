@@ -326,9 +326,8 @@ internal class InMemorySyncAttemptStore : SyncAttemptStore {
     }
 
     override fun candidateLedger(): CandidateLedger<SyncId> = object : CandidateLedger<SyncId> {
-        override suspend fun start(id: SyncId, firstAttemptAt: Instant) {
+        override suspend fun start(id: SyncId, firstAttemptAt: Instant): Boolean =
             this@InMemorySyncAttemptStore.start(id, firstAttemptAt)
-        }
 
         override suspend fun drop(id: SyncId) = this@InMemorySyncAttemptStore.drop(id)
 
@@ -527,10 +526,11 @@ internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
     private val rows = linkedMapOf<FileId, Row>()
     private val mutex = Mutex()
 
-    override suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant) =
+    override suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant): Boolean =
         mutex.withLock {
-            if (fileId !in rows) rows[fileId] = Row(nextAttemptAt = firstAttemptAt, pullClass = pullClass)
-            Unit
+            if (fileId in rows) return@withLock false
+            rows[fileId] = Row(nextAttemptAt = firstAttemptAt, pullClass = pullClass)
+            true
         }
 
     override suspend fun drop(fileId: FileId) {
@@ -616,7 +616,7 @@ internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
 
     override fun candidateLedger(pullClass: FilePullClass): CandidateLedger<FileId> =
         object : CandidateLedger<FileId> {
-            override suspend fun start(id: FileId, firstAttemptAt: Instant) =
+            override suspend fun start(id: FileId, firstAttemptAt: Instant): Boolean =
                 this@InMemoryFilePullAttemptStore.start(id, pullClass, firstAttemptAt)
 
             override suspend fun drop(id: FileId) = this@InMemoryFilePullAttemptStore.drop(id)

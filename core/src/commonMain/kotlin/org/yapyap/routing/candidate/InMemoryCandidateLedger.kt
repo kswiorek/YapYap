@@ -22,8 +22,10 @@ internal class InMemoryCandidateLedger<K> : CandidateLedger<K> {
         Unit
     }
 
-    override suspend fun start(id: K, firstAttemptAt: Instant) = lock.withLock {
-        if (id !in rows) rows[id] = Row(firstAttemptAt)
+    override suspend fun start(id: K, firstAttemptAt: Instant): Boolean = lock.withLock {
+        if (id in rows) return@withLock false
+        rows[id] = Row(firstAttemptAt)
+        true
     }
 
     override suspend fun drop(id: K) = lock.withLock {
@@ -59,7 +61,4 @@ internal class InMemoryCandidateLedger<K> : CandidateLedger<K> {
         edit(id) { it.copy(waiting = CandidateWaiting(device, until)) }
 
     override suspend fun clearWaiting(id: K) = edit(id) { it.copy(waiting = null) }
-
-    /** The device [id] is WAITING for, or null. */
-    suspend fun waitingFor(id: K): PeerId? = lock.withLock { rows[id]?.waiting?.device }
 }

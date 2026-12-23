@@ -1,17 +1,21 @@
 package org.yapyap.routing.candidate
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -62,8 +66,18 @@ internal class CandidateRequestCore<K>(
     private val unansweredLock = Mutex()
 
     /** Rows with a running (or slot-waiting) Call: postponed by the due loop until the call ends. */
-    private val running = mutableSetOf<K>()
-    private val runningLock = Mutex()
+    private val running = MutableStateFlow<Map<K, Job>>(emptyMap())
+
+    /** Held while an id is filed or dropped, so that one wanted anew is never dropped for having been unwanted before. */
+    private val filing = Mutex()
+
+    private val _activity = MutableStateFlow<Map<K, AskingState>>(emptyMap())
+
+    /**
+     * What is going on right now, of the ids filed since the start: those about to be asked for, and those with an
+     * attempt out. An id that rests until its next retry or a candidate's link is not in it.
+     */
+    val activity: StateFlow<Map<K, AskingState>> = _activity.asStateFlow()
 
     /** Calls holding a slot right now, bounded by [AttemptExecutor.Call.maxConcurrent]. */
     private val activeCalls = MutableStateFlow(0)
@@ -98,8 +112,19 @@ internal class CandidateRequestCore<K>(
 
     /** Starts asking for [id] (idempotent). */
     suspend fun start(id: K, firstAttemptAt: Instant) {
-        strategy.ledger.start(id, firstAttemptAt)
+        filing.withLock { track(id, firstAttemptAt) }
         wake()
+    }
+
+    private suspend fun track(id: K, firstAttemptAt: Instant) {
+        // Before its row is there: from then on the loop may make its first attempt.
+        val marked = _activity.getAndUpdate { if (id in it) it else it + (id to AskingState.DUE) }.let { id !in it }
+        var new = false
+        try {
+            new = strategy.ledger.start(id, firstAttemptAt)
+        } finally {
+            if (marked && !new) _activity.update { if (it[id] == AskingState.DUE) it - id else it }
+        }
     }
 
     /**
@@ -117,10 +142,18 @@ internal class CandidateRequestCore<K>(
         wake()
     }
 
-    /** [id] is wanted anew: its silent candidates count as untried, and one is asked now unless one is WAITING. */
-    suspend fun askAgain(id: K) {
-        unansweredLock.withLock { unanswered.remove(id) }
-        strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
+    /**
+     * [id] is wanted, perhaps anew: its silent candidates count as untried, and one is asked now, or once the attempt
+     * under way has ended.
+     */
+    suspend fun askAnew(id: K) {
+        val now = ctx.clock.now()
+        filing.withLock {
+            unansweredLock.withLock { unanswered.remove(id) }
+            _activity.update { if (id in it) it else it + (id to AskingState.DUE) }
+            strategy.ledger.start(id, now)
+            strategy.ledger.advanceToNow(listOf(id), now)
+        }
         wake()
     }
 
@@ -131,10 +164,13 @@ internal class CandidateRequestCore<K>(
         when (outcome) {
             is OutboxOutcome.Acked -> when (val action = outboxStrategy.onSuccess(id, outcome.target)) {
                 is SuccessAction.Done -> forget(id)
-                is SuccessAction.AwaitUntil -> strategy.ledger.setWaiting(id, outcome.target, action.until)
+                is SuccessAction.AwaitUntil -> {
+                    strategy.ledger.setWaiting(id, outcome.target, action.until)
+                    rest(id)
+                }
             }
 
-            is OutboxOutcome.Nacked -> if (outcome.reason in DECLINES) {
+            is OutboxOutcome.Nacked -> if (isDecline(outcome.reason)) {
                 onDeclined(id, outcome.target)
             } else {
                 onUnanswered(id, outcome.target)
@@ -148,9 +184,19 @@ internal class CandidateRequestCore<K>(
     suspend fun onDeclined(id: K, deviceId: PeerId) {
         strategy.ledger.addDeclined(id, deviceId)
         strategy.ledger.clearWaiting(id)
+        askNext(id)
+    }
+
+    /** Has the next candidate of [id] asked now. */
+    private suspend fun askNext(id: K) {
+        // One dropped meanwhile stays dropped.
+        _activity.update { if (id in it) it + (id to AskingState.DUE) else it }
         strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
         wake()
     }
+
+    /** Nothing goes on for [id] until its next retry. */
+    private fun rest(id: K) = _activity.update { it - id }
 
     /**
      * [deviceId]'s attempt went unanswered without ruling it out: deprioritize it behind
@@ -163,7 +209,7 @@ internal class CandidateRequestCore<K>(
     }
 
     /**
-     * Asks the next candidate now if one with an open link hasn't declined or gone unanswered;
+     * Asks the next candidate now if one that can be asked hasn't declined or gone unanswered;
      * otherwise the backoff decides, so the only linked device isn't asked again as fast as it
      * fails. A candidate without a link is asked when its link comes up ([onLinkUp]).
      */
@@ -171,23 +217,41 @@ internal class CandidateRequestCore<K>(
         noteSilent(id, deviceId)
         val silent = unansweredLock.withLock { unanswered[id]?.toSet().orEmpty() }
         val declined = strategy.ledger.declinedDevices(id)
-        val untried = candidateDevices(id).any {
-            it !in declined && it !in silent && ctx.peerLinks.linksOf(it).isNotEmpty()
-        }
-        if (!untried) return
-        strategy.ledger.advanceToNow(listOf(id), ctx.clock.now())
-        wake()
+        if (peerPolicy.pickNextDevice(candidateDevices(id), declined + silent) != null) askNext(id) else rest(id)
     }
 
-    /** Drops the core's state for [id] from outside the due loop (e.g. an OFFER arrived). */
-    suspend fun forgetExternal(id: K) {
-        forget(id)
+    /**
+     * Drops the core's state for [id] from outside the due loop (e.g. an OFFER arrived). A running call goes on: it
+     * may be what brings the answer.
+     */
+    suspend fun forgetExternal(id: K) = filing.withLock { forget(id) }
+
+    /** Stops asking for [id], a running call included. */
+    suspend fun cancel(id: K) {
+        running.value[id]?.let { call ->
+            call.cancelAndJoin()
+            // One cancelled before it began never takes itself out.
+            running.update { if (it[id] === call) it - id else it }
+        }
+        forgetExternal(id)
+    }
+
+    /** Whether [id] was dropped because nobody wants it any more. */
+    private suspend fun dropIfUnwanted(id: K): Boolean {
+        if (strategy.isWanted(id)) return false
+        return filing.withLock {
+            // Unless it is wanted anew since.
+            if (strategy.isWanted(id)) return@withLock false
+            forget(id)
+            true
+        }
     }
 
     /** Drops all of the core's state for [id]: attempts row (WAITING with it) and silence. */
     private suspend fun forget(id: K) {
         strategy.ledger.drop(id)
         unansweredLock.withLock { unanswered.remove(id) }
+        rest(id)
     }
 
     /** A link to [deviceId] came up: ids it can answer are asked now, whatever their backoff. */
@@ -232,18 +296,15 @@ internal class CandidateRequestCore<K>(
     }
 
     private suspend fun processDueRow(row: CandidateEntry<K>, now: Instant, loopScope: CoroutineScope) {
-        // Satisfied or gone while waiting: stop asking before choosing a candidate.
-        if (!strategy.isWanted(row.id)) {
-            forget(row.id)
-            return
-        }
         val nextAttemptAt = now + strategy.retryDelay(row.id, row.attempts)
         // A running Call owns its row until the call ends. Postpone rather than skip: a row
         // left due would make the loop wake at once, over and over, for the whole call.
-        if (executor is AttemptExecutor.Call<K> && runningLock.withLock { row.id in running }) {
+        if (row.id in running.value) {
             strategy.ledger.postpone(row.id, nextAttemptAt)
             return
         }
+        // Satisfied or gone while waiting: stop asking before choosing a candidate.
+        if (dropIfUnwanted(row.id)) return
         // WAITING (stored on the row): still held → sleep until it ends; expired with no
         // drop → the holder goes silent and the next candidate is asked in this same pass.
         row.waiting?.let { waiting ->
@@ -253,7 +314,6 @@ internal class CandidateRequestCore<K>(
             }
             strategy.ledger.clearWaiting(row.id)
             noteSilent(row.id, waiting.device)
-            strategy.onWaitExpired(row.id, waiting.device)
         }
 
         val exec = executor
@@ -266,15 +326,6 @@ internal class CandidateRequestCore<K>(
         val candidateDevices = candidateDevices(row.id)
         val silent = unansweredLock.withLock { unanswered[row.id]?.toSet().orEmpty() }
         val nextDevice = peerPolicy.pickNextDevice(candidateDevices, row.declined, silent)
-        // This device's own try comes first; one that failed is repeated only when nobody else can be asked.
-        if (exec is AttemptExecutor.Outbox<K> && ctx.localDeviceId !in row.declined &&
-            (ctx.localDeviceId !in silent || nextDevice == null) && exec.strategy.canServeHere(row.id)
-        ) {
-            // Recorded first: the outcome may be back before serveHere returns, and advances the row.
-            strategy.ledger.recordAttempt(row.id, nextAttemptAt)
-            exec.strategy.serveHere(row.id)
-            return
-        }
         if (nextDevice == null) {
             // Every known candidate refused (none merely unreachable): terminal for loops
             // that say so (file requests go UNAVAILABLE); sync never terminates this way.
@@ -299,6 +350,7 @@ internal class CandidateRequestCore<K>(
             // the id is inert, not dead. Exponential backoff keeps a dead id at ~one
             // query per interval, capped at an hour.
             strategy.ledger.recordAttempt(row.id, nextAttemptAt)
+            rest(row.id)
             return
         }
 
@@ -327,6 +379,7 @@ internal class CandidateRequestCore<K>(
                 fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
             )
             strategy.ledger.recordAttempt(row.id, nextAttemptAt)
+            rest(row.id)
             return
         } ?: run {
             // Satisfied or gone while waiting: stop asking.
@@ -334,6 +387,8 @@ internal class CandidateRequestCore<K>(
             return
         }
 
+        // First: the outcome may be back before the enqueue returns.
+        _activity.update { it + (row.id to AskingState.ASKED) }
         try {
             exec.outbox.enqueueAndWake(
                 built.envelope,
@@ -350,6 +405,7 @@ internal class CandidateRequestCore<K>(
                 message = "Failed to queue candidate request",
                 fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
             )
+            rest(row.id)
         }
         strategy.ledger.recordAttempt(row.id, nextAttemptAt)
     }
@@ -363,10 +419,10 @@ internal class CandidateRequestCore<K>(
     ) {
         // The call owns its row while running; record first so a crash mid-call never re-asks at once.
         strategy.ledger.recordAttempt(row.id, nextAttemptAt)
-        runningLock.withLock { running.add(row.id) }
+        _activity.update { it + (row.id to AskingState.ASKED) }
         // The due loop never blocks on a call: each attempt runs as a child job, bounded by
         // the call slots, and the row is postponed until that job ends.
-        loopScope.launch {
+        val call = loopScope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
                 withCallSlot(exec.maxConcurrent) { runCall(exec, row, nextDevice) }
             } catch (e: CancellationException) {
@@ -383,14 +439,15 @@ internal class CandidateRequestCore<K>(
                 // Release the row before handling the outcome: an Unanswered/Declined outcome
                 // advances it to now and wakes the due loop, which must not see the finished
                 // call as still running and postpone its retry by the full backoff.
-                runningLock.withLock { running.remove(row.id) }
-            } ?: return@launch
+                running.update { it - row.id }
+            }
+            if (outcome == null) {
+                rest(row.id)
+                return@launch
+            }
             try {
                 // A drop meanwhile wins: never act on a stale outcome.
-                if (!strategy.isWanted(row.id)) {
-                    forget(row.id)
-                    return@launch
-                }
+                if (dropIfUnwanted(row.id)) return@launch
                 handleCallOutcome(row, nextDevice, outcome)
             } catch (e: CancellationException) {
                 throw e
@@ -401,8 +458,11 @@ internal class CandidateRequestCore<K>(
                     message = "Call attempt failed",
                     fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
                 )
+                rest(row.id)
             }
         }
+        running.update { it + (row.id to call) }
+        call.start()
     }
 
     /** Runs [block] once fewer than [limit] calls hold a slot; the limit is read live. */
@@ -453,11 +513,11 @@ internal class CandidateRequestCore<K>(
         }
     }
 
-    private suspend fun candidateDevices(id: K): List<PeerId> =
-        strategy.candidateDevices(id).filter { it != ctx.localDeviceId }.distinct()
+    private suspend fun candidateDevices(id: K): List<PeerId> = strategy.candidateDevices(id).distinct()
 
-    private companion object {
-        /** NACK reasons meaning "this device won't serve it", as opposed to "didn't get through". */
-        val DECLINES = setOf(PacketNackReason.DECLINED, PacketNackReason.UNSUPPORTED_TYPE)
+    companion object {
+        /** Whether [reason] means "this device won't serve it", as opposed to "didn't get through". */
+        fun isDecline(reason: PacketNackReason): Boolean =
+            reason == PacketNackReason.DECLINED || reason == PacketNackReason.UNSUPPORTED_TYPE
     }
 }

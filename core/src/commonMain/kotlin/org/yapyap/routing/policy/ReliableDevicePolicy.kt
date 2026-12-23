@@ -7,7 +7,7 @@ import org.yapyap.routing.router.RoutingContext
 /**
  * Asks devices with an open link only, as [DefaultSyncPeerPolicy] does, the most reliable first
  * ([PeerAvailabilityRegistry.reliabilityScore]). Devices whose earlier attempt went unanswered come last, and before
- * them those [doubted] names.
+ * them those [doubted] names. This device needs no link, and goes before the others when it is a candidate.
  */
 internal class ReliableDevicePolicy(
     private val ctx: RoutingContext,
@@ -23,10 +23,11 @@ internal class ReliableDevicePolicy(
         val doubted = doubted()
         val unmeasured = ctx.routerConfig.value.initialReliability
         return candidates
-            .filter { it !in declined && ctx.peerLinks.linksOf(it).isNotEmpty() }
+            .filter { it !in declined && (it == ctx.localDeviceId || ctx.peerLinks.linksOf(it).isNotEmpty()) }
             .minWithOrNull(
                 compareBy(
                     { it in unanswered },
+                    { it != ctx.localDeviceId },
                     { it in doubted },
                     { -(availability.reliabilityScore(it) ?: unmeasured) },
                 ),

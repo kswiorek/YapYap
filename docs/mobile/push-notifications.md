@@ -496,14 +496,14 @@ The wake strategy:
 | Key                                        | the phone, and whether it is a message or a call wake                                                   |
 | Ledger                                     | in memory, rebuilt at start from outbox rows that owe a wake                                            |
 | Candidates                                 | the providers that can reach this phone (§2)                                                            |
-| Attempt                                    | a `PushWake` through the outbox with a short lifetime and a disposition requested                       |
-| ACK                                        | "the push service accepted it": WAITING until the phone shows up, as a file request waits for its OFFER |
+| Attempt                                    | a call, as a large file's pull: has the provider push, then waits for the phone; a phone that shows up ends it |
+| Asking another provider                    | a `PushWake` through the outbox with a short lifetime; its ACK means "the push service accepted it"     |
 | `DECLINED`                                 | the provider cannot send for this phone: not asked again for this wake                                  |
 | Other NACK, expiry, or a wait that ran out | the next provider                                                                                       |
 | Wanted while                               | the phone has not linked or ACKed, the message has not expired, the ringing has not ended               |
 
-Many messages to one phone are one entry. If this device is itself a provider for the phone, it sends first, without a
-packet; if that fails, the loop asks the others.
+Many messages to one phone are one entry. If this device is itself a provider for the phone, it is one of the
+candidates and goes first, without a packet; if that fails, the loop asks the others.
 
 **No tests and no score for providers** (owner decision). A provider works when the phone shows up. One that accepted
 a wake with no result goes behind the others, in memory, until a phone it woke shows up.
@@ -926,7 +926,7 @@ Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layerin
 **2a. Generalize the loop** (`routing/candidate/`), as its own commit.
 
 1. `CandidateStrategy.candidateAccounts(id)` becomes `candidateDevices(id): List<PeerId>`, and
-   `idsWithCandidate(account)` takes a device. The core still drops the local device.
+   `idsWithCandidate(account)` takes a device. The sync and file strategies leave the local device out.
 2. `MessagePullProcessor`, `FileRequestStrategy` and `LargeFileStrategy` do the account lookup themselves. `onLinkUp`
    passes the device through. Reopening a declined candidate stays account-based for syncs.
 3. The backoff comes from the strategy.
@@ -957,16 +957,16 @@ Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layerin
 
 **2d. The wake strategy** (`routing/push/`), replacing `DefaultPushWakeDispatcher` and the sender's `WakeCoalescer`.
 
-1. Implement the table in §1.3 as a `CandidateStrategy` and an `OutboxAttemptStrategy`, with an in-memory
-   `CandidateLedger` rebuilt at start from rows marked 2.
+1. Implement the table in §1.3 as a `CandidateStrategy` whose attempts are calls (`AttemptExecutor.Call`), with an
+   in-memory `CandidateLedger` rebuilt at start from rows marked 2.
 2. Add `OutboxTag.PushWake` with stored code 6. Code 3 is missing from the list; don't reuse it.
-3. On ACK return `SuccessAction.AwaitUntil(now + arrival wait)`. The loop already moves to the next candidate when that
-   wait runs out.
+3. After an accepted push the call goes on for the arrival wait. It then ends as unanswered, and the loop moves to the
+   next candidate.
 4. A provider that accepted without result is not asked again for this entry until a new message arrives. The strategy
    leaves it out of `candidateDevices`, because the loop itself asks silent devices again, only last. A provider whose
    phone showed up loses its "behind the others" mark.
-5. If this device can push to the phone itself, the strategy uses its own `PushGatewayService` first (U7); the loop
-   leaves the local device out of the candidates.
+5. If this device can push to the phone itself, the strategy names it as a candidate, `ReliableDevicePolicy`
+   puts it first (U7), and the attempt calls its own `PushGatewayService`.
 6. `onExhausted` returns false: with every provider declined, the entry waits for a new provider.
 7. `CallPresenceService` files a call entry whatever links are open. The entry ends with `callRingWindow`,
    which the orchestrator passes along.
@@ -1008,7 +1008,9 @@ device's and a relay's do not; a call while a message entry waits; a phone that 
 **Done when:** walkthroughs 1, 2, 7 and 10 (without the GUI line) pass as router tests.
 
 **As built:** `PushWakes` (`routing/push/`) files the entries and holds the strategy; `DefaultPushWakesTest` has the
-walkthroughs. A VAPID key stored by an old `mobile` build is not cleaned up: none was released, and those installs start
+walkthroughs. The attempts were outbox entries at first, which needed hooks in the shared loop for the wakes alone; as
+calls (since 2026-12-24) they need none. The loop itself says what is being asked for (`CandidateRequestCore.activity`),
+which the wakes and the syncs both report from. A VAPID key stored by an old `mobile` build is not cleaned up: none was released, and those installs start
 over anyway, as migrations 8 and 9 changed. The gateway answers late through `InboundHandleResult.Later`. The public-address check needs OkHttp, since
 Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. A relay takes its Firebase
 key from its settings since 2026-12-23 (§2.4).
