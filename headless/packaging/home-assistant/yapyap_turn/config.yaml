@@ -1,0 +1,22 @@
+# Home Assistant add-on: a TURN server (coturn) for the network's calls and direct links (docs/headless/plan.md §9.2).
+# Home Assistant builds it from this folder's Dockerfile, so its version is raised by hand with any change here.
+name: YapYap TURN
+version: "1.0.0"
+slug: yapyap_turn
+description: A TURN server that lets YapYap calls connect when a direct link cannot.
+url: https://github.com/kswiorek/YapYap
+arch:
+  - aarch64
+  - amd64
+startup: services
+boot: auto
+# The relayed media arrives on a range of ports, each of which must keep its number.
+host_network: true
+options:
+  public_ip: null
+  username: yapyap
+  password: null
+schema:
+  public_ip: "match(^[0-9]{1,3}(\\.[0-9]{1,3}){3}$)"
+  username: "match(^[A-Za-z0-9._-]+$)"
+  password: password

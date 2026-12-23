@@ -188,7 +188,8 @@ line, and also prints every line to the console.
   the settings list the network's providers. A relay registers from a `[deviceServices]` section of its config file: a
   small `DeviceServicesPublisher` in `NodeGraph` (every mode) publishes `SetDeviceServices` at boot and whenever the
   section changes, if the committed list differs. The coturn install itself is separate and optional (distribution
-  package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it.
+  package plus a config template in the `:headless` docs); a relay that runs coturn simply lists it. On Home Assistant
+  it is an add-on of its own (`home-assistant/yapyap_turn`): it needs the host's network, which the relay does not.
 
 ### 9.3 TODO — fold the push gateway in when push merges
 
@@ -266,6 +267,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   runtime of `java.base`, `java.management`, `java.naming`, `java.sql`, `jdk.crypto.ec`, `jdk.unsupported` with a CDS
   archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
   (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
+  The add-on's `run.sh` writes `userSettings.toml` whole from its options (storage, policy file, TURN server) at every
+  start.
   `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
   `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an
   auto-created AppCDS archive in the state directory. `jdeps`: `java.desktop` came only from qrcode-kotlin's unused

@@ -3,4 +3,7 @@
 FROM ghcr.io/kswiorek/yapyap-relay:0.4.0
 USER root
 ENV JAVA_OPTS="-XX:SharedArchiveFile=/data/relay.jsa -XX:+AutoCreateSharedArchive -Xlog:cds=off"
-CMD ["run", "--data-dir", "/data/relay", "--key-file", "/data/keys/keyring"]
+RUN apt-get update && apt-get install -y --no-install-recommends jq && rm -rf /var/lib/apt/lists/*
+COPY run.sh /run.sh
+ENTRYPOINT ["/bin/sh", "/run.sh"]
+CMD []
