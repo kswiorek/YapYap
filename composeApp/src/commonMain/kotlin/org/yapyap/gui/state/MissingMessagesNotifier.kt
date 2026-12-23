@@ -21,7 +21,8 @@ import yapyap.composeapp.generated.resources.notify_missing_messages
 /**
  * Says "You may have new messages" of each room whose newest messages a phone could not fetch before its run in the
  * background ended, once until they are there, and takes that back when they are. A room that would not notify of them
- * is left out. One per running node on a phone.
+ * is left out, and so is every room while the user is active on one of their desktops ([quietForDesktop]). One per
+ * running node on a phone.
  */
 internal class MissingMessagesNotifier(
     private val scope: CoroutineScope,
@@ -29,6 +30,8 @@ internal class MissingMessagesNotifier(
     private val rooms: StateFlow<List<RoomListItem>>,
     private val prefs: UiPreferencesController,
     private val watched: StateFlow<Boolean>,
+    private val activeElsewhere: StateFlow<Boolean>,
+    private val wokenByPush: StateFlow<Boolean>,
     private val sink: NotificationSink,
 ) {
     fun start() {
@@ -49,6 +52,7 @@ internal class MissingMessagesNotifier(
     suspend fun atRunEnd() {
         val current = prefs.prefs.value
         if (!notificationsAllowed(current.notifications, watched.value) || messaging.unread.value == null) return
+        if (quietForDesktop(current.notifications, activeElsewhere.value, wokenByPush.value)) return
         val missing = messaging.missingNewest.value
         val tell = rooms.value.filter {
             it.details.roomId in missing && roomKey(it.details.roomId) !in current.toldOfMissing && it.openable &&

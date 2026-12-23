@@ -23,7 +23,7 @@ import kotlin.test.assertIs
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
-class SystemInboundPushWakeTest {
+class SystemInboundHandlerTest {
 
     private val source = PeerId("systempushsource")
     private val gatewayDevice = PeerId("systempushgateway")
@@ -54,6 +54,37 @@ class SystemInboundPushWakeTest {
             error("not used")
 
         override suspend fun onOwnDeviceLogOff(source: PeerId) = error("not used")
+    }
+
+    /** What reached the own-device service, in order. */
+    private class RecordingOwnDevices : OwnDeviceInbound {
+        val heard = mutableListOf<Any>()
+
+        override suspend fun onOwnDeviceState(source: PeerId, state: SystemPayload.OwnDeviceState, sentAt: Instant) {
+            heard += Triple(source, state, sentAt)
+        }
+
+        override suspend fun onOwnDeviceLogOff(source: PeerId) {
+            heard += source
+        }
+    }
+
+    private object IgnoringCalls : CallPresenceInbound {
+        override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) = Unit
+
+        override suspend fun onLogOff(source: PeerId) = Unit
+    }
+
+    @Test
+    fun handle_ownDeviceStateAndLogOff_reachTheOwnDeviceService() = runTest {
+        val ownDevices = RecordingOwnDevices()
+        val handler = SystemInboundHandler(UnusedMessages, IgnoringCalls, FakePushGatewayService(), ownDevices)
+        val state = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet())
+
+        handler.handle(systemEnvelope(state))
+        handler.handle(systemEnvelope(SystemPayload.LogOff))
+
+        assertEquals(listOf<Any>(Triple(source, state, epochSeconds(10_000L)), source), ownDevices.heard)
     }
 
     private fun systemEnvelope(payload: SystemPayload): BinaryEnvelope = BinaryEnvelope(

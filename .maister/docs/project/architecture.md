@@ -91,7 +91,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
   request/retry/payload; `push/` wakes offline devices by push (`PushWakes`, on the candidate loop syncs and files
-  use), `own/` tells the account's own devices whether the user is active and which calls they declined, and, as a gateway, forwards wakes to FCM or WebPush (`PushGatewayService`)
+  use) and, as a gateway, forwards wakes to FCM or WebPush (`PushGatewayService`); `own/` tells the account's own
+  devices whether the user is active and which calls they declined
 - **Key files**: `Router.kt`, `outbound/`, `inbound/`, `sync/`, `DefaultRouter.kt`
 
 ### Transports (`org.yapyap.transport.*`)

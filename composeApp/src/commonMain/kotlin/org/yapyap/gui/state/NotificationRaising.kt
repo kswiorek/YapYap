@@ -15,8 +15,9 @@ fun notificationsAllowed(notifications: NotificationPrefs, watched: Boolean): Bo
     notifications.desktopNotifications && (!watched || notifications.notifyWhenFocused)
 
 /**
- * Raises a notification of [kind] showing [title] and [body] for [room], with the sound if [notifications] wants one; without it the notification is
- * silent. With [alert] false an update in an already-alerted burst stays silent and plays no sound.
+ * Raises a notification of [kind] showing [title] and [body] for [room], with the sound if [notifications] wants one;
+ * without it the notification is silent. With [alert] false an update in an already-alerted burst stays silent and plays
+ * no sound.
  */
 fun raiseNotification(
     sink: NotificationSink,

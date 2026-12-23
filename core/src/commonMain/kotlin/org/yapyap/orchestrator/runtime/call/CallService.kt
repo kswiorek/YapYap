@@ -39,7 +39,10 @@ public interface CallService {
     /** Leaves the current call; a no-op when not in one. */
     public suspend fun leave()
 
-    /** Stops [roomId] ringing on this device only; other devices of the account keep ringing. */
+    /**
+     * Stops [roomId]'s call ringing here and on the account's other devices that are linked, or that link while it could
+     * still ring. The caller is told nothing.
+     */
     public suspend fun decline(roomId: RoomId)
 
     /** Self mute, kept across calls. */

@@ -149,7 +149,11 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
         val size = sizeAndOpcode ushr 16
         if (size < HEADER_BYTES) throw IOException("Malformed Wayland event")
         val event = WaylandEvent(objectId, sizeAndOpcode and 0xFFFF, readFully(size - HEADER_BYTES))
-        if (objectId == DISPLAY && event.opcode == ERROR) throw IOException("The compositor refused a request")
+        if (objectId == DISPLAY && event.opcode == ERROR) {
+            val refused = event.body.getInt()
+            val code = event.body.getInt()
+            throw IOException("The compositor refused a request: error $code on object $refused: ${event.body.getText()}")
+        }
         event
     }
 

@@ -713,7 +713,10 @@ It asks for no ACK and gets no relay copy. A receiver ignores it from any other 
 - Active/away is not a bit in the ping, because the ping goes to everyone. In its own packet, nobody else can receive
   it by mistake.
 - Only a desktop counts as active. One whose "Notify my phone" is "always" says it is not, so the phones alert.
-- When the link to a desktop closes, its state is forgotten, and it no longer counts as active.
+- When a desktop's last link closes, what it said holds for `ownDeviceGrace` more, so a short interruption between two
+  PCs wakes no phone (walkthrough 9). A desktop that logs off no longer counts as active at once; the calls declined
+  there stay declined for the same time.
+- A state sent over a link that then closed is sent again over the one that is left.
 
 **Declined calls.** Declining stops the ringing on all your devices. Ringing devices are online, so a link is enough. A
 phone still waking up gets the state when it links. It must keep a decline for a call it has not heard of yet, for
@@ -759,7 +762,7 @@ What to show and when to alert is the GUI's (`UiPreferences`).
 | While I'm active on a PC          | phone             | stay quiet · alert anyway                          | `UiPreferences`                      |
 | Alert me for                      | phone             | all messages · DMs and mentions                    | `UiPreferences`                      |
 | Show message text                 | phone             | always · not on the lock screen · never            | `UiPreferences`                      |
-| Ring here for calls               | both              | always · only when I'm active here or nowhere else | `UiPreferences`                      |
+| Ring here for calls               | both              | always · unless I'm active on another PC            | `UiPreferences`                      |
 | Forward UnifiedPush for others    | desktop, headless | on · off                                           | `RouterConfig`, a `USER` field       |
 
 "Only when this PC is off" needs no message to anyone: the desktop confirms messages and hands nothing over. When a PC
@@ -785,6 +788,7 @@ Local mechanics, not shown to users. The values are starting points, to be set b
 | `pushWakeCallWindow`                     | 45 s, at most `callRingWindow`   | router        |
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
+| `ownDeviceGrace`                         | 30 s                             | router        |
 | `readCatchUpWait`                        | 10 s                             | GUI           |
 | Idle timer / give-up                     | 30 s / 3 min                     | Android shell |
 | `catchUpHintWindow`                      | 2 min                            | GUI           |
@@ -1052,7 +1056,7 @@ notification and a friend request's have separate kinds, so reading a DM doesn't
    `UiPreferences`.
 
 **Tests that must exist:** walkthroughs 3–6, 8 and 9; no `OWN_DEVICE_STATE` to another account; a desktop whose link
-closed no longer counts as active; muted rooms are not handed over; a message is handed over once;
+closed no longer counts as active once `ownDeviceGrace` is over; muted rooms are not handed over; a message is handed over once;
 each option of "Notify my phone".
 
 **Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows. The second half is still open.
@@ -1064,7 +1068,8 @@ notify, whatever has focus and even with desktop notifications off. Messages ale
 again. "Declined" covers a call just left too, and only the device it was declined on says so. In the app,
 `InputMonitor` is the interface of §5.1 and the session's `watched` (focus and not away) decides what counts as seen;
 `phoneHoldsBack` is §3.3's rule and `MissingMessagesNotifier` its last point. A phone counts as woken until the app is
-opened or the node stops. "Not on the lock screen" replaces the text of a message that comes while the phone is locked.
+opened or that run ends; in the always-on mode, until the node is idle again. The missing-messages notice keeps quiet
+under the same rule. "Not on the lock screen" replaces the text of a message that comes while the phone is locked or its screen is off.
 
 ### - [ ] Phase 6: finish (D7, D9, D10)
 

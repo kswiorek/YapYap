@@ -33,6 +33,7 @@ import org.yapyap.orchestrator.store.PendingSyncRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.router.MessageCarrier
@@ -151,6 +152,11 @@ internal class ReadTracker(
         val unread = unreadItems(roomId, positions.position(roomId).position, readBefore)
         return UnreadMessages(unread.filter { it.messageId in beyondIds }, position)
     }
+
+    /** Those of [candidates] in [roomId] that are still unread. */
+    suspend fun stillUnread(roomId: RoomId, candidates: Set<MessageId>): Set<MessageId> =
+        unreadItems(roomId, positions.position(roomId).position, readBefore(roomId))
+            .mapNotNullTo(mutableSetOf()) { item -> item.messageId.takeIf { it in candidates } }
 
     /** Sends the positions that changed here to every other device that may not have them; false when there were none. */
     suspend fun sendOwed(): Boolean {

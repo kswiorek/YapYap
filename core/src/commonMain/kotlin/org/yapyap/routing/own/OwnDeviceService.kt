@@ -3,6 +3,9 @@ package org.yapyap.routing.own
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,24 +30,31 @@ import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
  * [OwnDevices] over one SYSTEM packet, sent to the account's own devices over their open links: when the state changes,
- * and to a device as its link comes up. It asks for no ACK and gets no relay copy, since a device without a link is not
- * in use and gets the state once it has one.
+ * and to a device as one of its links comes up or goes while another stays, since what was on its way may be lost. It
+ * asks for no ACK and gets no relay copy, since a device without a link is not in use and gets the state once it has one.
+ *
+ * What a device said holds for [org.yapyap.routing.router.RouterConfig.ownDeviceGrace] after its last link closed, so
+ * that a short interruption changes nothing.
  */
 internal class OwnDeviceService(
     private val ctx: RoutingContext,
     private val systemSender: SystemSender,
     private val pushWakes: PushWakes,
 ) : OwnDevices, OwnDeviceInbound, RouterService {
-    private class Heard(val state: SystemPayload.OwnDeviceState, val sentAt: Instant)
+    /** [sentAt] is by the sender's clock, [heardAt] by this device's. */
+    private class Heard(val state: SystemPayload.OwnDeviceState, val sentAt: Instant, val heardAt: Instant)
+
+    private class Departure(val device: PeerId, val last: Heard)
 
     /** What this device says; null until it has something to say, which a relay never has. */
     private val own = MutableStateFlow<SystemPayload.OwnDeviceState?>(null)
 
-    /** What each linked own device said last. Changed under [lock], with the two views of it. */
+    /** What each own device said last, while it holds. Changed under [lock], with the two views of it. */
     private val heard = HashMap<PeerId, Heard>()
     private val lock = Mutex()
 
@@ -53,6 +63,12 @@ internal class OwnDeviceService(
 
     private val _declinedElsewhere = MutableStateFlow<Set<RoomId>>(emptySet())
     override val declinedElsewhere: StateFlow<Set<RoomId>> = _declinedElsewhere.asStateFlow()
+
+    /** The devices to tell the state to; null for all of them. */
+    private val due = Channel<PeerId?>(Channel.UNLIMITED)
+
+    /** The devices that left, with what they said last. */
+    private val departures = Channel<Departure>(Channel.UNLIMITED)
 
     override fun setActive(active: Boolean) =
         own.update { SystemPayload.OwnDeviceState(active, it?.declinedCalls.orEmpty()) }
@@ -68,13 +84,29 @@ internal class OwnDeviceService(
         if (source == ctx.localDeviceId || ctx.devices.getAccountIdForDevice(source) != ownAccount()) return
         // A phone in the user's hand takes care of its own alerts only.
         val counted = if (ctx.devices.getDeviceType(source) == DeviceType.DESKTOP) state else state.copy(active = false)
+        val now = ctx.clock.now()
         changing {
-            // Tor and WebRTC deliver side by side, so an older state may come after a newer one.
-            if (heard[source]?.let { sentAt < it.sentAt } != true) heard[source] = Heard(counted, sentAt)
+            val last = heard[source]
+            // Tor and WebRTC deliver side by side, so an older state may come soon after a newer one. Much later it is
+            // the sender's clock that went back.
+            if (last != null && sentAt < last.sentAt && now - last.heardAt < grace) return@changing
+            heard[source] = Heard(counted, sentAt, now)
+            // It may be handled only after the link it came over closed.
+            if (ctx.peerLinks.linksOf(source).isEmpty()) departs(source)
         }
     }
 
-    override suspend fun onOwnDeviceLogOff(source: PeerId) = changing { heard -= source }
+    override suspend fun onOwnDeviceLogOff(source: PeerId) = changing {
+        val last = heard[source] ?: return@changing
+        // Its user left it, which counts at once; a call declined there stays declined.
+        heard[source] = Heard(last.state.copy(active = false), last.sentAt, last.heardAt)
+        departs(source)
+    }
+
+    /** Has what [device] said forgotten unless it says something, or is linked again, in time. Under [lock]. */
+    private fun departs(device: PeerId) {
+        heard[device]?.let { departures.trySend(Departure(device, it)) }
+    }
 
     private suspend fun changing(change: () -> Unit) = lock.withLock {
         change()
@@ -82,25 +114,63 @@ internal class OwnDeviceService(
         _declinedElsewhere.value = heard.values.flatMap { it.state.declinedCalls }.toSet()
     }
 
+    private val grace: Duration get() = ctx.routerConfig.value.ownDeviceGrace
+
     override fun runIn(scope: CoroutineScope): List<Job> = listOf(
-        scope.launch { own.filterNotNull().collect { state -> ownDevices().forEach { send(it, state) } } },
+        scope.launch { own.filterNotNull().collect { due.trySend(null) } },
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { ctx.peerLinks.linkUps.collect { due.trySend(it.peer) } },
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            ctx.peerLinks.linkUps.collect { up -> own.value?.let { if (up.peer in ownDevices()) send(up.peer, it) } }
+            ctx.peerLinks.linkDowns.collect { peer ->
+                changing { if (ctx.peerLinks.linksOf(peer).isEmpty()) departs(peer) }
+                due.trySend(peer)
+            }
         },
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            ctx.peerLinks.linkDowns.collect { peer -> if (ctx.peerLinks.linksOf(peer).isEmpty()) onOwnDeviceLogOff(peer) }
-        },
+        scope.launch { for (departure in departures) launch { forgetAfterGrace(departure) } },
+        scope.launch { tellDevices() },
     )
 
-    private suspend fun send(device: PeerId, state: SystemPayload.OwnDeviceState) {
-        guarded(
-            LogComponent.ROUTER,
-            LogEvent.OWN_DEVICE_STATE_SENT,
-            "Own device state not sent",
-            fields = mapOf("device" to device),
-            level = LogLevel.WARN,
-        ) { systemSender.sendOwnDeviceState(device, state) }
+    private suspend fun forgetAfterGrace(departure: Departure) {
+        delay(grace)
+        changing {
+            val saidNothingSince = heard[departure.device] === departure.last
+            if (saidNothingSince && ctx.peerLinks.linksOf(departure.device).isEmpty()) heard -= departure.device
+        }
     }
+
+    /** Passes what is [due] on to one coroutine per device, so that a slow link holds up no other device. */
+    private suspend fun tellDevices() = coroutineScope {
+        val tellers = HashMap<PeerId, Channel<Unit>>()
+        for (peer in due) {
+            if (own.value == null) continue
+            val devices = guarded("Own devices not read") { ownDevices() }.orEmpty()
+            for (device in devices) {
+                if (peer != null && peer != device || ctx.peerLinks.linksOf(device).isEmpty()) continue
+                tellers.getOrPut(device) {
+                    Channel<Unit>(Channel.CONFLATED).also { signals -> launch { tell(device, signals) } }
+                }.trySend(Unit)
+            }
+        }
+    }
+
+    private suspend fun tell(device: PeerId, signals: Channel<Unit>) {
+        for (signal in signals) {
+            // Read as it is sent, so that no older state goes out after a newer one.
+            val state = own.value ?: continue
+            val sent = guarded("Own device state not sent", device) { systemSender.sendOwnDeviceState(device, state) }
+            if (sent == null) {
+                delay(ctx.routerConfig.value.candidateRetryDelay)
+                signals.trySend(Unit)
+            }
+        }
+    }
+
+    private suspend fun <T> guarded(failure: String, device: PeerId? = null, block: suspend () -> T): T? = guarded(
+        LogComponent.ROUTER,
+        LogEvent.OWN_DEVICE_STATE_SENT,
+        failure,
+        fields = device?.let { mapOf("device" to it) }.orEmpty(),
+        level = LogLevel.WARN,
+    ) { block() }
 
     private suspend fun ownDevices(): List<PeerId> =
         ctx.devices.getAllPeerDevicesForAccount(ownAccount(), Audience.USERS).filter { it != ctx.localDeviceId }

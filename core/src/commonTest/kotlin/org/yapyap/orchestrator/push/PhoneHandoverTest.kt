@@ -140,6 +140,19 @@ class PhoneHandoverTest {
     }
 
     @Test
+    fun goingAway_someMessagesReadHere_onlyTheOthersAreHandedOver() = runTest {
+        start()
+        arrive()
+        tracker.markRead(room)
+        runCurrent()
+        val later = arrive()
+
+        active(false)
+
+        assertEquals(listOf(setOf(later)), ownDevices.woken)
+    }
+
+    @Test
     fun message_awayButActiveOnAnotherDesktop_waitsUntilThatOneIsLeftToo() = runTest {
         ownDevices.activeElsewhere.value = true
         start(active = false)

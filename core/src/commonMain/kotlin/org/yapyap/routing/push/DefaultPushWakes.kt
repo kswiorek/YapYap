@@ -180,7 +180,9 @@ internal class DefaultPushWakes(
     override fun messagesHandedOver(messages: Collection<MessageId>) = post(Event.HandedOver(messages))
 
     override suspend fun awaitAsked() {
-        combine(unhandled, asking) { events, asking -> events == 0 && !asking }.first { it }
+        // The flows only say when to look: a handled event may be seen here before the wake it left. That is set first,
+        // so reading the values in this order never misses it.
+        combine(unhandled, asking) { _, _ -> }.first { unhandled.value == 0 && !asking.value }
     }
 
     private fun post(event: Event) {

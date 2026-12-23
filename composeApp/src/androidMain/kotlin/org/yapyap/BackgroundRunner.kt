@@ -69,6 +69,9 @@ class BackgroundRunner(
     private val wakeRuns = RunCount()
     private val lingerRuns = RunCount()
 
+    /** Whether a wake in the always-on mode still counts. Under [lock]. */
+    private var alwaysOnWoken = false
+
     /** A [PushWakeWorker] was asked for and hasn't started. Under [lock]. */
     private var wakeAsked = false
 
@@ -98,17 +101,19 @@ class BackgroundRunner(
      * A push woke this device ([YapUnifiedPushService], and the play flavor's FCM service): something waits for it to
      * sync. An expedited [PushWakeWorker] is asked for, in place of one that hasn't started; a run that has starts its
      * timer again instead, so that a burst of wakes costs one boot. A wake is ignored while the app is on screen with
-     * its node running; in the always-on mode it only makes sure the node service runs.
+     * its node running; in the always-on mode it makes sure the node service runs, and what comes in until the
+     * node is idle again is news.
      */
     fun onPushWake(): PushWakeHandling {
         if (mode == BackgroundMode.ALWAYS_ON) {
             platform.startNodeService()
+            wakeWhileAlwaysOn()
             return PushWakeHandling.ALWAYS_ON
         }
         if (windowFocused.value && node.orchestrators.value?.state?.value == OrchestratorState.Running) {
             return PushWakeHandling.IGNORED
         }
-        node.setWokenByPush()
+        node.setWokenByPush(true)
         synchronized(lock) {
             restarts.value++
             if (wakeRuns.count > 0) return PushWakeHandling.EXTENDED
@@ -118,6 +123,23 @@ class BackgroundRunner(
         return PushWakeHandling.SCHEDULED
     }
 
+    /** The node runs on after this wake's run, so the wake is taken back when a run of its own would have ended. */
+    private fun wakeWhileAlwaysOn() {
+        synchronized(lock) {
+            restarts.value++
+            node.setWokenByPush(true)
+            if (alwaysOnWoken) return
+            alwaysOnWoken = true
+        }
+        scope.launch {
+            node.startIfStopped(wokenByPush = true)
+            untilIdle {
+                alwaysOnWoken = false
+                node.setWokenByPush(false)
+            }
+        }
+    }
+
     /**
      * [PushWakeWorker]'s run: boots the node and holds it until it is idle. Every run is a whole one, so one that
      * WorkManager starts late (it waited for a network) or again (it was stopped, or the process died) still syncs.
@@ -125,9 +147,8 @@ class BackgroundRunner(
     suspend fun wakeRun() {
         synchronized(lock) { wakeAsked = false }
         countedRun(wakeRuns) {
-            // Again: this may be a new process, or a node that stopped since the wake.
-            node.setWokenByPush()
-            node.startIfStopped()
+            // Said again: this may be a new process, or a node that stopped since the wake.
+            node.startIfStopped(wokenByPush = true)
         }
     }
 

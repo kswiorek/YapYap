@@ -89,7 +89,7 @@ No editable fields — changing identity is a network event, not a setting.
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
 | In the background                 | chips   | Push (Android only; Periodic, Always on the others) |
-| Ring here for calls               | chips   | Always (or: unless I'm active elsewhere)            |
+| Ring here for calls               | chips   | Always (or: unless I'm active on another PC)        |
 | Notify my phone                   | chips   | When I'm away (desktop; a core setting)             |
 | Send unread messages when I quit  | switch  | off (desktop; a core setting)                       |
 | Away after                        | chips   | 2 min (desktop; 1, 5, 10)                           |

@@ -28,6 +28,8 @@ class MissingMessagesNotifierTest {
     private val groupId = group.details.roomId
     private val messaging = FakeMessagingService()
     private val watched = MutableStateFlow(false)
+    private val activeElsewhere = MutableStateFlow(false)
+    private val woken = MutableStateFlow(false)
     private val prefs = UiPreferencesController(
         CoroutineScope(Dispatchers.Unconfined), readFile = { null }, writeFile = {}, onWriteError = {},
     )
@@ -72,11 +74,24 @@ class MissingMessagesNotifierTest {
 
     private fun TestScope.start(): MissingMessagesNotifier {
         val notifier = MissingMessagesNotifier(
-            backgroundScope, messaging, MutableStateFlow(listOf(dm, group)), prefs, watched, sink,
+            backgroundScope, messaging, MutableStateFlow(listOf(dm, group)), prefs, watched, activeElsewhere, woken, sink,
         )
         notifier.start()
         runCurrent()
         return notifier
+    }
+
+    @Test
+    fun runEnd_activeOnAPc_staysQuiet_unlessAPushWokeThePhone() = runTest {
+        messaging.missingNewest.value = setOf(groupId)
+        activeElsewhere.value = true
+        val notifier = start()
+        notifier.atRunEnd()
+        assertTrue(shown.isEmpty())
+
+        woken.value = true
+        notifier.atRunEnd()
+        assertEquals(listOf(groupId), shown)
     }
 
     @Test

@@ -1,8 +1,8 @@
 package org.yapyap.gui.platform.input
 
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -16,6 +16,7 @@ import org.freedesktop.dbus.types.UInt64
 import org.yapyap.gui.platform.hasService
 import org.yapyap.gui.platform.sessionBus
 import org.yapyap.gui.session.runGuarded
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -53,21 +54,21 @@ private const val GNOME_SCREEN_SAVER_BUS = "org.gnome.ScreenSaver"
 private const val GNOME_SCREEN_SAVER_OBJECT = "/org/gnome/ScreenSaver"
 
 /** GNOME's idle time, over D-Bus. */
-internal object GnomeIdle : IdleSource {
+internal class GnomeIdle(private val config: InputConfig) : IdleSource {
     override suspend fun available(): Boolean = sessionBus?.hasService(MUTTER_BUS) == true
 
-    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after) {
+    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after, config) {
         bus().getRemoteObject(MUTTER_BUS, MUTTER_OBJECT, MutterIdleMonitor::class.java).idleTimeMillis().toLong().milliseconds
     }
 }
 
 /** KDE's idle time on X11, over D-Bus; on Wayland it refuses and [WaylandIdle] serves. */
-internal object KdeIdle : IdleSource {
+internal class KdeIdle(private val config: InputConfig) : IdleSource {
     override suspend fun available(): Boolean =
         System.getenv("XDG_CURRENT_DESKTOP").orEmpty().contains("KDE") &&
                 sessionBus?.hasService(SCREEN_SAVER_BUS) == true && runGuarded { idleTime() }.isSuccess
 
-    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after, ::idleTime)
+    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after, config, ::idleTime)
 
     private fun idleTime(): Duration =
         bus().getRemoteObject(SCREEN_SAVER_BUS, SCREEN_SAVER_OBJECT, FreedesktopScreenSaver::class.java)
@@ -76,24 +77,58 @@ internal object KdeIdle : IdleSource {
 
 private fun bus(): DBusConnection = checkNotNull(sessionBus) { "no session bus" }
 
-/** Whether the screen is locked, as GNOME's screen saver or the freedesktop one (KDE and others) tells. */
-internal fun screenSaverLocked(): Flow<Boolean> = flow {
+/**
+ * Whether the screen is locked, as GNOME's screen saver or the freedesktop one (KDE and others) tells. Ends after one
+ * "no" when neither runs, and fails when the one in use stops answering; collect it again to look for one again.
+ */
+internal fun screenSaverLocked(config: InputConfig): Flow<Boolean> = flow {
     val bus = sessionBus
     val states = when {
         bus == null -> flowOf(false)
-        bus.hasService(GNOME_SCREEN_SAVER_BUS) -> callbackFlow {
-            val changes = bus.addSigHandler(GnomeScreenSaver.ActiveChanged::class.java) { trySend(it.active) }
-            send(bus.getRemoteObject(GNOME_SCREEN_SAVER_BUS, GNOME_SCREEN_SAVER_OBJECT, GnomeScreenSaver::class.java).isActive())
-            awaitClose { runGuarded { changes.close() } }
-        }
+        bus.hasService(GNOME_SCREEN_SAVER_BUS) -> signalledState(
+            config,
+            subscribe = { told -> bus.addSigHandler(GnomeScreenSaver.ActiveChanged::class.java) { told(it.active) } },
+            ask = {
+                bus.getRemoteObject(GNOME_SCREEN_SAVER_BUS, GNOME_SCREEN_SAVER_OBJECT, GnomeScreenSaver::class.java).isActive()
+            },
+        )
 
-        bus.hasService(SCREEN_SAVER_BUS) -> callbackFlow {
-            val changes = bus.addSigHandler(FreedesktopScreenSaver.ActiveChanged::class.java) { trySend(it.active) }
-            send(bus.getRemoteObject(SCREEN_SAVER_BUS, SCREEN_SAVER_OBJECT, FreedesktopScreenSaver::class.java).isActive())
-            awaitClose { runGuarded { changes.close() } }
-        }
+        bus.hasService(SCREEN_SAVER_BUS) -> signalledState(
+            config,
+            subscribe = { told -> bus.addSigHandler(FreedesktopScreenSaver.ActiveChanged::class.java) { told(it.active) } },
+            ask = {
+                bus.getRemoteObject(SCREEN_SAVER_BUS, SCREEN_SAVER_OBJECT, FreedesktopScreenSaver::class.java).isActive()
+            },
+        )
 
         else -> flowOf(false)
     }
     emitAll(states)
+}
+
+/**
+ * A state that [subscribe] signals changes of, and that [ask] reads: at first, and now and then to see that it still
+ * answers.
+ */
+internal fun signalledState(
+    config: InputConfig,
+    subscribe: (told: (Boolean) -> Unit) -> AutoCloseable,
+    ask: () -> Boolean,
+): Flow<Boolean> = channelFlow {
+    val signals = AtomicInteger()
+    val subscription = subscribe { state ->
+        signals.incrementAndGet()
+        trySend(state)
+    }
+    try {
+        while (true) {
+            val before = signals.get()
+            val state = ask()
+            // A signal meanwhile is newer than the answer.
+            if (signals.get() == before) send(state)
+            delay(config.retryAfter)
+        }
+    } finally {
+        runGuarded { subscription.close() }
+    }
 }

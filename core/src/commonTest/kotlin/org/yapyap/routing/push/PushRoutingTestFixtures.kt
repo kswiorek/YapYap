@@ -36,6 +36,7 @@ internal val THIRD_PHONE_DEVICE = PeerId("pushthirdphonedevice")
 internal val OTHER_GATEWAY_DEVICE = PeerId("pushothergatewaydevice")
 internal val DESKTOP_DEVICE = PeerId("pushdesktopdevice")
 internal val RELAY_DEVICE = PeerId("pushrelaydevice")
+
 /** The other devices of this device's own account. */
 internal val OWN_PHONE_DEVICE = PeerId("pushownphonedevice")
 internal val OWN_DESKTOP_DEVICE = PeerId("pushowndesktopdevice")
@@ -54,8 +55,8 @@ internal fun unifiedPushTarget(
 
 /**
  * A routing world for the push components: this device, a sender, a second gateway, and an account with
- * three phones, a desktop and a relay; this device's own account has a phone and a desktop more. Only [OTHER_GATEWAY_DEVICE] has a Tor endpoint, so it is the only peer with a link; a phone
- * gets one through [openLink].
+ * three phones, a desktop and a relay; this device's own account has a phone and a desktop more. Only
+ * [OTHER_GATEWAY_DEVICE] has a Tor endpoint, so it is the only peer with a link; a phone gets one through [openLink].
  */
 internal class PushTestWorld(
     deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
@@ -66,6 +67,9 @@ internal class PushTestWorld(
     val clock = FakeClock(epochSeconds(10_000L))
     val tor = RecordingTorTransport()
     val webRtc = RecordingWebRtcTransport()
+
+    /** The devices with a Tor endpoint, which counts as linked. */
+    val torByPeer = mutableMapOf(OTHER_GATEWAY_DEVICE to OTHER_GATEWAY_ENDPOINT)
     val identity = FakeIdentityResolverForRouter(
         localDevice = DeviceIdentity(
             deviceId = LOCAL_DEVICE,
@@ -80,7 +84,7 @@ internal class PushTestWorld(
             ),
             AccountId("push-gateway-account") to listOf(OTHER_GATEWAY_DEVICE),
         ),
-        torByPeer = mutableMapOf(OTHER_GATEWAY_DEVICE to OTHER_GATEWAY_ENDPOINT),
+        torByPeer = torByPeer,
         deviceStatuses = deviceStatuses,
         localAccount = AccountId("push-local-account"),
     )

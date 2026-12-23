@@ -37,8 +37,8 @@ internal interface MessageCarrier {
      * own-account send with no other devices is a normal, quiet outcome.
      *
      * With [wakeOnOffline], a phone of [target] that the message doesn't reach soon is woken by push, unless a
-     * desktop of the account confirms the message (docs/mobile/push-notifications.md §1.2). Only for what that account's user is notified of: a push service
-     * deprioritizes high-priority wakes that lead to no notification.
+     * desktop of the account confirms the message (docs/mobile/push-notifications.md §1.2). Only for what that account's
+     * user is notified of: a push service deprioritizes high-priority wakes that lead to no notification.
      */
     suspend fun sendMessage(
         target: AccountId,
@@ -63,9 +63,9 @@ internal interface MessageCarrier {
     suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean
 
     /**
-     * Sends what is due over the open links and returns once it is on its way. A message no device confirmed within
-     * [ackWait] is given to relays, as it would be later were the node not about to stop, and the wakes phones are owed have been asked for. The caller bounds the
-     * whole.
+     * Sends what is due over the open links and returns once it is on its way and the wakes phones are owed have been
+     * asked for. A message no device confirmed within [ackWait] is given to relays, as it would be later were the node
+     * not about to stop. The caller bounds the whole.
      */
     suspend fun settle(ackWait: Duration)
 

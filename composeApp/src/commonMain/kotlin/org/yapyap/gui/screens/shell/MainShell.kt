@@ -100,7 +100,6 @@ import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
-import org.yapyap.gui.state.CATCH_UP_HINT_WINDOW
 import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
@@ -245,7 +244,8 @@ private fun ShellContent(
     val shellWatched by session.watched.collectAsState()
     val unread by runtime.messaging.unread.collectAsState()
     val ringsHere by remember(runtime) { session.ringsHere(runtime) }.collectAsState(false)
-    val loadingNewest by remember(runtime) { catchingUp(runtime.messaging.missingNewest, CATCH_UP_HINT_WINDOW) }.collectAsState(emptySet())
+    val hintWindow = prefs.chat.catchUpHintWindow
+    val loadingNewest by remember(runtime, hintWindow) { catchingUp(runtime.messaging.missingNewest, hintWindow) }.collectAsState(emptySet())
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare

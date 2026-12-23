@@ -69,7 +69,7 @@ class PhoneQuietTest {
         start()
         assertTrue(held.holds(room))
         assertFalse(held.holds(RoomId(Uuid.random())))
-        advanceTimeBy(READ_CATCH_UP_WAIT + 1.milliseconds)
+        advanceTimeBy(prefs.value.readCatchUpWait + 1.milliseconds)
         assertFalse(held.holds(room))
     }
 }

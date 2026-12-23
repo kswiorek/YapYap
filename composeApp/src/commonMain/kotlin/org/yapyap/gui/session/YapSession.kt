@@ -84,7 +84,7 @@ class YapSession(
     private val lifecycle = Mutex()
 
     private val _windowFocused = MutableStateFlow(true)
-    private val _wokenByPush = MutableStateFlow(false)
+    private val wakeNews = WakeNews()
 
     /**
      * Whether the app window has focus (on Android: whether the activity is resumed). Whether somebody is there to
@@ -94,8 +94,7 @@ class YapSession(
 
     fun setWindowFocused(focused: Boolean) {
         _windowFocused.value = focused
-        // The user has seen what the wake was for.
-        if (focused) _wokenByPush.value = false
+        if (focused) wakeNews.onSeen()
     }
 
     /** Whether this is a desktop, whose user can be away from it with the app open. */
@@ -118,11 +117,12 @@ class YapSession(
         )
     }
 
-    /** Whether a push woke this phone since the user last opened the app or the node last stopped. */
-    val wokenByPush: StateFlow<Boolean> get() = _wokenByPush
+    /** Whether a push woke this phone for the node's current run and the user hasn't opened the app since. */
+    val wokenByPush: StateFlow<Boolean> get() = wakeNews.woken
 
-    fun setWokenByPush() {
-        _wokenByPush.value = true
+    /** A push woke this phone, or with false what it was for is over. Ignored while the app is on screen. */
+    fun setWokenByPush(woken: Boolean) {
+        if (woken) wakeNews.onWake(windowFocused.value) else wakeNews.onSeen()
     }
 
     private val _roomToOpen = MutableStateFlow<RoomId?>(null)
@@ -233,8 +233,9 @@ class YapSession(
      * same instance: resetApp() and [stopNode] land in Stopped, and core start() is idempotent (it
      * reopens vault.db and re-diagnoses). Call it from the main thread, so that callers racing to
      * create the orchestrator (Android's activity, node service and sync worker) create one.
+     * [wokenByPush] says that a push asked for this boot.
      */
-    fun start() {
+    fun start(wokenByPush: Boolean = false) {
         val orch = orchestrator
             ?: orchestratorFactory.create()
                 .also {
@@ -243,6 +244,7 @@ class YapSession(
                 }
         scope.launch {
             lifecycle.withLock {
+                noteBoot(orch, wokenByPush)
                 if (runGuarded { orch.start() }.isFailure) {
                     showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
                 }
@@ -256,16 +258,24 @@ class YapSession(
      * state is read under the lifecycle lock, so a stop still running finishes first and its node
      * then boots again. Call it from the main thread, like [start].
      */
-    fun startIfStopped() {
-        val orch = orchestrator ?: return start()
+    fun startIfStopped(wokenByPush: Boolean = false) {
+        val orch = orchestrator ?: return start(wokenByPush)
         scope.launch {
             lifecycle.withLock {
+                noteBoot(orch, wokenByPush)
                 if (orch.state.value != OrchestratorState.Stopped) return@withLock
                 if (runGuarded { orch.start() }.isFailure) {
                     showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
                 }
             }
         }
+    }
+
+    /** Under [lifecycle], so that a stop still running has ended the run an earlier wake was for. */
+    private fun noteBoot(orch: Orchestrator, wokenByPush: Boolean) {
+        val state = orch.state.value
+        val up = state != OrchestratorState.Created && state != OrchestratorState.Stopped
+        wakeNews.onBoot(wokenByPush, up, windowFocused.value)
     }
 
     private val beforeStop = MutableStateFlow<List<suspend () -> Unit>>(emptyList())
@@ -317,14 +327,12 @@ class YapSession(
                     FriendRequestNotifier(this, runtime, this@YapSession).start()
                     if (!onDesktop) {
                         val missing = MissingMessagesNotifier(
-                            this, runtime.messaging, rooms.items, prefsController, watched, notificationSink,
+                            this, runtime.messaging, rooms.items, prefsController, watched, runtime.push.activeElsewhere,
+                            wokenByPush, notificationSink,
                         )
                         missing.start()
                         val unregister = onBeforeStop(missing::atRunEnd)
-                        coroutineContext.job.invokeOnCompletion {
-                            unregister()
-                            _wokenByPush.value = false
-                        }
+                        coroutineContext.job.invokeOnCompletion { unregister() }
                     }
                 }
             }

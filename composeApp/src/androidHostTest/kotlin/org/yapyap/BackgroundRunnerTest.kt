@@ -109,20 +109,44 @@ class BackgroundRunnerTest {
     fun onPushWake_tellsTheSession_andSoDoesItsJobInANewProcess() = runTest {
         val runner = runner()
         runner.onPushWake()
-        assertEquals(1, node.wokenByPush)
+        assertTrue(node.wokenByPush)
+        node.setWokenByPush(false)
         wakeJob(runner)
-        assertEquals(2, node.wokenByPush)
+        assertTrue(node.wokenByPush)
     }
 
     @Test
-    fun onPushWake_onScreenOrAlwaysOn_isNoNewsToTheSession() = runTest {
+    fun onPushWake_whileTheNodeStops_isStillNewsToTheNextRun() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        node.stopGate = CompletableDeferred()
+        advanceTimeBy(times.giveUp + 1.milliseconds)
+        runner.onPushWake()
+        node.stopGate?.complete(Unit)
+        runCurrent()
+        wakeJob(runner)
+        assertTrue(node.running)
+        assertTrue(node.wokenByPush)
+    }
+
+    @Test
+    fun onPushWake_onScreenWithTheNodeRunning_isNoNewsToTheSession() = runTest {
         focused.value = true
         val runner = runner()
         runner.onPushWake()
+        assertFalse(node.wokenByPush)
+    }
+
+    @Test
+    fun onPushWake_alwaysOn_isNewsUntilTheNodeIsIdleAgain() = runTest {
         mode(BackgroundMode.ALWAYS_ON)
-        runCurrent()
+        val runner = runner()
         runner.onPushWake()
-        assertEquals(0, node.wokenByPush)
+        runCurrent()
+        assertTrue(node.wokenByPush)
+        advanceTimeBy(times.giveUp + 1.milliseconds)
+        assertFalse(node.wokenByPush)
+        assertTrue(node.running)
     }
 
     @Test

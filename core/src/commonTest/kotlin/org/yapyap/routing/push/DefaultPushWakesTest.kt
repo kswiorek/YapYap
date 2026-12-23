@@ -208,6 +208,21 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun awaitAsked_afterAWakeThatCouldNotBeHandled_doesNotWaitForIt() = runTest {
+        val r = rig()
+        r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
+        r.wakes.messagesHandedOver(object : AbstractCollection<MessageId>() {
+            override val size = 1
+            override fun iterator(): Iterator<MessageId> = error("unreadable")
+        })
+
+        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        runCurrent()
+
+        assertFalse(waiting.isActive)
+    }
+
+    @Test
     fun awaitAsked_noProviderLinked_doesNotWait() = runTest {
         val r = rig(linked = emptyArray())
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")

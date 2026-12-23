@@ -17,6 +17,7 @@ import kotlin.math.pow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
@@ -147,9 +148,20 @@ data class NotificationPrefs(
     val alertFor: AlertFor = AlertFor.ALL,
     /** Where a notification shows what a message says. Phone. */
     val messageText: MessageTextShown = MessageTextShown.ALWAYS,
-    /** Where a call rings when the user is active on another device. */
+    /**
+     * Where a call rings when the user is active on another of their desktops. One set to "notify my phone: always"
+     * never counts as active, since the phones are to alert whatever happens there.
+     */
     val ringHere: RingHere = RingHere.ALWAYS,
+    /**
+     * Seconds a room's notification waits on a phone while the room's newest messages are still coming, since those may
+     * turn out to be read already. No setting shows it. Phone.
+     */
+    val readCatchUpSeconds: Int = 10,
 ) {
+    /** [readCatchUpSeconds] as a duration. */
+    val readCatchUpWait: Duration get() = readCatchUpSeconds.coerceAtLeast(0).seconds
+
     /** [awayAfterMinutes] as a duration; at least a minute, whatever the file says. */
     val awayAfter: Duration get() = awayAfterMinutes.coerceAtLeast(1).minutes
 }
@@ -181,7 +193,7 @@ enum class RingHere {
     @SerialName("always")
     ALWAYS,
 
-    /** Unless the user is active on another device and not on this one. */
+    /** Unless the user is active on another of their desktops and not on this device. */
     @SerialName("unless_active_elsewhere")
     UNLESS_ACTIVE_ELSEWHERE,
 }
@@ -242,7 +254,12 @@ data class ChatPrefs(
     val sendWithEnter: Boolean = true,
     val showCharCount: Boolean = true,
     val timestamps24h: Boolean = true,
-)
+    /** Minutes a chat says that it is still fetching its newest messages; the fetching goes on. No setting shows it. */
+    val catchUpHintMinutes: Int = 2,
+) {
+    /** [catchUpHintMinutes] as a duration. */
+    val catchUpHintWindow: Duration get() = catchUpHintMinutes.coerceAtLeast(0).minutes
+}
 
 @Serializable
 data class EmbedPrefs(

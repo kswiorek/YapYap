@@ -1,8 +1,12 @@
 package org.yapyap.routing.message
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
@@ -16,6 +20,7 @@ import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
@@ -23,6 +28,7 @@ import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -62,7 +68,7 @@ class SyncHandlerTest {
         torByPeer = mutableMapOf(remoteDevice to TorEndpoint("handler-remote.onion", 80)),
     )
 
-    private fun service(stack: SyncRoutingStack, provider: RecordingSyncPayloadProvider): MessageService {
+    private fun service(stack: SyncRoutingStack, provider: RecordingSyncPayloadProvider, pushWakes: PushWakes = RecordingPushWakes()): MessageService {
         val lifecycle = RouterLifecycle().apply { markStarted() }
         return MessageService(
             ctx = stack.ctx,
@@ -78,8 +84,22 @@ class SyncHandlerTest {
             torLinkKeeper = stack.torLinkKeeper,
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
-            pushWakes = RecordingPushWakes(),
+            pushWakes = pushWakes,
         )
+    }
+
+    @Test
+    fun settle_wakeNotAnsweredYet_waitsForIt() = runTest {
+        val wakes = RecordingPushWakes().also { it.asked = CompletableDeferred() }
+        val svc = service(stack(), RecordingSyncPayloadProvider(messages = emptyList()), wakes)
+
+        val settling = backgroundScope.launch { svc.settle(ackWait = 1.seconds) }
+        advanceTimeBy(5.seconds)
+        assertTrue(settling.isActive)
+        wakes.asked?.complete(Unit)
+        runCurrent()
+
+        assertFalse(settling.isActive)
     }
 
     @Test

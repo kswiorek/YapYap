@@ -244,7 +244,7 @@ internal class DefaultCallService(
                 var known = emptySet<RoomId>()
                 ownDevices.declinedElsewhere.collect { rooms ->
                     guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle a declined call") {
-                        onDeclinedElsewhere(rooms - known)
+                        onDeclinedElsewhere(declinedNow = rooms - known, withdrawn = known - rooms)
                     }
                     known = rooms
                 }
@@ -386,11 +386,15 @@ internal class DefaultCallService(
         recompute()
     }
 
-    /** The user declined the calls of [rooms] on another device: they don't ring here either. */
-    private suspend fun onDeclinedElsewhere(rooms: Set<RoomId>) {
+    /**
+     * The user declined the calls of [declinedNow] on another device: they don't ring here either. Those of [withdrawn]
+     * are over there, so one this device never heard of doesn't silence the room's next call.
+     */
+    private suspend fun onDeclinedElsewhere(declinedNow: Set<RoomId>, withdrawn: Set<RoomId>) {
         mutex.withLock {
+            withdrawn.forEach { if (declined[it]?.here == false && it !in callsFlow.value) declined -= it }
             val until = clock.now() + config.value.callRingWindow
-            rooms.forEach { room -> declined.getOrPut(room) { Decline(here = false, keptUntil = until) } }
+            declinedNow.forEach { if (declined[it]?.here != true) declined[it] = Decline(here = false, keptUntil = until) }
         }
         recompute()
     }

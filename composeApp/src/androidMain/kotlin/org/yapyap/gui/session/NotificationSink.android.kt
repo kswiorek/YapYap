@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -42,7 +43,9 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
 
     override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
         if (!context.mayPostNotifications()) return
-        val locked = context.getSystemService<KeyguardManager>()?.isKeyguardLocked == true
+        // A dark screen locks after a delay, and shows the notification from then on.
+        val locked = context.getSystemService<KeyguardManager>()?.isKeyguardLocked == true ||
+                context.getSystemService<PowerManager>()?.isInteractive == false
         val lockedBody = content.lockedBody
         val body = if (locked && lockedBody != null) lockedBody else content.body
         val builder = NotificationCompat.Builder(context, MESSAGES_CHANNEL)

@@ -568,6 +568,37 @@ class DefaultCallServiceTest {
         assertEquals(setOf(textRoom), h.service.ringing.value)
     }
 
+    @Test
+    fun declinedElsewhere_secondCallNeverHeardOf_staysSilentForAWindowOfItsOwn() = runTest {
+        val h = harness(standardRooms())
+        val window = h.config.value.callRingWindow.inWholeSeconds.toInt()
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+        h.advanceSeconds(window - 5)
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.settle()
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(10)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun declinedElsewhere_callNeverHeardOfIsOver_theNextCallRings() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.settle()
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
     // --- single device per call ----------------------------------------------------------------------------
 
     @Test

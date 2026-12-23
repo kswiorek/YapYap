@@ -23,8 +23,8 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 
 /**
  * Hands the calls to the platform's [sink]: the first ringing call of a room on the Main list while [ringsHere] and the
- * window is not focused (the in-app dialog rings otherwise), and the call this device is in. Clears both when it stops, with the node. One per running node:
- * [YapSession] starts it.
+ * window is not focused (the in-app dialog rings otherwise), and the call this device is in. Clears both when it stops,
+ * with the node. One per running node: [YapSession] starts it.
  */
 class CallNotifier(
     private val scope: CoroutineScope,

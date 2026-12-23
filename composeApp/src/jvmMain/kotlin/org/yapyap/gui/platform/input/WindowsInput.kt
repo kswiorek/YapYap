@@ -46,13 +46,13 @@ interface InputWtsApi32 : StdCallLibrary {
 }
 
 /** The time since the last key or pointer input in this Windows session. */
-internal object WindowsIdle : IdleSource {
+internal class WindowsIdle(private val config: InputConfig) : IdleSource {
     private val user32 by lazy { Native.load("user32", InputUser32::class.java) }
     private val kernel32 by lazy { Native.load("kernel32", InputKernel32::class.java) }
 
     override suspend fun available(): Boolean = true
 
-    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after) {
+    override fun idle(after: Duration): Flow<Boolean> = polledIdle(after, config) {
         val info = LastInputInfo().apply { cbSize = size() }
         check(user32.GetLastInputInfo(info)) { "GetLastInputInfo failed" }
         ticksBetween(info.dwTime, kernel32.GetTickCount())
@@ -70,12 +70,12 @@ private const val LEVEL_OFFSET = 0L
 private const val SESSION_FLAGS_OFFSET = 16L
 private const val WTS_SESSIONSTATE_LOCK = 0
 
-/** Whether this Windows session is locked, asked every [INPUT_POLL_INTERVAL]. */
-internal fun windowsLocked(): Flow<Boolean> = flow {
+/** Whether this Windows session is locked, asked every [InputConfig.pollInterval]. */
+internal fun windowsLocked(config: InputConfig): Flow<Boolean> = flow {
     val wts = Native.load("wtsapi32", InputWtsApi32::class.java)
     while (true) {
         emit(isSessionLocked(wts))
-        delay(INPUT_POLL_INTERVAL)
+        delay(config.pollInterval)
     }
 }
 

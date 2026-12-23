@@ -61,9 +61,9 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * Nothing is raised while the room is muted, hidden (a space room kept out of the sidebar) or blocked, while desktop
  * notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
  * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
- * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms] (control rooms, unlisted
- * rooms and rooms with a broken space link never are), not on the Main list (a message request raises only its entry's
- * count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
+ * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms]
+ * (control rooms, unlisted rooms and rooms with a broken space link never are), not on the Main list (a message request
+ * raises only its entry's count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
  * the room's notification silently (a replacing notification on libnotify and Android; the AWT tray fallback has no
@@ -230,7 +230,10 @@ class MessageNotifier(
     }
 }
 
-/** Whether [room]'s messages deserve an alert on some device of the account: it is on the Main list, not muted and not hidden. */
+/**
+ * Whether [room]'s messages deserve an alert on some device of the account: it is on the Main list, not muted and not
+ * hidden.
+ */
 internal fun mayNotifyOf(prefs: UiPreferences, room: RoomListItem): Boolean {
     val key = roomKey(room.details.roomId)
     return room.placement == RoomPlacement.MAIN && key !in prefs.mutedRooms && key !in prefs.hiddenRooms

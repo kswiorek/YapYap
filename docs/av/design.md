@@ -87,7 +87,8 @@ Deliberately left out:
 
 - **Call id.** A call is just "the set of participants in room R", so concurrent starts need no merging. The
   call log (§6) marks calls with its own nodes and needs no id in presence either.
-- **Ring list, decline packet.** Ringing is derived (§5); declining only stops ringing on that screen.
+- **Ring list, decline packet.** Ringing is derived (§5); declining is told to the account's own linked devices only
+  (`OWN_DEVICE_STATE`, docs/mobile/push-notifications.md §5.2), never to the caller.
 - **A watch/subscribe packet.** `watching` in presence covers it.
 - **Stream details** (resolution, bitrate, codec). Added only when something reads them, e.g. a quality badge
   or tier choice.
@@ -139,7 +140,8 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
     - this account is not in the call.
 - A device whose link comes up mid-ring rings from the snapshot; one that comes up later just sees an ongoing
   call it can join.
-- Declining is local: the GUI stops ringing. Other devices of the same account ring until the window ends.
+- Declining stops the ringing on all the account's devices that are linked or link within the window. The caller is not
+  told.
 - Leaving counts as declining on that device: a call we just left does not ring us back while it is young; the
   room's next call rings again.
 - Caller side: the GUI shows "calling…" from its own state while the window lasts.
@@ -560,7 +562,7 @@ public interface CallService {
 
     public suspend fun join(roomId: RoomId): Outcome<JoinRefusal>  // Published | Refused(NotMember, RoomGone)
     public suspend fun leave()
-    public suspend fun decline(roomId: RoomId)                     // local: stops ringing here
+    public suspend fun decline(roomId: RoomId)                     // stops ringing on all own devices
 
     public suspend fun setMuted(muted: Boolean)
     public suspend fun setDeafened(deafened: Boolean)              // deafen implies mute

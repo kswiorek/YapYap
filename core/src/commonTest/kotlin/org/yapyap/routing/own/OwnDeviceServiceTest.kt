@@ -1,13 +1,16 @@
 package org.yapyap.routing.own
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MAX_DECLINED_CALLS
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.SystemSender
@@ -26,6 +29,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
 /** What the account's devices tell each other over their links (docs/mobile/push-notifications.md §5.2). */
@@ -47,6 +51,13 @@ class OwnDeviceServiceTest {
         ),
         RecordingPushWakes(),
     )
+
+    private val grace = world.config.ownDeviceGrace
+
+    private fun closeLink(peer: PeerId) {
+        world.webRtc.simulateEnvelopeChannelClosed(peer)
+        world.webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CLOSED))
+    }
 
     private fun TestScope.start() {
         service.runIn(backgroundScope)
@@ -138,24 +149,111 @@ class OwnDeviceServiceTest {
     }
 
     @Test
-    fun linkDown_activeDesktop_noLongerCountsAsActive() = runTest {
+    fun linkDown_activeDesktop_countsAsActiveForTheGraceOnly() = runTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true))
-        assertTrue(service.activeElsewhere.value)
 
-        world.webRtc.simulateEnvelopeChannelClosed(OWN_DESKTOP_DEVICE)
-        world.webRtc.setSessionState(WebRtcSessionState(OWN_DESKTOP_DEVICE, WebRtcSessionPhase.CLOSED))
-        runCurrent()
+        closeLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace - 1.milliseconds)
+        assertTrue(service.activeElsewhere.value)
+        advanceTimeBy(2.milliseconds)
 
         assertFalse(service.activeElsewhere.value)
     }
 
     @Test
-    fun logOff_activeDesktop_noLongerCountsAsActive() = runTest {
+    fun linkDown_backWithinTheGrace_staysActive() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true))
-        service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE)
+
+        closeLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace / 2)
+        world.openLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace)
+
+        assertTrue(service.activeElsewhere.value)
+    }
+
+    @Test
+    fun state_handledAfterItsLinkClosed_isForgottenToo() = runTest {
+        start()
+        hear(OWN_DESKTOP_DEVICE, state(true))
+        assertTrue(service.activeElsewhere.value)
+        advanceTimeBy(grace + 1.milliseconds)
         assertFalse(service.activeElsewhere.value)
+    }
+
+    @Test
+    fun state_olderByAClockSetBack_countsOnceTheLastOneIsNoLongerFresh() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        hear(OWN_DESKTOP_DEVICE, state(true), at = 4_000)
+        world.clock.advanceBy(grace)
+        hear(OWN_DESKTOP_DEVICE, state(false), at = 400)
+        assertFalse(service.activeElsewhere.value)
+    }
+
+    @Test
+    fun logOff_activeDesktop_noLongerCountsAsActive_butItsDeclineHoldsForTheGrace() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        hear(OWN_DESKTOP_DEVICE, state(true, room))
+        service.onOwnDeviceLogOff(OWN_DESKTOP_DEVICE)
+        closeLink(OWN_DESKTOP_DEVICE)
+        assertFalse(service.activeElsewhere.value)
+        assertEquals(setOf(room), service.declinedElsewhere.value)
+        advanceTimeBy(grace + 1.milliseconds)
+        assertTrue(service.declinedElsewhere.value.isEmpty())
+    }
+
+    @Test
+    fun setActive_sendFails_isSentAgain() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        world.webRtc.sendEnvelopeFailure = IllegalStateException("link broke")
+        service.setActive(true)
+        runCurrent()
+        service.setActive(false)
+        advanceTimeBy(world.config.candidateRetryDelay + 1.milliseconds)
+
+        assertEquals(state(false), sent().last().second)
+        assertEquals(2, sent().size, "the state that failed is not sent once it is out of date")
+    }
+
+    @Test
+    fun setActive_oneDevicesLinkIsStuck_theOthersAreToldAtOnce() = runTest {
+        world.openLink(OWN_DESKTOP_DEVICE)
+        world.openLink(OWN_PHONE_DEVICE)
+        start()
+        var first = true
+        world.webRtc.beforeSend = {
+            if (first) {
+                first = false
+                awaitCancellation()
+            }
+        }
+        service.setActive(true)
+        runCurrent()
+        assertEquals(1, sent().size)
+    }
+
+    @Test
+    fun linkDown_anotherLinkStays_isToldAgain_andStaysActive() = runTest {
+        world.torByPeer[OWN_DESKTOP_DEVICE] = TorEndpoint("owndesktop.onion", 80)
+        world.ctx.torPeers.openSession(OWN_DESKTOP_DEVICE)
+        world.openLink(OWN_DESKTOP_DEVICE)
+        start()
+        service.setActive(true)
+        hear(OWN_DESKTOP_DEVICE, state(true))
+        runCurrent()
+
+        closeLink(OWN_DESKTOP_DEVICE)
+        advanceTimeBy(grace + 1.milliseconds)
+
+        val overTor = world.tor.sends.map { SystemPayload.decode(it.second.routingHeader) }
+        assertEquals(listOf<SystemPayload>(state(true)), overTor)
+        assertTrue(service.activeElsewhere.value)
     }
 }

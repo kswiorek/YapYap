@@ -284,6 +284,12 @@ internal data class RouterConfig(
      * is no use (checked in `wiring/ConfigInvariants`).
      */
     val pushWakeCallWindow: Duration = 45.seconds,
+    /**
+     * How long what another device of the account said (its user is active there, the calls declined there) holds after
+     * its last link closed, so that a short interruption wakes no phone. Also how long after one state an older one
+     * counts as overtaken on the way rather than as sent by a clock that was set back.
+     */
+    val ownDeviceGrace: Duration = 30.seconds,
     /** Push provider: a phone pushed to within this window is not pushed to again, whoever asks. */
     val pushGatewayCoalesce: Duration = 5.seconds,
     /** Push provider: how long the push service may take to answer. */
@@ -376,6 +382,7 @@ internal data class RouterConfig(
         require(pushWakeCallArrivalWait > Duration.ZERO) { "pushWakeCallArrivalWait must be > 0" }
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
         require(pushWakeCallWindow > Duration.ZERO) { "pushWakeCallWindow must be > 0" }
+        require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
         require(pushGatewayCoalesce >= Duration.ZERO) { "pushGatewayCoalesce must be >= 0" }
         require(pushGatewaySendTimeout > Duration.ZERO) { "pushGatewaySendTimeout must be > 0" }
         require(pushGatewayMaxInFlight > 0) { "pushGatewayMaxInFlight must be > 0" }

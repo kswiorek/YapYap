@@ -17,7 +17,6 @@ import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.NotifyMyPhone
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.read.ReadTracker
-import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.OwnDevices
@@ -86,10 +85,20 @@ internal class PhoneHandover(
         lock.withLock {
             val new = messages.filter { it !in handedOver }
             if (new.isNotEmpty()) waiting.getOrPut(roomId) { mutableSetOf() } += new
-            // Read since; a setting may keep the others here for the whole run.
-            readTracker.unread.value?.let { waiting.keys.retainAll(it.keys + roomId) }
+            forgetRead(roomId)
         }
         if (wanted(situation())) handOver()
+    }
+
+    /**
+     * Drops what was read since from [waiting], which a setting may keep for the whole run: other rooms once nothing in
+     * them is unread, and [roomId] when more wait than it has unread.
+     */
+    private suspend fun forgetRead(roomId: RoomId) {
+        val unread = readTracker.unread.value ?: return
+        waiting.keys.retainAll(unread.keys + roomId)
+        val here = waiting[roomId] ?: return
+        if (here.size > (unread[roomId]?.count ?: 0)) here.retainAll(readTracker.stillUnread(roomId, here))
     }
 
     private fun situation() =
@@ -109,9 +118,7 @@ internal class PhoneHandover(
 
     private suspend fun handOver() = guard("Handing messages over to the phones") {
         lock.withLock {
-            val unread = waiting.flatMap { (room, messages) ->
-                readTracker.unreadMessages(room, ReadPosition.NOTHING).messages.map { it.messageId }.filter { it in messages }
-            }
+            val unread = waiting.flatMap { (room, messages) -> readTracker.stillUnread(room, messages) }
             waiting.clear()
             if (unread.isEmpty()) return@withLock
             handedOver += unread

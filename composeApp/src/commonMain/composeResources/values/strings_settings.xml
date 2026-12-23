@@ -11,9 +11,9 @@
     <string name="settings_device_headless">headless</string>
     <string name="settings_reset_warning">This wipes local data and returns to setup.</string>
     <string name="settings_ring_here">Ring here for calls</string>
-    <string name="settings_ring_here_desc">Whether a call rings on this device while you use another one</string>
+    <string name="settings_ring_here_desc">Whether a call rings on this device while you use another of your PCs</string>
     <string name="settings_ring_here_always">Always</string>
-    <string name="settings_ring_here_unless_elsewhere">Unless I'm active elsewhere</string>
+    <string name="settings_ring_here_unless_elsewhere">Unless I'm active on another PC</string>
     <string name="settings_away_after">Away after</string>
     <string name="settings_away_after_desc">Without any input for this long you count as away from this PC</string>
     <string name="settings_minutes">%1$d min</string>

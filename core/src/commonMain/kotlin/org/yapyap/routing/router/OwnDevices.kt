@@ -6,14 +6,14 @@ import org.yapyap.protocol.RoomId
 
 /**
  * What the account's devices tell each other while they are linked (docs/mobile/push-notifications.md §5): where its
- * user is, and which ringing calls they declined. No other account learns any of it, and a device whose link closes
- * is forgotten.
+ * user is, and which ringing calls they declined. No other account learns any of it. A device whose links all close is
+ * forgotten a little later ([RouterConfig.ownDeviceGrace]); one that logs off no longer counts as active at once.
  */
 internal interface OwnDevices {
-    /** Whether another desktop of the account is linked and says its user is active there. */
+    /** Whether another desktop of the account says its user is active there. */
     val activeElsewhere: StateFlow<Boolean>
 
-    /** The rooms whose call the user declined on another linked device, while that call is young enough to ring. */
+    /** The rooms whose call the user declined on another device, while that call is young enough to ring. */
     val declinedElsewhere: StateFlow<Set<RoomId>>
 
     /** Says whether the user is active here and this device takes care of their alerts. Only a desktop says so. */
