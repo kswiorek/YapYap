@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,6 +35,7 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
@@ -91,6 +94,14 @@ internal class OutboxProcessor(
      * reasons relays get copies. One consumer; kept until it collects, so a row found without a link at start counts.
      */
     val doubtfulDeliveries: Flow<DoubtfulDelivery> = doubtful.receiveAsFlow()
+
+    private val firstAcks = MutableStateFlow<Set<Uuid>>(emptySet())
+
+    /**
+     * Whether a message sent for the first time still has `relayBackupAfter` for its ACK. Until then nothing else
+     * carries it, so stopping now would leave it with this device alone ([NodeActivity.delivering]).
+     */
+    val awaitingFirstAck: Flow<Boolean> = firstAcks.map { it.isNotEmpty() }.distinctUntilChanged()
 
     /**
      * Dispatches in progress (packet id → target). There is no processing round
@@ -161,6 +172,7 @@ internal class OutboxProcessor(
      * entry and reports its outcome.
      */
     suspend fun onDisposition(packetId: Uuid, nackReason: PacketNackReason? = null) {
+        firstAcks.update { it - packetId }
         packetOutbox.remove(packetId)?.let { entry ->
             report(entry) { tag, target ->
                 if (nackReason == null) OutboxOutcome.Acked(tag, target, packetId) else OutboxOutcome.Nacked(
@@ -473,6 +485,7 @@ internal class OutboxProcessor(
                 dispatcher.dispatch(envelope, dispatch.transport, dispatch.entry.targetEndpoint)
             }.onSuccess {
                 if (dispatch.transport == RouterTransport.TOR) notFoundPeers.update { it - envelope.target }
+                countTraffic(dispatch.entry)
                 awaitAck(dispatch.entry)
                 AppLog.debug(
                     component = LogComponent.ROUTER,
@@ -537,10 +550,23 @@ internal class OutboxProcessor(
     private fun awaitAck(entry: OutboxEntry) {
         if (entry.relayBackup != RelayBackup.PENDING && entry.pushWake != PushWakeMark.WANTED) return
         val scope = dispatchScope ?: return
+        // A repeat was reported as doubtful when it was claimed.
+        if (entry.attempts == 0L) firstAcks.update { it + entry.packetId }
         scope.launch {
-            delay(ctx.routerConfig.value.relayBackupAfter)
-            onDoubtful(entry, reason = "no ACK in time")
+            try {
+                delay(ctx.routerConfig.value.relayBackupAfter)
+                onDoubtful(entry, reason = "no ACK in time")
+            } finally {
+                firstAcks.update { it - entry.packetId }
+            }
         }
+    }
+
+    /** A message or file data that went out for the first time; a repeat, or asking for a sync, is no progress. */
+    private fun countTraffic(entry: OutboxEntry) {
+        val type = entry.envelope.packetType
+        if (entry.attempts > 0 || entry.tag is OutboxTag.Sync) return
+        if (type == PacketType.MESSAGE || type == PacketType.FILE) ctx.userTraffic.mark()
     }
 
     /** Asks the transport to drop Tor's cached lookups (throttled there); true when it did. */

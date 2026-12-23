@@ -3,7 +3,6 @@ package org.yapyap.routing.outbound
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.PacketType
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.tor.TorLinkId
@@ -43,7 +42,6 @@ internal class EnvelopeDispatcher(
                 )
             }
         }
-        if (envelope.packetType == PacketType.MESSAGE || envelope.packetType == PacketType.FILE) ctx.userTraffic.mark()
     }
 }
 

@@ -52,9 +52,6 @@ SELECT sync_id FROM pending_sync_candidate_accounts WHERE account_id = ?;
 deleteSync:
 DELETE FROM pending_syncs WHERE sync_id = ?;
 
-deleteSyncsByTarget:
-DELETE FROM pending_syncs WHERE room_id = :roomId AND target_message_id = :target;
-
 selectCandidateAccountsForSync:
 SELECT account_id FROM pending_sync_candidate_accounts WHERE sync_id = ?;
 

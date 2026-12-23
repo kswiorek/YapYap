@@ -266,7 +266,7 @@ internal class DefaultRouter(
         linkKeepers = listOf(torLinkKeeper, webRtcLinkKeeper),
         pingProvider = pingProvider,
         syncing = messageService.syncing,
-        wakeOwed = pushWakes.busy,
+        delivering = combine(outboxProcessor.awaitingFirstAck, pushWakes.busy) { unconfirmed, waking -> unconfirmed || waking },
     )
 
     private val fileService = FileService(

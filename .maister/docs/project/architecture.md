@@ -40,7 +40,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
   modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
-  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in every mode as a `microphone` service too; `BootReceiver`;
+  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in every
+  mode as a `microphone` service too; `BootReceiver`;
   `CallDeclineReceiver`, a ringing call's Decline; `YapTelecomService`, the self-managed `ConnectionService`;
   `QrScanActivity`, the CameraX invite scanner; the periodic and push modes' `SyncWorker` and `LingerWorker`, and
   `PushWakeWorker`, a push wake's expedited run, which `BackgroundRunner` schedules

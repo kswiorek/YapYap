@@ -1,5 +1,6 @@
 package org.yapyap
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -195,7 +196,7 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun wakeRun_owedWakeThatComesAndGoes_givesUpWithoutTraffic() = runTest {
+    fun wakeRun_deliveryThatComesAndGoes_givesUpWithoutTraffic() = runTest {
         val runner = runner()
         wakeJob(runner)
         link()
@@ -203,7 +204,7 @@ class BackgroundRunnerTest {
 
         repeat(17) { step ->
             advanceTimeBy(10.seconds)
-            node.activity.value = node.activity.value.copy(wakeOwed = step % 2 == 0)
+            node.activity.value = node.activity.value.copy(delivering = step % 2 == 0)
             runCurrent()
         }
 
@@ -349,5 +350,65 @@ class BackgroundRunnerTest {
         assertFalse(platform.periodicSyncScheduled)
         assertTrue(platform.serviceRunning)
         assertTrue(runner.serviceSticky())
+    }
+
+    @Test
+    fun onPushWake_whileTheNodeStops_asksForAnotherJob_andKeepsTheProcess() = runTest {
+        restartPending = true
+        val stopping = CompletableDeferred<Unit>()
+        node.stopGate = stopping
+        val runner = runner()
+        wakeJob(runner)
+        advanceTimeBy(times.giveUp + 1.milliseconds)
+
+        assertEquals(PushWakeHandling.SCHEDULED, runner.onPushWake())
+        stopping.complete(Unit)
+        runCurrent()
+        assertFalse(platform.processEnded, "the job asked for still has to run")
+
+        wakeJob(runner)
+        assertTrue(node.running)
+    }
+
+    @Test
+    fun wakeRun_extendedWithoutALink_waitsForOneAgain() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        link()
+        runCurrent()
+        node.activity.value = node.activity.value.copy(linked = false)
+        advanceTimeBy(10.seconds)
+
+        assertEquals(PushWakeHandling.EXTENDED, runner.onPushWake())
+        runCurrent()
+
+        assertStopsIn(times.giveUp)
+    }
+
+    @Test
+    fun linger_leftAgain_startsItsTimerAgain_andOneStoppingTheNodeIsReplaced() = runTest {
+        focused.value = true
+        val runner = runner()
+        link()
+        focused.value = false
+        runCurrent()
+        backgroundScope.launch { runner.linger() }
+        advanceTimeBy(20.seconds)
+        focused.value = true
+        runCurrent()
+        focused.value = false
+        runCurrent()
+        assertEquals(1, platform.lingers)
+
+        val stopping = CompletableDeferred<Unit>()
+        node.stopGate = stopping
+        advanceTimeBy(times.idle + 1.milliseconds)
+        focused.value = true
+        runCurrent()
+        focused.value = false
+        runCurrent()
+
+        assertEquals(2, platform.lingers)
+        stopping.complete(Unit)
     }
 }

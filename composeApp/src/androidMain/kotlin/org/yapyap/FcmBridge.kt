@@ -22,7 +22,7 @@ interface FcmBridge {
 
     /**
      * Initializes this process's default Firebase app for a gateway's project, from its four public identifiers.
-     * Once per process: Firebase can't take another project in a process that has used one (P0), so a project switch
+     * Once per process: Firebase can't take another project in a process that has used one, so a project switch
      * waits for the next process start.
      */
     fun initialize(config: FcmBridgeConfig)

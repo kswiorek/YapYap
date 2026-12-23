@@ -977,8 +977,9 @@ ping; no link for 3 minutes; a waiting sync; a ringing call; a wake during an ac
 can start the real-phone runs.
 
 **As built:** the core's report is `NodeActivity` (`runtime.activity`), folded in the router's `PresenceService`:
-`UserTraffic` holds the time of the last message, file or call packet, `MessagePullProcessor.active` the syncs and
-`DefaultPushWakes.busy` the wakes. A sync or a wake that waits for its next attempt, because nobody reachable could help,
+`UserTraffic` holds the time of the last message, file or call packet, `MessagePullProcessor.active` the syncs,
+`OutboxProcessor.awaitingFirstAck` and `DefaultPushWakes.busy` the wakes. A message just sent holds the phone until its
+ACK or `relayBackupAfter`, since only then does its wake become owed and do relays get copies. A sync or a wake that waits for its next attempt, because nobody reachable could help,
 doesn't hold the phone. Of the repeated call presence only a change counts, or a call in a room this phone hasn't joined
 would keep it up. `IdleTimer` applies §3.2, with `IdleTimes` as its config: a change in what holds the node open starts
 the 30 seconds again, but only traffic, a link or a wake starts the 3 minutes again. An active call needs no job, since

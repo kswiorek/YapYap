@@ -2,6 +2,7 @@ package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -679,5 +680,76 @@ class DefaultPushWakesTest {
         advanceTimeBy(1.seconds)
 
         assertFalse(r.wakes.busy.value)
+    }
+
+    @Test
+    fun busy_thirdAttemptAccepted_endsWithTheArrivalWait_notTheBackoff() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        repeat(2) { attempt ->
+            runCurrent()
+            r.answer(PacketNackReason.UNAVAILABLE)
+            advanceTimeBy(r.config.candidateRetryDelayAfter(attempt))
+        }
+        runCurrent()
+
+        r.answer()
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait - 1.seconds)
+        assertTrue(r.wakes.busy.value)
+        advanceTimeBy(2.seconds)
+
+        assertFalse(r.wakes.busy.value)
+    }
+
+    @Test
+    fun busy_filedAgainWhileTheRequestIsOut_endsWithItsRefusal() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertEquals(1, r.asked.size)
+
+        r.answer(PacketNackReason.DECLINED)
+        advanceTimeBy(1.seconds)
+
+        assertFalse(r.wakes.busy.value)
+    }
+
+    @Test
+    fun awaitingFirstAck_untilTheAck() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+
+        val sent = r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertTrue(r.processor.awaitingFirstAck.first())
+        r.ack(sent)
+
+        assertFalse(r.processor.awaitingFirstAck.first())
+    }
+
+    @Test
+    fun awaitingFirstAck_deadLink_endsWhereTheWakeBecomesOwed() = runTest {
+        val r = rig(PROVIDER_A, PHONE_DEVICE)
+        r.queue(PHONE_DEVICE)
+
+        advanceTimeBy(r.config.relayBackupAfter - 1.milliseconds)
+        assertTrue(r.processor.awaitingFirstAck.first())
+        advanceTimeBy(2.milliseconds)
+
+        assertFalse(r.processor.awaitingFirstAck.first())
+        assertTrue(r.wakes.busy.value)
+    }
+
+    @Test
+    fun userTraffic_countsTheFirstSendOnly() = runTest {
+        val r = rig(PHONE_DEVICE)
+        val sentAt = r.clock.now()
+
+        r.queue(PHONE_DEVICE)
+        advanceTimeBy(2.minutes)
+
+        assertTrue(r.world.webRtc.sendEnvelopeCalls.count { it.first == PHONE_DEVICE } > 1, "sent again without an ACK")
+        assertEquals(sentAt, r.world.ctx.userTraffic.lastAt.value)
     }
 }

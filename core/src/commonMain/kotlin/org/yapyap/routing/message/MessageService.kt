@@ -127,6 +127,8 @@ internal class MessageService(
         pullProcessor.start(syncId, firstAttemptAt)
     }
 
+    override suspend fun endSync(syncId: SyncId) = pullProcessor.end(syncId)
+
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) {
         lifecycle.requireStarted("reopening sync requests")
         pullProcessor.reopen(syncId, account)

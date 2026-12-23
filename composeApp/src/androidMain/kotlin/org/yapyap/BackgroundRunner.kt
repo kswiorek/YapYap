@@ -44,7 +44,7 @@ import kotlin.time.TimeSource
  *
  * In every mode [NodeService] follows the call itself, recording through it. When the push gateway's Firebase project
  * changed ([restartPending]), the process ends once the node has stopped with nothing else to do, since Firebase
- * changes project only in a new process (P0); its next start registers under the new one.
+ * changes project only in a new process; its next start registers under the new one.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BackgroundRunner(
@@ -65,8 +65,12 @@ class BackgroundRunner(
     /** Counted up by a wake and by leaving the app: every run's timer starts again. Changed under [lock]. */
     private val restarts = MutableStateFlow(0)
 
-    /** [PushWakeWorker] runs whose timer still runs. Under [lock]. */
-    private var wakeRuns = 0
+    /** The runs whose timer still runs, by the worker that made them. */
+    private val wakeRuns = RunCount()
+    private val lingerRuns = RunCount()
+
+    /** A [PushWakeWorker] was asked for and hasn't started. Under [lock]. */
+    private var wakeAsked = false
 
     private val mode: BackgroundMode get() = prefs.value.notifications.background
 
@@ -106,7 +110,8 @@ class BackgroundRunner(
         }
         synchronized(lock) {
             restarts.value++
-            if (wakeRuns > 0) return PushWakeHandling.EXTENDED
+            if (wakeRuns.count > 0) return PushWakeHandling.EXTENDED
+            wakeAsked = true
             platform.scheduleWake()
         }
         return PushWakeHandling.SCHEDULED
@@ -117,25 +122,32 @@ class BackgroundRunner(
      * WorkManager starts late (it waited for a network) or again (it was stopped, or the process died) still syncs.
      */
     suspend fun wakeRun() {
-        synchronized(lock) { wakeRuns++ }
+        synchronized(lock) { wakeAsked = false }
+        countedRun(wakeRuns) { node.startIfStopped() }
+    }
+
+    /**
+     * [LingerWorker]'s run: holds the node until it is idle after the app left the screen or a call ended. Leaving the
+     * app again meanwhile starts its timer again.
+     */
+    suspend fun linger() = countedRun(lingerRuns) {}
+
+    /** A run that [runs] counts for as long as a restart still reaches its timer. */
+    private suspend fun countedRun(runs: RunCount, begin: suspend () -> Unit) {
+        synchronized(lock) { runs.count++ }
         var counted = true
         try {
             hold {
-                node.startIfStopped()
-                // Under the lock, so a wake either restarts this run's timer or asks for the next run.
+                begin()
+                // Under the lock, so a restart either reaches this run's timer or asks for the next run.
                 untilIdle {
-                    wakeRuns--
+                    runs.count--
                     counted = false
                 }
             }
         } finally {
-            if (counted) synchronized(lock) { wakeRuns-- }
+            if (counted) synchronized(lock) { runs.count-- }
         }
-    }
-
-    /** [LingerWorker]'s run: holds the node until it is idle after the app left the screen or a call ended. */
-    suspend fun linger() {
-        hold { untilIdle() }
     }
 
     /**
@@ -225,13 +237,15 @@ class BackgroundRunner(
     }
 
     private fun lingerFromNow() {
-        synchronized(lock) { restarts.value++ }
-        platform.scheduleLinger()
+        synchronized(lock) {
+            restarts.value++
+            if (lingerRuns.count == 0) platform.scheduleLinger()
+        }
     }
 
     /**
-     * Runs [block], then stops the node if no other hold is left, no call runs, the mode is not always on and the app is off screen, all
-     * judged under the session's lifecycle lock, when the stop would run.
+     * Runs [block], then stops the node if no other hold is left, no call runs, the mode is not always on and the app
+     * is off screen, all judged under the session's lifecycle lock, when the stop would run.
      */
     private suspend fun hold(block: suspend () -> Unit) {
         holds.incrementAndGet()
@@ -244,9 +258,16 @@ class BackgroundRunner(
 
     private suspend fun stopIfUnwanted() {
         node.stopNode(::nodeUnwanted)
-        if (restartPending() && nodeUnwanted()) platform.endProcess()
+        synchronized(lock) {
+            if (restartPending() && nodeUnwanted() && !wakeAsked) platform.endProcess()
+        }
     }
 
     private fun nodeUnwanted(): Boolean =
         holds.get() == 0 && calls.value == null && mode != BackgroundMode.ALWAYS_ON && !windowFocused.value
+
+    /** Read and changed under [lock]. */
+    private class RunCount {
+        var count = 0
+    }
 }

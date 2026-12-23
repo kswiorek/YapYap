@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -117,6 +118,7 @@ internal class CallPresenceService(
     }
 
     override suspend fun onLogOff(source: PeerId) {
+        lastStates.update { states -> states.filterKeys { (device, _) -> device != source } }
         val handle: CallHandle = handles.existingHandleOf(source) ?: return
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
         inboundMutable.emit(CallInbound.LoggedOff(account, handle))

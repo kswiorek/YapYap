@@ -82,10 +82,17 @@ internal class MessagePullProcessor(
     suspend fun start(syncId: SyncId, firstAttemptAt: Instant) {
         // Before its row is there: from then on the loop may record its first attempt.
         val added = strategy.awaitFirstAttempt(syncId)
-        val new = attempts.start(syncId, firstAttemptAt)
-        if (added && !new) strategy.firstAttemptMade(syncId)
+        var new = false
+        try {
+            new = attempts.start(syncId, firstAttemptAt)
+        } finally {
+            if (added && !new) strategy.firstAttemptMade(syncId)
+        }
         core.wake()
     }
+
+    /** [syncId]'s message is here. */
+    suspend fun end(syncId: SyncId) = core.forgetExternal(syncId)
 
     /**
      * [account] asserts it can serve [syncId] after all. When every candidate device has

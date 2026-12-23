@@ -70,7 +70,7 @@ Evidence:
 - push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or
   distributed to end-user clients"; the four Firebase client fields are public identifiers.
 - push-notifications.md (Spike Findings): an FCM high-priority wake started the foreground service in deep Doze
-  without a battery exemption; a UnifiedPush wake did on API 36 and was refused on API 31, so it falls back to
+  without a battery exemption; a UnifiedPush wake did on API 36 and was refused on API 31, so every wake runs as
   expedited work with a network constraint.
 
 ### Relay retention and selection premise

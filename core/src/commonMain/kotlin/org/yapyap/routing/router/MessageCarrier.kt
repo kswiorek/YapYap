@@ -93,6 +93,9 @@ internal interface MessageCarrier {
      */
     suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant)
 
+    /** [syncId]'s message arrived: stops asking for it. */
+    suspend fun endSync(syncId: SyncId)
+
     /**
      * [account] asserts it can serve [syncId] after all (e.g. its ping advertises the sync's
      * room): if every candidate device has declined, that account's devices are asked again.

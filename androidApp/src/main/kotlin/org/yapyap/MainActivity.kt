@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     /**
      * The exemption keeps app standby and vendors' battery managers from restricting the always-on mode's node
      * service, and lets the app start it from the background (Android 12+); the periodic mode needs none, and the push
-     * mode falls back to a worker where a wake can't start it (its push rows in Settings offer the exemption). Asked
+     * mode runs in jobs, which the exemption only frees from a quota (its push rows in Settings offer it). Asked
      * once: after a refusal it stays in the system's battery settings. The request is fine outside Google Play, where
      * this app is not distributed.
      */

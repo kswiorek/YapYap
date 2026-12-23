@@ -1,7 +1,10 @@
 package org.yapyap
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.config.AvailableUpdate
+import org.yapyap.media.Media
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.Orchestrator
@@ -9,6 +12,18 @@ import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.SetupResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.account.AccountService
+import org.yapyap.orchestrator.runtime.admin.AdminService
+import org.yapyap.orchestrator.runtime.call.CallService
+import org.yapyap.orchestrator.runtime.config.ConfigService
+import org.yapyap.orchestrator.runtime.file.FileTransferService
+import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.identity.IdentityService
+import org.yapyap.orchestrator.runtime.message.MessagingService
+import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.PushService
+import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NodeActivity
@@ -36,7 +51,28 @@ class FakeOrchestrator : Orchestrator {
         error("not used by the background runner")
     }
 
-    override fun runtime(): OrchestratorRuntime = error("not used by the background runner")
+    /** What [runtime] says the node is busy with. */
+    val activity = MutableStateFlow(NodeActivity())
+
+    override fun runtime(): OrchestratorRuntime = ActivityRuntime(activity)
+}
+
+/** An [OrchestratorRuntime] that is only its [activity]. */
+private class ActivityRuntime(override val activity: StateFlow<NodeActivity>) : OrchestratorRuntime {
+    override val messaging: MessagingService get() = error("not used by the background runner")
+    override val config: ConfigService get() = error("not used by the background runner")
+    override val onboarding: OnboardingService get() = error("not used by the background runner")
+    override val identity: IdentityService get() = error("not used by the background runner")
+    override val rooms: RoomService get() = error("not used by the background runner")
+    override val files: FileTransferService get() = error("not used by the background runner")
+    override val admin: AdminService get() = error("not used by the background runner")
+    override val account: AccountService get() = error("not used by the background runner")
+    override val calls: CallService get() = error("not used by the background runner")
+    override val spaces: SpaceService get() = error("not used by the background runner")
+    override val friends: FriendService get() = error("not used by the background runner")
+    override val media: Media get() = error("not used by the background runner")
+    override val push: PushService get() = error("not used by the background runner")
+    override val updates: StateFlow<AvailableUpdate?> get() = error("not used by the background runner")
 }
 
 /**
@@ -64,19 +100,21 @@ class FakeBackgroundNode : BackgroundNode {
         }
     }
 
+    /** Holds a stop up, as one that takes its time, until it completes. */
+    var stopGate: CompletableDeferred<Unit>? = null
+
     override suspend fun stopNode(stopStillWanted: () -> Boolean) {
         if (orchestrators.value == null || !stopStillWanted()) return
+        stopGate?.await()
         stops++
         orchestrator.state.value = OrchestratorState.Stopped
     }
 }
 
 /**
- * Records what the runner asks of Android. [refuseService] makes the service start fail as Android 12+ refuses one
- * from the background; [serviceRunning] is whether the node service would run now.
+ * Records what the runner asks of Android. [serviceRunning] is whether the node service would run now.
  */
 class RecordingBackgroundPlatform : BackgroundPlatform {
-    var refuseService = false
     var serviceRunning = false
         private set
     var serviceStarts = 0
@@ -90,11 +128,9 @@ class RecordingBackgroundPlatform : BackgroundPlatform {
     var processEnded = false
         private set
 
-    override fun startNodeService(): Boolean {
-        if (refuseService) return false
+    override fun startNodeService() {
         serviceStarts++
         serviceRunning = true
-        return true
     }
 
     override fun stopNodeService() {

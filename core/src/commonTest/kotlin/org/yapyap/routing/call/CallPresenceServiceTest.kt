@@ -316,4 +316,16 @@ class CallPresenceServiceTest {
         s.service.onCallPresence(peerDevice, presence().copy(state = CallPresenceState.LEFT))
         assertEquals(s.clock.now(), s.userTraffic.lastAt.value)
     }
+
+    @Test
+    fun onCallPresence_joinedAgainAfterALogOff_countsAsTraffic() = runBlocking {
+        val s = setup()
+        s.service.onCallPresence(peerDevice, presence())
+        s.service.onLogOff(peerDevice)
+
+        s.clock.advanceBy(15.seconds)
+        s.service.onCallPresence(peerDevice, presence())
+
+        assertEquals(s.clock.now(), s.userTraffic.lastAt.value)
+    }
 }

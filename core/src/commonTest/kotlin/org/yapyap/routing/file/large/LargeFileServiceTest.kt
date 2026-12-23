@@ -164,6 +164,7 @@ class LargeFileServiceTest {
         chunkSize: Int = 32 * 1024,
         events: MutableSharedFlow<FileEvent> = MutableSharedFlow(extraBufferCapacity = 64),
         clock: FakeClock = FakeClock(now),
+        userTraffic: UserTraffic = UserTraffic(clock),
     ) = LargeFileService(
         devices = devices,
         transport = transport,
@@ -177,7 +178,7 @@ class LargeFileServiceTest {
             maxSealBytes = 64 * 1024
         ),
         events = events,
-        userTraffic = UserTraffic(clock),
+        userTraffic = userTraffic,
         clock = clock,
     )
 
@@ -477,7 +478,9 @@ class LargeFileServiceTest {
     }
 
     @Test
-    fun allPayloads_decodeAsFetchFrames() = runBlocking {
+    fun allPayloads_decodeAsFetchFrames_andCountAsTrafficOnBothSides() = runBlocking {
+        val holderTraffic = UserTraffic(FakeClock(now))
+        val requesterTraffic = UserTraffic(FakeClock(now))
         val aliceTransport = RecordingWebRtcTransport()
         val bobTransport = RecordingWebRtcTransport()
         val data = ByteArray(32 * 1024) { it.toByte() }
@@ -488,6 +491,7 @@ class LargeFileServiceTest {
             aliceTransport,
             BytePlaintext(info, data),
             TestGate(canServe = true),
+            userTraffic = holderTraffic,
         )
         val requesterGate = TestGate(totalBytes = data.size.toLong())
         val requester = service(
@@ -496,6 +500,7 @@ class LargeFileServiceTest {
             bobTransport,
             BytePlaintext(null, ByteArray(0)),
             requesterGate,
+            userTraffic = requesterTraffic,
         )
         val scope = CoroutineScope(SupervisorJob())
         holder.runIn(scope)
@@ -513,6 +518,8 @@ class LargeFileServiceTest {
             }
             assertTrue(aliceTransport.sendEnvelopeCalls.isEmpty())
             assertTrue(bobTransport.sendEnvelopeCalls.isEmpty())
+            assertEquals(now, holderTraffic.lastAt.value)
+            assertEquals(now, requesterTraffic.lastAt.value)
         } finally {
             pumpJob.cancel()
             scope.cancel()

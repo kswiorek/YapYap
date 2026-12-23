@@ -29,7 +29,8 @@ private const val NODE_CHANNEL = "node"
  * ongoing notification. In the always-on background mode [BackgroundRunner] starts it when the node is Running or
  * the app leaves the screen during a boot, and stops it when the node settles anywhere else; [BootReceiver] starts it
  * after a reboot or an update, and it then starts the session itself. In the periodic and push modes it runs only
- * through a call ([BackgroundRunner.serviceWanted]), and Android does not start it again after the process dies. It never stops the node.
+ * through a call ([BackgroundRunner.serviceWanted]), and Android does not start it again after the process dies. It
+ * never stops the node.
  *
  * While this device is in a call it is a `microphone` service too, which lets the call record with the screen off or
  * another app in front, and its notification names the call. Android grants that only while the app is on screen,
@@ -43,7 +44,8 @@ class NodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // A start the runner no longer wants (a call that ended before it ran), and a restart after the process died outside the always-on mode, find nothing to run for.
+        // A start the runner no longer wants (a call that ended before it ran), and a restart after the process died
+        // outside the always-on mode, find nothing to run for.
         if (!app.background.serviceWanted() || !enterForeground(app.calls.active.value)) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -126,18 +128,19 @@ class NodeService : Service() {
 
     companion object {
         /**
-         * Starts the service, or refreshes a running one; false when Android refused it. Android 12+ refuses a start
-         * from the background (`ForegroundServiceStartNotAllowedException`) without the battery-optimization
-         * exemption or an exemption of the moment, such as a high-priority FCM message's. [BackgroundRunner] starts it
-         * while the app is on screen or just after it leaves, which Android still allows; the other starts that can land in the background (the node coming up
-         * after a reboot, an update or a sticky restart) find the service already running, so their refusal is
-         * dropped.
+         * Starts the service, or refreshes a running one. Android refuses a start from the background
+         * (`ForegroundServiceStartNotAllowedException`) without the battery-optimization exemption or an exemption of
+         * the moment, such as a high-priority FCM message's. [BackgroundRunner] starts it while the app is on screen
+         * or just after it leaves, which Android still allows; the other starts that can land in the background (the
+         * node coming up after a reboot, an update or a sticky restart) find the service already running, so a refusal
+         * is dropped.
          */
-        fun start(context: Context): Boolean = try {
-            ContextCompat.startForegroundService(context, Intent(context, NodeService::class.java))
-            true
-        } catch (_: IllegalStateException) {
-            false
+        fun start(context: Context) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, NodeService::class.java))
+            } catch (_: IllegalStateException) {
+                // Refused.
+            }
         }
 
         fun stop(context: Context) {

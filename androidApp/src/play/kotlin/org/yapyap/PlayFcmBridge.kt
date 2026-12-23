@@ -14,7 +14,7 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * [FcmBridge] over Firebase Messaging, in Firebase's default app: only the default app's token changes reach
- * [YapFirebaseMessagingService.onNewToken] (P0).
+ * [YapFirebaseMessagingService.onNewToken].
  *
  * It uses FCM registration tokens, which firebase-messaging 25.1 deprecated for Firebase installation IDs. The ID
  * flow needs the `firebase_messaging_installation_id_enabled` manifest flag, which turns the token calls off, and a

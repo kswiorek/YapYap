@@ -352,4 +352,15 @@ class SyncRetryProcessorTest {
 
         assertFalse(h.processor.active.first())
     }
+
+    @Test
+    fun end_messageArrivedBeforeTheFirstAttempt_stopsAtOnce() = runBlocking {
+        val h = harness(unlinked = setOf(remoteDevice))
+        val syncId = h.pendingSync()
+
+        h.processor.end(syncId)
+
+        assertFalse(h.processor.active.first())
+        assertFalse(h.attempts.contains(syncId))
+    }
 }

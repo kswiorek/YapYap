@@ -27,7 +27,7 @@ private const val TAG = "YapYapPush"
 class AndroidBackgroundPlatform(private val context: Context, private val beforeEnd: () -> Unit) : BackgroundPlatform {
     private val workManager get() = WorkManager.getInstance(context)
 
-    override fun startNodeService(): Boolean = NodeService.start(context)
+    override fun startNodeService() = NodeService.start(context)
 
     override fun stopNodeService() {
         NodeService.stop(context)
@@ -35,8 +35,8 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
 
     /**
      * Every 15 minutes at best: JobScheduler may hold a run up to 31 minutes more to batch it, Doze longer. The push
-     * mode keeps the same cadence as its fallback; what a longer one would save is measured on real phones
-     * (docs/mobile/push-notifications.md, P9 Status).
+     * mode keeps the same cadence as its fallback; what a longer one would save is to be measured on real phones
+     * (docs/mobile/push-notifications.md, Real-phone matrix).
      */
     override fun schedulePeriodicSync() {
         val every = PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS
@@ -50,10 +50,10 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
         workManager.cancelUniqueWork(SYNC_WORK)
     }
 
-    /** The timer of one already running starts again ([BackgroundRunner]). */
+    /** Replacing is safe as in [scheduleWake]. */
     override fun scheduleLinger() {
         val linger = OneTimeWorkRequestBuilder<LingerWorker>().build()
-        workManager.enqueueUniqueWork(LINGER_WORK, ExistingWorkPolicy.KEEP, linger)
+        workManager.enqueueUniqueWork(LINGER_WORK, ExistingWorkPolicy.REPLACE, linger)
     }
 
     override fun cancelLinger() {
@@ -62,7 +62,7 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
 
     /**
      * Replacing is safe for a run too: the runner asks only when none has its timer running, so one still going is
-     * already stopping the node. Out of the expedited quota it runs as ordinary work, later. The network constraint is
+     * either stopping the node, which nothing cuts short, or only just starting, and the new one starts over. Out of the expedited quota it runs as ordinary work, later. The network constraint is
      * what lifts Doze's network block for the job (`frontend/background-work.md`).
      */
     override fun scheduleWake() {

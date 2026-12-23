@@ -2,6 +2,7 @@ package org.yapyap.routing.router
 
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
@@ -25,6 +26,8 @@ import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
+import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -257,6 +260,28 @@ class DefaultRouterContractTest {
         assertEquals(1, tor.sendsExcludingHeartbeat().size)
         assertEquals(peerTor, tor.sendsExcludingHeartbeat()[0].first)
         assertEquals(PacketType.MESSAGE, tor.sendsExcludingHeartbeat()[0].second.packetType)
+        router.stop()
+    }
+
+    @Test
+    fun activity_messageSent_isDeliveringOverAnOpenLink() = runBlocking {
+        val account = AccountId("acc-with-peer")
+        val webRtc = RecordingWebRtcTransport()
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(account to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to TorEndpoint("peer.onion", 443)),
+        )
+        val router = defaultRouterUnderTest(webRtc = webRtc, identity = identity)
+        router.start()
+        webRtc.simulateEnvelopeChannelOpen(remotePeer)
+        webRtc.setSessionState(WebRtcSessionState(remotePeer, WebRtcSessionPhase.CONNECTED))
+
+        router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
+
+        withTimeout(10.seconds) {
+            router.presence.activity.first { it.linked && it.delivering && it.lastPacketAt != null }
+        }
         router.stop()
     }
 

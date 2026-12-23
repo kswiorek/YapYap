@@ -39,9 +39,6 @@ internal interface PendingSyncRepository {
     /** Deletes a pending sync by its [syncId]. Cascades to its candidates. */
     suspend fun deleteSync(syncId: SyncId)
 
-    /** Deletes pending syncs targeting [targetMessageId] (satisfied by an arrival). */
-    suspend fun deleteSyncsByTarget(roomId: RoomId, targetMessageId: MessageId)
-
     /**
      * Builds the wire request for [syncId]: the row's target plus the requester's
      * current chainable frontier as the responder's stop set (recomputed fresh on
@@ -107,12 +104,6 @@ internal class DefaultPendingSyncRepository(
     override suspend fun deleteSync(syncId: SyncId) {
         withContext(dbDispatcher) {
             queries.deleteSync(syncId)
-        }
-    }
-
-    override suspend fun deleteSyncsByTarget(roomId: RoomId, targetMessageId: MessageId) {
-        withContext(dbDispatcher) {
-            queries.deleteSyncsByTarget(roomId, targetMessageId)
         }
     }
 

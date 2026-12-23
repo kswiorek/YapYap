@@ -99,12 +99,6 @@ internal class FakePendingSyncRepository(
         mutex.withLock { rows.remove(syncId) }
     }
 
-    override suspend fun deleteSyncsByTarget(roomId: RoomId, targetMessageId: MessageId) {
-        mutex.withLock {
-            rows.entries.removeAll { (_, row) -> row.roomId == roomId && row.targetMessageId == targetMessageId }
-        }
-    }
-
     override suspend fun buildSyncRequest(syncId: SyncId): SyncPayload.Request? {
         // Snapshot under lock, then build outside it: frontierOf is caller
         // code and must never run under this mutex (non-reentrant).
@@ -178,6 +172,7 @@ internal class RecordingSyncRouter {
     val started = mutableListOf<Pair<SyncId, Instant>>()
     val reopened = mutableListOf<Pair<SyncId, AccountId>>()
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
+    val ended = mutableListOf<SyncId>()
 
     val messages: MessageCarrier = object : NoopMessageCarrier() {
         override val incomingMessages: Flow<DagPayload> = MutableSharedFlow()
@@ -187,6 +182,10 @@ internal class RecordingSyncRouter {
 
         override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) {
             started += syncId to firstAttemptAt
+        }
+
+        override suspend fun endSync(syncId: SyncId) {
+            ended += syncId
         }
 
         override suspend fun reopenSync(syncId: SyncId, account: AccountId) {

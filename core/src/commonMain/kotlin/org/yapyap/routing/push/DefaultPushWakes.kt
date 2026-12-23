@@ -133,7 +133,7 @@ internal class DefaultPushWakes(
 
     private val busyFlow = MutableStateFlow(false)
 
-    /** Whether a wake waits for its first try or is being tried ([NodeActivity.wakeOwed]). */
+    /** Whether a wake waits for its first try or is being tried ([NodeActivity.delivering]). */
     val busy: StateFlow<Boolean> = busyFlow.asStateFlow()
 
     /**
@@ -201,8 +201,11 @@ internal class DefaultPushWakes(
             Event.Started -> rows.targetsOwedWakes().forEach { file(WakeKey(it, WakeKind.MESSAGE), Instant.DISTANT_FUTURE) }
             is Event.Doubtful -> onDoubtful(event.delivery, scope)
             is Event.DesktopSilent -> {
-                if (!isAwake(event.delivery.target)) owe(event.delivery)
-                changing { awaitingDesktop.remove(event.delivery.packetId) }
+                try {
+                    if (!isAwake(event.delivery.target)) owe(event.delivery)
+                } finally {
+                    changing { awaitingDesktop.remove(event.delivery.packetId) }
+                }
             }
 
             is Event.Deferred -> onDeferred(event.phone, event.messageId, scope)
@@ -213,8 +216,11 @@ internal class DefaultPushWakes(
                     if (awake) messages?.remove(event.messageId)
                     messages?.containsKey(event.messageId) == true
                 }
-                if (owed) file(WakeKey(event.phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
-                changing { deferredAwaitingDesktop.remove(event.phone to event.messageId) }
+                try {
+                    if (owed) file(WakeKey(event.phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE)
+                } finally {
+                    changing { deferredAwaitingDesktop.remove(event.phone to event.messageId) }
+                }
             }
 
             is Event.Confirmed -> onConfirmed(event.device, event.messageId)
@@ -370,12 +376,20 @@ internal class DefaultPushWakes(
 
             override suspend fun recordAttempt(id: WakeKey, nextAttemptAt: Instant) {
                 rowsInMemory.recordAttempt(id, nextAttemptAt)
-                changing { wakes[id]?.tried = true }
+                changing {
+                    val wake = wakes[id] ?: return@changing
+                    wake.tried = true
+                    // A request that couldn't be queued has no outcome to come.
+                    if (!wake.underWay) wake.attempt?.let { attempts.remove(it) }
+                }
             }
 
             override suspend fun setWaiting(id: WakeKey, device: PeerId, until: Instant) {
                 rowsInMemory.setWaiting(id, device, until)
+                // Looked at when the wait ends, not when the backoff does.
+                rowsInMemory.postpone(id, until)
                 changing { wakes[id]?.arriving = true }
+                core.wake()
             }
 
             override suspend fun clearWaiting(id: WakeKey) {
@@ -481,7 +495,7 @@ internal class DefaultPushWakes(
         }
 
         override suspend fun resolveOutcome(outcome: OutboxOutcome): WakeKey? =
-            changing { attempts.remove(outcome.packetId) }
+            changing { attempts.remove(outcome.packetId)?.also { wakes[it]?.tried = true } }
 
         override suspend fun onSuccess(id: WakeKey, device: PeerId): SuccessAction {
             val config = ctx.routerConfig.value

@@ -69,10 +69,7 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         )
         .build()
 
-    /** Built on Android 12+ only: its type does not exist before. */
-    private val routeListener by lazy {
-        AudioManager.OnCommunicationDeviceChangedListener { device -> followRoute(device) }
-    }
+    private val routeListener = AudioManager.OnCommunicationDeviceChangedListener { device -> followRoute(device) }
 
     private val audioModule: JavaAudioDeviceModule = run {
         initializeWebRtc(this.context)
@@ -240,9 +237,8 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     }
 
     /** The outputs a call can use now, one per route and device. */
-    private fun outputs(): List<MediaDevice> {
-        return audioManager.availableCommunicationDevices.mapNotNull { it.toOutput() }.distinctBy { it.id }
-    }
+    private fun outputs(): List<MediaDevice> =
+        audioManager.availableCommunicationDevices.mapNotNull { it.toOutput() }.distinctBy { it.id }
 
     /** Enters call audio and routes to the chosen output when playout starts; hands both back when it stops. */
     private inner class PlayoutRoute : JavaAudioDeviceModule.AudioTrackStateCallback {

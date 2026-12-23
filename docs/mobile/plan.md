@@ -215,8 +215,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `JavaAudioDeviceModule` with phone AEC/NS where available; voice only, no video/screen/desktop audio, no voice
   detector. Since M3 it is the **single owner of call audio mode, focus, routing and proximity lock**, entered on
   first microphone/playout start and left when the last stops (`CallAudioTracker` pure ref-count class +
-  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication devices (API 31+) or
-  speakerphone/SCO (older); `active` is unused on Android (routing follows playout callbacks). `openMic` disposes
+  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication devices; `active` is unused on Android (routing follows playout callbacks). `openMic` disposes
   partial native objects on failure; late callbacks after `close()` are guarded.
 - Device tests (`core/src/androidDeviceTest`, 18): keyring (including AAD binding), SQLCipher driver,
   `AndroidFileAccess`, network monitor, transceiver sender. **All 18 pass on `tablet_test` API 31 via

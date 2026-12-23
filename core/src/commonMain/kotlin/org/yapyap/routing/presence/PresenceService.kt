@@ -40,9 +40,9 @@ internal class PresenceService(
     /** Every transport's keeper; [announceOnline] clears their backoff. */
     private val linkKeepers: List<LinkKeeper>,
     private val pingProvider: PingProvider,
-    /** The message pull path's and the push wakes' share of [activity]. */
+    /** The message pull path's share, and the outbox's with the push wakes', of [activity]. */
     private val syncing: Flow<Boolean>,
-    private val wakeOwed: Flow<Boolean>,
+    private val delivering: Flow<Boolean>,
 ) : Presence, RouterService {
 
     // Account-level by design: the resolver maps each online device to its account here, so
@@ -82,7 +82,7 @@ internal class PresenceService(
             ctx.webRtcTransport.reachability.collect { directLinkStatusFlow.value = directLinkStatus(it) }
         },
         scope.launch {
-            combine(ctx.peerLinks.linked, ctx.userTraffic.lastAt, syncing, wakeOwed, ::NodeActivity)
+            combine(ctx.peerLinks.linked, ctx.userTraffic.lastAt, syncing, delivering, ::NodeActivity)
                 .collect { activityFlow.value = it }
         },
     )

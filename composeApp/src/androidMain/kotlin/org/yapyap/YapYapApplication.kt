@@ -65,7 +65,7 @@ abstract class YapYapApplication : Application() {
             store = PushRegistrationFile(Path(noBackupFilesDir.absolutePath)),
             prefs = session.prefsController.prefs.map { it.activePush() }.distinctUntilChanged(),
         )
-        // Before onCreate returns: an FCM push that started this process is delivered right after it (P0).
+        // Before onCreate returns: an FCM push that started this process is delivered right after it.
         push.initOnColdStart()
         push.start(session.orchestratorFlow)
         background = BackgroundRunner(

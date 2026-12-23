@@ -65,5 +65,5 @@ class IdleTimer(private val times: IdleTimes, private val timeSource: TimeSource
         return minOf(untilGivenUp, times.idle - changedAt.elapsedNow())
     }
 
-    private val IdleInputs.held: Boolean get() = activity.syncing || activity.wakeOwed
+    private val IdleInputs.held: Boolean get() = activity.syncing || activity.delivering
 }
