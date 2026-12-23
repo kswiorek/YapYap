@@ -1,0 +1,326 @@
+diff --git a/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/global/DefaultGlobalEventProjectorTest.kt b/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/global/DefaultGlobalEventProjectorTest.kt
+--- a/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/global/DefaultGlobalEventProjectorTest.kt
++++ b/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/global/DefaultGlobalEventProjectorTest.kt
+@@ -79,6 +79,10 @@
+ import kotlin.test.assertTrue
+ import kotlin.time.Instant
+ import kotlin.uuid.Uuid
++import kotlinx.coroutines.Job
++import org.yapyap.orchestrator.fold.graph.ancestorClosures
++import org.yapyap.orchestrator.fold.graph.canonicalOrder
++import org.yapyap.orchestrator.fold.graph.childAdjacency
+ 
+ private class TestAccount(
+     val accountId: AccountId,
+@@ -316,7 +320,7 @@
+     private val identityReader = object : IdentityReader by identityRepo {
+         override suspend fun isLocalAccountAdmin(): Boolean = identities.admin
+     }
+-    private val engine = DefaultDagEngine(
++    val engine = DefaultDagEngine(
+         messageRepository = messageRepo,
+         causalHoldRepository = FakeCausalHoldRepository(messageRepo),
+         roomRepository = roomRepo,
+@@ -2921,3 +2925,268 @@
+         )
+     }
+ }
++
++/**
++ * Weaknesses of the current fold (docs/fold/alternatives.md, section 2). Every test asserts the BAD outcome, so a
++ * passing test means the weakness is there. Each one runs [RUNS] times with fresh keys and ids, and every injected
++ * event goes through the real `ingest`.
++ */
++@OptIn(ExperimentalCoroutinesApi::class)
++class CurrentFoldWeaknessesTest {
++
++    @Test
++    fun removedAdmin_answersWithAnOlderRemoval_isBackAndItsRemoverIsGone() = everyTime {
++        val (a, da) = h.secondAdminAccount()
++        val (b, db) = h.secondAdminAccount()
++        runCurrent()
++        removeDeviceAs(db, da, at = 13_000L)
++        forge(da, 12_000L, GlobalEventPayload.RemoveAccount(b.accountId, null))
++        active(da) && h.identityRepo.isAccountAdmin(a.accountId) && !active(b)
++    }
++
++    @Test
++    fun oneAdmin_answersTheTwoThatRemovedIt_beatsBoth() = everyTime {
++        val (a, da) = h.secondAdminAccount()
++        val (b, db) = h.secondAdminAccount()
++        val (c, dc) = h.secondAdminAccount()
++        runCurrent()
++        removeDeviceAs(db, da, at = 13_000L)
++        removeDeviceAs(dc, da, at = 13_100L)
++        forge(da, 12_000L, GlobalEventPayload.RemoveAccount(b.accountId, null))
++        forge(da, 12_001L, GlobalEventPayload.RemoveAccount(c.accountId, null))
++        active(da) && h.identityRepo.isAccountAdmin(a.accountId) && !active(b) && !active(c)
++    }
++
++    @Test
++    fun removedAdmin_answersWithOlderBans_takesEveryNonOwnerDeviceDown() = everyTime {
++        val (_, da) = h.secondAdminAccount()
++        val (_, db) = h.secondAdminAccount()
++        val (_, dc) = h.secondAdminAccount()
++        val (_, m1) = h.sponsoredMember("m1")
++        val (_, m2) = h.sponsoredMember("m2")
++        runCurrent()
++        removeDeviceAs(db, da, at = 13_000L)
++        val victims = listOf(db, dc, m1, m2)
++        check(victims.all { active(it) })
++        victims.forEachIndexed { i, v -> forge(da, 12_000L + i, GlobalEventPayload.RemoveDevice(v.deviceId)) }
++        victims.none { active(it) }
++    }
++
++    @Test
++    fun adminRemovedByTheOwner_withAnyOlderEvent_stillAppointsAnAdmin() = everyTime {
++        val (a, da) = h.secondAdminAccount()
++        val (puppet, _) = h.sponsoredMember("puppet")
++        runCurrent()
++        rotatePreKey(da, at = 11_500L)
++        removeAccountAsOwner(a, at = 13_000L)
++        check(!h.identityRepo.isAccountAdmin(puppet.accountId))
++        forge(da, 12_000L, GlobalEventPayload.GrantAdmin(puppet.accountId))
++        h.identityRepo.isAccountAdmin(puppet.accountId)
++    }
++
++    @Test
++    fun formerOwnersKey_signsAnOlderHandover_takesTheNetworkBack() = everyTime {
++        h.tickTo(11_000L)
++        val (successor, _) = h.sponsoredMember("successor")
++        val (puppet, _) = h.sponsoredMember("puppet")
++        runCurrent()
++        h.become(h.oldPhone, admin = true)
++        h.tickTo(13_000L)
++        h.projector.publishRemoveAccount(h.account.accountId, successor.accountId)
++        runCurrent()
++        check(h.identityRepo.isAccountOwner(successor.accountId))
++        forge(h.oldPhone, 12_000L, GlobalEventPayload.RemoveAccount(h.account.accountId, puppet.accountId))
++        h.identityRepo.isAccountOwner(puppet.accountId) && !h.identityRepo.isAccountOwner(successor.accountId)
++    }
++
++    /** Nobody attacks here until the last step: the loop already swings after the honest removal. */
++    @Test
++    fun honestRemoval_ofAnAccountThatWroteAnything_swingsAndLetsItAddADevice() = everyTime {
++        val (a, da) = h.secondAdminAccount()
++        runCurrent()
++        rotatePreKey(da, at = 11_500L)
++        check(!swings())
++        removeAccountAsOwner(a, at = 13_000L)
++        val swings = swings()
++        val fresh = newDevice(h.crypto, a, "fresh")
++        forge(da, 14_000L, addDeviceBranch1(a, fresh), h.frontier())
++        swings && active(fresh) && !active(a)
++    }
++
++    @Test
++    fun oneEventOfAStranger_namingTheGenesisAccount_freezesTheControlRoom() = everyTime {
++        val (_, db) = h.secondAdminAccount()
++        runCurrent()
++        val evil = newDevice(h.crypto, h.account, "evil")
++        forge(evil, 1L, addDeviceBranch1(h.account, evil))
++        h.become(h.oldPhone, admin = true)
++        h.tickTo(13_000L)
++        runCatching { h.projector.publishRemoveDevice(db.deviceId) }.exceptionOrNull() is DagException.FrontierUnavailable
++    }
++
++    @Test
++    fun aStrangersRoot_withMoreEventsBelowIt_ownsTheNetwork() = everyTime {
++        h.secondAdminAccount()
++        runCurrent()
++        val honest = h.messageRepo.findAllInRoom(RoomId.GLOBAL).size
++        val evil = newAccount(h.crypto, "evil")
++        val device = newDevice(h.crypto, evil, "evil-device")
++        val root = globalNode(h.crypto, device, emptyList(), epochSeconds(20_000L), addAccountEvent(evil))
++        deliver(root)
++        var tip = forge(device, 20_001L, addDeviceKeyed(h.crypto, evil, device), listOf(root.messageId))
++        repeat(honest) { i ->
++            tip = forge(device, 20_002L + i, GlobalEventPayload.GrantAdmin(evil.accountId), listOf(tip.messageId))
++        }
++        h.identityRepo.isAccountOwner(evil.accountId)
++    }
++
++    @Test
++    fun oneIdWithTwoContents_arrivingInDifferentOrder_splitsTwoDevicesForGood() = everyTime {
++        val (_, da) = h.secondAdminAccount()
++        val (p, _) = h.sponsoredMember("p")
++        val (q, _) = h.sponsoredMember("q")
++        runCurrent()
++        val other = secondDevice()
++        h.messageRepo.findAllInRoom(RoomId.GLOBAL).forEach { other.deliver(it.payload) }
++        runCurrent()
++        val id = MessageId(Uuid.random())
++        val parents = h.frontier()
++        suspend fun twin(target: TestAccount): DagPayload {
++            val event = GlobalEventPayload.GrantAdmin(target.accountId).encode()
++            val node = DagPayload.GlobalEvent(id, da.account.accountId, da.deviceId, parents, epochSeconds(14_000L), event)
++            return node.withSignature(
++                h.crypto.signDetached(SigningPrivateKey(da.signingPrivate), node.encodeForAuthorSigning()),
++            )
++        }
++        val first = twin(p)
++        val second = twin(q)
++        listOf(first, second).forEach { deliver(it) }
++        listOf(second, first).forEach { other.deliver(it) }
++        runCurrent()
++        h.identityRepo.isAccountAdmin(p.accountId) && !h.identityRepo.isAccountAdmin(q.accountId) &&
++            !other.h.identityRepo.isAccountAdmin(p.accountId) && other.h.identityRepo.isAccountAdmin(q.accountId)
++    }
++
++    /** By design: what the owner slot is meant to repair, and nobody can once the owner is lost. */
++    @Test
++    fun oneAdmin_withoutAReachableOwner_removesAllOthers() = everyTime {
++        val (a, da) = h.secondAdminAccount()
++        val (b, _) = h.secondAdminAccount()
++        val (c, _) = h.secondAdminAccount()
++        runCurrent()
++        h.become(da, admin = true)
++        h.tickTo(13_000L)
++        h.projector.publishRemoveAccount(b.accountId)
++        h.projector.publishRemoveAccount(c.accountId)
++        runCurrent()
++        h.identityRepo.isAccountAdmin(a.accountId) && !active(b) && !active(c)
++    }
++
++    private fun everyTime(attack: suspend Attack.() -> Boolean) = runTest {
++        var hits = 0
++        repeat(RUNS) {
++            val crypto = DefaultCryptoProvider()
++            val account = newAccount(crypto, "genesis-user")
++            val h = Harness(crypto, account, newDevice(crypto, account, "old-phone"))
++            val job = Job(backgroundScope.coroutineContext[Job])
++            val network = Attack(this, CoroutineScope(backgroundScope.coroutineContext + job), h)
++            h.genesis()
++            runCurrent()
++            if (network.attack()) hits++
++            job.cancel()
++            runCurrent()
++        }
++        assertEquals(RUNS, hits)
++    }
++
++    /** One device of an honest network, and what an attacker or an admin does to it. */
++    private class Attack(private val test: TestScope, private val scope: CoroutineScope, val h: Harness) {
++        init {
++            h.startIn(scope)
++        }
++
++        fun runCurrent() = test.runCurrent()
++
++        /** Another device of the founder with an empty store. */
++        fun secondDevice() = Attack(test, scope, Harness(h.crypto, h.account, h.oldPhone))
++
++        suspend fun deliver(node: DagPayload) {
++            h.engine.ingest(node)?.let { h.pipeline.emit(it) }
++        }
++
++        /** Signs [event] with a time of the attacker's choice, by default right below the root, and delivers it. */
++        suspend fun forge(
++            author: TestDevice,
++            at: Long,
++            event: GlobalEventPayload,
++            parents: List<MessageId>? = null,
++        ): DagPayload {
++            val node = globalNode(h.crypto, author, parents ?: listOf(h.rootId()), epochSeconds(at), event)
++            deliver(node)
++            runCurrent()
++            return node
++        }
++
++        suspend fun removeDeviceAs(admin: TestDevice, target: TestDevice, at: Long) {
++            h.become(admin, admin = true)
++            h.tickTo(at)
++            h.projector.publishRemoveDevice(target.deviceId)
++            runCurrent()
++            check(!active(target))
++        }
++
++        suspend fun removeAccountAsOwner(target: TestAccount, at: Long) {
++            h.become(h.oldPhone, admin = true)
++            h.tickTo(at)
++            h.projector.publishRemoveAccount(target.accountId)
++            runCurrent()
++            check(!active(target))
++        }
++
++        /** What every device publishes about once a month. */
++        suspend fun rotatePreKey(device: TestDevice, at: Long) {
++            val key = h.crypto.generateEncryptionKeyPair().publicKey.bytes
++            val signature = h.crypto.signDetached(SigningPrivateKey(device.signingPrivate), key)
++            forge(device, at, GlobalEventPayload.SetSignedPreKey(key, signature), h.frontier())
++        }
++
++        suspend fun active(account: TestAccount) =
++            h.identityRepo.getAccountStatus(account.accountId) == IdentityStatus.ACTIVE
++
++        suspend fun active(device: TestDevice) =
++            h.identityRepo.getDeviceStatus(device.deviceId) == IdentityStatus.ACTIVE
++
++        /** Runs the pure fold over the stored events: does the restart loop swing? */
++        suspend fun swings(): Boolean {
++            val byId = h.messageRepo.findAllInRoom(RoomId.GLOBAL).associateBy { it.payload.messageId }
++            val nodes = byId.mapValues { (id, row) ->
++                val node = row.payload as DagPayload.GlobalEvent
++                FoldNode(
++                    id = id, event = node.decodeEvent(), senderAccountId = node.senderAccountId,
++                    authorDeviceId = node.authorDeviceId, prevIds = node.prevIds,
++                    authorSignature = node.authorSignature, signingBytes = node.encodeForAuthorSigning(),
++                    derivationOk = true, unsupported = false,
++                )
++            }
++            val verify = object : FoldCrypto {
++                override suspend fun verifyAuthor(key: ByteArray, msg: ByteArray, sig: ByteArray) =
++                    h.crypto.verifyDetached(SigningPublicKey(key), msg, sig)
++
++                override suspend fun verifyBinding(key: ByteArray, binding: ByteArray, sig: ByteArray) =
++                    h.crypto.verifyDetached(SigningPublicKey(key), binding, sig)
++            }
++            var swung = false
++            foldToFixpoint(
++                canonicalOrder(byId, childAdjacency(byId)), nodes, ancestorClosures(byId), byId.keys,
++                GenesisInfo(h.rootId(), h.account.accountId),
++                GenesisKey(h.oldPhone.deviceId, h.oldPhone.signingPublic), verify,
++                onOscillation = { swung = true },
++            )
++            return swung
++        }
++    }
++
++    private companion object {
++        const val RUNS = 40
++    }
++}
+diff --git a/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/room/RoomFoldTest.kt b/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/room/RoomFoldTest.kt
+--- a/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/room/RoomFoldTest.kt
++++ b/core/src/commonTest/kotlin/org/yapyap/orchestrator/fold/room/RoomFoldTest.kt
+@@ -2369,3 +2369,30 @@
+ private fun meta(key: String, value: String?): MetadataEntry = MetadataEntry(key, value)
+ 
+ private fun mediaRef(): MediaRef = MediaRef(FileId("a".repeat(64)), "image/png", 10L, null)
++
++/** The same weaknesses in the room fold (docs/fold/alternatives.md, section 2). Every test asserts the BAD outcome. */
++class CurrentRoomFoldWeaknessesTest {
++
++    @Test
++    fun formerRoomOwnersKey_signsAnOlderHandover_takesTheRoomBack() {
++        val w = WorldBuilder()
++        val g = w.genesis(members = listOf(TAdmin, TMember))
++        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TMember), prevIds = listOf(g.nodeId)) // forged, sorts first
++        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TAdmin), prevIds = listOf(g.nodeId)) // the real one
++        assertEquals(TMember, w.fold(g).output.ownerAccountId)
++    }
++
++    @Test
++    fun bannedRoomAdmin_answersTheTwoThatBannedIt_beatsBoth() {
++        val w = WorldBuilder()
++        val g = w.genesis(members = listOf(TAdmin, TAdminB, TMember, TOutsider))
++        listOf(TAdmin, TAdminB, TMember).forEach { w.emit(TOwner, RoomEventPayload.AddAdmin(it)) }
++        val before = w.order.toList()
++        listOf(TAdmin, TAdminB, TOutsider).forEach { w.emit(TMember, RoomEventPayload.MemberBan(it), prevIds = before) }
++        listOf(TAdmin, TAdminB).forEach { w.emit(it, RoomEventPayload.MemberBan(TMember), prevIds = before) }
++        val members = w.fold(g).output.members
++        assertEquals(RoomMemberRole.ADMIN, members[TMember]?.role)
++        assertEquals(RoomMemberStatus.ACTIVE, members[TMember]?.status)
++        listOf(TAdmin, TAdminB, TOutsider).forEach { assertEquals(RoomMemberStatus.BANNED, members[it]?.status) }
++    }
++}
