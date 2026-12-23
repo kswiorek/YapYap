@@ -181,34 +181,26 @@ class LargeFileServiceTest {
         bLocal: PeerId,
         b: RecordingWebRtcTransport,
     ) = launch {
-        var aSent = 0
-        var bSent = 0
-        var aClosed = 0
-        var bClosed = 0
         while (true) {
             delay(10.milliseconds)
-            val aSends = a.sendFileFrameCalls.toList()
-            while (aSent < aSends.size) {
-                val (channel, payload) = aSends[aSent++]
+            while (true) {
+                val (channel, payload) = a.sentFileFrames.tryReceive().getOrNull() ?: break
                 val forB = WebRtcFileFrame(FileChannelId(peer = aLocal, label = channel.label), payload)
                 while (!b.tryEmitFileFrame(forB)) delay(5.milliseconds)
             }
-            val bSends = b.sendFileFrameCalls.toList()
-            while (bSent < bSends.size) {
-                val (channel, payload) = bSends[bSent++]
+            while (true) {
+                val (channel, payload) = b.sentFileFrames.tryReceive().getOrNull() ?: break
                 val forA = WebRtcFileFrame(FileChannelId(peer = bLocal, label = channel.label), payload)
                 while (!a.tryEmitFileFrame(forA)) delay(5.milliseconds)
             }
-            val aCloses = a.closeFileChannelCalls.toList()
-            while (aClosed < aCloses.size) {
-                val channel = aCloses[aClosed++]
+            while (true) {
+                val channel = a.closedFileChannels.tryReceive().getOrNull() ?: break
                 b.tryEmitFileChannelEvent(
                     WebRtcFileChannelEvent.Removed(FileChannelId(peer = aLocal, label = channel.label))
                 )
             }
-            val bCloses = b.closeFileChannelCalls.toList()
-            while (bClosed < bCloses.size) {
-                val channel = bCloses[bClosed++]
+            while (true) {
+                val channel = b.closedFileChannels.tryReceive().getOrNull() ?: break
                 a.tryEmitFileChannelEvent(
                     WebRtcFileChannelEvent.Removed(FileChannelId(peer = bLocal, label = channel.label))
                 )

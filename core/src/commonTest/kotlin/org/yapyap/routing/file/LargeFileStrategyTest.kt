@@ -302,15 +302,10 @@ class LargeFileStrategyTest {
         // Channels are per-side (peer = remote); the peer sees the same label with
         // peer = sender. Translate on every hop.
         jobs += scope.launch {
-            var requesterSent = 0
-            val holderSent = mutableMapOf<PeerId, Int>()
-            var requesterClosed = 0
-            val holderClosed = mutableMapOf<PeerId, Int>()
             while (true) {
                 delay(10.milliseconds)
-                val reqSends = requesterWebRtc.sendFileFrameCalls.toList()
-                while (requesterSent < reqSends.size) {
-                    val (channel, payload) = reqSends[requesterSent++]
+                while (true) {
+                    val (channel, payload) = requesterWebRtc.sentFileFrames.tryReceive().getOrNull() ?: break
                     val holderTransport = holderTransports[channel.peer] ?: continue
                     val forHolder = WebRtcFileFrame(
                         FileChannelId(peer = localDevice, label = channel.label),
@@ -319,32 +314,25 @@ class LargeFileStrategyTest {
                     while (!holderTransport.tryEmitFileFrame(forHolder)) delay(5.milliseconds)
                 }
                 for ((device, transport) in holderTransports) {
-                    val sends = transport.sendFileFrameCalls.toList()
-                    var done = holderSent.getOrElse(device) { 0 }
-                    while (done < sends.size) {
-                        val (channel, payload) = sends[done++]
+                    while (true) {
+                        val (channel, payload) = transport.sentFileFrames.tryReceive().getOrNull() ?: break
                         val forRequester = WebRtcFileFrame(
                             FileChannelId(peer = device, label = channel.label),
                             payload,
                         )
                         while (!requesterWebRtc.tryEmitFileFrame(forRequester)) delay(5.milliseconds)
                     }
-                    holderSent[device] = done
-                    val closes = transport.closeFileChannelCalls.toList()
-                    var closedDone = holderClosed.getOrElse(device) { 0 }
-                    while (closedDone < closes.size) {
-                        val channel = closes[closedDone++]
+                    while (true) {
+                        val channel = transport.closedFileChannels.tryReceive().getOrNull() ?: break
                         requesterWebRtc.tryEmitFileChannelEvent(
                             WebRtcFileChannelEvent.Removed(
                                 FileChannelId(peer = device, label = channel.label)
                             )
                         )
                     }
-                    holderClosed[device] = closedDone
                 }
-                val reqCloses = requesterWebRtc.closeFileChannelCalls.toList()
-                while (requesterClosed < reqCloses.size) {
-                    val channel = reqCloses[requesterClosed++]
+                while (true) {
+                    val channel = requesterWebRtc.closedFileChannels.tryReceive().getOrNull() ?: break
                     holderTransports[channel.peer]?.tryEmitFileChannelEvent(
                         WebRtcFileChannelEvent.Removed(
                             FileChannelId(peer = localDevice, label = channel.label)
@@ -361,8 +349,9 @@ class LargeFileStrategyTest {
                     delay(10.milliseconds)
                     for (peer in requesterWebRtc.openSessionCalls.toList()) {
                         if (simulated.add(peer)) {
-                            requesterWebRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
+                            // The channel first, as in the real backend: CONNECTED means it is open already.
                             requesterWebRtc.simulateEnvelopeChannelOpen(peer)
+                            requesterWebRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
                         }
                     }
                 }

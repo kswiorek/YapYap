@@ -381,8 +381,9 @@ class FileLargePullTwoRouterTest {
                 if (!simulateSession) continue
                 for (peer in bob.webRtc.openSessionCalls.toList()) {
                     if (simulated.add(peer)) {
-                        bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
+                        // The channel first, as in the real backend: CONNECTED means it is open already.
                         bob.webRtc.simulateEnvelopeChannelOpen(peer)
+                        bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
                     }
                 }
             }
