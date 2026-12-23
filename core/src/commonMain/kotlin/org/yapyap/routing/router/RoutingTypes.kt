@@ -351,6 +351,8 @@ internal class RoutingContext(
         mapOf(RouterTransport.WEBRTC to webRtcTransport, RouterTransport.TOR to torPeers),
     )
 
+    val userTraffic: UserTraffic = UserTraffic(clock)
+
     /**
      * A new envelope from this device to [target], signed as its hop (every envelope we send,
      * relay forwards included, is signed by us). [expiresAt] is the content's: a forward copies

@@ -35,7 +35,9 @@ import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeFilePorts
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
@@ -44,6 +46,7 @@ import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.routing.router.outboxProcessorUnderTest
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeClock
@@ -62,8 +65,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Large request path, routing side: the fetch strategy opens a WebRTC
@@ -269,6 +270,7 @@ class LargeFileStrategyTest {
             routerConfig = configFlow,
             fileLimits = fileLimits,
             events = events,
+            userTraffic = UserTraffic(clock),
             clock = clock,
         )
         val processor = FilePullProcessor(
@@ -296,6 +298,7 @@ class LargeFileStrategyTest {
                 routerConfig = configFlow,
                 fileLimits = fileLimits,
                 events = holderEvents,
+                userTraffic = UserTraffic(clock),
                 clock = clock,
             )
         }

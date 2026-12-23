@@ -1,9 +1,9 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -46,6 +46,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.routing.router.NodeActivity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -153,6 +154,7 @@ class RoomsControllerTest {
             override val media: Media get() = error(UNUSED)
             override val push: PushService get() = error(UNUSED)
             override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
+            override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }

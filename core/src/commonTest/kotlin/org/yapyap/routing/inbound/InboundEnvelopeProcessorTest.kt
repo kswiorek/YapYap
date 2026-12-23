@@ -1,7 +1,7 @@
 package org.yapyap.routing.inbound
 
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.testTransportLimits
@@ -30,6 +30,7 @@ import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.routing.router.outboxProcessorUnderTest
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeClock
@@ -39,35 +40,38 @@ import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
 
-/** [InboundHandleResult.Later]: the answer waits for the work, inbound handling doesn't, and a repeat gets none. */
-class InboundLaterAnswerTest {
+class InboundEnvelopeProcessorTest {
 
     private val localDevice = PeerId("later-local-device")
     private val remoteDevice = PeerId("later-remote-device")
     private val remoteAccount = AccountId("later-remote-account")
     private val now = epochSeconds(10_000L)
 
-    /** The processor over [work], which a [InboundHandleResult.Later] waits for. */
-    private inner class Rig {
+    private fun packet(type: PacketType) = BinaryEnvelope(
+        packetId = Uuid.random(),
+        packetType = type,
+        dispositionRequested = true,
+        createdAt = now,
+        expiresAt = now + 1.hours,
+        source = remoteDevice,
+        target = localDevice,
+        routingHeader = byteArrayOf(1, 2, 3),
+        content = ByteArray(0),
+        signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+    )
+
+    /** The processor with every packet handled as [result]: later, once [work] is done, unless it is given. */
+    private inner class Rig(result: InboundHandleResult? = null) {
         val work = CompletableDeferred<InboundHandleResult>()
+        val userTraffic: UserTraffic
         private val tor = RecordingTorTransport()
         val processor: InboundEnvelopeProcessor
-        val inbound = BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = now,
-            expiresAt = now + 1.hours,
-            source = remoteDevice,
-            target = localDevice,
-            routingHeader = byteArrayOf(1, 2, 3),
-            content = ByteArray(0),
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
+        val inbound = packet(PacketType.MESSAGE)
 
         init {
             val clock = FakeClock(now)
@@ -96,6 +100,7 @@ class InboundLaterAnswerTest {
                 clock = clock,
                 routerConfig = config,
             )
+            userTraffic = ctx.userTraffic
             val dedup = InMemoryPacketDeduplicator()
             val dispatcher = EnvelopeDispatcher(ctx)
             val policy = LinkPreferencePolicy(config)
@@ -107,14 +112,14 @@ class InboundLaterAnswerTest {
                 routerConfig = config.value,
             )
             val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
-            val handler = InboundEnvelopeHandler { InboundHandleResult.Later { work.await() } }
+            val handler = InboundEnvelopeHandler { result ?: InboundHandleResult.Later { work.await() } }
             val availability = PeerAvailabilityRegistry(clock, config, FakePeerAvailabilityStore())
             processor = InboundEnvelopeProcessor(
                 ctx = ctx,
                 systemSender = systemSender,
                 routes = identity,
                 packetDeduplicator = dedup,
-                handlers = mapOf(PacketType.MESSAGE to handler),
+                handlers = mapOf(PacketType.MESSAGE to handler, PacketType.SYSTEM to handler),
                 outboxProcessor = outboxProcessor,
                 peerAvailabilityRegistry = availability,
                 pingProvider = PingProvider(
@@ -165,5 +170,25 @@ class InboundLaterAnswerTest {
         runCurrent()
 
         assertIs<SystemPayload.PacketNack>(r.answers().single(), "not acknowledged as a repeat")
+    }
+
+    @Test
+    fun handle_messageCountsAsTraffic_aSystemPacketDoesNot() = runTest {
+        val r = Rig(InboundHandleResult.Success())
+
+        r.processor.handle(packet(PacketType.SYSTEM), RouterTransport.TOR)
+        assertNull(r.userTraffic.lastAt.value)
+
+        r.processor.handle(r.inbound, RouterTransport.TOR)
+        assertEquals(now, r.userTraffic.lastAt.value)
+    }
+
+    @Test
+    fun handle_rejectedMessage_doesNotCountAsTraffic() = runTest {
+        val r = Rig(InboundHandleResult.Rejected(PacketNackReason.DECLINED))
+
+        r.processor.handle(r.inbound, RouterTransport.TOR)
+
+        assertNull(r.userTraffic.lastAt.value)
     }
 }

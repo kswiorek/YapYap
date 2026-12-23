@@ -14,8 +14,8 @@ class YapFirebaseMessagingService : FirebaseMessagingService() {
     private val app get() = application as YapYapApplication
 
     /**
-     * FCM sends a high-priority message as normal when the app's high-priority messages have not led to a
-     * notification, and then gives it no foreground-service start: the two priorities show that.
+     * FCM sends a high-priority message as normal, and so later in Doze, when the app's high-priority messages have not
+     * led to a notification: the two priorities show that.
      */
     override fun onMessageReceived(message: RemoteMessage) {
         val handling = app.background.onPushWake()
@@ -24,6 +24,11 @@ class YapFirebaseMessagingService : FirebaseMessagingService() {
             "Push wake through FCM: $handling; delivered at " +
                 "${priority(message.priority)} priority, sent at ${priority(message.originalPriority)}",
         )
+    }
+
+    /** FCM dropped wakes it had stored for too long, or too many: something may be waiting. */
+    override fun onDeletedMessages() {
+        Log.i(TAG, "FCM dropped stored push wakes: ${app.background.onPushWake()}")
     }
 
     /** The token is a capability and is never logged. Deprecated with the token flow ([PlayFcmBridge] says why). */

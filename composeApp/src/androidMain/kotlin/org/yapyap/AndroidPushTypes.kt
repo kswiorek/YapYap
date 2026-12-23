@@ -11,14 +11,11 @@ enum class PushWakeHandling {
     /** The app is on screen with its node running, so nothing waits for a sync. */
     IGNORED,
 
-    /** A wake window was open already; it now ends a full window after this wake. */
+    /** A wake's run is going already; its timer starts again. */
     EXTENDED,
 
-    /** [NodeService] holds the process through a new wake window. */
-    SERVICE,
-
-    /** Android refused [NodeService] a start from the background; an expedited [PushWakeWorker] holds the window. */
-    WORKER,
+    /** An expedited [PushWakeWorker] was asked for. */
+    SCHEDULED,
 
     /** The always-on mode: [NodeService] runs the node, as after a reboot. */
     ALWAYS_ON,

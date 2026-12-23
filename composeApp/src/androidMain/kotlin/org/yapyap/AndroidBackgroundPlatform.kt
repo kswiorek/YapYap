@@ -50,7 +50,7 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
         workManager.cancelUniqueWork(SYNC_WORK)
     }
 
-    /** A linger already queued or running waits for the new deadline. */
+    /** The timer of one already running starts again ([BackgroundRunner]). */
     override fun scheduleLinger() {
         val linger = OneTimeWorkRequestBuilder<LingerWorker>().build()
         workManager.enqueueUniqueWork(LINGER_WORK, ExistingWorkPolicy.KEEP, linger)
@@ -61,16 +61,16 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
     }
 
     /**
-     * Appended: a run still going has already passed the end of its window (the runner asks only then), so the new
-     * one holds the next. Out of the expedited quota it runs as ordinary work, later. The network constraint is what
-     * lifts Doze's network block for the job (`frontend/background-work.md`).
+     * Replacing is safe for a run too: the runner asks only when none has its timer running, so one still going is
+     * already stopping the node. Out of the expedited quota it runs as ordinary work, later. The network constraint is
+     * what lifts Doze's network block for the job (`frontend/background-work.md`).
      */
     override fun scheduleWake() {
         val wake = OneTimeWorkRequestBuilder<PushWakeWorker>()
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setConstraints(withNetwork())
             .build()
-        workManager.enqueueUniqueWork(WAKE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, wake)
+        workManager.enqueueUniqueWork(WAKE_WORK, ExistingWorkPolicy.REPLACE, wake)
     }
 
     /**

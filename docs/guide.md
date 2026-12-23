@@ -537,9 +537,9 @@ Not done yet:
   over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
   session lives in the `Application`, and messages raise notifications that open
   their room. The user picks the background mode: push (the default for a new install: periodic, and a push wake
-  boots the node for a sync window too, held by the `specialUse` foreground service or, where Android refuses that
-  from the background, an expedited WorkManager job), periodic (the node stops a minute after the app leaves the
-  screen, and WorkManager boots it every 15 to 45 minutes for a sync window) or always on (while the node is Running
+  boots the node too, in an expedited WorkManager job without a notification), periodic (off screen the node runs only
+  until it is idle: 30 seconds without traffic a user would miss, by the runtime's `activity`; WorkManager boots it
+  again every 15 to 45 minutes) or always on (while the node is Running
   a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an
   update). Only the push mode registers for push. Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
   on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system

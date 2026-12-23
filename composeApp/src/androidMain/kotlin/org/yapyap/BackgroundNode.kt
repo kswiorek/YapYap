@@ -1,12 +1,17 @@
 package org.yapyap
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.Orchestrator
+import org.yapyap.routing.router.NodeActivity
 
 /** The session's node as [BackgroundRunner] runs it off screen: [SessionBackgroundNode] in the app. */
 interface BackgroundNode {
     /** The session's node; null until something first asks for one. */
     val orchestrators: StateFlow<Orchestrator?>
+
+    /** What the running node is busy with; nothing while none runs. */
+    val activity: Flow<NodeActivity>
 
     /** Boots the node unless it is up or on its way; a node still stopping boots again once it has stopped. */
     suspend fun startIfStopped()

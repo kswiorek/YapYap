@@ -1,10 +1,13 @@
 package org.yapyap.routing.link
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterTransport
+import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionTransport
 import org.yapyap.transport.session.connectedKeys
 import org.yapyap.transport.session.disconnectedKeys
@@ -30,6 +33,11 @@ internal class PeerLinks(
     /** Transports with a usable link to [peer] right now. */
     fun linksOf(peer: PeerId): Set<RouterTransport> =
         transports.filterTo(mutableMapOf()) { (_, sessions) -> sessions.hasSession(peer) }.keys
+
+    /** Whether a link to any peer is usable. */
+    val linked: Flow<Boolean> = combine(transports.values.map { it.sessionStates }) { perTransport ->
+        perTransport.any { states -> states.values.any { it.phase == SessionPhase.CONNECTED } }
+    }.distinctUntilChanged()
 
     /** Every link becoming usable, on any transport (one emission per transition). */
     val linkUps: Flow<PeerLinkUp> = transports

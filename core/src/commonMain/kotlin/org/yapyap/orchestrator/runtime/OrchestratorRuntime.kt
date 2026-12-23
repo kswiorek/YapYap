@@ -69,6 +69,7 @@ import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.Presence
 import kotlin.time.Clock
 
@@ -111,6 +112,9 @@ public interface OrchestratorRuntime {
 
     /** The release newer than this build, once the feed names one; null while there is none or updates are the store's. */
     public val updates: StateFlow<AvailableUpdate?>
+
+    /** What the node is busy with, for a shell that stops it once it is idle. */
+    public val activity: StateFlow<NodeActivity>
     // sync added in a later sprint
 }
 
@@ -158,6 +162,8 @@ internal class DefaultOrchestratorRuntime(
     pushGatewaySetup: PushGatewaySetup,
     pushGateway: LocalPushGateway,
 ) : OrchestratorRuntime {
+
+    override val activity: StateFlow<NodeActivity> = presence.activity
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
 

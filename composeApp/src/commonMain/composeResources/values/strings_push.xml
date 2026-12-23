@@ -86,7 +86,7 @@
     <string name="push_wake_distributor_auto_desc">The one set as this phone's default, or the only one installed</string>
     <string name="push_wake_distributor_none">No UnifiedPush app is installed. Install one, such as ntfy or Sunup, to be woken by push.</string>
     <string name="push_wake_battery">Start at once in the background</string>
-    <string name="push_wake_battery_desc">Lets a UnifiedPush wake start YapYap right away. Without it, a wake may wait for a background job, which Android can put off.</string>
+    <string name="push_wake_battery_desc">Lets every push wake start YapYap right away. Without it, Android may put some of them off.</string>
     <string name="push_wake_battery_allow">Allow</string>
     <string name="push_wake_battery_failed">This phone opened no battery settings</string>
 </resources>

@@ -20,11 +20,7 @@ interface BackgroundPlatform {
 
     fun cancelLinger()
 
-    /**
-     * Asks for an expedited [PushWakeWorker] run with a network, after the one queued or running, if any. Used only
-     * after Android refused [NodeService], which happens from Android 12, where expedited work is a job rather than
-     * a foreground service.
-     */
+    /** Asks for an expedited [PushWakeWorker] run with a network, in place of one asked for before. */
     fun scheduleWake()
 
     /**

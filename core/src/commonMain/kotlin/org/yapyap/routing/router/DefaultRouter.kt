@@ -265,6 +265,8 @@ internal class DefaultRouter(
         peerAvailabilityStore = peerAvailabilityStore,
         linkKeepers = listOf(torLinkKeeper, webRtcLinkKeeper),
         pingProvider = pingProvider,
+        syncing = messageService.syncing,
+        wakeOwed = pushWakes.busy,
     )
 
     private val fileService = FileService(

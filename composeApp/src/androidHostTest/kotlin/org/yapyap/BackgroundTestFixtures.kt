@@ -11,6 +11,7 @@ import org.yapyap.orchestrator.SetupResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.NodeActivity
 
 /** An [Orchestrator] that is only a [state]: the background runner reads nothing else. */
 class FakeOrchestrator : Orchestrator {
@@ -46,6 +47,7 @@ class FakeOrchestrator : Orchestrator {
 class FakeBackgroundNode : BackgroundNode {
     val orchestrator = FakeOrchestrator()
     override val orchestrators = MutableStateFlow<Orchestrator?>(null)
+    override val activity = MutableStateFlow(NodeActivity())
     var boots = 0
         private set
     var stops = 0

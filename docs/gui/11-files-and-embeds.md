@@ -53,7 +53,7 @@ provided through a composition local:
   too: once Coil has the image in its disk cache, `WebImage` checks the cached bytes (`isAnimatedSignature`: a GIF, or a
   WebP whose header sets the animation flag) and Skia plays that same cache entry, so nothing is downloaded twice.
   Android uses Coil's `coil-gif`
-  decoder (`AnimatedImageDecoder` on API 28+, `GifDecoder` below), registered through `addPlatformDecoders()`. iOS
+  decoder (`AnimatedImageDecoder`), registered through `addPlatformDecoders()`. iOS
   draws the first frame only, as the iOS GUI is a stub. Details in §3.4 and §6.3.
 
 ## 3. File state in the GUI

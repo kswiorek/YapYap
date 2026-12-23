@@ -198,6 +198,7 @@ internal fun fileInboundHarness(
         routerConfig = configFlow,
         fileLimits = ctx.fileLimits,
         events = events,
+        userTraffic = ctx.userTraffic,
         clock = clock,
     )
     val requestProcessor = FilePullProcessor(

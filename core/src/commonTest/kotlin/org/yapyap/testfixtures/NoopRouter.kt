@@ -26,6 +26,7 @@ import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.Router
@@ -77,6 +78,7 @@ internal open class NoopPresence : Presence {
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
         MutableStateFlow(LocalTransportStatus.WarmingUp)
     override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNKNOWN)
+    override val activity: StateFlow<NodeActivity> = MutableStateFlow(NodeActivity())
     override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()
     override fun localTorEndpoint(): TorEndpoint = TorEndpoint("local.onion", 80)
     override suspend fun announceOnline() = Unit

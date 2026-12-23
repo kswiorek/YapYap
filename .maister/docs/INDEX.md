@@ -29,7 +29,7 @@ WebRTC health (session repair, reachability probe, flap backoff) is described in
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
 notifications and proper process management: built as P0–P9, then reviewed and redesigned 2026-12-21; the design and
-its phases 0–6 are in `docs/mobile/push-notifications.md`, 0–2 of them built; then owner-led real-phone
+its phases 0–6 are in `docs/mobile/push-notifications.md`, 0–3 of them built; then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -295,7 +295,7 @@ cleaned up, never dropped.
 #### Background Work (`standards/frontend/background-work.md`)
 
 The Android shell's work with the app off screen: a WorkManager request started from the background that needs the
-network (a sync run, a push wake's fallback worker, expedited ones too) declares `NetworkType.CONNECTED`, since Doze
+network (a sync run, a push wake's run, expedited ones too) declares `NetworkType.CONNECTED`, since Doze
 blocks the app's network for a job without one.
 
 #### Resources (`standards/frontend/resources.md`)
@@ -451,7 +451,9 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
+**Last Updated**: 2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle
+(`runtime.activity`, `IdleTimer`), minSdk 31 (architecture, tech-stack, background-work, guide §8, `docs/mobile/`).
+2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
 on the candidate loop, `outbox.push_wake`, targets that name a Firebase project instead of a gateway, late gateway
 answers with the `UNAVAILABLE` NACK, WebPush to public addresses only (OkHttp on the desktop), VAPID and the import file
 gone; guide §2/§6/§7, gui-api, global events, updates §3, design-constraints, delivery, architecture, tech-stack.

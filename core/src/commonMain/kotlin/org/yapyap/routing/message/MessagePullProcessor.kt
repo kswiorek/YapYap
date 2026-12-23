@@ -2,7 +2,13 @@ package org.yapyap.routing.message
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.SyncId
@@ -20,6 +26,7 @@ import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.SyncPeerPolicy
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
@@ -46,7 +53,7 @@ import kotlin.time.Instant
  */
 internal class MessagePullProcessor(
     private val ctx: RoutingContext,
-    attempts: SyncAttemptStore,
+    private val attempts: SyncAttemptStore,
     syncs: SyncPayloadProvider,
     envelopes: OutboundMessenger,
     outboxProcessor: OutboxProcessor,
@@ -68,8 +75,17 @@ internal class MessagePullProcessor(
 
     fun wake() = core.wake()
 
+    /** Whether a sync is being asked for, or waits for its first attempt ([NodeActivity.syncing]). */
+    val active: Flow<Boolean> = strategy.active
+
     /** Starts asking for [syncId] (idempotent). */
-    suspend fun start(syncId: SyncId, firstAttemptAt: Instant) = core.start(syncId, firstAttemptAt)
+    suspend fun start(syncId: SyncId, firstAttemptAt: Instant) {
+        // Before its row is there: from then on the loop may record its first attempt.
+        val added = strategy.awaitFirstAttempt(syncId)
+        val new = attempts.start(syncId, firstAttemptAt)
+        if (added && !new) strategy.firstAttemptMade(syncId)
+        core.wake()
+    }
 
     /**
      * [account] asserts it can serve [syncId] after all. When every candidate device has
@@ -91,7 +107,35 @@ private class MessagePullStrategy(
     private val envelopes: OutboundMessenger,
     private val outboxProcessor: OutboxProcessor,
 ) : CandidateStrategy<SyncId>, OutboxAttemptStrategy<SyncId> {
-    override val ledger: CandidateLedger<SyncId> = store.candidateLedger()
+    /** Syncs of this run not asked for yet, and those whose request is out. */
+    private val waiting = MutableStateFlow<Set<SyncId>>(emptySet())
+    private val requested = MutableStateFlow<Set<SyncId>>(emptySet())
+
+    val active: Flow<Boolean> = combine(waiting, requested) { waiting, requested ->
+        waiting.isNotEmpty() || requested.isNotEmpty()
+    }.distinctUntilChanged()
+
+    /** False when [id] was waiting already. */
+    fun awaitFirstAttempt(id: SyncId): Boolean = id !in waiting.getAndUpdate { it + id }
+
+    fun firstAttemptMade(id: SyncId) = waiting.update { it - id }
+
+    private val stored = store.candidateLedger()
+
+    override val ledger: CandidateLedger<SyncId> = object : CandidateLedger<SyncId> by stored {
+        override suspend fun recordAttempt(id: SyncId, nextAttemptAt: Instant) {
+            stored.recordAttempt(id, nextAttemptAt)
+            firstAttemptMade(id)
+            // The request couldn't be queued, so no outcome will come.
+            if (id in requested.value && !outboxProcessor.hasQueued(OutboxTag.Sync(id))) requested.update { it - id }
+        }
+
+        override suspend fun drop(id: SyncId) {
+            stored.drop(id)
+            firstAttemptMade(id)
+            requested.update { it - id }
+        }
+    }
 
     override suspend fun candidateDevices(id: SyncId): List<PeerId> =
         ctx.devices.getAllPeerDevicesForAccounts(syncs.syncCandidates(id), Audience.EVERYONE)
@@ -107,6 +151,7 @@ private class MessagePullStrategy(
     override suspend fun buildAttempt(id: SyncId, device: PeerId, now: Instant): BuiltAttempt? {
         val request: SyncPayload.Request = syncs.syncRequest(id) ?: return null
         val envelope = envelopes.buildEnvelope(device, request, ctx.routerConfig.value.syncAttemptTimeout)
+        requested.update { it + id }
         return BuiltAttempt(envelope, OutboxTag.Sync(id))
     }
 
@@ -114,7 +159,7 @@ private class MessagePullStrategy(
         if (outboxProcessor.hasQueued(OutboxTag.Sync(id))) AttemptState.Pending else AttemptState.None
 
     override suspend fun resolveOutcome(outcome: OutboxOutcome): SyncId? =
-        (outcome.tag as? OutboxTag.Sync)?.syncId
+        (outcome.tag as? OutboxTag.Sync)?.syncId?.also { id -> requested.update { it - id } }
 
     override suspend fun onSuccess(id: SyncId, device: PeerId): SuccessAction = SuccessAction.Done
 }

@@ -291,6 +291,10 @@ internal class InboundEnvelopeProcessor(
             throw e
         }
 
+        // A deferred message counts: its sender is about to send it again.
+        val carriesContent = inbound.packetType == PacketType.MESSAGE || inbound.packetType == PacketType.FILE
+        if (carriesContent && handleResult !is InboundHandleResult.Rejected) ctx.userTraffic.mark()
+
         // Before the side effects: a ping's echo (a side effect) should already go out on the
         // link adopted here.
         // The hop signature authenticated a known source, so its arrival onion can heal the mapping.

@@ -107,6 +107,7 @@ internal class FileService(
         routerConfig = ctx.routerConfig,
         fileLimits = ctx.fileLimits,
         events = events,
+        userTraffic = ctx.userTraffic,
         clock = ctx.clock,
     )
 

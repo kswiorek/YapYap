@@ -1,9 +1,8 @@
 # Push notifications and process management
 
-**Status: redesigned 2026-12-21; phases 0–2 of [Build order](#build-order) are built.** Push was first built in Phases
+**Status: redesigned 2026-12-21; phases 0–3 of [Build order](#build-order) are built.** Push was first built in Phases
 P0–P9 (December 2026). A review found gaps in it, and this document replaces that plan with the design agreed with the
-owner. Until the remaining phases are done, the phone's own side still works the old way;
-[What the redesign started from](#what-the-redesign-started-from) lists what existed. Item 1 of [`plan.md`](plan.md).
+owner. [What the redesign started from](#what-the-redesign-started-from) lists what existed. Item 1 of [`plan.md`](plan.md).
 
 Comments in the code that cite "P1"–"P9", "Settled Decision n" or a "P<n> Status" mean the previous version of this
 file, at commit `ad67682a`. Each phase below rewrites the comments of the code it touches.
@@ -784,7 +783,7 @@ Local mechanics, not shown to users. The values are starting points, to be set b
 Rule (owner, 2026-12-21): **an invented value is not a constant.** A number stays one when a format, an algorithm or an
 outside specification fixes it, or when every device must agree on it, such as the longest reaction or file name.
 
-Phase 1 moved these. `BackgroundRunner`'s `LINGER` and `SYNC_WINDOW` wait for phase 3, where §3.2 replaces them.
+Phase 1 moved these. Phase 3 replaced `BackgroundRunner`'s `LINGER` and `SYNC_WINDOW` with `IdleTimes`.
 
 | Config                 | Fields                                                                                                                                                                                                        |
 |------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -953,7 +952,7 @@ over anyway, as migrations 8 and 9 changed. The gateway answers late through `In
 Java's HTTP client doesn't show the address it connects to, so the desktop uses it too. **Open:** §2.4 names no setting
 for a relay's Firebase key, so a relay forwards UnifiedPush only.
 
-### - [ ] Phase 3: the phone (D14–D17, U1)
+### - [x] Phase 3: the phone (D14–D17, U1)
 
 Standards: `frontend/background-work.md`, `frontend/state.md`, `global/release-build.md`. Files:
 `composeApp/src/androidMain/kotlin/org/yapyap/` `BackgroundRunner.kt`, `AndroidBackgroundPlatform.kt`,
@@ -976,6 +975,14 @@ ping; no link for 3 minutes; a waiting sync; a ringing call; a wake during an ac
 
 **Done when:** the checks pass and a wake on an emulator syncs with no notification but the message's. Then the owner
 can start the real-phone runs.
+
+**As built:** the core's report is `NodeActivity` (`runtime.activity`), folded in the router's `PresenceService`:
+`UserTraffic` holds the time of the last message, file or call packet, `MessagePullProcessor.active` the syncs and
+`DefaultPushWakes.busy` the wakes. A sync or a wake that waits for its next attempt, because nobody reachable could help,
+doesn't hold the phone. Of the repeated call presence only a change counts, or a call in a room this phone hasn't joined
+would keep it up. `IdleTimer` applies §3.2, with `IdleTimes` as its config: a change in what holds the node open starts
+the 30 seconds again, but only traffic, a link or a wake starts the 3 minutes again. An active call needs no job, since
+`NodeService` runs through it. In the always-on mode a wake still starts the service.
 
 ### - [ ] Phase 4: read state (D20, D22–D26, U8, U9)
 

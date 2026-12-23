@@ -4,9 +4,9 @@ package org.yapyap.gui.state
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -69,6 +69,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.routing.router.NodeActivity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -380,6 +381,7 @@ class SpacesControllerTest {
             override val media: Media get() = error(UNUSED)
             override val push: PushService get() = error(UNUSED)
             override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
+            override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
         }
         val items = MutableStateFlow(rooms.map { it.item })
         val images = ImageDoubles()

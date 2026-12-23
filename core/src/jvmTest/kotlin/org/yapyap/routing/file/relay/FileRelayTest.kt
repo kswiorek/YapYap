@@ -231,6 +231,7 @@ class FileRelayTest {
             routerConfig = MutableStateFlow(config),
             fileLimits = ctx.fileLimits,
             events = events,
+            userTraffic = ctx.userTraffic,
             clock = clock,
         )
         val idleKeeper = LinkKeeper(

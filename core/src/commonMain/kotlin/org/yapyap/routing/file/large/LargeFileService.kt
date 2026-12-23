@@ -15,6 +15,7 @@ import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import kotlin.time.Clock
 
@@ -33,11 +34,12 @@ internal class LargeFileService(
     routerConfig: StateFlow<RouterConfig>,
     fileLimits: FileLimits,
     events: MutableSharedFlow<FileEvent>,
+    userTraffic: UserTraffic,
     clock: Clock = Clock.System,
 ) {
     private val io = LargeFileChannelIo(transport)
     private val channels = LargeFileChannels()
-    private val requester = LargeFileRequester(transport, ingest, routerConfig, channels, io)
+    private val requester = LargeFileRequester(transport, ingest, routerConfig, channels, io, userTraffic)
     private val holder = LargeFileHolder(
         transport = transport,
         plaintext = plaintext,
@@ -47,6 +49,7 @@ internal class LargeFileService(
         gate = LargeFileAdmissionGate(devices, requests, plaintext),
         channels = channels,
         io = io,
+        userTraffic = userTraffic,
         clock = clock,
     )
     private val mux = LargeFileMux(transport, channels, requester, holder)

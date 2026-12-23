@@ -9,7 +9,7 @@ interface in `routing/router` (files: `routing/file/port`):
 |--------------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `reopenSync` |
 | `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                  |
-| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `localTorEndpoint`, `announceOnline`                 |
+| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `activity`, `localTorEndpoint`, `announceOnline`                 |
 | `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                              |
 | `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                      |
 

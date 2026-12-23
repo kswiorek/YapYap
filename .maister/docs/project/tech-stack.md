@@ -120,7 +120,7 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals,
   `YapYapApplication` (which builds `OrchestratorFactory` and the session), the node service, the boot receiver and the
   periodic and push modes' WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
-  Services; a push wake's fallback is expedited work, a job from Android 12) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
+  Services; a push wake is expedited work) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
   Compose and Android resources reach the APK through `androidResources`. `:androidApp` depends on `:composeApp` only
 - `:core` has a shared source set `jvmCommonMain` (jvm + android, wired by hand with `applyDefaultHierarchyTemplate()`
   so `iosMain` stays) for what runs on both JVMs: the java.nio `FileAccess`, the file logger, network keys
@@ -231,7 +231,7 @@ Kotlin static typing with `explicitApi()` on `core`; layering rules are enforced
 
 kotlinx coroutines 1.10.2, kotlinx-serialization 1.11.0 (**config only** — the wire protocol is hand-written binary
 codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 9.1.0, compileSdk 37 (okhttp 5.5
-through ktor-client-okhttp needs it), targetSdk 36, minSdk 28 (ktor-client-webrtc's floor)
+through ktor-client-okhttp needs it), targetSdk 36, minSdk 31 (Android 12, the first where expedited work runs as a job without a notification)
 
 ## Version Management
 

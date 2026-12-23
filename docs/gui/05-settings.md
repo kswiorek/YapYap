@@ -92,7 +92,7 @@ No editable fields — changing identity is a network event, not a setting.
 
 **In the background** (`NotificationPrefs.background`, shown where `backgroundModeChoice()` is true: Android) is
 how the node runs while the app is off screen. *Always on* keeps it in a foreground service; *Periodic* stops it a
-minute after the app leaves the screen and boots it for a short sync window every 15 to 45 minutes (WorkManager and
+while after the app leaves the screen, once it is idle, and boots it every 15 to 45 minutes until it is idle (WorkManager and
 JobScheduler's batching; less often in Doze). See [`../mobile/plan.md`](../mobile/plan.md) Phase 4. *Push* is
 Periodic plus a push wake when a message or a call comes ([`../mobile/push-notifications.md`](../mobile/push-notifications.md)).
 

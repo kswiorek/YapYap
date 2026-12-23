@@ -29,6 +29,7 @@ import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.OutcomeConsumer
 import org.yapyap.routing.router.OutcomeMailbox
@@ -87,6 +88,9 @@ internal class MessageService(
         maxIdlePoll = maxIdlePoll,
         linkKeeper = torLinkKeeper,
     )
+
+    /** Whether a missing message is being asked for or waits to be ([NodeActivity.syncing]). */
+    val syncing: Flow<Boolean> = pullProcessor.active
 
     val inboundHandler = MessageInboundHandler(ctx, incomingMessageFlow, this)
 

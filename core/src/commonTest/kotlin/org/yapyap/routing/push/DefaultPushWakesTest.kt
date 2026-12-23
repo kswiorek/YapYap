@@ -20,9 +20,9 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.LinkPreferencePolicy
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
-import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.policy.NoRelaySelection
+import org.yapyap.routing.presence.FakePeerAvailabilityStore
+import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.store.OutboxTag
@@ -31,6 +31,7 @@ import org.yapyap.testfixtures.FakePushGatewayService
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -625,5 +626,58 @@ class DefaultPushWakesTest {
         const val PROJECT = "network-push"
         val PROVIDER_A = OTHER_GATEWAY_DEVICE
         val PROVIDER_B = SENDER_DEVICE
+    }
+
+    @Test
+    fun busy_untilTheProviderAcceptedAndThePhoneHadTimeToArrive() = runTest {
+        val r = rig(PROVIDER_A)
+        assertFalse(r.wakes.busy.value)
+
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertTrue(r.wakes.busy.value, "the provider is asked")
+        r.answer()
+        runCurrent()
+        assertTrue(r.wakes.busy.value, "the phone may be on its way")
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait + 1.seconds)
+
+        assertFalse(r.wakes.busy.value, "waits for its next attempt")
+    }
+
+    @Test
+    fun busy_whileADesktopMayConfirm_andNotOnceItDid() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        val message = MessageId(Uuid.random())
+
+        r.queue(PHONE_DEVICE, message)
+        val toDesktop = r.queue(DESKTOP_DEVICE, message)
+        runCurrent()
+        assertTrue(r.wakes.busy.value)
+        r.ack(toDesktop)
+        advanceTimeBy(r.config.pushDesktopAckWait + 1.seconds)
+
+        assertFalse(r.wakes.busy.value)
+    }
+
+    @Test
+    fun busy_noProviderLinked_endsWithTheFirstTry() = runTest {
+        val r = rig(linked = emptyArray())
+
+        r.queue(PHONE_DEVICE)
+        advanceTimeBy(1.seconds)
+
+        assertFalse(r.wakes.busy.value)
+    }
+
+    @Test
+    fun busy_phoneArrives_ends() = runTest {
+        val r = rig()
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+
+        r.phoneArrives()
+        advanceTimeBy(1.seconds)
+
+        assertFalse(r.wakes.busy.value)
     }
 }

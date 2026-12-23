@@ -283,8 +283,9 @@ internal class InMemorySyncAttemptStore : SyncAttemptStore {
     private val mutex = Mutex()
 
     override suspend fun start(syncId: SyncId, firstAttemptAt: Instant) = mutex.withLock {
-        if (syncId !in rows) rows[syncId] = Row(0, firstAttemptAt)
-        Unit
+        if (syncId in rows) return@withLock false
+        rows[syncId] = Row(0, firstAttemptAt)
+        true
     }
 
     override suspend fun drop(syncId: SyncId) {
@@ -325,8 +326,9 @@ internal class InMemorySyncAttemptStore : SyncAttemptStore {
     }
 
     override fun candidateLedger(): CandidateLedger<SyncId> = object : CandidateLedger<SyncId> {
-        override suspend fun start(id: SyncId, firstAttemptAt: Instant) =
+        override suspend fun start(id: SyncId, firstAttemptAt: Instant) {
             this@InMemorySyncAttemptStore.start(id, firstAttemptAt)
+        }
 
         override suspend fun drop(id: SyncId) = this@InMemorySyncAttemptStore.drop(id)
 

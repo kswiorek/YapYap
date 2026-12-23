@@ -40,13 +40,13 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
   modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
-  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, through a push wake's
-  window in the push mode, and through a call in every mode as a `microphone` service too; `BootReceiver`;
+  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in every mode as a `microphone` service too; `BootReceiver`;
   `CallDeclineReceiver`, a ringing call's Decline; `YapTelecomService`, the self-managed `ConnectionService`;
   `QrScanActivity`, the CameraX invite scanner; the periodic and push modes' `SyncWorker` and `LingerWorker`, and
-  `PushWakeWorker`, the expedited hold of a wake Android refused the service, which `BackgroundRunner` schedules
+  `PushWakeWorker`, a push wake's expedited run, which `BackgroundRunner` schedules
   through `AndroidBackgroundPlatform`; `YapUnifiedPushService`, a UnifiedPush distributor's wakes and endpoints).
-  `BackgroundRunner` (P7) is host-tested through two ports, `BackgroundNode` (the session) and
+  Off screen a run lasts until `IdleTimer` finds the node idle, from the runtime's `NodeActivity`.
+  `BackgroundRunner` is host-tested through two ports, `BackgroundNode` (the session) and
   `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/mobile/push-notifications.md`)
   keeps this device's push target in step with `OrchestratorRuntime.push.gateways`, the push prefs and what FCM and
   the distributor gave the app. Its settings (P8) are the Notifications pane's `PushWakeRows`, an `expect`

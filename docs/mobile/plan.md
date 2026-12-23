@@ -229,13 +229,11 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   battery-optimization exemption through `PermissionRequests` queue.
 - `YapSession` owns one `MessageNotifier` and one `CallNotifier` per running node. `BackgroundRunner` implements:
   - **Push** (default for a new install since push P7; a saved file keeps its mode): periodic, plus push wakes. A
-    wake opens a 3 min window (the sync window; another wake moves its end) held by `NodeService`, or by an expedited
-    `PushWakeWorker` (network constraint) when Android refuses the service a background start. Only this mode
-    registers for push (`UiPreferences.activePush()`). The push redesign replaces how a wake runs (push-notifications.md
-    §3).
+    wake runs an expedited `PushWakeWorker` (network constraint, no notification) until the node is idle. Only this mode
+    registers for push (`UiPreferences.activePush()`).
   - **Periodic:** no resident node service; unique `PeriodicWorkRequest` (15 min, network constraint) + `SyncWorker`
-    (3 min sync window) and `LingerWorker` (holds 1 min after app pauses); node boots on activity resume and stops
-    when last hold ends and no call rings; JobScheduler/Doze can stretch runs (observed 15–46 min).
+    and `LingerWorker` (after app pauses), each until the node is idle (`IdleTimer`: 30 s without real traffic, 3 min
+    at most without any; push-notifications.md §3.2); node boots on activity resume and stops when last run ends; JobScheduler/Doze can stretch runs (observed 15–46 min).
   - **Always on** (default before push P7): `NodeService` (`specialUse` foreground service, plus `microphone` during
     calls) tracks node Running; started from `BackgroundRunner` on Running or leaving screen during boot, stopped
     otherwise; `BootReceiver` starts on `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED`; only this mode uses `START_STICKY`.
@@ -345,8 +343,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `qrcode-kotlin` 4.5.0; CameraX 1.5.3 + ZXing 3.5.3; self-managed Telecom; QR slot 280 dp (docs updated).
 - **Push (redesigned 2026-12-21, item 1):** members run push providers with their own Firebase projects, their keys
   kept in their keyring; UnifiedPush for GrapheneOS / F-Droid; iOS push deferred. Decisions and phases are in
-  [`push-notifications.md`](push-notifications.md). The oldest Android version expected is 13; `minSdk` goes to 31
-  with the push work.
+  [`push-notifications.md`](push-notifications.md). The oldest Android version expected is 13; `minSdk` is 31.
   - A gateway is announced as a device service. `SetDeviceServices` is one global event that lists everything a
     device offers the network: push gateways now, STUN/TURN servers later.
   - The latest event from a device replaces its list, and the entries are readable by every member.
@@ -453,7 +450,7 @@ Build/app:
 
 composeApp Android:
 - `composeApp/src/androidMain/kotlin/org/yapyap/{YapYapApplication,NodeService,BootReceiver,BackgroundRunner,
-  SyncWorker,LingerWorker,CallDeclineReceiver}.kt`
+  IdleTimer,SyncWorker,LingerWorker,PushWakeWorker,CallDeclineReceiver}.kt`
 - `.../gui/session/{NotificationSink.android,AndroidNotifications,ShareReceiver,AndroidCallSink,AndroidTelecom,
   YapTelecomService}.kt`
 - `.../gui/platform/{LocalFiles.android,FileSources.android,DocumentRequests,StoredFileProvider,PermissionRequests,

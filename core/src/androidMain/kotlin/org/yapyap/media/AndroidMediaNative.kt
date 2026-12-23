@@ -9,7 +9,6 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -154,18 +153,12 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     private fun enterCallAudioLocked() {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.requestAudioFocus(focus)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.addOnCommunicationDeviceChangedListener(context.mainExecutor, routeListener)
-            holdProximity(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
-        } else {
-            holdProximity(true)
-        }
+        audioManager.addOnCommunicationDeviceChangedListener(context.mainExecutor, routeListener)
+        holdProximity(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
     }
 
     private fun leaveCallAudioLocked() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.removeOnCommunicationDeviceChangedListener(routeListener)
-        }
+        audioManager.removeOnCommunicationDeviceChangedListener(routeListener)
         holdProximity(false)
         audioManager.abandonAudioFocusRequest(focus)
         audioManager.mode = AudioManager.MODE_NORMAL
@@ -218,36 +211,16 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     }
 
     /**
-     * Routes the communication audio to [device], or hands it back to the system for null. From Android 12 through the
-     * communication device; before it, the loudspeaker is the speakerphone and Bluetooth is SCO. Caller holds [audioLock].
+     * Routes the communication audio to [device], or hands it back to the system for null. Caller holds [audioLock].
      */
     private fun routeLocked(device: MediaDeviceId?) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (device == null) {
-                audioManager.clearCommunicationDevice()
-                return
-            }
-            val chosen = audioManager.availableCommunicationDevices.firstOrNull { it.toOutput()?.id == device }
-                ?: throw IllegalArgumentException("No connected speaker $device")
-            check(audioManager.setCommunicationDevice(chosen)) { "Android refused to route calls to $device" }
-        } else {
-            val route = device?.let { id ->
-                outputs().firstOrNull { it.id == id }?.route ?: throw IllegalArgumentException("No connected speaker $id")
-            }
-            routeBeforeAndroid12(route)
+        if (device == null) {
+            audioManager.clearCommunicationDevice()
+            return
         }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun routeBeforeAndroid12(route: AudioRoute?) {
-        audioManager.isSpeakerphoneOn = route == AudioRoute.LOUDSPEAKER
-        if (route == AudioRoute.BLUETOOTH) {
-            audioManager.startBluetoothSco()
-            audioManager.isBluetoothScoOn = true
-        } else if (audioManager.isBluetoothScoOn) {
-            audioManager.isBluetoothScoOn = false
-            audioManager.stopBluetoothSco()
-        }
+        val chosen = audioManager.availableCommunicationDevices.firstOrNull { it.toOutput()?.id == device }
+            ?: throw IllegalArgumentException("No connected speaker $device")
+        check(audioManager.setCommunicationDevice(chosen)) { "Android refused to route calls to $device" }
     }
 
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
@@ -268,12 +241,7 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
 
     /** The outputs a call can use now, one per route and device. */
     private fun outputs(): List<MediaDevice> {
-        val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.availableCommunicationDevices
-        } else {
-            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-        }
-        return candidates.mapNotNull { it.toOutput() }.distinctBy { it.id }
+        return audioManager.availableCommunicationDevices.mapNotNull { it.toOutput() }.distinctBy { it.id }
     }
 
     /** Enters call audio and routes to the chosen output when playout starts; hands both back when it stops. */

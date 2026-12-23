@@ -31,10 +31,13 @@ import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeFilePorts
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -46,8 +49,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Focused unit tests for [LargeFileService]: serve gating, block-list checks,
@@ -176,6 +177,7 @@ class LargeFileServiceTest {
             maxSealBytes = 64 * 1024
         ),
         events = events,
+        userTraffic = UserTraffic(clock),
         clock = clock,
     )
 

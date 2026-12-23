@@ -18,9 +18,9 @@ import org.yapyap.orchestrator.runtime.push.PushGatewayView
  * @property automaticProject no project the list shows is picked, so the app chooses.
  * @property distributors the installed distributors when UnifiedPush may be in use, else null.
  * @property automaticDistributor no installed distributor is picked, so the app takes the default.
- * @property batteryAdvised whether to offer the battery exemption: UnifiedPush may be in use and the app has none. A
- *   distributor's wake starts the node service only when the distributor raises the app or the app is exempt (P0);
- *   otherwise it waits for an expedited job.
+ * @property batteryAdvised whether to offer the battery exemption: UnifiedPush may be in use and the app has none. An
+ *   exempt app's expedited jobs aren't held to a quota, and a UnifiedPush wake brings no exemption of its own as a
+ *   high-priority FCM message does.
  */
 data class PushWakeSettings(
     val status: AndroidPushStatus,
