@@ -1,0 +1,8 @@
+#!/bin/sh
+# The desktop node with what a desktop has and a container lacks: a sound server, without which the core's WebRTC does
+# not start. It plays into nothing.
+rm -f /tmp/pulse.sock
+pulseaudio -n --daemonize=yes --exit-idle-time=-1 --use-pid-file=no --log-level=error --load=module-null-sink \
+  --load="module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1" 2> /dev/null
+export PULSE_SERVER=unix:/tmp/pulse.sock
+exec /opt/node/bin/yapyap-testnode

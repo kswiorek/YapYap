@@ -1,0 +1,34 @@
+# The sandbox's images (docs/testnet.md). Context: testnet's build/image-context, with the node's and the relay's
+# distributions in it. The app starts Tor as a program its library unpacks from a jar; here that program is a script
+# that starts the same Tor with the private network's settings, so the app and the relay run unchanged.
+
+FROM docker.io/library/eclipse-temurin:21-jdk AS tor-program
+COPY node/lib/resource-exec-tor-jvm-*.jar /patched/
+COPY testnet-tor /build/testnet-tor
+WORKDIR /build
+RUN dir=io/matthewnelson/kmp/tor/resource/exec/tor/native/linux-libc/x86_64 \
+ && jar xf /patched/*.jar $dir/tor.gz \
+ && mkdir /testnet && gunzip -c $dir/tor.gz > /testnet/tor && chmod 755 /testnet/tor \
+ && gzip -c testnet-tor > $dir/tor.gz \
+ && jar uf /patched/*.jar $dir/tor.gz
+
+FROM docker.io/library/eclipse-temurin:21-jdk AS node
+# What the WebRTC library links to, and a sound server for desktop-node.
+RUN apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl libx11-6 libxext6 libxfixes3 libxdamage1 libxtst6 libxrandr2 \
+      libxcomposite1 libglib2.0-0t64 libgbm1 libdrm2 pulseaudio > /dev/null \
+ && rm -rf /var/lib/apt/lists/*
+COPY desktop-node /usr/local/bin/desktop-node
+COPY node /opt/node
+COPY --from=tor-program /testnet /opt/testnet
+COPY --from=tor-program /patched /opt/node/lib
+ENTRYPOINT ["/usr/local/bin/desktop-node"]
+
+FROM yapyap-testnet-relay-base AS relay
+COPY --from=tor-program /testnet /opt/testnet
+COPY --from=tor-program /patched /opt/yapyap-relay/lib
+
+FROM docker.io/library/alpine:3.24 AS tor
+RUN apk add --no-cache tor
+COPY tor-network /usr/local/bin/tor-network
+ENTRYPOINT ["/usr/local/bin/tor-network"]

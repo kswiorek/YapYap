@@ -90,6 +90,9 @@ flakes accordingly. Existing router tests (`DefaultRouterContractTest`, `Default
 `DefaultRouterE2eeIntegrationTest`) remain the safety net for router refactors; add focused unit tests for extracted
 classes where practical (recording transports, a fake dispatcher).
 
+A fault that needs several devices, closing and restarting them, or a relay belongs in the sandbox (`:testnet`,
+docs/testnet.md), which is opt-in with `-Ptestnet=true`.
+
 Sources: docs (transport.md; router.md), config, CI config · confidence 84.
 Evidence:
 

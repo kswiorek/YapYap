@@ -393,7 +393,8 @@ expression-body runTest/runBlocking functions with deterministic doubles control
 Codec round-trip tests for every new wire type, negative-test discipline for verification and visibility (per-path
 tests), the E2EE required-test matrix (one-lane session manager, generations, maintenance, store, AEAD; key-lifecycle
 tests extend it), paired fold fuzzers re-run on any seal fix, live integration tests opt-in via
--PintegrationTests (WebRTC natives can be flaky). Layer and GUI-boundary governance live in architecture/dependencies.md
+-PintegrationTests (WebRTC natives can be flaky). Several-device scenarios
+run in the podman sandbox (`:testnet`, docs/testnet.md; opt-in via -Ptestnet). Layer and GUI-boundary governance live in architecture/dependencies.md
 and frontend/gui-boundary.md.
 
 ---

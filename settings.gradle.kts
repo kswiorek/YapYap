@@ -74,6 +74,7 @@ gradle.extra["appBuildNumber"] = appVersionMatch.groupValues[2].ifEmpty { "99" }
 include(":core")
 include(":composeApp")
 include(":headless")
+include(":testnet")
 if (enableAndroid) {
     include(":androidApp")
 }

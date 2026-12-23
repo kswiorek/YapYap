@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for the Tor program the app unpacks. The app's Tor library (libtor.so) is unpacked beside it. The private
+# network's settings go on the command line: the app replaces the configuration while Tor runs, which drops a
+# --defaults-torrc but keeps these.
+export LD_LIBRARY_PATH="$(dirname "$0")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+while read -r key value; do
+  set -- "$@" "--$key" "$value"
+done < /testnet/client.torrc
+exec /opt/testnet/tor "$@"

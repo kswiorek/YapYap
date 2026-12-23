@@ -59,6 +59,12 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   Home Assistant add-on)
 - **Key boundary**: the same `GuiApiBoundaryTest` allow-list as the GUI
 
+### Sandbox (`testnet/`, `org.yapyap.testnet`)
+
+- **Purpose**: full integration tests (docs/testnet.md): real desktop nodes without the GUI and the released relay image
+  in podman containers on a private Tor network. Tests only, nothing of it ships; run with
+  `./gradlew :testnet:test -Ptestnet=true`, skipped otherwise and in CI
+
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/`
