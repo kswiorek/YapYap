@@ -1,7 +1,9 @@
 package org.yapyap.orchestrator.push
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.store.KeyLookup
@@ -52,7 +54,8 @@ internal class DefaultPushGatewaySetup(
             KeyLookup.Absent -> null
             KeyLookup.Unavailable -> return@withLock Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable)
         }
-        store(config, serviceAccountJson.encodeToByteArray(), stored)
+        // Cut short, it could leave the router with the old key or the chain without the entry.
+        withContext(NonCancellable) { store(config, serviceAccountJson.encodeToByteArray(), stored) }
     }
 
     /** Stores the key if it changed, then publishes the entry. A refused publish puts [stored] back. */
@@ -83,7 +86,15 @@ internal class DefaultPushGatewaySetup(
     }
 
     override suspend fun disable(): Outcome<GlobalEventRefusal> = lock.withLock {
-        if (!publish(null)) return@withLock Outcome.Refused(GlobalEventRefusal.NotReady)
+        withContext(NonCancellable) { withdraw() }
+    }
+
+    private suspend fun withdraw(): Outcome<GlobalEventRefusal> {
+        val offered = DeviceService.pushGatewayIn(identityReader.getDeviceServices(localIdentity.getLocalDeviceId()))
+        if (offered == null && keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount) == KeyLookup.Absent) {
+            return Outcome.Published
+        }
+        if (!publish(null)) return Outcome.Refused(GlobalEventRefusal.NotReady)
         removeKey()
         pushGateway.reloadCredentials()
         AppLog.info(
@@ -91,7 +102,7 @@ internal class DefaultPushGatewaySetup(
             event = LogEvent.PUSH_GATEWAY_CHANGED,
             message = "Push gateway disabled",
         )
-        Outcome.Published
+        return Outcome.Published
     }
 
     /**

@@ -27,6 +27,7 @@ import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NodeActivity
+import org.yapyap.routing.router.RelayStatus
 
 /** An [Orchestrator] that is only a [state]: the background runner reads nothing else. */
 class FakeOrchestrator : Orchestrator {
@@ -50,6 +51,8 @@ class FakeOrchestrator : Orchestrator {
     override suspend fun resetApp() {
         error("not used by the background runner")
     }
+
+    override suspend fun relayStatus(): RelayStatus = error("not used by the background runner")
 
     /** What [runtime] says the node is busy with. */
     val activity = MutableStateFlow(NodeActivity())

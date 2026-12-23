@@ -10,7 +10,7 @@ jq -r '
   (.turn_address, .turn_username) |= (if . == null then null else gsub("^ +| +$"; "") end) |
   # The four public identifiers out of google-services.json: those of the YapYap app, or of the first one in it.
   (.firebase_google_services // "" | try fromjson catch null | objects // {}) as $services |
-  ([$services | .client[]?] | (map(select(.client_info.android_client_info.package_name? == "org.yapyap")) + .)[0])
+  ([$services | .client[]?] | (map(select(.client_info?.android_client_info?.package_name? == "org.yapyap")) + .)[0])
     as $client |
   (if .relay_storage_mb | set then "[Router]", "relayStoragePledgeBytes = \(.relay_storage_mb * 1048576)" else empty end),
   (if .network_policy_url | set then "[Network]", "networkPolicyUrl = \(.network_policy_url | @json)" else empty end),
@@ -23,10 +23,10 @@ jq -r '
   else empty end),
   (if (.firebase_google_services | set) or (.firebase_service_account | set) then
     "[PushGateway]",
-    "fcmProjectId = \($services.project_info.project_id? // "" | tostring | @json)",
-    "fcmSenderId = \($services.project_info.project_number? // "" | tostring | @json)",
-    "fcmApplicationId = \($client.client_info.mobilesdk_app_id? // "" | tostring | @json)",
-    "fcmApiKey = \($client.api_key[0]?.current_key? // "" | tostring | @json)",
+    "fcmProjectId = \($services.project_info?.project_id? // "" | tostring | @json)",
+    "fcmSenderId = \($services.project_info?.project_number? // "" | tostring | @json)",
+    "fcmApplicationId = \($client.client_info?.mobilesdk_app_id? // "" | tostring | @json)",
+    "fcmApiKey = \($client.api_key?[0]?.current_key? // "" | tostring | @json)",
     "fcmServiceAccount = \(.firebase_service_account // "" | @json)"
   else empty end)
 ' /data/options.json > /data/relay/userSettings.toml.new

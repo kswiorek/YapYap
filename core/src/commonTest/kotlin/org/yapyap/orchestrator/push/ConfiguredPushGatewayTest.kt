@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.push
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -14,6 +15,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 class ConfiguredPushGatewayTest {
@@ -29,6 +31,7 @@ class ConfiguredPushGatewayTest {
     )
 
     private val config = MutableStateFlow(OrchestratorConfig())
+    private val settingsRead = MutableStateFlow(true)
     private val onboarding = MutableStateFlow(OnboardingState.IDLE)
 
     private suspend fun TestScope.started(
@@ -39,15 +42,18 @@ class ConfiguredPushGatewayTest {
         world.seed()
         prepare(world)
         config.value = with
+        start(world)
+        return world
+    }
+
+    private fun TestScope.start(world: PushSetupWorld) {
         ConfiguredPushGateway(
             config = config,
+            settingsRead = settingsRead,
             setup = world.setup,
             gate = PushGatewayGate(onboarding, world.store, world.localIdentity),
-            identityReader = world.store,
-            localIdentity = world.localIdentity,
         ).start(backgroundScope)
         runCurrent()
-        return world
     }
 
     private fun TestScope.passRetryDelay() {
@@ -121,13 +127,83 @@ class ConfiguredPushGatewayTest {
     }
 
     @Test
-    fun start_googleDeniesTheKey_asksOnceAndNotAgain() = runTest {
+    fun start_googleDeniesTheKey_isTriedAgainLessAndLessOften() = runTest {
         var asked = 0
         val world = started(configured, prepare = { it.keys.access = { asked++; FcmAccess.DENIED } })
         passRetryDelay()
-
-        assertEquals(1, asked)
+        assertEquals(2, asked)
+        passRetryDelay()
+        assertEquals(2, asked)
+        passRetryDelay()
+        assertEquals(3, asked)
         assertNull(world.committedGateway())
+    }
+
+    @Test
+    fun start_notAKeyFile_isNotTriedAgain() = runTest {
+        var asked = 0
+        val world = started(configured.copy(fcmServiceAccount = "{}"), prepare = { it.keys.access = { asked++; FcmAccess.GRANTED } })
+        advanceTimeBy(2.hours)
+
+        assertEquals(0, asked)
+        assertNull(world.committedGateway())
+    }
+
+    @Test
+    fun start_publishRefused_isTriedAgain() = runTest {
+        val world = started(configured, prepare = { it.projector.refusal = PushSetupWorld.frontierUnavailable() })
+        assertNull(world.key(slot))
+
+        world.projector.refusal = null
+        passRetryDelay()
+
+        assertEquals(gateway, world.committedGateway())
+        assertContentEquals(serviceAccount().encodeToByteArray(), world.key(slot))
+    }
+
+    @Test
+    fun start_keyringUnavailable_isTriedAgain() = runTest {
+        val world = started(configured, prepare = { it.keyStore.unavailable = true })
+        assertNull(world.committedGateway())
+
+        world.keyStore.unavailable = false
+        passRetryDelay()
+
+        assertEquals(gateway, world.committedGateway())
+    }
+
+    @Test
+    fun start_unreadableSettings_leavesTheGatewayUntilTheyAreRead() = runTest {
+        settingsRead.value = false
+        val world = started(OrchestratorConfig(), prepare = { it.setup.configureFcm(FCM_CONFIG, serviceAccount()) })
+        passRetryDelay()
+        assertEquals(gateway, world.committedGateway())
+
+        settingsRead.value = true
+        runCurrent()
+
+        assertNull(world.committedGateway())
+    }
+
+    @Test
+    fun change_whileTheFirstSetupPublishes_endsWithTheNewSettings() = runTest {
+        val world = PushSetupWorld()
+        world.seed()
+        config.value = configured
+        val publishing = CompletableDeferred<Unit>()
+        world.projector.beforePublish = { publishing.await() }
+        start(world)
+
+        config.value = configured.copy(fcmServiceAccount = serviceAccount(key = "key-2"))
+        runCurrent()
+        // The first setup is not cut short: its key and its entry both land before the next one starts.
+        assertContentEquals(serviceAccount().encodeToByteArray(), world.key(slot))
+        publishing.complete(Unit)
+        runCurrent()
+
+        assertEquals(gateway, world.committedGateway())
+        assertContentEquals(serviceAccount(key = "key-2").encodeToByteArray(), world.key(slot))
+        assertEquals(2, world.gateway.reloads)
     }
 
     @Test

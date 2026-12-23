@@ -16,6 +16,7 @@ import org.yapyap.logging.NoopAppLogger
 import org.yapyap.orchestrator.push.PushGatewaySettings
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.envelopes.FcmClientConfig
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -197,6 +198,26 @@ class SettingsTest {
             val reloaded = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             assertEquals(ConfigValue.Number(4096L), reloaded.overrides.value[userField.id])
             assertEquals(ConfigValue.Period(999.seconds), reloaded.overrides.value[networkField.id])
+        } finally {
+            deleteRecursively(dir)
+        }
+    }
+
+    @Test
+    fun configStore_unreadableFileAtStart_saysSoUntilItIsMended() = runBlocking {
+        val dir = Path(SystemTemporaryDirectory, "yapyap-config-${Uuid.random()}")
+        SystemFileSystem.createDirectories(dir)
+        try {
+            val file = Path(dir, "userSettings.toml")
+            assertTrue(ConfigStore(file, Path(dir, "state.toml"), RuntimeConfig()).userSettingsRead.value)
+
+            File(file.toString()).writeText("[PushGateway\nfcmProjectId = \"p\"")
+            val store = ConfigStore(file, Path(dir, "state.toml"), RuntimeConfig())
+            assertFalse(store.userSettingsRead.value)
+
+            File(file.toString()).writeText("")
+            store.onUserSettingsFileChanged()
+            assertTrue(store.userSettingsRead.value)
         } finally {
             deleteRecursively(dir)
         }

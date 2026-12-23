@@ -788,7 +788,7 @@ internal val FIELDS: List<Field> = listOf(
     PeriodField(
         id = "ownDeviceGrace",
         title = "Device absence grace",
-        description = "How long another desktop of the account still counts as active after its last link closed.",
+        description = "How long another desktop of the account still counts as active after its last link closed. Not longer than declined calls are kept.",
         group = "Own devices",
         source = FieldSource.NETWORK,
         readValue = { it.router.ownDeviceGrace },
@@ -797,7 +797,7 @@ internal val FIELDS: List<Field> = listOf(
     PeriodField(
         id = "ownDeviceDeclinesKept",
         title = "Declined calls kept",
-        description = "How long calls declined on a device that lost its links stay declined. Not shorter than a call rings.",
+        description = "How long calls declined on a device that lost its links stay declined. Not shorter than a call rings or than the device absence grace.",
         group = "Own devices",
         source = FieldSource.NETWORK,
         readValue = { it.router.ownDeviceDeclinesKept },

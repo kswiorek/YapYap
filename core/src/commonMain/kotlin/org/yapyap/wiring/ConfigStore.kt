@@ -71,11 +71,20 @@ internal class ConfigStore(
     private val _settings = MutableStateFlow(buildSettings(emptyMap(), emptySet(), defaults))
     override val settings: StateFlow<List<Setting>> = _settings.asStateFlow()
 
+    private val _userSettingsRead = MutableStateFlow(true)
+
+    /**
+     * False from a start with a settings file that can't be read until it can be: the user's values are unknown then,
+     * not absent, and the defaults stand in for them. Set after the values it speaks of.
+     */
+    val userSettingsRead: StateFlow<Boolean> = _userSettingsRead.asStateFlow()
+
     private val writeMutex = Mutex()
 
     init {
         // Absent or corrupt files count as empty.
-        val userOverrides = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: emptyMap()
+        val userOverrides = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: emptyMap<String, ConfigValue>()
+            .also { _userSettingsRead.value = !SystemFileSystem.exists(userSettingsFile) }
         val networkOverrides = readOverrides(stateFile, NETWORK_FILE_SOURCES) ?: emptyMap()
         _userOverrides.value = userOverrides
         _networkOverrides.value = networkOverrides
@@ -98,6 +107,7 @@ internal class ConfigStore(
         writeFile(userSettingsFile, tomlText(next, USER_FILE_SOURCES))
         _userOverrides.value = next
         rederiveAndCommit()
+        _userSettingsRead.value = true
         UpdateResult.Success
     }
 
@@ -129,9 +139,12 @@ internal class ConfigStore(
 
     suspend fun onUserSettingsFileChanged() = writeMutex.withLock {
         val next = readOverrides(userSettingsFile, USER_FILE_SOURCES) ?: return@withLock  // parse error → keep old
-        if (next == _userOverrides.value) return@withLock                                          // self-trigger or no-op save
-        _userOverrides.value = next
-        rederiveAndCommit()
+        // Equal: self-trigger or no-op save.
+        if (next != _userOverrides.value) {
+            _userOverrides.value = next
+            rederiveAndCommit()
+        }
+        _userSettingsRead.value = true
     }
 
     /** The network's values on the defaults: what the user's values apply onto. */

@@ -151,8 +151,10 @@ internal data class OrchestratorConfig(
     val fcmApiKey: String = "",
     val fcmSenderId: String = "",
     val fcmServiceAccount: String = "",
-    /** A relay's push gateway settings that couldn't be applied yet are tried again this often. */
+    /** Wait before a relay's push gateway settings that couldn't be applied are tried again, doubling per attempt. */
     val pushGatewaySetupRetryDelay: Duration = 1.minutes,
+    /** Cap on [pushGatewaySetupRetryDelay]'s doubling. */
+    val pushGatewaySetupMaxRetryDelay: Duration = 1.hours,
 ) {
     /**
      * The services this device offers the network, built from the fields above: the ICE server when it has urls.
@@ -190,6 +192,9 @@ internal data class OrchestratorConfig(
             require(DeviceService.IceServer.isValidUrl(url)) { "'$url' is not a stun:, turn: or turns: url" }
         }
         require(pushGatewaySetupRetryDelay > Duration.ZERO) { "pushGatewaySetupRetryDelay must be > 0" }
+        require(pushGatewaySetupMaxRetryDelay >= pushGatewaySetupRetryDelay) {
+            "pushGatewaySetupMaxRetryDelay must be >= pushGatewaySetupRetryDelay"
+        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
@@ -225,6 +230,13 @@ internal data class OrchestratorConfig(
         require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
+
+    /** The wait after [attempts] earlier tries to apply a relay's push gateway settings. */
+    fun pushGatewaySetupRetryDelayAfter(attempts: Int): Duration =
+        (pushGatewaySetupRetryDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(pushGatewaySetupMaxRetryDelay)
+
+    /** Leaves the values out: [iceServerCredential] and [fcmServiceAccount] are secrets. */
+    override fun toString(): String = "OrchestratorConfig"
 }
 
 /** When a desktop hands the messages it received over to the user's phones. */

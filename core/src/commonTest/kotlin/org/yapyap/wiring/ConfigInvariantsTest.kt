@@ -26,6 +26,15 @@ class ConfigInvariantsTest {
     }
 
     @Test
+    fun signalLifetime_longerThanSupersededSessionsAreKept_isReported() {
+        val config = defaults.copy(
+            router = defaults.router.copy(signalLifetime = defaults.crypto.supersededSessionRetention),
+        )
+
+        assertBreaksOne(config, "Link signal lifetime")
+    }
+
+    @Test
     fun callPushWakeWindow_longerThanTheRingWindow_isReported() {
         val config = defaults.copy(
             router = defaults.router.copy(pushWakeCallWindow = defaults.orchestrator.callRingWindow + 1.seconds),

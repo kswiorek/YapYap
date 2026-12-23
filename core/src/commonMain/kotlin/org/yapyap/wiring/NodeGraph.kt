@@ -541,10 +541,9 @@ internal class NodeGraph(
     )
     private val configuredPushGateway = ConfiguredPushGateway(
         config = config.orchestratorConfig,
+        settingsRead = config.userSettingsRead,
         setup = pushGatewaySetup,
         gate = PushGatewayGate(onboardingProvider.state, identityStore, localIdentity),
-        identityReader = identityStore,
-        localIdentity = localIdentity,
     )
     private val transportStatusMonitor = TransportStatusMonitor(router.presence)
     private val identityWatch = LocalIdentityWatch(

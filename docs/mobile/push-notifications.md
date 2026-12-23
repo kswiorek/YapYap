@@ -606,8 +606,9 @@ fcmServiceAccount = '''
 
 - **No second path.** `ConfiguredPushGateway` only reads the settings and calls the `PushGatewaySetup` that the desktop's
   form calls. The check with Google, the keyring, the entry on the chain and the sending are the same code. It runs at
-  start and on every edit of the file, and tries again while Google or the keyring doesn't answer or the relay is still
-  being set up. A refused key is logged and leaves the gateway as it was.
+  start and on every edit of the file, and tries again, less and less often, while Google or the keyring doesn't answer,
+  Google denies the key (a new one takes a while to count) or the relay is still being set up. A refused key is logged
+  and leaves the gateway as it was, and so does a settings file that can't be read.
 - **The settings are the whole truth on a relay:** emptying them withdraws the gateway and deletes the key. A desktop
   ignores them and doesn't list them, since its form keeps the key in the keyring alone.
 - **The key is in the file in plain text,** like a TURN server's credential, so the file should be readable by the
@@ -909,9 +910,8 @@ The values and their fields are in [Constants to move first](#constants-to-move-
 became a setting. `wakeGap` must exceed `pollInterval`: `NetworkMonitorConfig` checks that itself, since
 `ConfigInvariants` holds relations between two layers. The rule is in the `config-and-limits.md` standard.
 
-**Open for the owner:** by the later rule for network values (`docs/updates.md` §3), `candidateRetryDelay`,
-`candidateMaxRetryDelay`, `signalLifetime` and `initialReliability` would be settings the network's policy can set. They
-are plain fields until decided.
+The owner decided on 2026-12-23 that `candidateRetryDelay`, `candidateMaxRetryDelay`, `signalLifetime` and
+`initialReliability` are set by the network's policy, like the wake timings (§6).
 
 ### - [x] Phase 2: sending (D4–D8, D10–D13, D32, U4–U7), done 2026-12-23
 

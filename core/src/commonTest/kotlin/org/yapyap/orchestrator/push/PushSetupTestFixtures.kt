@@ -76,6 +76,9 @@ internal class FakeGlobalEventProjector(
     override val stateChanges: Flow<IdentityStateChange> = changes.asSharedFlow()
 
     var refusal: DagException? = null
+
+    /** Runs before a services publish commits, so a test can hold it there. */
+    var beforePublish: suspend () -> Unit = {}
     val publishedServices = mutableListOf<List<DeviceService>>()
     val publishedTargets = mutableListOf<PushTarget?>()
 
@@ -83,6 +86,7 @@ internal class FakeGlobalEventProjector(
 
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
         refusal?.let { throw it }
+        beforePublish()
         publishedServices += services
         store.replaceDeviceServices(local, services)
         changes.emit(IdentityStateChange.DeviceServicesChanged(local))

@@ -28,7 +28,7 @@ internal sealed class KeySlot(val keyringName: String) {
 
     /**
      * The Firebase service-account JSON of the push gateway this device runs: the gateway's FCM secret. Never in
-     * the database, the settings or on the chain (docs/mobile/push-notifications.md §2.1).
+     * the database or on the chain; only a relay's owner writes it into settings (docs/mobile/push-notifications.md §2.4).
      */
     data object PushGatewayFcmServiceAccount : KeySlot("push:yapyap:gateway:fcm:service_account")
 

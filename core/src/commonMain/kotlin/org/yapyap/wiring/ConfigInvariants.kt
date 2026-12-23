@@ -45,6 +45,20 @@ internal object ConfigInvariants {
             )
         }
 
+        // A signal is sealed like a message, so the same two hold for one that arrives late.
+        if (router.signalLifetime >= crypto.supersededSessionRetention) {
+            add(
+                "Link signal lifetime (${router.signalLifetime}) must be shorter than the superseded " +
+                        "session retention (${crypto.supersededSessionRetention})",
+            )
+        }
+        if (router.signalLifetime >= crypto.retiredSignedPreKeyRetention) {
+            add(
+                "Link signal lifetime (${router.signalLifetime}) must be shorter than the retired " +
+                        "signed prekey retention (${crypto.retiredSignedPreKeyRetention})",
+            )
+        }
+
         // The push keeps up to maxInFlightChunks chunks in flight; staging must hold a full
         // window that arrives out of order, or a reordered window can never land.
         val window = router.maxInFlightChunks.toLong() * FILE_LIMITS.chunkSizeBytes

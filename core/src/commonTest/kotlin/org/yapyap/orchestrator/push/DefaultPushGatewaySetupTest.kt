@@ -156,6 +156,17 @@ class DefaultPushGatewaySetupTest {
     }
 
     @Test
+    fun disable_entryGoneButKeyLeft_removesTheKey() = runTest {
+        val w = world()
+        w.keyStore.putKey(fcmSlot, serviceAccount().encodeToByteArray())
+
+        assertEquals(Outcome.Published, w.setup.disable())
+
+        assertNull(w.key(fcmSlot))
+        assertEquals(emptyList(), w.projector.publishedServices)
+    }
+
+    @Test
     fun disable_publishRefused_keepsTheGatewayAndItsKeys() = runTest {
         val w = world()
         configure(w)
