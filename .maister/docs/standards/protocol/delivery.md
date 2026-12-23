@@ -79,7 +79,8 @@ Evidence:
 
 Relay backup (`RelayBackup.PENDING` — copying an envelope's content to relays) applies to messages only. A message row
 owing one gets the same routing header and content in a new envelope to each relay the reliability policy returns, once,
-keeping the original's expiry. Files never use the outbox's relay backup: a seal's direct transfer deposits its
+keeping the original's expiry. With no relay to use the backup stays owed, and a router stop makes the copies still owed
+and waits, bounded, until a relay or the recipient confirms. Files never use the outbox's relay backup: a seal's direct transfer deposits its
 remainder itself when its peer looks gone, one deposit round per seal, the same seal at every relay, and a forwarding
 relay never re-deposits (one relay hop, ever).
 

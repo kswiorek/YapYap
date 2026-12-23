@@ -1,7 +1,9 @@
 package org.yapyap.routing.router
 
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
@@ -171,6 +173,53 @@ class DefaultRouterContractTest {
 
         assertEquals(2, report.devicesTotal)
         router.stop()
+    }
+
+    @Test
+    fun stop_messageNobodyConfirmed_waitsForARelayBeforeTheTransportsStop() = runBlocking {
+        val tor = RecordingTorTransport()
+        val relayTor = TorEndpoint("relay.onion", 80)
+        val account = AccountId("silent-account")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(account to listOf(remotePeer2), AccountId("relay-owner") to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to relayTor, remotePeer2 to TorEndpoint("silent.onion", 80)),
+        )
+        val router = defaultRouterUnderTest(tor = tor, identity = identity)
+        router.start()
+        // Hearing from the relay is what makes it usable; this one was never measured.
+        tor.tryEmitIncoming(inboundTorMessage(Uuid.random(), relayTor))
+        withTimeout(10.seconds) { tor.awaitMessageSendCount(1) }
+        router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
+        withTimeout(10.seconds) { tor.awaitMessageSendCount(2) }
+
+        val stop = launch(Dispatchers.Default) { router.stop() }
+        withTimeout(5.seconds) { tor.awaitMessageSendCount(3) }
+        val copy = tor.sendsExcludingHeartbeat().last().second
+        assertEquals(PacketType.MESSAGE, copy.packetType)
+        assertEquals(remotePeer, copy.target)
+        assertEquals(0, tor.stopCalls, "still waiting for the relay")
+
+        val ack = SystemPayload.PacketAck(packetId = copy.packetId, packetType = PacketType.MESSAGE)
+        tor.tryEmitIncoming(
+            TorIncomingEnvelope(
+                relayTor,
+                BinaryEnvelope(
+                    packetId = Uuid.random(),
+                    packetType = PacketType.SYSTEM,
+                    dispositionRequested = false,
+                    createdAt = epochSeconds(10_000L),
+                    expiresAt = epochSeconds(11_000L),
+                    source = remotePeer,
+                    target = localPeer,
+                    routingHeader = ack.encode(),
+                    content = ByteArray(0),
+                    signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+                ),
+            ),
+        )
+        withTimeout(5.seconds) { stop.join() }
+        assertEquals(1, tor.stopCalls)
     }
 
     @Test

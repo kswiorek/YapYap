@@ -1038,6 +1038,10 @@ internal class TrackingPacketOutbox : PacketOutbox {
         true
     }
 
+    override suspend fun listPendingRelayBackups(): List<OutboxEntry> = synchronized(lock) {
+        entries.values.filter { it.relayBackup == RelayBackup.PENDING }.map { it.toOutboxEntry() }
+    }
+
     override suspend fun remove(packetId: Uuid): OutboxEntry? = synchronized(lock) {
         removeCalls.add(packetId)
         entries.remove(packetId)?.toOutboxEntry()

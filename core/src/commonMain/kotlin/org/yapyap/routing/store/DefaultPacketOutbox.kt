@@ -186,6 +186,11 @@ internal class DefaultPacketOutbox(
             queries.claimRelayBackup(packetId).value > 0L
         }
 
+    override suspend fun listPendingRelayBackups(): List<OutboxEntry> =
+        withContext(dbDispatcher) {
+            queries.listPendingRelayBackups().executeAsList().mapNotNull { mapRowOrDrop(it) }
+        }
+
     override suspend fun deferRetry(packetId: Uuid, nextRetryAt: Instant) {
         withContext(dbDispatcher) {
             queries.deferRetry(next_retry_at = nextRetryAt, packet_id = packetId)

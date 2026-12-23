@@ -28,6 +28,7 @@ import org.yapyap.routing.store.DefaultDeviceRouteStore
 import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.RelayBackup
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.TestIdentityStack
@@ -452,6 +453,28 @@ class PersistenceContractsJvmTest {
 
         val due = outbox.listDueIds(epochSeconds(now), nonFileLimit = 100, fileLimit = 100).map { it.packetId }.toSet()
         assertEquals(setOf(dueId, futureId), due)
+    }
+
+    @Test
+    fun packetOutbox_listPendingRelayBackups_leavesOutClaimedAndNotOwed() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+
+        val outbox = DefaultPacketOutbox(db)
+        val owed = Uuid.random()
+        val claimed = Uuid.random()
+        val at = epochSeconds(5_000L)
+        for ((id, backup) in listOf(
+            owed to RelayBackup.PENDING,
+            claimed to RelayBackup.PENDING,
+            Uuid.random() to RelayBackup.NONE,
+        )) {
+            outbox.enqueue(sampleOutboxEnvelope(id, FixtureDevicePeerId, now = 5_000L), at, relayBackup = backup)
+        }
+        assertTrue(outbox.claimRelayBackup(claimed))
+
+        assertEquals(listOf(owed), outbox.listPendingRelayBackups().map { it.packetId })
     }
 
     @Test
