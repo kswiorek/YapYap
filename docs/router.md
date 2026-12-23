@@ -51,6 +51,7 @@ routing/
   bootstrap/              BootstrapService (+ sender, inbound handler)
   file/                   FileService (+ port/, seal/, transfer/, relay/, inbound/, large/)
   call/                   CallPresenceService (+ handles, inbound face, port/)
+  own/                    OwnDeviceService: activity and declined calls between the account's own devices
 ```
 
 Presence (`routing/presence`) pings every linked peer each `pingInterval`, carrying our room frontiers and our

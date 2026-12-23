@@ -106,6 +106,26 @@ class BackgroundRunnerTest {
     }
 
     @Test
+    fun onPushWake_tellsTheSession_andSoDoesItsJobInANewProcess() = runTest {
+        val runner = runner()
+        runner.onPushWake()
+        assertEquals(1, node.wokenByPush)
+        wakeJob(runner)
+        assertEquals(2, node.wokenByPush)
+    }
+
+    @Test
+    fun onPushWake_onScreenOrAlwaysOn_isNoNewsToTheSession() = runTest {
+        focused.value = true
+        val runner = runner()
+        runner.onPushWake()
+        mode(BackgroundMode.ALWAYS_ON)
+        runCurrent()
+        runner.onPushWake()
+        assertEquals(0, node.wokenByPush)
+    }
+
+    @Test
     fun onPushWake_whileAJobIsQueued_asksForItAgain() = runTest {
         val runner = runner()
 

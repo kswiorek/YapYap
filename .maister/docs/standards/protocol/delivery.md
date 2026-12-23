@@ -212,7 +212,7 @@ Evidence:
 - guide.md §6: "The rule covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
   takes an open link to its target, and with none Tor dials a stream on demand."
 - `SystemSender.transportFor`: "The preferred open link to [target]; with none, Tor dials a stream on demand";
-  `sendTypingIndicator` and `sendCallPresence` return when no open link resolves; `sendAck`/`sendNack` take the
+  `sendTypingIndicator`, `sendCallPresence` and `sendOwnDeviceState` return when no open link resolves; `sendAck`/`sendNack` take the
   transport and Tor reply link of the packet they answer.
 
 ### Unknown-device ACK/NACK accepted only for our bootstrap packet

@@ -6,11 +6,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
 import org.yapyap.gui.session.RingingCall
@@ -29,6 +32,8 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -69,6 +74,7 @@ class CallNotifierTest {
     private val live = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
     private val current = MutableStateFlow<CurrentCall?>(null)
     private val focused = MutableStateFlow(false)
+    private val ringsHere = MutableStateFlow(true)
     private val sink = RecordingCallSink()
 
     private sealed interface Seen {
@@ -118,6 +124,7 @@ class CallNotifierTest {
             accounts = MutableStateFlow(accounts),
             rooms = MutableStateFlow(listOf(listed(room, placement.value))),
             windowFocused = focused,
+            ringsHere = ringsHere,
             sink = sink,
         ).start()
         return scope
@@ -167,6 +174,27 @@ class CallNotifierTest {
         assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
         focused.value = true
         assertEquals(null, nextRing())
+    }
+
+    @Test
+    fun ring_doesNotRingHere_staysQuietUntilItDoes() = runTest {
+        ringsHere.value = false
+        ringFromAlice()
+        start()
+        assertEquals(null, nextRing())
+        ringsHere.value = true
+        assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
+    }
+
+    @Test
+    fun callsRingHere_onlyUnlessActiveElsewhereDependsOnWhereTheUserIs() = runTest {
+        suspend fun rings(ringHere: RingHere, here: Boolean, elsewhere: Boolean) =
+            callsRingHere(flowOf(ringHere), flowOf(here), flowOf(elsewhere)).first()
+
+        assertTrue(rings(RingHere.ALWAYS, here = false, elsewhere = true))
+        assertFalse(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = false, elsewhere = true))
+        assertTrue(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = true, elsewhere = true))
+        assertTrue(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = false, elsewhere = false))
     }
 
     @Test

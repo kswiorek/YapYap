@@ -1,5 +1,7 @@
 package org.yapyap.testfixtures
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
@@ -679,7 +681,8 @@ internal class FakeRoomRepository(
 internal class FakeCausalHoldRepository(
     private val messageRepo: FakeMessageRepository,
 ) : CausalHoldRepository {
-    private val rows = mutableListOf<Gap>()
+    /** Replaced whole, never changed in place: a test may read while a processor writes. */
+    private val rows = MutableStateFlow<List<Gap>>(emptyList())
 
     override suspend fun insert(
         gapId: Uuid,
@@ -687,30 +690,30 @@ internal class FakeCausalHoldRepository(
         orphanedMessageId: MessageId,
         detectedTimestamp: Instant
     ) {
-        rows.add(Gap(gapId, missingPrevId, orphanedMessageId, detectedTimestamp))
+        rows.update { it + Gap(gapId, missingPrevId, orphanedMessageId, detectedTimestamp) }
     }
 
     override suspend fun findByMissingPrevId(missingPrevId: MessageId): List<Gap> =
-        rows.filter { it.missingPrevId == missingPrevId }
+        rows.value.filter { it.missingPrevId == missingPrevId }
 
     override suspend fun findByRoom(roomId: RoomId): List<Gap> =
         // Mirror the SQL JOIN: a causal_hold row belongs to the room of its orphaned message.
-        rows.filter { row ->
+        rows.value.filter { row ->
             val orphan = messageRepo.findById(row.orphanedMessageId)
             orphan?.payload?.roomId == roomId
         }
 
-    override suspend fun findAll(): List<Gap> = rows.toList()
+    override suspend fun findAll(): List<Gap> = rows.value
 
     override suspend fun countByOrphan(orphanedMessageId: MessageId): Long =
-        rows.count { it.orphanedMessageId == orphanedMessageId }.toLong()
+        rows.value.count { it.orphanedMessageId == orphanedMessageId }.toLong()
 
     override suspend fun deleteByMissingPrevId(missingPrevId: MessageId) {
-        rows.removeAll { it.missingPrevId == missingPrevId }
+        rows.update { all -> all.filterNot { it.missingPrevId == missingPrevId } }
     }
 
     override suspend fun deleteByOrphanedMessageId(orphanedMessageId: MessageId) {
-        rows.removeAll { it.orphanedMessageId == orphanedMessageId }
+        rows.update { all -> all.filterNot { it.orphanedMessageId == orphanedMessageId } }
     }
 }
 

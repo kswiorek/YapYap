@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -24,13 +23,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
-import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.FriendRequestNotifier
 import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.MissingMessagesNotifier
 import org.yapyap.gui.state.RoomsController
+import org.yapyap.gui.state.callsRingHere
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -104,7 +103,7 @@ class YapSession(
 
     /** Whether the user is away from this desktop, by its input and lock; never on a phone. */
     private val userAway: StateFlow<Boolean> =
-        inputMonitor?.away(prefsController.prefs.map { it.notifications })
+        inputMonitor?.let { monitor -> userAway(monitor, prefsController.prefs.map { it.notifications }) }
             ?.stateIn(scope, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
 
     /** Whether somebody looks at the app: its window has focus and the user is not away. Nothing notifies meanwhile. */
@@ -114,16 +113,9 @@ class YapSession(
     /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
     fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {
         val activeHere = if (onDesktop) userAway.map { !it } else windowFocused
-        return combine(
-            prefsController.prefs.map { it.notifications.ringHere }.distinctUntilChanged(),
-            runtime.push.activeElsewhere,
-            activeHere,
-        ) { ringHere, elsewhere, here ->
-            when (ringHere) {
-                RingHere.ALWAYS -> true
-                RingHere.UNLESS_ACTIVE_ELSEWHERE -> here || !elsewhere
-            }
-        }.distinctUntilChanged()
+        return callsRingHere(
+            prefsController.prefs.map { it.notifications.ringHere }, activeHere, runtime.push.activeElsewhere,
+        )
     }
 
     /** Whether a push woke this phone since the user last opened the app or the node last stopped. */

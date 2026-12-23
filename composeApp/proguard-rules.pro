@@ -33,6 +33,8 @@
 # annotations and member names (notifications, portals, keyring's secret service).
 -keep class org.freedesktop.dbus.** { *; }
 -keep interface * implements org.freedesktop.dbus.interfaces.DBusInterface { *; }
+# It builds a received signal through its constructor; without this the screen lock and portals are never heard.
+-keep class * extends org.freedesktop.dbus.messages.DBusSignal { *; }
 
 # D-Bus proxies and kotlinx.serialization read runtime annotations; keep them and the generic/exception metadata.
 -keepattributes *Annotation*,AnnotationDefault,Signature,InnerClasses,EnclosingMethod,Exceptions

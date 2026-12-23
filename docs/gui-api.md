@@ -135,7 +135,8 @@ interfaces (`MessagingService` with `Message`/`PickedFile`/`FileSource`/`Outgoin
 `CallLogChange`/`CallLogSummary`), `MessageSearchHit`/`MessageSearchPage`/`SearchCursor`/`SearchTerms`,
 `SpaceService` with its `Space*` and `CreateSpace*` result types, `FriendService` with `Relations`/`FriendRefusal`,
 `PushService` with `PushGatewayView`/`LocalPushTargetView`/`LocalPushGatewayStatus`/
-`PushGatewayConfigRefusal`, `FileTransferService` with
+`PushGatewayConfigRefusal` (and `activeElsewhere`, `setActive` and `handOver`, by which a desktop's app says where its
+user is and which messages deserve an alert), `FileTransferService` with
 `FileState`/`StoredFile`/
 `FileOrigin`/`FileStorage`, …), and the shared identifiers/enums: `PeerId`,
 `RoomId`, `SpaceId`, `RoleId`, `MessageId`, `TorEndpoint`,

@@ -11,6 +11,8 @@ import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /** A push target as the chain holds it. */
@@ -44,6 +46,12 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
     override val localTarget: StateFlow<LocalPushTargetView> = _localTarget.asStateFlow()
 
     override val localGatewayStatus = MutableStateFlow<LocalPushGatewayStatus>(LocalPushGatewayStatus.Disabled)
+
+    override val activeElsewhere = MutableStateFlow(false)
+
+    override fun setActive(active: Boolean) = error("only the session says so")
+
+    override suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>) = error("only the notifier does")
 
     var target: PublishedTarget = PublishedTarget.None
         private set

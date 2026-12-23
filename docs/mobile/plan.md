@@ -27,7 +27,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 
 - [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first
   build (P0–P9). The design, its phases 0–6 and the real-phone matrix are in
-  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23) and phases 1–4 are built. Next: phase 5.
+  [`push-notifications.md`](push-notifications.md). `headless` is merged (phase 0, 2026-12-23) and phases 1–5 are built. Next: phase 6.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -36,7 +36,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
-### 1. Push notifications and proper process management — IN PROGRESS (redesigned, phases 1–4 built)
+### 1. Push notifications and proper process management — IN PROGRESS (redesigned, phases 1–5 built)
 
 A phone sleeps until a push wakes it. Volunteers run push providers with their own Firebase project, and UnifiedPush
 serves phones without Google services. Wakes are retried across providers on the core's existing asking loop, a desktop

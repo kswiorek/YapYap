@@ -692,14 +692,17 @@ Desktops only. The GUI decides and tells the core one thing, active or away. Awa
 was no input anywhere on the computer for the set time (2 min by default). Playing a game with YapYap in the background
 is active.
 
-| Platform  | Idle time                              | Lock                      |
-|-----------|----------------------------------------|---------------------------|
-| Windows   | `GetLastInputInfo`                     | session notifications     |
-| GNOME     | Mutter's `IdleMonitor` over D-Bus      | the screen saver's signal |
-| KDE       | the freedesktop screen saver interface | the same interface        |
-| Elsewhere | input inside YapYap only               | none                      |
+| Platform         | Idle time                                       | Lock                                   |
+|------------------|-------------------------------------------------|----------------------------------------|
+| Windows          | `GetLastInputInfo`                              | the session's lock flag, asked every 5 s |
+| GNOME            | Mutter's `IdleMonitor` over D-Bus               | the screen saver's signal              |
+| Wayland (others) | the compositor's `ext_idle_notifier_v1`         | the freedesktop screen saver interface |
+| KDE on X11       | the freedesktop screen saver interface          | the same interface                     |
+| Elsewhere        | input inside YapYap only                        | the freedesktop interface, if there    |
 
-The fallback errs towards waking the phone too often. None of this has been tried yet.
+KDE refuses to tell the idle time over D-Bus on Wayland, so `WaylandIdle` asks the compositor on a connection of its own.
+A program that keeps the screen on, such as a playing video, counts as input there. The fallback errs towards waking the
+phone too often. Tried on KDE Wayland only (2026-12-23): it reports idle and unlocked; a real lock was not tried.
 
 ### 5.2 One packet between own devices
 
@@ -709,6 +712,7 @@ It asks for no ACK and gets no relay copy. A receiver ignores it from any other 
 
 - Active/away is not a bit in the ping, because the ping goes to everyone. In its own packet, nobody else can receive
   it by mistake.
+- Only a desktop counts as active. One whose "Notify my phone" is "always" says it is not, so the phones alert.
 - When the link to a desktop closes, its state is forgotten, and it no longer counts as active.
 
 **Declined calls.** Declining stops the ringing on all your devices. Ringing devices are online, so a link is enough. A
@@ -1030,7 +1034,7 @@ carries a relay copy too, made when its ACK stays out. Going away sends to every
 `MessageCarrier.settle` waits up to `stopSendWait`, half of it for ACKs and the rest for the relay copies. A wake's
 notification and a friend request's have separate kinds, so reading a DM doesn't take the request back.
 
-### - [ ] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
+### - [x] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
 
 1. Idle and lock detection per platform behind one common interface (§5.1). `jna` and `dbus-java` are already
    dependencies. The fallback is input inside YapYap.
@@ -1051,7 +1055,16 @@ notification and a friend request's have separate kinds, so reading a DM doesn't
 closed no longer counts as active; muted rooms are not handed over; a message is handed over once;
 each option of "Notify my phone".
 
-**Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows.
+**Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows. The second half is still open.
+
+**As built:** `routing/own/OwnDeviceService` (`Router.ownDevices`) carries `OWN_DEVICE_STATE`; `orchestrator/push/PhoneHandover`
+decides; `PushWakes.messagesHandedOver` files the wakes. At a stop the handover comes first and `MessageCarrier.settle`
+waits for the providers' answers within `stopSendWait`. The notifier passes on every new message of a room that may
+notify, whatever has focus and even with desktop notifications off. Messages alerted in an earlier run are not passed
+again. "Declined" covers a call just left too, and only the device it was declined on says so. In the app,
+`InputMonitor` is the interface of §5.1 and the session's `watched` (focus and not away) decides what counts as seen;
+`phoneHoldsBack` is §3.3's rule and `MissingMessagesNotifier` its last point. A phone counts as woken until the app is
+opened or the node stops. "Not on the lock screen" replaces the text of a message that comes while the phone is locked.
 
 ### - [ ] Phase 6: finish (D7, D9, D10)
 

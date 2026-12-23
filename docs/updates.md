@@ -176,6 +176,7 @@ Two rules shape the N list beyond tuning:
 | `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
 | `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay`, `stopSendWait` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
+| `notifyMyPhone`, `handOverOnQuit` | **U** (new) | U | when this desktop gets the user's own phones woken ([push-notifications.md](mobile/push-notifications.md) §5.3); shown in Notifications on a desktop |
 
 ### CryptoSessionConfig
 
@@ -219,7 +220,8 @@ Two rules shape the N list beyond tuning:
 
 Settings a user sees: the user fields (`relayForOthers`, `relayStoragePledgeBytes`, `forwardUnifiedPush`, `autoDownloadMaxBytes`,
 `singleDevicePerCall`, the three ICE server fields, `networkPolicyUrl`), then the network fields, read-only, with
-"Set by your network" on those the policy sets. All of them are in the Advanced pane, grouped by topic.
+"Set by your network" on those the policy sets. All of them are in the Advanced pane, grouped by topic,
+except the "My phone" group (`SettingGroups.MY_PHONE`), which a desktop shows in Notifications.
 
 Bounds for the N fields are the owner's call (the measured-values rule), set in U1; the lower bounds of the lifetimes
 follow from the invariants.

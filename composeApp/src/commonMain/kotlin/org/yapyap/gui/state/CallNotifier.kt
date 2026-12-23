@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
 import org.yapyap.gui.session.RingingCall
@@ -86,3 +87,15 @@ class CallNotifier(
             .ifBlank { getString(Res.string.room_empty_title) }
     }
 }
+
+/** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
+internal fun callsRingHere(
+    ringHere: Flow<RingHere>,
+    activeHere: Flow<Boolean>,
+    activeElsewhere: Flow<Boolean>,
+): Flow<Boolean> = combine(ringHere, activeHere, activeElsewhere) { ringHere, here, elsewhere ->
+    when (ringHere) {
+        RingHere.ALWAYS -> true
+        RingHere.UNLESS_ACTIVE_ELSEWHERE -> here || !elsewhere
+    }
+}.distinctUntilChanged()

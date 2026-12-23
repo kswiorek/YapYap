@@ -17,13 +17,13 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalCoroutinesApi::class)
 class CatchUpHintTest {
     @Test
-    fun catchUpHints_eachRoom_showsForItsOwnWindow() = runTest {
+    fun catchingUp_eachRoom_countsForItsOwnWindow() = runTest {
         val first = RoomId(Uuid.random())
         val second = RoomId(Uuid.random())
         val missing = MutableStateFlow(setOf(first))
         var shown = emptySet<RoomId>()
         backgroundScope.launch {
-            catchUpHints(missing) { testScheduler.currentTime.milliseconds }.collect { shown = it }
+            catchingUp(missing, 2.minutes) { testScheduler.currentTime.milliseconds }.collect { shown = it }
         }
         runCurrent()
         assertEquals(setOf(first), shown)

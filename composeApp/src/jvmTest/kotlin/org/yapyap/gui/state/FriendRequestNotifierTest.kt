@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.NotificationContent
 import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
@@ -49,12 +50,12 @@ class FriendRequestNotifierTest {
             relations = relations,
             accounts = MutableStateFlow(listOf(account(me, "Me", local = true), account(alice, "Alice"), account(bob, "Bob"))),
             prefs = prefs,
-            windowFocused = focused,
+            watched = focused,
             directRoom = { dm },
             sink = object : NotificationSink {
-                override fun notify(kind: NotificationKind, roomId: RoomId, title: String, body: String, silent: Boolean) {
+                override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
                     assertEquals(NotificationKind.FRIEND_REQUEST, kind)
-                    shown.trySend(Triple(roomId, title, body))
+                    shown.trySend(Triple(roomId, content.title, content.body))
                 }
 
                 override fun clear(kind: NotificationKind, roomId: RoomId) = Unit

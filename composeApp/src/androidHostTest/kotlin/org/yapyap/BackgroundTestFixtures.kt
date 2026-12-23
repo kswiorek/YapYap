@@ -91,6 +91,14 @@ class FakeBackgroundNode : BackgroundNode {
 
     val running: Boolean get() = orchestrator.state.value == OrchestratorState.Running
 
+    /** How often the session was told of a wake. */
+    var wokenByPush = 0
+        private set
+
+    override fun setWokenByPush() {
+        wokenByPush++
+    }
+
     override suspend fun startIfStopped() {
         val created = orchestrators.value == null
         if (created) orchestrators.value = orchestrator

@@ -89,6 +89,19 @@ No editable fields — changing identity is a network event, not a setting.
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
 | In the background                 | chips   | Push (Android only; Periodic, Always on the others) |
+| Ring here for calls               | chips   | Always (or: unless I'm active elsewhere)            |
+| Notify my phone                   | chips   | When I'm away (desktop; a core setting)             |
+| Send unread messages when I quit  | switch  | off (desktop; a core setting)                       |
+| Away after                        | chips   | 2 min (desktop; 1, 5, 10)                           |
+| Locking the screen counts as away | switch  | on (desktop)                                        |
+| Quiet while I'm active on a PC    | switch  | on (phone)                                          |
+| Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
+| Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
+
+The desktop rows show where the session has an `InputMonitor`, the phone rows where `Capabilities.pushNotifications` is
+set. What they do is in [`../mobile/push-notifications.md`](../mobile/push-notifications.md) §3.3 and §5. *Not on the lock
+screen* replaces the text of a message that comes while the phone is locked; one shown before the lock keeps its text
+unless Android hides sensitive content.
 
 **In the background** (`NotificationPrefs.background`, shown where `backgroundModeChoice()` is true: Android) is
 how the node runs while the app is off screen. *Always on* keeps it in a foreground service; *Periodic* stops it a

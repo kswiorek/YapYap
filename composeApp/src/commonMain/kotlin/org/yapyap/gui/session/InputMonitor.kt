@@ -24,10 +24,10 @@ interface InputMonitor {
     val locked: Flow<Boolean>
 }
 
-/** Whether the user is away from the computer, by what [prefs] count as away. */
+/** Whether the user is away from the computer [monitor] watches, by what [prefs] count as away. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun InputMonitor.away(prefs: Flow<NotificationPrefs>): Flow<Boolean> = combine(
-    prefs.map { it.awayAfter }.distinctUntilChanged().flatMapLatest(::idle),
-    locked,
+internal fun userAway(monitor: InputMonitor, prefs: Flow<NotificationPrefs>): Flow<Boolean> = combine(
+    prefs.map { it.awayAfter }.distinctUntilChanged().flatMapLatest(monitor::idle),
+    monitor.locked,
     prefs.map { it.lockCountsAsAway }.distinctUntilChanged(),
 ) { idle, locked, lockCounts -> idle || (locked && lockCounts) }.distinctUntilChanged()

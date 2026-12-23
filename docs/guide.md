@@ -80,6 +80,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `DeviceServicesPublisher`, the list's only publisher, which at start makes the committed entry match the keyring.
   `runtime.push` exposes the gateways and this device's push target and gateway
   ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
+- Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
+  there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
 
 ### Router — "get this payload there"
