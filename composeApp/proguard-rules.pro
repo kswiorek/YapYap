@@ -39,6 +39,14 @@
 # D-Bus proxies and kotlinx.serialization read runtime annotations; keep them and the generic/exception metadata.
 -keepattributes *Annotation*,AnnotationDefault,Signature,InnerClasses,EnclosingMethod,Exceptions
 
+# Enum.valueOf(String) finds an enum's constants by calling its values() through reflection. ProGuard strips a values()
+# no code calls, and every valueOf then throws "... is not an enum class": the file stores could not read their rows
+# (FileSealKind). Android's default rules already keep both.
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
 # webrtc-java is a JNI library: libwebrtc-java resolves Java classes, fields and methods by name.
 -keep class dev.onvoid.webrtc.** { *; }
 
