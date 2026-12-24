@@ -179,7 +179,8 @@ internal class DefaultPushWakes(
 
     override fun wakePhones(messages: Collection<MessageId>) = post(Event.HandedOver(messages))
 
-    override suspend fun awaitAsked() {
+    /** Returns once every wake filed so far was asked of a provider and answered, or has none to ask right now. */
+    suspend fun awaitAsked() {
         // The flows only say when to look: a handled event may be seen here before the wake it left. That is set first,
         // so reading the values in this order never misses it.
         combine(unhandled, core.activity, arriving) { _, _, _ -> }

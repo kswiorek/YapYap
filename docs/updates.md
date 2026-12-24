@@ -156,6 +156,7 @@ Two rules shape the N list beyond tuning:
 | `logOffTimeout`, `transferTicksPerSweep`, `candidateDuePage`                                                                                                                                                                                    | —   | I      | local pacing                                                                                                                                                                               |
 | push wakes: `pushDesktopAckWait`, `pushWakeMessageAttemptTimeout`, `pushWakeCallAttemptTimeout`, `pushWakeMessageArrivalWait`, `pushWakeCallArrivalWait`, `pushWakeCallRetryDelay` | — | **N** | how fast a sender moves on between other members' providers |
 | own devices: `ownDeviceGrace`, `ownDeviceDeclinesKept`, `ownDeviceRetryDelay` | — | **N** | how long one device's silence counts for another of the account; declines are kept at least `callRingWindow` (`ConfigInvariants`) |
+| `closingHandOverBudget` | — | I | how long this device's close waits for relays and push providers |
 | `ownDeviceReorderSpan`, `unwakeableRecheck` | — | I | an edge clamp, and a safety-net poll |
 | push gateway: `pushGatewayCoalesce`, `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | — | I | how this device pushes for others |
 | `forwardUnifiedPush` | U | U | whether this device posts to other members' push servers, which see its address |
@@ -176,7 +177,7 @@ Two rules shape the N list beyond tuning:
 | `onboardingSessionLifetime`                                                                                                                                                                                                                                              | —   | I      | tied to `bootstrapIntroLifetime`                                                                                           |
 | `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
-| `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay`, `stopSendWait` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
+| `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
 | `notifyMyPhone`, `handOverOnQuit` | **U** (new) | U | when this desktop gets the user's own phones woken ([push-notifications.md](mobile/push-notifications.md) §5.3); shown in Notifications on a desktop |
 
 ### CryptoSessionConfig

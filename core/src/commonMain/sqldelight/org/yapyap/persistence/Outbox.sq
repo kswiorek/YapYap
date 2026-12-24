@@ -99,6 +99,10 @@ SELECT EXISTS(SELECT 1 FROM outbox WHERE target_device_id = :target AND push_wak
 selectTargetsOwedWakes:
 SELECT DISTINCT target_device_id FROM outbox WHERE push_wake = 2;
 
+listPendingRelayBackups:
+SELECT * FROM outbox
+WHERE relay_backup = 1;
+
 updateAttempt:
 UPDATE outbox
 SET last_attempt_at = ?, retry_count = retry_count + 1, next_retry_at = ?

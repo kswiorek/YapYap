@@ -419,7 +419,7 @@ class ReadTrackerTest {
             messages, rooms, FakeIdentityResolver(me, PeerId("my-laptop")), ReadPositions(otherStore),
             FakeInboundMessagePipeline(), FakeDagEngine(),
             globalEvents = object : NoopGlobalEventProjector() {
-                override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = epochSeconds(0)
+                override suspend fun deviceAddedAt(deviceId: PeerId): Instant = epochSeconds(0)
             },
             messageCarrier = otherCarrier, config = config,
         )

@@ -1,6 +1,7 @@
 package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -31,6 +32,7 @@ import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PushWakeMark
+import org.yapyap.routing.store.RelayBackup
 import org.yapyap.testfixtures.FakePushGatewayService
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -50,6 +52,7 @@ import kotlin.uuid.Uuid
  * The sender's side of push over the real outbox and candidate loop: when a phone is woken, through which provider,
  * and until when (docs/mobile/push-notifications.md §1.2 and §1.3). Time is the test scheduler's.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushWakesTest {
 
     private class Rig(scope: TestScope, val outbox: TrackingPacketOutbox = TrackingPacketOutbox(), linked: List<PeerId>) {
@@ -126,6 +129,7 @@ class DefaultPushWakesTest {
             processor.enqueueAndWake(
                 envelope,
                 nextRetryAt = clock.now(),
+                relayBackup = RelayBackup.PENDING,
                 pushWake = if (wanted) PushWakeMark.WANTED else PushWakeMark.NONE,
                 tag = OutboxTag.Message(message),
             )
@@ -949,51 +953,31 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun settle_waitsForTheAckOfWhatItSent() = runTest {
-        val r = rig(PROVIDER_A, PHONE_DEVICE)
-        val sent = r.queue(PHONE_DEVICE)
-
-        val settled = async { r.processor.settle(ackWait = 10.seconds) }
-        runCurrent()
-        assertFalse(settled.isCompleted)
-        r.ack(sent)
-        runCurrent()
-
-        assertTrue(settled.isCompleted)
-    }
-
-    @Test
-    fun settle_besideTheRunningOutbox_waitsForWhatItAlreadyClaimed() = runTest {
+    fun handOver_besideTheRunningOutbox_waitsForWhatItAlreadyClaimed() = runTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE)
         val held = CompletableDeferred<Unit>()
         r.world.webRtc.beforeSend = { held.await() }
         r.queue(PHONE_DEVICE)
         runCurrent()
 
-        val settled = async { r.processor.settle(ackWait = 1.seconds) }
+        val handedOver = async { r.processor.handOverToRelays() }
         runCurrent()
-        assertFalse(settled.isCompleted, "the outbox's own loop is still sending it")
+        assertFalse(handedOver.isCompleted, "the outbox's own loop is still sending it")
         held.complete(Unit)
-        advanceTimeBy(2.seconds)
+        runCurrent()
 
-        assertTrue(settled.isCompleted)
+        assertTrue(handedOver.isCompleted)
     }
 
     @Test
-    fun settle_unconfirmed_isGivenUpToTheBackupWithoutItsUsualWait() = runTest {
+    fun handOver_unconfirmed_owesTheWakeWithoutTheUsualWait() = runTest {
         val r = rig(PROVIDER_A, PHONE_DEVICE)
         r.queue(PHONE_DEVICE)
 
-        r.processor.settle(ackWait = 1.seconds)
+        r.processor.handOverToRelays()
         runCurrent()
 
         assertTrue(r.wakes.busy.first(), "its delivery was reported as doubtful")
-    }
-
-    @Test
-    fun settle_nothingToSend_returnsAtOnce() = runTest {
-        val r = rig(PROVIDER_A, PHONE_DEVICE)
-        r.processor.settle(ackWait = 10.seconds)
     }
 
     @Test

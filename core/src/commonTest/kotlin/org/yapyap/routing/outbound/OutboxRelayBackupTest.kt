@@ -2,6 +2,7 @@ package org.yapyap.routing.outbound
 
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -46,10 +47,12 @@ class OutboxRelayBackupTest {
     private val peerTor = TorEndpoint("peer.onion", 80)
     private val relay = PeerId("backuprelaycccccccccccccccccccccccccccccccccccccccccccccccccccccc")
     private val relayTor = TorEndpoint("relay.onion", 80)
+    private val otherRelay = PeerId("backuprelaydddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+    private val otherRelayTor = TorEndpoint("other-relay.onion", 80)
     private val nowSeconds = 10_000L
     private val config = RouterConfig(retryLoopMaxIdlePoll = 60.seconds, relayBackupAfter = 30.seconds)
 
-    private class StaticRelaySelection(val relays: List<PeerId>) : RelaySelectionPolicy {
+    private class StaticRelaySelection(var relays: List<PeerId>) : RelaySelectionPolicy {
         override suspend fun selectRelays(targetDevice: PeerId): List<PeerId> = relays
     }
 
@@ -58,6 +61,7 @@ class OutboxRelayBackupTest {
         val outbox: TrackingPacketOutbox,
         val processor: OutboxProcessor,
         val clock: FakeClock,
+        val selection: StaticRelaySelection,
     ) {
         /** Relay copies made so far (copies target the relay; the direct targets the peer). */
         val backedUp: List<BinaryEnvelope> get() = outbox.enqueued.filter { it.target == relay }
@@ -73,9 +77,15 @@ class OutboxRelayBackupTest {
             )
     }
 
-    private fun TestScope.harness(linked: Boolean = true): Harness {
+    private fun TestScope.harness(
+        linked: Boolean = true,
+        relays: List<PeerId> = listOf(relay),
+        relayLinked: Boolean = true,
+    ): Harness {
         val tor = RecordingTorTransport()
         if (!linked) tor.unlinkedEndpoints += peerTor
+        if (!relayLinked) tor.unlinkedEndpoints += relayTor
+        val selection = StaticRelaySelection(relays)
         val outbox = TrackingPacketOutbox()
         val clock = FakeClock(epochSeconds(nowSeconds))
         val identity = FakeIdentityResolverForRouter(
@@ -85,7 +95,7 @@ class OutboxRelayBackupTest {
                 encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
             ),
             peersByAccount = mapOf(AccountId("backup-account") to listOf(peer)),
-            torByPeer = mutableMapOf(peer to peerTor, relay to relayTor),
+            torByPeer = mutableMapOf(peer to peerTor, relay to relayTor, otherRelay to otherRelayTor),
         )
         val processor = outboxProcessorUnderTest(
             tor = tor,
@@ -93,11 +103,11 @@ class OutboxRelayBackupTest {
             outbox = outbox,
             clock = clock,
             routerConfig = config,
-            relaySelection = StaticRelaySelection(listOf(relay)),
+            relaySelection = selection,
         )
         processor.runIn(backgroundScope)
         runCurrent()
-        return Harness(tor, outbox, processor, clock)
+        return Harness(tor, outbox, processor, clock, selection)
     }
 
     private fun message(type: PacketType = PacketType.MESSAGE) = BinaryEnvelope(
@@ -211,5 +221,103 @@ class OutboxRelayBackupTest {
         runCurrent()
 
         assertTrue(h.backedUp.isEmpty())
+    }
+
+    @Test
+    fun noRelayToUse_backupStaysOwedUntilThereIsOne() = runTest {
+        val h = harness(linked = false, relays = emptyList())
+        val msg = message()
+        h.enqueue(msg)
+        runCurrent()
+        assertEquals(RelayBackup.PENDING, h.outbox.relayBackupOf(msg.packetId))
+
+        h.selection.relays = listOf(relay)
+        h.processor.onPeerOnline(peer)
+        runCurrent()
+        assertEquals(1, h.backedUp.size)
+        assertEquals(RelayBackup.DEPOSITED, h.outbox.relayBackupOf(msg.packetId))
+    }
+
+    @Test
+    fun handOver_messageOnADeadLink_waitsUntilOneRelayConfirms() = runTest {
+        val h = harness(relays = listOf(relay, otherRelay))
+        h.enqueue(message())
+        runCurrent()
+        assertTrue(h.backedUp.isEmpty(), "the link took it")
+
+        val handOver = launch { h.processor.handOverToRelays() }
+        runCurrent()
+        assertTrue(h.tor.sends.any { it.second.target == relay }, "the copy went out")
+        assertTrue(handOver.isActive, "no relay has confirmed")
+
+        h.processor.onDisposition(h.backedUp.single().packetId)
+        runCurrent()
+        assertTrue(handOver.isCompleted, "one relay is enough")
+    }
+
+    @Test
+    fun handOver_copyRefused_waitsForTheOtherRelay() = runTest {
+        val h = harness(relays = listOf(relay, otherRelay))
+        h.enqueue(message())
+        runCurrent()
+        val handOver = launch { h.processor.handOverToRelays() }
+        runCurrent()
+
+        h.processor.onDisposition(h.backedUp.single().packetId, PacketNackReason.DECLINED)
+        runCurrent()
+        assertTrue(handOver.isActive)
+
+        h.processor.onDisposition(h.outbox.enqueued.single { it.target == otherRelay }.packetId, PacketNackReason.DECLINED)
+        runCurrent()
+        assertTrue(handOver.isCompleted, "nobody is left to wait for")
+    }
+
+    @Test
+    fun handOver_recipientConfirms_returns() = runTest {
+        val h = harness()
+        val msg = message()
+        h.enqueue(msg)
+        runCurrent()
+        val handOver = launch { h.processor.handOverToRelays() }
+        runCurrent()
+        assertTrue(handOver.isActive)
+
+        h.processor.onDisposition(msg.packetId)
+        runCurrent()
+        assertTrue(handOver.isCompleted)
+    }
+
+    @Test
+    fun handOver_copyAlreadySentButUnconfirmed_waitsForIt() = runTest {
+        val h = harness(linked = false)
+        h.enqueue(message())
+        runCurrent()
+        assertEquals(1, h.backedUp.size, "copied at once: no link")
+
+        val handOver = launch { h.processor.handOverToRelays() }
+        runCurrent()
+        assertTrue(handOver.isActive)
+
+        h.processor.onDisposition(h.backedUp.single().packetId)
+        runCurrent()
+        assertTrue(handOver.isCompleted)
+        assertEquals(1, h.backedUp.size, "never twice")
+    }
+
+    @Test
+    fun handOver_nothingToWaitFor_returnsAtOnce() = runTest {
+        val confirmed = harness()
+        val msg = message()
+        confirmed.enqueue(msg)
+        runCurrent()
+        confirmed.processor.onDisposition(msg.packetId)
+        confirmed.processor.handOverToRelays()
+        assertTrue(confirmed.backedUp.isEmpty())
+
+        val relayAway = harness(relayLinked = false)
+        relayAway.enqueue(message())
+        runCurrent()
+        relayAway.processor.handOverToRelays()
+        assertEquals(1, relayAway.backedUp.size, "queued for the next start")
     }
 }

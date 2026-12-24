@@ -2,16 +2,11 @@ package org.yapyap.orchestrator.runtime
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
-import org.yapyap.logging.LogComponent
-import org.yapyap.logging.LogEvent
-import org.yapyap.logging.LogLevel
-import org.yapyap.logging.guarded
 import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
@@ -376,7 +371,6 @@ internal class DefaultOrchestratorRuntime(
         calls.stop()
         push.stop()
         messaging.stop()
-        settle()
         rooms.stop()
         admin.stop()
         identity.stop()
@@ -385,16 +379,5 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
         friends.stop()
-    }
-
-    /** Gives what the services sent as they stopped, and the wakes phones are owed, time to leave. */
-    private suspend fun settle() {
-        val wait = orchestratorConfig.value.stopSendWait
-        guarded(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.OUTBOX_PROCESSED,
-            message = "Waiting for the last sends before the stop failed",
-            level = LogLevel.WARN,
-        ) { withTimeoutOrNull(wait) { messageCarrier.settle(ackWait = wait / 2) } }
     }
 }

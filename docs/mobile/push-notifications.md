@@ -1083,8 +1083,8 @@ walks. Two tables, `read_positions` (does this device know the baseline) and `re
 A position from another device is stored at once and counted later, so the router waits for nothing. Read state travels
 untagged in the outbox, which counts as no user traffic, or it would keep a phone awake. A linked send
 carries a relay copy too, made when its ACK stays out. Going away sends to every device that was not linked. At a stop,
-once every service has sent its last, `MessageCarrier.settle` waits up to `stopSendWait`, half of it for ACKs and the rest for the relay copies. A wake's
-notification and a friend request's have separate kinds, so reading a DM doesn't take the request back.
+once every service has sent its last, the router gives relays what nobody confirmed and waits for one to confirm it
+(`closingHandOverBudget`). A wake's notification and a friend request's have separate kinds, so reading a DM doesn't take the request back.
 
 ### - [x] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
 
@@ -1111,7 +1111,7 @@ each option of "Notify my phone".
 
 **As built:** `routing/own/OwnDeviceService` (`Router.ownDevices`) carries `OWN_DEVICE_STATE`;
 `orchestrator/push/PhoneHandover` decides; `Push.wakePhones` files the wakes. At a stop the handover comes
-first and `MessageCarrier.settle` waits for the providers' answers within `stopSendWait`. The notifier passes on every
+first and the router's stop waits for the providers' answers within `closingHandOverBudget`. The notifier passes on every
 new message of a room that may notify, whatever has focus and even with desktop notifications off. Messages alerted in
 an earlier run are not passed again. "Declined" covers a call just left too, and only the device it was declined on says
 so. In the app, `InputMonitor` is the interface of §5.1 and the session's `watched` (focus and not away) decides what

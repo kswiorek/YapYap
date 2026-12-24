@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.push
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -29,6 +30,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushServiceTest {
 
     private val p256dh = ByteArray(65) { if (it == 0) 4 else it.toByte() }

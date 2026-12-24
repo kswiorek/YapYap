@@ -466,6 +466,10 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = false
     override suspend fun targetsOwedWakes(): List<PeerId> = emptyList()
 
+    override suspend fun listPendingRelayBackups(): List<OutboxEntry> = lock.withLock {
+        rows.values.filter { it.relayBackup == RelayBackup.PENDING }
+    }
+
     override suspend fun remove(packetId: Uuid): OutboxEntry? = lock.withLock { rows.remove(packetId) }
 
     override suspend fun setDueForTarget(target: PeerId, nextRetryAt: Instant) {

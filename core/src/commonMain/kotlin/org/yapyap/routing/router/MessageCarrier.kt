@@ -63,13 +63,6 @@ internal interface MessageCarrier {
     suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean
 
     /**
-     * Sends what is due over the open links and returns once it is on its way and the wakes phones are owed have been
-     * asked for. A message no device confirmed within [ackWait] is given to relays, as it would be later were the node
-     * not about to stop. The caller bounds the whole.
-     */
-    suspend fun settle(ackWait: Duration)
-
-    /**
      * Push-path ACKs, resolved to the acknowledging account: a message pushed by [sendMessage]
      * (or served in a sync reply) was processed by one of that account's devices.
      *

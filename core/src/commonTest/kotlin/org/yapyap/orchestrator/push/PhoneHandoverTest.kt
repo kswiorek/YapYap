@@ -50,7 +50,7 @@ class PhoneHandoverTest {
         pipeline = pipeline,
         dagEngine = FakeDagEngine(),
         globalEvents = object : NoopGlobalEventProjector() {
-            override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = epochSeconds(0)
+            override suspend fun deviceAddedAt(deviceId: PeerId): Instant = epochSeconds(0)
         },
         messageCarrier = carrier,
         config = config.value,

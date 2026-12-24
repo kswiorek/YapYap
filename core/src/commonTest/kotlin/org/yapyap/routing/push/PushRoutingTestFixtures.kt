@@ -1,6 +1,7 @@
 package org.yapyap.routing.push
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -117,6 +118,7 @@ internal class PushTestWorld(
  * Runs the test scheduler until [condition] holds. Between runs it waits a little real time, since the key parsing
  * may finish off the test scheduler.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun TestScope.settleUntil(condition: () -> Boolean) {
     repeat(500) {
         runCurrent()

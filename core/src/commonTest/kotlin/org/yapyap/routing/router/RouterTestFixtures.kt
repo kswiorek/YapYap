@@ -91,7 +91,6 @@ import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
-import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.store.AdmitResult
 import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.FileIncomingStore
@@ -1093,6 +1092,10 @@ internal class TrackingPacketOutbox : PacketOutbox {
 
     override suspend fun targetsOwedWakes(): List<PeerId> = synchronized(lock) {
         entries.values.filter { it.pushWake == PushWakeMark.OWED }.map { it.envelope.target }.distinct()
+    }
+
+    override suspend fun listPendingRelayBackups(): List<OutboxEntry> = synchronized(lock) {
+        entries.values.filter { it.relayBackup == RelayBackup.PENDING }.map { it.toOutboxEntry() }
     }
 
     override suspend fun remove(packetId: Uuid): OutboxEntry? = synchronized(lock) {

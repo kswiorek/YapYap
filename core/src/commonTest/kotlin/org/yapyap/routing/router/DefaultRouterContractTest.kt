@@ -1,14 +1,17 @@
 package org.yapyap.routing.router
 
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -19,7 +22,6 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.router.Audience
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
@@ -175,6 +177,91 @@ class DefaultRouterContractTest {
         assertEquals(2, report.devicesTotal)
         router.stop()
     }
+
+    @Test
+    fun stop_messageNobodyConfirmed_waitsForARelayBeforeTheTransportsStop() = runBlocking {
+        val tor = RecordingTorTransport()
+        val relayTor = TorEndpoint("relay.onion", 80)
+        val account = AccountId("silent-account")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(account to listOf(remotePeer2), AccountId("relay-owner") to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to relayTor, remotePeer2 to TorEndpoint("silent.onion", 80)),
+        )
+        val router = defaultRouterUnderTest(tor = tor, identity = identity)
+        router.start()
+        // Hearing from the relay is what makes it usable; this one was never measured.
+        tor.tryEmitIncoming(inboundTorMessage(Uuid.random(), relayTor))
+        withTimeout(10.seconds) { tor.awaitMessageSendCount(1) }
+        router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
+        withTimeout(10.seconds) { tor.awaitMessageSendCount(2) }
+
+        val stop = launch(Dispatchers.Default) { router.stop() }
+        withTimeout(5.seconds) { tor.awaitMessageSendCount(3) }
+        val copy = tor.sendsExcludingHeartbeat().last().second
+        assertEquals(PacketType.MESSAGE, copy.packetType)
+        assertEquals(remotePeer, copy.target)
+        assertEquals(0, tor.stopCalls, "still waiting for the relay")
+
+        tor.tryEmitIncoming(ackOf(copy, relayTor))
+        withTimeout(5.seconds) { stop.join() }
+        assertEquals(1, tor.stopCalls)
+    }
+
+    @Test
+    fun stop_phoneOwedAWake_waitsForTheProviderBeforeTheTransportsStop() = runBlocking {
+        val tor = RecordingTorTransport()
+        val providerTor = TorEndpoint("provider.onion", 80)
+        val phoneTor = TorEndpoint("phone.onion", 80)
+        tor.unlinkedEndpoints += phoneTor
+        val ownAccount = AccountId("own-account")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(ownAccount to listOf(localPeer, remotePeer2), AccountId("provider-owner") to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to providerTor, remotePeer2 to phoneTor),
+            localAccount = ownAccount,
+        )
+        identity.pushTargets[remotePeer2] = PushTarget.Fcm("project", "token")
+        identity.fcmProviders["project"] = listOf(remotePeer)
+        val router = defaultRouterUnderTest(tor = tor, identity = identity)
+        router.start()
+        router.push.wakePhones(listOf(MessageId(Uuid.random())))
+
+        val stop = launch(Dispatchers.Default) { router.stop() }
+        val request = withTimeout(5.seconds) {
+            var asked: BinaryEnvelope? = null
+            while (asked == null) {
+                delay(10.milliseconds)
+                asked = tor.sends.map { it.second }.firstOrNull { it.target == remotePeer && isWakeRequest(it) }
+            }
+            asked
+        }
+        assertEquals(0, tor.stopCalls, "still waiting for the provider")
+
+        tor.tryEmitIncoming(ackOf(request, providerTor))
+        withTimeout(5.seconds) { stop.join() }
+        assertEquals(1, tor.stopCalls)
+    }
+
+    private fun isWakeRequest(envelope: BinaryEnvelope): Boolean =
+        envelope.packetType == PacketType.SYSTEM && SystemPayload.decode(envelope.routingHeader) is SystemPayload.PushWake
+
+    /** [sent]'s target, at [endpoint], confirms it. */
+    private fun ackOf(sent: BinaryEnvelope, endpoint: TorEndpoint) = TorIncomingEnvelope(
+        endpoint,
+        BinaryEnvelope(
+            packetId = Uuid.random(),
+            packetType = PacketType.SYSTEM,
+            dispositionRequested = false,
+            createdAt = epochSeconds(10_000L),
+            expiresAt = epochSeconds(11_000L),
+            source = sent.target,
+            target = localPeer,
+            routingHeader = SystemPayload.PacketAck(packetId = sent.packetId, packetType = sent.packetType).encode(),
+            content = ByteArray(0),
+            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+        ),
+    )
 
     @Test
     fun sendMessage_beforeStart_throws() = runBlocking {

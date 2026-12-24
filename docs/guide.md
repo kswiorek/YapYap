@@ -390,9 +390,11 @@ desktop of the account says its user is active.
   backoff (`STANDARD` for OFFERs and REQUESTs, which keep the message schedule).
 - Relay backup is a message mechanism: a message row owing one (`RelayBackup.PENDING`) gets the same
   routing header and content in a new envelope to each relay the reliability policy returns — no link at
-  claim time, a retry, or no ACK within `relayBackupAfter` — once, and the copy keeps the original's
-  expiry. Files never use it: a seal's direct transfer deposits its remainder itself when its peer looks
-  gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
+  claim time, a retry, no ACK within `relayBackupAfter`, or the router stopping — once, and the copy keeps the
+  original's expiry. With no relay to use it stays owed. A stop makes the copies still owed, however recent the
+  message, and waits (`closingHandOverBudget`) until each message is confirmed by its recipient or one relay, and the
+  wakes phones are owed are answered. Files never use it: a seal's direct transfer deposits its remainder itself when
+  its peer looks gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
   ACK at all for `chunkAckTimeout` — never one slow chunk), one round per seal, the same seal at every
   relay, and a forwarding relay never re-deposits (one relay hop, ever). See
   [`envelope-redesign.md`](envelope-redesign.md) §5.4. A device that does not relay for others

@@ -215,12 +215,14 @@ internal class PeerAvailabilityRegistry(
     /**
      * Effective reliability of [deviceId] in `[0, 1]`: the geometric mean of our measured score and
      * the peer's self-reported score (`sqrt(measured * reported)`). Falls back to the measured score
-     * alone until the peer's first report arrives; returns null for a peer we know nothing about.
+     * alone until the peer's first report arrives. A peer seen but not measured yet (new since the
+     * last sweep) counts as `RouterConfig.initialReliability`, as it does after a restart; null for a peer never seen.
      */
     @OptIn(InternalCoroutinesApi::class)
     fun reliabilityScore(deviceId: PeerId): Double? =
         synchronized(lock) {
-            val measured = reliability[deviceId] ?: return@synchronized null
+            val measured = reliability[deviceId]
+                ?: if (deviceId in lastSeen) routerConfig.value.initialReliability else return@synchronized null
             val reported = reported[deviceId] ?: measured
             sqrt(measured * reported)
         }

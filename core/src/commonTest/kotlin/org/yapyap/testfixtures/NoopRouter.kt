@@ -57,7 +57,6 @@ internal open class NoopMessageCarrier : MessageCarrier {
 
     override val ownDeviceLinks: Flow<Unit> = emptyFlow()
     override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean = true
-    override suspend fun settle(ackWait: Duration) = Unit
 
     override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) = Unit
 

@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -111,6 +110,12 @@ internal class OutboxProcessor(
     private val deliveredRelayCopies = MutableStateFlow(0L)
 
     /**
+     * Our messages whose relay copies no relay has confirmed yet: the message's packet id → its copies still
+     * unanswered (packet id → relay). Only for [handOverToRelays], so copies queued before a restart are not in it.
+     */
+    private val unconfirmedBackups = MutableStateFlow<Map<Uuid, Map<Uuid, PeerId>>>(emptyMap())
+
+    /**
      * Dispatches in progress (packet id → target). There is no processing round
      * to wait for: each due entry is claimed and sent on its own, so one slow
      * send (an offline peer can hold Tor for its whole budget) never delays
@@ -119,7 +124,7 @@ internal class OutboxProcessor(
     private val inFlight = HashMap<Uuid, PeerId>()
     private val inFlightLock = Mutex()
 
-    /** The size of [inFlight], for [settle]; written under [inFlightLock] with it. */
+    /** The size of [inFlight], for [sendAllDue]; written under [inFlightLock] with it. */
     private val inFlightCount = MutableStateFlow(0)
 
     /** Where sends run while [runIn] is active; null otherwise (sends then run inline, see [processDue]). */
@@ -183,6 +188,7 @@ internal class OutboxProcessor(
      */
     suspend fun onDisposition(packetId: Uuid, nackReason: PacketNackReason? = null) {
         firstAcks.update { it - packetId }
+        noteLeftOutbox(packetId, confirmed = nackReason == null)
         packetOutbox.remove(packetId)?.let { entry ->
             if (entry.isRelayCopy && nackReason == null) noteRelayDelivered(entry.envelope)
             report(entry) { tag, target ->
@@ -195,6 +201,16 @@ internal class OutboxProcessor(
             }
         }
         wake()
+    }
+
+    /** Keeps [unconfirmedBackups]: one confirmed copy, or any end of the message itself, settles the message. */
+    private fun noteLeftOutbox(packetId: Uuid, confirmed: Boolean) = unconfirmedBackups.update { backups ->
+        val message = backups.entries.firstOrNull { packetId in it.value }?.key
+        when {
+            message == null -> backups - packetId
+            confirmed || backups.getValue(message).size == 1 -> backups - message
+            else -> backups + (message to backups.getValue(message) - packetId)
+        }
     }
 
     private suspend fun report(entry: OutboxEntry, outcome: (OutboxTag, PeerId) -> OutboxOutcome) {
@@ -256,13 +272,16 @@ internal class OutboxProcessor(
      * Makes the relay copies of the direct message [envelope] if they are still owed
      * ([RelayBackup.PENDING]: at most once per message, also across restarts); returns how
      * many. A message is backed up only once the direct path looks doubtful: no link to its
-     * peer, no ACK within `relayBackupAfter` of a send, or a retry (the earlier attempt went
-     * unacknowledged). While a link delivers, relays carry nothing.
+     * peer, no ACK within `relayBackupAfter` of a send, a retry (the earlier attempt went
+     * unacknowledged), or we are closing. While a link delivers, relays carry nothing. With no
+     * relay to use the backup stays owed, for the next of these occasions.
      */
     suspend fun backUpToRelays(envelope: BinaryEnvelope, reason: String): Int {
-        if (!packetOutbox.claimRelayBackup(envelope.packetId)) return 0
         val copies = try {
-            relayCopies(envelope).onEach { copy -> packetOutbox.enqueue(copy, ctx.clock.now()) }.size
+            val made = relayCopies(envelope)
+            if (made.isEmpty() || !packetOutbox.claimRelayBackup(envelope.packetId)) return 0
+            unconfirmedBackups.update { it + (envelope.packetId to made.associate { copy -> copy.packetId to copy.target }) }
+            made.onEach { copy -> packetOutbox.enqueue(copy, ctx.clock.now()) }.size
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -295,6 +314,20 @@ internal class OutboxProcessor(
         val message = (entry.tag as? OutboxTag.Message)?.messageId
         if (message != null && entry.pushWake == PushWakeMark.WANTED) {
             doubtful.trySend(DoubtfulDelivery(entry.packetId, entry.envelope.target, message))
+        }
+    }
+
+    /**
+     * For closing: every message nobody has confirmed counts as doubtful, however recent (a link may only look open),
+     * so relays get it. Returns once each is confirmed by its recipient or by one relay, and what else was due is on
+     * its way. Copies whose relay has no open link are not waited for; they go at the next start. A link that is dead
+     * without our knowing keeps this waiting, so the caller bounds it.
+     */
+    suspend fun handOverToRelays() {
+        packetOutbox.listPendingRelayBackups().forEach { onDoubtful(it, reason = "closing") }
+        sendAllDue()
+        unconfirmedBackups.first { backups ->
+            backups.values.none { copies -> copies.values.any { ctx.peerLinks.linksOf(it).isNotEmpty() } }
         }
     }
 
@@ -352,6 +385,7 @@ internal class OutboxProcessor(
         val config = ctx.routerConfig.value
         val pruned = packetOutbox.pruneExpired(now)
         pruned.forEach { entry ->
+            noteLeftOutbox(entry.packetId, confirmed = false)
             report(entry) { tag, target ->
                 OutboxOutcome.Expired(
                     tag,
@@ -425,17 +459,6 @@ internal class OutboxProcessor(
     private suspend fun release(packetIds: List<Uuid>) = inFlightLock.withLock {
         inFlight -= packetIds.toSet()
         inFlightCount.value = inFlight.size
-    }
-
-    /**
-     * Sends what is due and returns once it is on its way: each message sent for the first time was confirmed or, when
-     * that takes longer than [ackWait], handed to relays, and those copies were sent too.
-     */
-    suspend fun settle(ackWait: Duration) {
-        sendAllDue()
-        withTimeoutOrNull(ackWait) { awaitingFirstAck.first { !it } }
-        firstAcks.value.forEach { id -> packetOutbox.getByPacketId(id)?.let { onDoubtful(it, reason = "stopping") } }
-        sendAllDue()
     }
 
     /** Until nothing is due: a send that finds no link leaves relay copies, which are due then. */

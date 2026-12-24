@@ -461,6 +461,7 @@ internal class DefaultRouter(
 
     override suspend fun stop() {
         if (!started) return
+        handOverUnconfirmedMessages()
         val lastEndpoint = ctx.torTransport.localTorEndpoint
         lifecycle.markStopped()
         val dispositions = inboundEnvelopeProcessor.stopDispositions()
@@ -527,6 +528,36 @@ internal class DefaultRouter(
             fields = mapOf("torEndpoint" to lastEndpoint.toString()),
         )
         started = false
+    }
+
+    /**
+     * First on a stop, while links, their keepers and inbound ACKs still work: gets what this device alone holds to
+     * relays, and the phones it owes a wake woken. The orchestrator has stopped, so it sends nothing more.
+     */
+    private suspend fun handOverUnconfirmedMessages() {
+        val finished = try {
+            withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) {
+                outboxProcessor.handOverToRelays()
+                pushWakes.awaitAsked()
+            } != null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_PROCESS_FAILED,
+                message = "Handing messages over to relays failed; stopping anyway",
+                fields = mapOf("error" to e.toString()),
+            )
+            return
+        }
+        if (!finished) {
+            AppLog.info(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_PROCESSED,
+                message = "Stopping with messages no relay has confirmed or wakes nobody has answered; they go at the next start",
+            )
+        }
     }
 
     override fun isRunning(): Boolean = lifecycle.isRunning

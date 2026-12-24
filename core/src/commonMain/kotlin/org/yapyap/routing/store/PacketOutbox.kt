@@ -58,6 +58,9 @@ internal interface PacketOutbox {
     /** Every device a row owes a wake, for the restart. */
     suspend fun targetsOwedWakes(): List<PeerId>
 
+    /** Every row whose relay backup is still [RelayBackup.PENDING]. */
+    suspend fun listPendingRelayBackups(): List<OutboxEntry>
+
     /** Removes [packetId]'s row; returns it, or null when it was already gone. */
     suspend fun remove(packetId: Uuid): OutboxEntry?
     suspend fun setDueForTarget(target: PeerId, nextRetryAt: Instant)

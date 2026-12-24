@@ -2,7 +2,6 @@
 
 package org.yapyap.testfixtures
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,12 +39,6 @@ internal class RecordingPushWakes : PushWakes {
     override fun callRinging(devices: Collection<PeerId>, duration: Duration) = record("ringing ${devices.joinToString { it.id }}")
     override fun callEnded(devices: Collection<PeerId>) = record("ended ${devices.joinToString { it.id }}")
     override fun messageDeferred(device: PeerId, messageId: MessageId) = record("deferred ${device.id}")
-
-    /** Holds [awaitAsked] up until it completes. */
-    var asked: CompletableDeferred<Unit>? = null
-    override suspend fun awaitAsked() {
-        asked?.await()
-    }
 
     override fun messageConfirmed(device: PeerId, messageId: MessageId) = record("confirmed ${device.id}")
 }

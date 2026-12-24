@@ -121,12 +121,6 @@ internal data class OrchestratorConfig(
     val unreadRecountDelay: Duration = 250.milliseconds,
     /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
     val readStateSendDelay: Duration = 2.seconds,
-    /**
-     * How long a stopping node waits for what it just sent to leave: the read state, a call's end, the wakes phones are
-     * owed. The shutdown has other work to fit in. Half of it is for the devices to confirm, the rest to hand what they
-     * did not to relays.
-     */
-    val stopSendWait: Duration = 3.seconds,
     /** When this desktop gets the user's phones woken for messages it received (docs/mobile/push-notifications.md §5.3). */
     val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
     /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
@@ -165,7 +159,6 @@ internal data class OrchestratorConfig(
         require(unreadMaxWalk > 0) { "unreadMaxWalk must be > 0" }
         require(unreadRecountDelay >= Duration.ZERO) { "unreadRecountDelay must be >= 0" }
         require(readStateSendDelay >= Duration.ZERO) { "readStateSendDelay must be >= 0" }
-        require(stopSendWait >= Duration.ZERO) { "stopSendWait must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }
