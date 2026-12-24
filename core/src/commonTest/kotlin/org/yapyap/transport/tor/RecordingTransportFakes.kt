@@ -88,9 +88,9 @@ internal class RecordingTorTransport(
     }
 
     /** Publishes a session state (e.g. CONNECTED) for [endpoint], updating [hasSession] to match. */
-    fun setSessionState(endpoint: TorEndpoint, phase: SessionPhase, reason: String? = null) {
+    fun setSessionState(endpoint: TorEndpoint, phase: SessionPhase, reason: String? = null, connection: Long = 0) {
         if (phase == SessionPhase.CONNECTED) unlinkedEndpoints.remove(endpoint) else unlinkedEndpoints.add(endpoint)
-        sessionStatesMutable.value += endpoint to TorSessionState(endpoint, phase, reason)
+        sessionStatesMutable.value += endpoint to TorSessionState(endpoint, phase, reason, connection)
     }
 
     var startCalls = 0

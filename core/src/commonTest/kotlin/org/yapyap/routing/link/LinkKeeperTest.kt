@@ -30,7 +30,11 @@ class LinkKeeperTest {
     private val bob = PeerId("b".repeat(64))
     private val carol = PeerId("c".repeat(64))
 
-    private data class State(override val phase: SessionPhase, override val reason: String? = null) : SessionStatus
+    private data class State(
+        override val phase: SessionPhase,
+        override val reason: String? = null,
+        override val connection: Long = 0,
+    ) : SessionStatus
 
     /** Opens take [openTime]; peers in [reachable] connect, the rest fail. */
     private class FakeSessions(private val scope: CoroutineScope) : SessionTransport<PeerId> {

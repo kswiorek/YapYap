@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -22,6 +23,7 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
+import org.yapyap.transport.session.connectedKeys
 import org.yapyap.transport.tor.backend.LoopbackTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.backend.TorStreamRecordType
@@ -151,6 +153,41 @@ class TorSessionLoopbackTest {
             assertNotNull(aLink, "sent on the adopted stream, not as a one-shot frame")
         } finally {
             stopAll(a, b)
+        }
+    }
+
+    @Test
+    fun farEndStartedAgain_whileItsOldStreamLooksOpen_countsAsConnectedAnew(): Unit = runBlocking {
+        val b = transport()
+        val farEnd = LoopbackTorBackend(config)
+        try {
+            val endpointA = farEnd.start()
+            val endpointB = b.start()
+
+            suspend fun dialAndBeAdopted() {
+                val hello = envelope()
+                val arrived = withTimeout(10.seconds) {
+                    val received =
+                        async(start = CoroutineStart.UNDISPATCHED) { b.incoming.first { it.envelope.packetId == hello.packetId } }
+                    val stream = farEnd.openStream(endpointB, budget = null)
+                    writeTorStreamRecord(stream.output, TorStreamRecordType.DATA, hello.encode())
+                    stream.output.flush()
+                    received.await()
+                }
+                assertTrue(b.adoptInbound(arrived.link!!, endpointA))
+            }
+
+            dialAndBeAdopted()
+            val ups = Channel<TorEndpoint>(Channel.UNLIMITED)
+            val collecting = launch { b.sessionStates.connectedKeys().collect { ups.send(it) } }
+            withTimeout(10.seconds) { assertEquals(endpointA, ups.receive()) }
+
+            dialAndBeAdopted()
+            withTimeout(10.seconds) { assertEquals(endpointA, ups.receive()) }
+            collecting.cancel()
+        } finally {
+            stopAll(b)
+            farEnd.stop()
         }
     }
 

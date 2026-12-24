@@ -168,6 +168,23 @@ class RouterLinksTest {
     }
 
     @Test
+    fun unconfirmedMessage_linkReplacedWhileStillOpen_goesAgainAtOnce() = runBlocking {
+        val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
+        tor.setSessionState(remoteTor, SessionPhase.CONNECTED, connection = 1)
+        val router = router(tor)
+        router.start()
+        try {
+            router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
+            withTimeout(5.seconds) { tor.awaitMessageSendCount(1) }
+
+            tor.setSessionState(remoteTor, SessionPhase.CONNECTED, connection = 2)
+            withTimeout(5.seconds) { tor.awaitMessageSendCount(2) }
+        } finally {
+            router.stop()
+        }
+    }
+
+    @Test
     fun webRtcLinkKeeper_freshPeers_opensSessionsToUsersButNeverToRelays() = runBlocking {
         val relayPeer = PeerId("linksrelaycccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
         val relayTor = TorEndpoint("relay.onion", 80)

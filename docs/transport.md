@@ -18,7 +18,8 @@ kept open in the background, and sends only use connections that are already ope
   (`OutboundPolicy`)
   takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor). With no link, outbox
   entries wait (deferred without counting an attempt) and relay deposits plus the pull path cover delivery;
-  system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries.
+  system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries, also one
+  that replaces a link still looking open (`SessionStatus.connection`; the peer started again without a goodbye).
 - Relays (store-and-forward copies of a message, so delivery doesn't need sender and recipient online at the
   same time) are used only when the direct path looks doubtful: no open link when the message is sent or when
   it comes due, no ACK within `relayBackupAfter` of a send over a link, a retry, or the router stopping with the

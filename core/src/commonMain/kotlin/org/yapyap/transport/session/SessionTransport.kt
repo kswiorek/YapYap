@@ -38,6 +38,12 @@ internal interface SessionStatus {
 
     /** Why the session is not (or no longer) connected; null when connected or unknown. */
     val reason: String?
+
+    /**
+     * Which connection carries the session: another number whenever another one does, kept by the phases after
+     * `CONNECTED`. A session whose connection was replaced shows by it even where the phase looks the same.
+     */
+    val connection: Long
 }
 
 /**
@@ -64,12 +70,18 @@ internal interface SessionTransport<K> {
     suspend fun closeSession(key: K)
 }
 
-/** Emits a key each time its session becomes CONNECTED (including ones already connected at collection). */
+/**
+ * Emits a key each time a connection starts to carry its session (including ones already connected at collection):
+ * when the session becomes CONNECTED, and when another [SessionStatus.connection] takes it over, since what went into
+ * the one before may be lost.
+ */
 internal fun <K> Flow<Map<K, SessionStatus>>.connectedKeys(): Flow<K> = flow {
-    var previous = emptySet<K>()
+    var previous = emptyMap<K, SessionStatus>()
     collect { states ->
-        val connected = states.filterValues { it.phase == SessionPhase.CONNECTED }.keys
-        (connected - previous).forEach { emit(it) }
+        val connected = states.filterValues { it.phase == SessionPhase.CONNECTED }
+        connected.forEach { (key, status) ->
+            if (previous[key]?.connection != status.connection) emit(key)
+        }
         previous = connected
     }
 }

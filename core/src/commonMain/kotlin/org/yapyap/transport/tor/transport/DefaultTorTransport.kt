@@ -577,8 +577,9 @@ internal class DefaultTorTransport(
     /** CONNECTED while a usable link exists; otherwise a CONNECTED state becomes CLOSED. */
     private fun refreshStateLocked(endpoint: TorEndpoint, reasonIfDown: String?) {
         if (!started) return
-        if (sessionLinkLocked(endpoint) != null) {
-            setStateLocked(endpoint, SessionPhase.CONNECTED, null)
+        val link = sessionLinkLocked(endpoint)
+        if (link != null) {
+            setStateLocked(endpoint, SessionPhase.CONNECTED, null, link.id)
         } else if (_sessionStates.value[endpoint]?.phase == SessionPhase.CONNECTED) {
             setStateLocked(endpoint, SessionPhase.CLOSED, reasonIfDown)
         }
@@ -597,11 +598,11 @@ internal class DefaultTorTransport(
         )
     }
 
-    private fun setStateLocked(endpoint: TorEndpoint, phase: SessionPhase, reason: String?) {
+    private fun setStateLocked(endpoint: TorEndpoint, phase: SessionPhase, reason: String?, link: TorLinkId? = null) {
         if (!started) return
         val current = _sessionStates.value[endpoint]
-        if (current?.phase == phase && current.reason == reason) return
-        _sessionStates.value += endpoint to TorSessionState(endpoint, phase, reason)
+        val state = TorSessionState(endpoint, phase, reason, connection = link?.value ?: current?.connection ?: 0)
+        if (state != current) _sessionStates.value += endpoint to state
     }
 
     private suspend fun emitEnvelope(source: TorEndpoint, payload: ByteArray, link: TorLinkId?) {

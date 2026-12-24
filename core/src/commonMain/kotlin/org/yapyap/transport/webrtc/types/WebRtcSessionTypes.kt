@@ -24,11 +24,8 @@ internal data class WebRtcSessionState(
     val peerId: PeerId,
     override val phase: WebRtcSessionPhase,
     override val reason: String? = null,
-    /**
-     * Which connection this is: a number new with every `CONNECTED`, kept by the phases after it. A session
-     * replaced between two reads (closed and reopened) shows as a new number even where the phase looks the same.
-     */
-    val connection: Long = 0,
+    /** New with every `CONNECTED`: a session closed and reopened between two reads shows by it. */
+    override val connection: Long = 0,
 ) : SessionStatus
 
 internal sealed interface WebRtcSessionEvent {

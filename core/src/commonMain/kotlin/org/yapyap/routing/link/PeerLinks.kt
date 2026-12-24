@@ -39,7 +39,7 @@ internal class PeerLinks(
         perTransport.any { states -> states.values.any { it.phase == SessionPhase.CONNECTED } }
     }.distinctUntilChanged()
 
-    /** Every link becoming usable, on any transport (one emission per transition). */
+    /** Every link becoming usable, on any transport, also one that replaces a link that still looked open. */
     val linkUps: Flow<PeerLinkUp> = transports
         .map { (transport, sessions) -> sessions.sessionStates.connectedKeys().map { PeerLinkUp(it, transport) } }
         .merge()

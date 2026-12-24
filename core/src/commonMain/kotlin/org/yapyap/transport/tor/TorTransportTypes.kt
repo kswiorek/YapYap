@@ -33,6 +33,7 @@ internal data class TorSessionState(
     val endpoint: TorEndpoint,
     override val phase: SessionPhase,
     override val reason: String? = null,
+    override val connection: Long = 0,
 ) : SessionStatus {
     companion object {
         /** [reason] when the dial failed because Tor found no descriptor for the onion. */
