@@ -393,7 +393,8 @@ desktop of the account says its user is active.
   claim time, a retry, no ACK within `relayBackupAfter`, or the router stopping — once, and the copy keeps the
   original's expiry. With no relay to use it stays owed. A stop makes the copies still owed, however recent the
   message, and waits (`closingHandOverBudget`) until each message is confirmed by its recipient or one relay, and the
-  wakes phones are owed are answered. Files never use it: a seal's direct transfer deposits its remainder itself when
+  wakes phones are owed are answered (a desktop that has not confirmed by then no longer holds its phone's wake
+  back). Files never use it: a seal's direct transfer deposits its remainder itself when
   its peer looks gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
   ACK at all for `chunkAckTimeout` — never one slow chunk), one round per seal, the same seal at every
   relay, and a forwarding relay never re-deposits (one relay hop, ever). See

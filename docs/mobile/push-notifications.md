@@ -465,7 +465,8 @@ with a flag on the send, as today; the router never looks at content.
 is owed when a trigger fired for P's outbox row and no desktop of the same account has ACKed M:
 
 - No desktop of the account is linked: owed at once.
-- A desktop is linked: owed after `pushDesktopAckWait` unless a desktop ACKs M first.
+- A desktop is linked: owed after `pushDesktopAckWait` unless a desktop ACKs M first. A sender that closes earlier
+  doesn't wait that long: once relays have its messages, the wake is owed for each that no desktop has ACKed.
 - A desktop's ACK clears the marker on the rows of that account's phones for the same message, so a later ACK still
   cancels a wake not yet sent.
 
