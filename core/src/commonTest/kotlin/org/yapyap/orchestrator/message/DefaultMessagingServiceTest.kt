@@ -35,10 +35,10 @@ import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
-import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
@@ -55,6 +55,7 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MAX_FILE_NAME_CHARS
@@ -70,6 +71,7 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MessageAttachment
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
@@ -78,6 +80,7 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -90,6 +93,7 @@ import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.readTracker
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -104,7 +108,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Pure-Kotlin contract tests for [org.yapyap.orchestrator.runtime.message.DefaultMessagingService] backed by fake in-memory repos.
@@ -184,7 +187,19 @@ class DefaultMessagingServiceTest {
             outgoingAttachments = outgoingAttachments,
             localCallNodes = localCallNodes,
             roomEvents = roomEvents,
+            readTracker = readTracker(messageRepo, roomMembershipRepo, identityResolver, pipeline = pipeline, dagEngine = dagEngine),
         )
+    }
+
+    @Test
+    fun sendTextMessage_wakesOtherMembersButNotOurOwnDevices() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.sendMessage(roomId, Message("wake up"))
+
+        assertEquals(listOf(remoteAccount), router.wakeTargets)
     }
 
     @Test
@@ -2153,12 +2168,12 @@ class DefaultMessagingServiceTest {
             commitControlRoom(role)
 
             assertEquals(
-                MarkResult.Refused(SendRefusal.NotPermitted),
+                Outcome.Refused(SendRefusal.NotPermitted),
                 service.react(roomId, target, "+1", add = true),
                 "react as $role",
             )
             assertEquals(
-                MarkResult.Refused(SendRefusal.NotPermitted),
+                Outcome.Refused(SendRefusal.NotPermitted),
                 service.pin(roomId, target, add = true),
                 "pin as $role",
             )
@@ -2203,7 +2218,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotPermitted), result)
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
     }
@@ -2218,7 +2233,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, target, add = true)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(listOf(Triple(roomId, target, MarkOp.ADD)), roomEvents.pins)
     }
 
@@ -2551,13 +2566,26 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, target.messageId, "+1", add = true)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         val reaction =
             messageRepo.findAllInRoom(roomId).map { it.payload }.filterIsInstance<DagPayload.Reaction>().single()
         assertEquals(target.messageId, reaction.target)
         assertEquals("+1", reaction.key)
         assertEquals(MarkOp.ADD, reaction.op)
         assertEquals(setOf(localAccount, remoteAccount), router.sentTargets.toSet())
+    }
+
+    @Test
+    fun react_member_wakesNobody() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(remoteAccount, "hi", tick = 1L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.react(roomId, target.messageId, "+1", add = true)
+
+        assertEquals(setOf(localAccount, remoteAccount), router.sentTargets.toSet())
+        assertTrue(router.wakeTargets.isEmpty())
     }
 
     @Test
@@ -2569,7 +2597,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotMember), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotMember), result)
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
     }
@@ -2582,7 +2610,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "x".repeat(65), add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.TooLarge), result)
+        assertEquals(Outcome.Refused(SendRefusal.TooLarge), result)
         assertTrue(messageRepo.byId.isEmpty())
     }
 
@@ -2594,7 +2622,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, MessageId(Uuid.random()), add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotPermitted), result)
         assertTrue(roomEvents.pins.isEmpty())
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
@@ -2610,7 +2638,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, target, add = false)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(listOf(Triple(roomId, target, MarkOp.REMOVE)), roomEvents.pins)
     }
 
@@ -2804,6 +2832,9 @@ private class FakeIdentityResolver(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 private class FakeOutgoingAttachments(
@@ -2886,14 +2917,23 @@ private class RecordingRouter {
     /** Runs on every text fan-out send, so a test can record the send's place in the sequence. */
     var onSendMessage: ((AccountId) -> Unit)? = null
 
+    /** The targets of the sends that asked the router to wake offline devices, in order. */
+    val wakeTargets = mutableListOf<AccountId>()
+
     val messages: MessageCarrier = object : NoopMessageCarrier() {
         override val incomingMessages: Flow<DagPayload> = _incomingMessages.asSharedFlow()
         override val typingIndicators: Flow<TypingIndicatorEvent> = _typingIndicators.asSharedFlow()
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+        override suspend fun sendMessage(
+            target: AccountId,
+            payload: DagPayload,
+            audience: Audience,
+            wakePhones: Boolean,
+        ): AccountPushReport {
             onSendMessage?.invoke(target)
             sentTargets.add(target)
-            return super.sendMessage(target, payload, audience)
+            if (wakePhones) wakeTargets.add(target)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
 
         override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) {

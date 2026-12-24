@@ -8,8 +8,8 @@ import org.yapyap.gui.prefs.BackgroundMode
 /**
  * Brings the node back after a reboot or an app update, which both end the process. In the always-on mode it starts
  * [NodeService], which starts the session; if the node then settles short of Running (no account yet), the service
- * stops again. In the periodic mode the broadcast's process start is enough: [BackgroundRunner] schedules the sync
- * runs again (WorkManager keeps them anyway).
+ * stops again. In the periodic and push modes the broadcast's process start is enough: [BackgroundRunner] schedules
+ * the sync runs again (WorkManager keeps them anyway), and push registrations outlive a reboot.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -18,7 +18,7 @@ class BootReceiver : BroadcastReceiver() {
                 val session = (context.applicationContext as YapYapApplication).session
                 when (session.prefsController.prefs.value.notifications.background) {
                     BackgroundMode.ALWAYS_ON -> NodeService.start(context)
-                    BackgroundMode.PERIODIC -> Unit
+                    BackgroundMode.PERIODIC, BackgroundMode.PUSH -> Unit
                 }
             }
         }

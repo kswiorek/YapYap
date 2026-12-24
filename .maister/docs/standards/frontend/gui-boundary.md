@@ -39,6 +39,22 @@ import org.yapyap.orchestrator.runtime.message.SendMessageResult  // allowed
 import org.yapyap.routing.*                                        // build failure
 ```
 
+### An interface `:androidApp` implements takes plain values
+
+`:androidApp` sees no core type: it depends on `:composeApp` only, and `:composeApp` takes `:core` as
+`implementation`, so the core's types are not on `:androidApp`'s classpath. An interface in `:composeApp` that
+`:androidApp` implements (a flavor's bridge, such as the play flavor's FCM bridge) therefore takes plain values
+(strings, bytes, `:composeApp`'s own types), never core vocabulary. `:composeApp` unpacks the core type at the call.
+Exposing the core to `:androidApp` (`api(project(":core"))`) to get around this would widen the boundary
+`GuiApiBoundaryTest` guards, so it is not done.
+
+Sources: docs (mobile/push-notifications.md, Phase P6 Status) · code · owner decision 2026-12-20.
+Evidence:
+
+- `FcmBridge.initialize(config: FcmBridgeConfig)` takes the Android-side value, and `AndroidPushManager` converts
+  the core `FcmClientConfig` into it at the call. A first version that took the core type in the interface failed
+  `:androidApp:compilePlayDebugKotlin` with "Unresolved reference 'orchestrator'" in `PlayFcmBridge.kt`.
+
 ### Service calls are suspend; refusals are values, never exceptions
 
 All runtime service calls are `suspend`; infrastructure failures throw, but domain refusals are sealed outcome values,
@@ -74,6 +90,19 @@ Evidence:
 
 - gui-api.md: "The GUI reuses these core types; it does not mirror them in a GUI package … a new enum value should break
   the GUI's `when`. Add a separate API type only when the two sides really differ."
+
+### The core exposes the state it has; the GUI decides how to show it
+
+When a screen needs to know something, the core exposes state it already holds, read-only, and the GUI derives the rest:
+wording, how long a hint stays, when to give up on it. New core state that only supports a view is kept to a minimum. A
+setting follows the same line: it belongs in the core's config only if it changes what the core sends, stores or does,
+and otherwise in `UiPreferences`.
+
+Sources: owner decision, 2026-12-21 (`docs/mobile/push-notifications.md` D29, D33).
+Evidence:
+
+- "Loading new messages": the core lists the rooms with pending syncs; the GUI owns the line and its 2-minute limit.
+- "Notify my phone" decides whether a wake is sent, so it is core config; "Show message text" is a GUI preference.
 
 ### Display strings are a GUI concern; the backend returns typed values
 

@@ -1,0 +1,301 @@
+package org.yapyap.gui.screens.settings
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
+import org.unifiedpush.android.connector.FailedReason
+import org.yapyap.AndroidPushStatus
+import org.yapyap.PushUnavailable
+import org.yapyap.YapYapApplication
+import org.yapyap.askBatteryExemption
+import org.yapyap.batteryExempt
+import org.yapyap.gui.components.SettingsRow
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapChipChoice
+import org.yapyap.gui.components.YapRadioRow
+import org.yapyap.gui.copy.RefusalText
+import org.yapyap.gui.prefs.PushPrefs
+import org.yapyap.gui.prefs.PushProviderChoice
+import org.yapyap.gui.session.ToastKind
+import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.push_wake_app_at
+import yapyap.composeapp.generated.resources.push_wake_automatic
+import yapyap.composeapp.generated.resources.push_wake_battery
+import yapyap.composeapp.generated.resources.push_wake_battery_allow
+import yapyap.composeapp.generated.resources.push_wake_battery_desc
+import yapyap.composeapp.generated.resources.push_wake_battery_failed
+import yapyap.composeapp.generated.resources.push_wake_distributor
+import yapyap.composeapp.generated.resources.push_wake_distributor_auto_desc
+import yapyap.composeapp.generated.resources.push_wake_distributor_desc
+import yapyap.composeapp.generated.resources.push_wake_distributor_none
+import yapyap.composeapp.generated.resources.push_wake_failed
+import yapyap.composeapp.generated.resources.push_wake_fcm
+import yapyap.composeapp.generated.resources.push_wake_in_use
+import yapyap.composeapp.generated.resources.push_wake_in_use_subtitle
+import yapyap.composeapp.generated.resources.push_wake_method
+import yapyap.composeapp.generated.resources.push_wake_method_auto
+import yapyap.composeapp.generated.resources.push_wake_method_desc
+import yapyap.composeapp.generated.resources.push_wake_method_fcm
+import yapyap.composeapp.generated.resources.push_wake_method_off
+import yapyap.composeapp.generated.resources.push_wake_method_unified
+import yapyap.composeapp.generated.resources.push_wake_no_distributor_installed
+import yapyap.composeapp.generated.resources.push_wake_no_fcm_gateway
+import yapyap.composeapp.generated.resources.push_wake_no_play_services
+import yapyap.composeapp.generated.resources.push_wake_not_running
+import yapyap.composeapp.generated.resources.push_wake_off
+import yapyap.composeapp.generated.resources.push_wake_pick_distributor
+import yapyap.composeapp.generated.resources.push_wake_project
+import yapyap.composeapp.generated.resources.push_wake_project_auto_desc
+import yapyap.composeapp.generated.resources.push_wake_project_desc
+import yapyap.composeapp.generated.resources.push_wake_project_none
+import yapyap.composeapp.generated.resources.push_wake_project_offered_by
+import yapyap.composeapp.generated.resources.push_wake_publish_refused
+import yapyap.composeapp.generated.resources.push_wake_refused_action
+import yapyap.composeapp.generated.resources.push_wake_refused_internal
+import yapyap.composeapp.generated.resources.push_wake_refused_network
+import yapyap.composeapp.generated.resources.push_wake_refused_vapid
+import yapyap.composeapp.generated.resources.push_wake_restart
+import yapyap.composeapp.generated.resources.push_wake_status
+import yapyap.composeapp.generated.resources.push_wake_unified
+import yapyap.composeapp.generated.resources.push_wake_waiting
+
+/**
+ * The push rows on Android: where the wakes stand, the method (play build only), the Firebase project or the UnifiedPush app,
+ * and the battery exemption a UnifiedPush wake starts best with. Picks go to [org.yapyap.gui.prefs.PushPrefs], which
+ * the [org.yapyap.AndroidPushManager] follows. The distributors and the exemption are read again whenever the app
+ * comes back to the screen, since the user may have installed one or granted the other meanwhile.
+ */
+@Composable
+actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
+    val context = LocalContext.current
+    val manager = (context.applicationContext as YapYapApplication).push
+    val prefs by session.prefsController.prefs.collectAsState()
+    val status by manager.status.collectAsState()
+    val gateways by runtime.push.gateways.collectAsState()
+    val target by runtime.push.localTarget.collectAsState()
+    val focused by session.windowFocused.collectAsState()
+    var installed by remember { mutableStateOf(emptyList<UnifiedPushApp>()) }
+    var exempt by remember { mutableStateOf(true) }
+    LaunchedEffect(focused) {
+        if (!focused) return@LaunchedEffect
+        installed = withContext(Dispatchers.IO) {
+            manager.distributors().map { UnifiedPushApp(it, appLabel(context, it)) }
+        }
+        exempt = batteryExempt(context)
+        manager.recheck()
+    }
+    val settings = PushWakeSettings.of(prefs.push, status, gateways, installed, manager.hasFcm, exempt)
+    fun updatePush(change: (PushPrefs) -> PushPrefs) {
+        session.prefsController.update { it.copy(push = change(it.push)) }
+    }
+
+    val endpointHost = (target as? LocalPushTargetView.UnifiedPush)?.endpointHost
+    SettingsRow(
+        stringResource(Res.string.push_wake_status),
+        statusText(settings.status, installed, endpointHost),
+    ) {}
+    if (settings.methods.isNotEmpty()) {
+        SettingsRow(stringResource(Res.string.push_wake_method), stringResource(Res.string.push_wake_method_desc)) {
+            YapChipChoice(
+                options = settings.methods.map { methodLabel(it) to it },
+                selected = settings.method,
+                onSelect = { method -> updatePush { it.copy(provider = method) } },
+            )
+        }
+    }
+    settings.projects?.let { choices ->
+        ChoiceSection(
+            title = stringResource(Res.string.push_wake_project),
+            description = stringResource(Res.string.push_wake_project_desc),
+            none = stringResource(Res.string.push_wake_project_none),
+            automaticDescription = stringResource(Res.string.push_wake_project_auto_desc),
+            automatic = settings.automaticProject,
+            onAutomatic = { updatePush { it.copy(preferredProjectId = null) } },
+            choices = choices,
+        ) { choice ->
+            val offeredBy = stringResource(Res.string.push_wake_project_offered_by, choice.offeredBy.joinToString())
+            val subtitle =
+                if (choice.inUse) stringResource(Res.string.push_wake_in_use_subtitle, offeredBy) else offeredBy
+            ChoiceRow(choice.picked, choice.projectId, subtitle) {
+                updatePush { it.copy(preferredProjectId = choice.projectId) }
+            }
+        }
+    }
+    settings.distributors?.let { choices ->
+        ChoiceSection(
+            title = stringResource(Res.string.push_wake_distributor),
+            description = stringResource(Res.string.push_wake_distributor_desc),
+            none = stringResource(Res.string.push_wake_distributor_none),
+            automaticDescription = stringResource(Res.string.push_wake_distributor_auto_desc),
+            automatic = settings.automaticDistributor,
+            onAutomatic = { updatePush { it.copy(unifiedPushDistributor = null) } },
+            choices = choices,
+        ) { choice ->
+            val app = choice.app
+            val subtitle = if (choice.inUse) stringResource(Res.string.push_wake_in_use) else app.packageName
+            ChoiceRow(choice.picked, app.label, subtitle) {
+                manager.onDistributorPicked(app.packageName)
+                updatePush { it.copy(unifiedPushDistributor = app.packageName) }
+            }
+        }
+    }
+    if (settings.batteryAdvised) {
+        SettingsRow(stringResource(Res.string.push_wake_battery), stringResource(Res.string.push_wake_battery_desc)) {
+            YapButton(
+                stringResource(Res.string.push_wake_battery_allow),
+                onClick = { askBatteryExemption(context, session) },
+                compact = true,
+            )
+        }
+    }
+}
+
+/** A heading, and "Automatic" with the [choices] below it, or [none] when there are none. */
+@Composable
+private fun <T> ChoiceSection(
+    title: String,
+    description: String,
+    none: String,
+    automaticDescription: String,
+    automatic: Boolean,
+    onAutomatic: () -> Unit,
+    choices: List<T>,
+    row: @Composable (T) -> Unit,
+) {
+    val colors = yapColors
+    Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+        BasicText(title, style = yapType.bodySmMedium.copy(color = colors.textDefault))
+        BasicText(
+            description,
+            style = yapType.bodyXs.copy(color = colors.textMuted),
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+    if (choices.isEmpty()) {
+        BasicText(
+            none,
+            style = yapType.bodySm.copy(color = colors.textMuted),
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        return
+    }
+    Column {
+        ChoiceRow(automatic, stringResource(Res.string.push_wake_automatic), automaticDescription, onAutomatic)
+        choices.forEach { row(it) }
+    }
+}
+
+@Composable
+private fun ChoiceRow(picked: Boolean, title: String, subtitle: String, onPick: () -> Unit) {
+    YapRadioRow(picked, onPick) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            BasicText(title, style = yapType.bodySmMedium.copy(color = yapColors.textDefault))
+            BasicText(subtitle, style = yapType.bodyXs.copy(color = yapColors.textMuted))
+        }
+    }
+}
+
+@Composable
+private fun methodLabel(method: PushProviderChoice): String = stringResource(
+    when (method) {
+        PushProviderChoice.AUTO -> Res.string.push_wake_method_auto
+        PushProviderChoice.FCM -> Res.string.push_wake_method_fcm
+        PushProviderChoice.UNIFIED_PUSH -> Res.string.push_wake_method_unified
+        PushProviderChoice.OFF -> Res.string.push_wake_method_off
+    },
+)
+
+@Composable
+private fun statusText(
+    status: AndroidPushStatus,
+    installed: List<UnifiedPushApp>,
+    endpointHost: String?,
+): String {
+    fun app(distributor: String): String = installed.firstOrNull { it.packageName == distributor }?.label ?: distributor
+    return when (status) {
+        AndroidPushStatus.NotRunning -> stringResource(Res.string.push_wake_not_running)
+        AndroidPushStatus.Off -> stringResource(Res.string.push_wake_off)
+        is AndroidPushStatus.Fcm -> stringResource(Res.string.push_wake_fcm, status.projectId)
+        is AndroidPushStatus.UnifiedPush -> {
+            // The distributor's server, from the published endpoint, once the chain holds it.
+            val server = endpointHost?.let { stringResource(Res.string.push_wake_app_at, app(status.distributor), it) }
+                ?: app(status.distributor)
+            stringResource(Res.string.push_wake_unified, server)
+        }
+
+        is AndroidPushStatus.WaitingForDistributor ->
+            stringResource(Res.string.push_wake_waiting, app(status.distributor))
+
+        is AndroidPushStatus.RestartRequired -> stringResource(Res.string.push_wake_restart, status.projectId)
+
+        is AndroidPushStatus.Unavailable -> stringResource(
+            when (status.reason) {
+                PushUnavailable.NO_PLAY_SERVICES -> Res.string.push_wake_no_play_services
+                PushUnavailable.NO_FCM_GATEWAY -> Res.string.push_wake_no_fcm_gateway
+                PushUnavailable.NO_DISTRIBUTOR -> if (installed.isEmpty()) {
+                    Res.string.push_wake_no_distributor_installed
+                } else {
+                    Res.string.push_wake_pick_distributor
+                }
+            },
+        )
+
+        is AndroidPushStatus.DistributorRefused -> stringResource(
+            when (status.failure) {
+                FailedReason.VAPID_REQUIRED -> Res.string.push_wake_refused_vapid
+                FailedReason.ACTION_REQUIRED -> Res.string.push_wake_refused_action
+                FailedReason.NETWORK -> Res.string.push_wake_refused_network
+                FailedReason.INTERNAL_ERROR -> Res.string.push_wake_refused_internal
+            },
+            app(status.distributor),
+        )
+
+        is AndroidPushStatus.PublishRefused ->
+            stringResource(Res.string.push_wake_publish_refused, RefusalText.globalText(status.reason))
+
+        AndroidPushStatus.Failed -> stringResource(Res.string.push_wake_failed)
+    }
+}
+
+/** The name the launcher shows for [packageName], or the package name when the phone won't say. */
+private fun appLabel(context: Context, packageName: String): String {
+    val packages = context.packageManager
+    return runGuarded {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packages.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+        } else {
+            packages.getApplicationInfo(packageName, 0)
+        }
+        packages.getApplicationLabel(info).toString()
+    }.getOrDefault(packageName)
+}
+
+private fun askBatteryExemption(context: Context, session: YapSession) {
+    askBatteryExemption(context).onFailure {
+        session.scope.launch { session.showToast(getString(Res.string.push_wake_battery_failed), ToastKind.Error) }
+    }
+}

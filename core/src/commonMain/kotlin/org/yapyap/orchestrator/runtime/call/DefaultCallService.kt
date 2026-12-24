@@ -28,6 +28,8 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.room.RINGING_ROOM_TYPES
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomRepository
@@ -49,6 +51,7 @@ import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PeerConnectionState
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
@@ -61,7 +64,8 @@ import kotlin.time.Instant
  * [LocalCallState], which the router's link-up snapshot reads too. Everything is in memory: presence is live
  * and rebuilt from announcements after a restart.
  *
- * A one-second tick ([OrchestratorConfig.callExpiryTick]) expires silent participants (~2.5x their announced
+ * A one-second tick ([OrchestratorConfig.callExpiryTick]) expires silent participants
+ * ([OrchestratorConfig.callPresenceExpiryFactor] times their announced
  * cadence) and ends ringing windows; a presence refresh ticker re-announces this device's presence while it
  * stays in a call; every change also recomputes the public views at once.
  *
@@ -84,6 +88,7 @@ import kotlin.time.Instant
  */
 internal class DefaultCallService(
     private val callCarrier: CallCarrier,
+    private val ownDevices: OwnDevices,
     private val media: CallMedia,
     private val log: CallLog,
     private val localCallState: LocalCallState,
@@ -122,7 +127,15 @@ internal class DefaultCallService(
     private val mutex = Mutex()
     private val remotes = mutableMapOf<RoomId, MutableMap<CallHandle, Remote>>()
     private val roomTypes = mutableMapOf<RoomId, RoomType>()
-    private val declined = mutableSetOf<RoomId>()
+
+    /** Rooms whose call doesn't ring here: declined or left, here or on another device of the account. */
+    private val declined = mutableMapOf<RoomId, Decline>()
+
+    /**
+     * [here] is a decline of this device's own, which alone it tells the others. [keptUntil] keeps one for a call this
+     * device hasn't heard of yet until the call can't ring any more; it is past for a call known.
+     */
+    private class Decline(val here: Boolean, val keptUntil: Instant = Instant.DISTANT_PAST)
 
     // The send time of the newest presence applied from each device (the sender's clock): an older one is stale.
     private val lastSentAt = mutableMapOf<CallHandle, Instant>()
@@ -227,6 +240,15 @@ internal class DefaultCallService(
                     }
                 }
             },
+            scope.launch {
+                var known = emptySet<RoomId>()
+                ownDevices.declinedElsewhere.collect { rooms ->
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle a declined call") {
+                        onDeclinedElsewhere(declinedNow = rooms - known, withdrawn = known - rooms)
+                    }
+                    known = rooms
+                }
+            },
             scope.launch { superviseLeaves() },
             scope.launch {
                 while (true) {
@@ -270,7 +292,10 @@ internal class DefaultCallService(
         }
     }
 
-    /** Leaves the current call (best effort: peers expire us anyway) and forgets every call. */
+    /**
+     * Leaves the current call (best effort: peers expire us anyway) and forgets every call. The account's other devices
+     * are not told that the declines are gone: the calls may still ring there.
+     */
     suspend fun stop() {
         guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to leave on stop") { leave() }
         jobs.forEach { it.cancel() }
@@ -291,21 +316,21 @@ internal class DefaultCallService(
         ringingFlow.value = emptySet()
     }
 
-    override suspend fun join(roomId: RoomId): JoinResult {
+    override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
         // A call is the first write to a DM as much as a message is (docs/friends/friends.md §3.3).
         try {
             roomEvents.ensureDirectRoom(roomId)
         } catch (_: DagException) {
-            return JoinResult.Refused(JoinRefusal.NOT_READY)
+            return Outcome.Refused(JoinRefusal.NOT_READY)
         }
         val room = roomRepository.roomOf(roomId)
-        if (room == null || !holdsCalls(room)) return JoinResult.Refused(JoinRefusal.ROOM_GONE)
+        if (room == null || !holdsCalls(room)) return Outcome.Refused(JoinRefusal.ROOM_GONE)
         val local = localIdentity.getLocalAccountId()
         val row = roomRepository.memberRowOf(roomId, local)
-        if (row?.status != RoomMemberStatus.ACTIVE) return JoinResult.Refused(JoinRefusal.NOT_MEMBER)
+        if (row?.status != RoomMemberStatus.ACTIVE) return Outcome.Refused(JoinRefusal.NOT_MEMBER)
         ownMutex.withLock {
             val existing = localCallState.own.value
-            if (existing?.roomId == roomId) return JoinResult.Joined
+            if (existing?.roomId == roomId) return Outcome.Published
             if (existing != null) leaveLocked()
 
             refreshSpeakers(roomId)
@@ -319,13 +344,15 @@ internal class DefaultCallService(
             mic = media.openMic(inputOptions)
             restartSpeechLocked()
             applyFlags(own.flags)
-            announce(own, CallPresenceState.JOINED)
+            // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
+            // since whoever started it woke them already.
+            announce(own, CallPresenceState.JOINED, ring = first && room.type in RINGING_ROOM_TYPES)
             guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
                 log.write(roomId, CallChange.JOINED, boundary = first)
             }
         }
         recompute()
-        return JoinResult.Joined
+        return Outcome.Published
     }
 
     override suspend fun leave() {
@@ -346,7 +373,7 @@ internal class DefaultCallService(
         published = emptyMap()
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
         // A call we just left does not ring us back while it is young; the room's next call rings again.
-        mutex.withLock { declined += own.roomId }
+        mutex.withLock { declined[own.roomId] = Decline(here = true) }
         announce(own, CallPresenceState.LEFT)
         if (logged) {
             val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
@@ -357,7 +384,20 @@ internal class DefaultCallService(
     }
 
     override suspend fun decline(roomId: RoomId) {
-        mutex.withLock { if (roomId in ringingFlow.value) declined += roomId }
+        mutex.withLock { if (roomId in ringingFlow.value) declined[roomId] = Decline(here = true) }
+        recompute()
+    }
+
+    /**
+     * The user declined the calls of [declinedNow] on another device: they don't ring here either. Those of [withdrawn]
+     * are over there, so one this device never heard of doesn't silence the room's next call.
+     */
+    private suspend fun onDeclinedElsewhere(declinedNow: Set<RoomId>, withdrawn: Set<RoomId>) {
+        mutex.withLock {
+            withdrawn.forEach { if (declined[it]?.here == false && it !in callsFlow.value) declined -= it }
+            val until = clock.now() + config.value.callRingWindow
+            declinedNow.forEach { if (declined[it]?.here != true) declined[it] = Decline(here = false, keptUntil = until) }
+        }
         recompute()
     }
 
@@ -414,13 +454,13 @@ internal class DefaultCallService(
         recompute()
     }
 
-    override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
+    override suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal> {
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         val result = ownMutex.withLock {
-            val own = localCallState.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
-            if (!media.isOpen(source)) return@withLock PublishResult.Refused(PublishRefusal.SOURCE_CLOSED)
+            val own = localCallState.own.value ?: return@withLock Outcome.Refused(PublishRefusal.NOT_IN_CALL)
+            if (!media.isOpen(source)) return@withLock Outcome.Refused(PublishRefusal.SOURCE_CLOSED)
             if (kind == SourceKind.SCREEN_AUDIO && SourceKind.SCREEN !in published) {
-                return@withLock PublishResult.Refused(PublishRefusal.NO_SCREEN)
+                return@withLock Outcome.Refused(PublishRefusal.NO_SCREEN)
             }
             require(source != mic && published.none { (other, it) -> it == source && other != kind }) {
                 "A source is published once: not the call's microphone, not under two kinds"
@@ -437,7 +477,7 @@ internal class DefaultCallService(
                 mapOf("kind" to kind)
             )
             updateOwnLocked(own)
-            PublishResult.Published
+            Outcome.Published
         }
         recompute()
         return result
@@ -541,8 +581,12 @@ internal class DefaultCallService(
         streaming = SourceKind.SCREEN in published,
     )
 
-    /** Sends [own] as [state] to the room's members, our own account's other devices included. */
-    private suspend fun announce(own: OwnCall, state: CallPresenceState) {
+    /**
+     * Sends [own] as [state] to the room's members, our own account's other devices included. With [ring] the call
+     * rings for the others, so their offline devices are woken by push (docs/mobile/push-notifications.md); ours
+     * aren't, since a call we are in never rings for us.
+     */
+    private suspend fun announce(own: OwnCall, state: CallPresenceState, ring: Boolean = false) {
         val members = roomRepository.membersOfRoom(own.roomId)
         if (members.isEmpty()) return
         guarded(
@@ -552,7 +596,15 @@ internal class DefaultCallService(
             fields = mapOf("roomId" to own.roomId),
             level = LogLevel.WARN,
         ) {
-            callCarrier.sendPresence(members, localCallState.presenceOf(own, state))
+            val presence = localCallState.presenceOf(own, state)
+            if (ring) {
+                val local = localIdentity.getLocalAccountId()
+                val (ours, others) = members.partition { it == local }
+                callCarrier.sendPresence(others, presence, ringingFor = config.value.callRingWindow)
+                callCarrier.sendPresence(ours, presence)
+            } else {
+                callCarrier.sendPresence(members, presence)
+            }
         }
     }
 
@@ -573,7 +625,7 @@ internal class DefaultCallService(
         // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins. One
         // older by more than it lives was not overtaken: the sender's clock went back, and it counts.
         val sentAt = presence.sentAt
-        val lifetime = (presence.intervalMillis * EXPIRY_FACTOR).milliseconds
+        val lifetime = presence.intervalMillis.milliseconds * config.value.callPresenceExpiryFactor
         val stale = mutex.withLock {
             val last = lastSentAt[event.handle]
             (last != null && sentAt < last && last - sentAt < lifetime)
@@ -611,7 +663,7 @@ internal class DefaultCallService(
             joinedAt = event.receivedAt - presence.joinedAgoMillis.milliseconds,
             flags = presence.flags,
             watching = presence.watching,
-            expiresAt = event.receivedAt + presence.intervalMillis.milliseconds * EXPIRY_FACTOR,
+            expiresAt = event.receivedAt + lifetime,
         )
         mutex.withLock {
             roomTypes[roomId] = room.type
@@ -691,13 +743,17 @@ internal class DefaultCallService(
             expireLocked(now)
             val rooms = remotes.keys + listOfNotNull(own?.roomId)
             val calls = rooms.associateWith { roomId -> roomCallLocked(roomId, local, own) }
-            declined.retainAll(calls.keys)
+            for ((room, decline) in declined.toMap()) {
+                if (room in calls) declined[room] = Decline(decline.here) else if (decline.keptUntil <= now) declined -= room
+            }
             val ringWindow = config.value.callRingWindow
-            val ringing = calls.values.filter { call ->
+            val young = calls.values.filter { call -> call.participants.all { now - it.joinedAt < ringWindow } }
+            // Told while the call may ring elsewhere, so that the room's next call rings again.
+            ownDevices.setDeclined(young.map { it.roomId }.filter { declined[it]?.here == true }.toSet())
+            val ringing = young.filter { call ->
                 roomTypes[call.roomId] in RINGING_ROOM_TYPES &&
                         call.roomId !in declined &&
-                        call.participants.none { it.account == local } &&
-                        call.participants.all { now - it.joinedAt < ringWindow }
+                        call.participants.none { it.account == local }
             }.map { it.roomId }.toSet()
             callsFlow.value = calls
             ringingFlow.value = ringing
@@ -856,11 +912,4 @@ internal class DefaultCallService(
         WatchedSource.entries.associate { source ->
             source.kind to devices.filter { isWatching(it.watching, account, source) }.map { it.account }.toSet()
         }.filterValues { it.isNotEmpty() }
-
-    private companion object {
-        const val EXPIRY_FACTOR = 2.5
-
-        /** The rooms whose calls ring: conversations, not voice channels one drops into. */
-        val RINGING_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT)
-    }
 }

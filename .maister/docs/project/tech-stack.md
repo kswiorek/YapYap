@@ -53,8 +53,12 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   one common backend (signaling over Tor); the JVM engine wraps **webrtc-java 1.0.2** (dev.onvoid.webrtc), declared in `core` above the 0.16 line
   Ktor is built on (binary compatible: every member Ktor's engine uses resolves in 1.0.2), with its per-OS native
   classifiers; Android and iOS have their own engines
-- **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE
+- **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE;
+  also the push senders' RS256 and RFC 8291 WebPush encryption (P-256 ECDH, HKDF, AES-128-GCM)
 - **Ktor 3.6.2** (ktor-network, ktor-io) — network plumbing beneath transports
+- **ktor-client 3.6.2** (core: OkHttp on the desktop and Android, Darwin on iOS) +
+  **kotlinx-serialization-json 1.11.0** — the push senders in `transport/push` (FCM HTTP v1 and WebPush), JSON for
+  Google's OAuth2 and FCM bodies only, never YapYap's wire. OkHttp because WebPush checks the address it connects to
 - **tomlkt 0.5.0** — TOML configuration
 - **java-keyring 1.0.4** — OS keychain-backed key storage
 
@@ -115,8 +119,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   and the app is its own module, `:androidApp` (`com.android.application` with AGP's built-in Kotlin): `MainActivity`,
   the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals,
   `YapYapApplication` (which builds `OrchestratorFactory` and the session), the node service, the boot receiver and the
-  periodic mode's WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
-  Services) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
+  periodic and push modes' WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
+  Services; a push wake is expedited work) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
   Compose and Android resources reach the APK through `androidResources`. `:androidApp` depends on `:composeApp` only
 - `:core` has a shared source set `jvmCommonMain` (jvm + android, wired by hand with `applyDefaultHierarchyTemplate()`
   so `iosMain` stays) for what runs on both JVMs: the java.nio `FileAccess`, the file logger, network keys
@@ -126,7 +130,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
-  each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`). `versionCode` is
+  each plus a universal one, per flavor (a debug build makes only the universal `androidApp-<flavor>-universal-debug.apk`, package
+  `org.yapyap.debug` named "YapYap Debug", so it installs beside the release `org.yapyap`). `versionCode` is
   the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 1020399
   and its beta 4 is 1020304) times ten, plus 1 for arm64 and 2 for x86_64
 - Release build (mobile plan Phase 9): R8 shrinks, optimizes and obfuscates it, resources shrunk too. The libraries
@@ -141,6 +146,17 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   `packaging.jniLibs.useLegacyPackaging = true` extracts the native libraries at install
 - WebRTC: ktor-client-webrtc's Android engine brings `io.getstream:stream-webrtc-android` 1.3.10
   (`libjingle_peerconnection_so`); nothing pulls in Google Play Services
+- Two product flavors, `play` and `foss` (dimension `distribution`, same `org.yapyap` package, P6 of
+  `docs/mobile/push-notifications.md`). Both wake by UnifiedPush (`org.unifiedpush.android:connector` 3.3.6,
+  Apache-2.0, in `composeApp`'s androidMain; it decrypts RFC 8291 with Tink). Only `play` adds
+  `firebase-messaging` 26.0.3, with `play-services-tasks` 18.4.1 and `play-services-basement` 18.9.0 named for the
+  token's `Task` and the availability check (Firebase's POM declares them runtime-only). There is no Google Services
+  plugin or `google-services.json`: Firebase is initialized at run time from a gateway's public identifiers, and the
+  play manifest removes `FirebaseInitProvider`. Each flavor has its `FlavorApplication` (a `YapYapApplication` with
+  its FCM bridge, null in foss). `:androidApp:checkFossDependencies`, wired into `check` and run by both Android
+  workflows, fails when the foss release classpath holds a `com.google.firebase`, `com.google.android.gms` or
+  `com.google.android.datatransport` library. Tasks and APKs carry the flavor: `assemblePlayDebug`,
+  `installFossDebug`, `androidApp-play-universal-debug.apk`, `androidApp-foss-arm64-v8a-release.apk`
 - Emulators: AVDs `yapyap_phone` (Pixel 8) and `yapyap_tablet` (Pixel Tablet), API 36 `google_apis` x86_64
 
 ## Infrastructure
@@ -170,11 +186,13 @@ packaged. Info.plist carries microphone/camera/local-network usage strings, and 
 its architecture. The release job publishes whatever was built, even when one of the builds failed. No Developer ID certificate or notarization is configured yet, so macOS downloads
 need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
-`android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
-the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
+`android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
+(`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
+host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
 a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
-`gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
-secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
+`gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
+keystore and its passwords from repository secrets), checks each signature and attaches them, named
+`YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
 resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
 workflow and on a `network.toml` change: the network policy, the release feed and the signed dnf and apt repositories
 (`tools/pages`, `docs/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
@@ -191,7 +209,7 @@ attach its GPU surface to a Wayland window, so Compose's own `Window` is used on
 run ProGuard 7.8 (`composeApp/proguard-rules.pro` keeps reflectively loaded classes and Okio's optimizer workaround);
 the post-ProGuard step strips signed dependency jars' META-INF signatures and non-target OS/arch native resources.
 The packaged runtime is a curated jlink module list instead of every JBR module (no JCEF/Chromium, JDK tools or locale
-data; includes the reflectively used `java.sql`, `java.net.http`, `jdk.net`, `jdk.security.auth`, ...). With these,
+data; includes the reflectively used `java.sql`, `jdk.net`, `jdk.security.auth`, ...). With these,
 the Linux RPM is ~86 MB (was ~320 MB).
 
 ### Hosting
@@ -213,7 +231,7 @@ Kotlin static typing with `explicitApi()` on `core`; layering rules are enforced
 
 kotlinx coroutines 1.10.2, kotlinx-serialization 1.11.0 (**config only** — the wire protocol is hand-written binary
 codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 9.1.0, compileSdk 37 (okhttp 5.5
-through ktor-client-okhttp needs it), targetSdk 36, minSdk 28 (ktor-client-webrtc's floor)
+through ktor-client-okhttp needs it), targetSdk 36, minSdk 31 (Android 12, the first where expedited work runs as a job without a notification)
 
 ## Version Management
 

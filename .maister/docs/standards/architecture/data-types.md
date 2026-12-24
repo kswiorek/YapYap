@@ -38,6 +38,30 @@ public data class PeerId(val id: String) {
 }
 ```
 
+### Secrets and capabilities are never printed
+
+A value that lets its holder do something is never printed. That covers private keys, seal keys and onboarding
+secrets. It also covers capabilities that are not keys: with an FCM registration token, or a WebPush endpoint and
+its `auth` secret, anyone can push to the device. A type holding such a value overrides `toString` to say what it is
+without the value: `SealKey(redacted)`, the token's length, the gateway device it names. A data class holding one
+overrides it too, because the generated `toString` prints every property. The value never goes into a log field or
+an exception message either. Public keys and ids may be printed (a public key as a short hex prefix).
+
+Sources: code, owner decision (2026-12-19, push P1) · confidence 90.
+Evidence:
+
+- crypto/keys/Keys.kt prints `SigningPrivateKey(redacted)` and `EncryptionPrivateKey(redacted)`; protocol/SealKey.kt
+  prints `SealKey(redacted)`.
+- protocol/envelopes/PushTypes.kt: `PushTarget.Fcm` prints the token's length and `PushTarget.UnifiedPush` only its
+  gateway device. docs/mobile/push-notifications.md P3: the FCM client "never logs tokens or private keys".
+- protocol/identity/PublicKeys.kt: public keys print a hex prefix.
+
+```kotlin
+data class Fcm(val projectId: String, val token: String) : PushTarget {
+    override fun toString(): String = "Fcm(projectId=$projectId, token of ${token.length} chars)"
+}
+```
+
 ### Time values are typed
 
 A point in time is `kotlin.time.Instant` and a span is `kotlin.time.Duration`, in fields, parameters, constants and
@@ -52,17 +76,16 @@ Evidence:
 - Owner (2026-12-05): time-related fields should not be bare longs or ints unless they go on the wire; everything else
   is Instant or Duration.
 - code: the GUI call-log reader (`composeApp/.../screens/shell/CallLogReader.kt`) uses `Instant`/`Duration` throughout;
-  `ChatRows.kt` `GROUP_WINDOW_MS` and `firstUnreadId(lastReadAtMillis: Long)` are the pattern being removed by a cleanup
-  pass.
+  `ChatRows.kt` `GROUP_WINDOW_MS` is the pattern to avoid.
 
 ```kotlin
 // Yes
 val GROUP_WINDOW: Duration = 5.minutes
-fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAt: Instant?, ...): MessageId?
+suspend fun unread(roomId: RoomId, read: ReadPosition, readBefore: Instant?): List<StoredMessage>
 
 // No
 const val GROUP_WINDOW_MS: Long = 5 * 60 * 1000L
-fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAtMillis: Long, ...): MessageId?
+suspend fun unread(roomId: RoomId, read: ReadPosition, readBeforeMillis: Long): List<StoredMessage>
 ```
 
 ### Keyring entries are KeySlots with stable names

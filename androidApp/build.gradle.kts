@@ -1,4 +1,7 @@
 import com.android.build.api.variant.FilterConfiguration.FilterType
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
 // The Android app: entry activity, manifest, launcher resources and packaging. The GUI and its Android actuals live
 // in :composeApp, a multiplatform library (AGP 9 keeps application modules out of multiplatform ones).
@@ -73,7 +76,23 @@ android {
             }
         }
     }
+    // How the app is distributed, which decides how a push wakes it (docs/mobile/push-notifications.md, Settled
+    // Decision 6). Both flavors are the same app (org.yapyap) with UnifiedPush; only play has FCM, through Google Play
+    // services. foss carries no Google services at all (checkFossDependencies).
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+        }
+        create("foss") {
+            dimension = "distribution"
+        }
+    }
     buildTypes {
+        // Its own package id, so it installs beside the release app (other key, other data) instead of replacing it.
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         getByName("release") {
             // R8: shrinks, optimizes and obfuscates; what it cannot see is kept in proguard-rules.pro.
             isMinifyEnabled = true
@@ -108,4 +127,41 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
+    "playImplementation"(libs.firebase.messaging)
+    "playImplementation"(libs.play.services.basement)
+    "playImplementation"(libs.play.services.tasks)
+}
+
+// The foss flavor is for devices without Google Play services and for F-Droid: nothing of Google's services may reach
+// its APK, through this module or any library under it. Checked on the resolved release classpath, so a dependency
+// added anywhere (a composeApp or core library pulling in Play services) fails the build rather than the F-Droid scan.
+// The resolved graph, not its artifacts: composeApp's AGP artifact variants are ambiguous without an artifact type.
+val fossRuntimeModules = provider { configurations.getByName("fossReleaseRuntimeClasspath") }
+    .flatMap { it.incoming.resolutionResult.rootComponent }
+    .map { root ->
+        val seen = mutableSetOf<ResolvedComponentResult>()
+        val pending = ArrayDeque(listOf(root))
+        while (pending.isNotEmpty()) {
+            val component = pending.removeFirst()
+            if (!seen.add(component)) continue
+            component.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { pending += it.selected }
+        }
+        seen.mapNotNull { it.id as? ModuleComponentIdentifier }.map { "${it.group}:${it.module}" }.sorted()
+    }
+val checkFossDependencies = tasks.register("checkFossDependencies") {
+    description = "Fails when the foss release classpath holds a Google services library (Firebase, Play services)."
+    group = "verification"
+    val modules = fossRuntimeModules
+    val googleServiceGroups = setOf("com.google.firebase", "com.google.android.gms", "com.google.android.datatransport")
+    inputs.property("modules", modules)
+    doLast {
+        val found = modules.get().filter { it.substringBefore(':') in googleServiceGroups }
+        if (found.isNotEmpty()) {
+            throw GradleException("The foss flavor must not carry Google services: " + found.joinToString(", "))
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(checkFossDependencies)
 }

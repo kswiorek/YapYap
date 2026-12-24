@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,8 +22,10 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Undo
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.config.ChoiceSetting
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NumberSetting
 import org.yapyap.config.NumberUnit
@@ -30,6 +33,7 @@ import org.yapyap.config.PeriodSetting
 import org.yapyap.config.Setting
 import org.yapyap.config.TextSetting
 import org.yapyap.config.ToggleSetting
+import org.yapyap.config.UpdateResult
 import org.yapyap.gui.components.InlineError
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
@@ -39,8 +43,12 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.onEnterConfirm
+import org.yapyap.gui.session.ToastKind
+import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.common_reset
 import yapyap.composeapp.generated.resources.common_save
@@ -58,12 +66,28 @@ import yapyap.composeapp.generated.resources.settings_unit_hours
 import yapyap.composeapp.generated.resources.settings_unit_milliseconds
 import yapyap.composeapp.generated.resources.settings_unit_minutes
 import yapyap.composeapp.generated.resources.settings_unit_seconds
+import yapyap.composeapp.generated.resources.toast_op_failed
 import kotlin.time.Duration
 
 private const val MAX_NUMBER_DIGITS = 19
 
+/** [setting] as a row that writes a change to the core's config; a refusal shows as a toast. */
+@Composable
+fun BackendRow(session: YapSession, runtime: OrchestratorRuntime, setting: Setting) {
+    val scope = rememberCoroutineScope()
+    val opFailed = stringResource(Res.string.toast_op_failed)
+    BackendRow(setting) { value ->
+        scope.launch {
+            // update() returns refusals as values, never exceptions.
+            runGuarded { runtime.config.update(setting.id, value) }
+                .onSuccess { if (it is UpdateResult.Failure) session.showToast(it.reason, ToastKind.Error) }
+                .onFailure { session.showToast(it.message ?: opFailed, ToastKind.Error) }
+        }
+    }
+}
+
 /**
- * One backend setting as a row: a switch, an editable field, or (when not [Setting.editable]) its value as text. A
+ * One backend setting as a row: a switch, chips, an editable field, or (when not [Setting.editable]) its value as text. A
  * value the network sets says so under its description.
  */
 @Composable
@@ -81,6 +105,18 @@ fun BackendRow(setting: Setting, onUpdate: (ConfigValue?) -> Unit) {
                 enabled = setting.editable,
                 label = setting.title,
             )
+        }
+
+        is ChoiceSetting -> if (setting.editable) {
+            SettingsRow(setting.title, description, stackOnCompact = true) {
+                YapChipChoice(
+                    options = setting.options.map { it.title to it.id },
+                    selected = setting.value,
+                    onSelect = { onUpdate(ConfigValue.Choice(it)) },
+                )
+            }
+        } else {
+            ReadOnlyRow(setting.title, description, setting.options.first { it.id == setting.value }.title)
         }
 
         is TextSetting -> if (setting.editable) {

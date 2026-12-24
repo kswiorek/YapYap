@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FileRequest
@@ -17,11 +16,13 @@ import org.yapyap.routing.candidate.SuccessAction
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.outbound.OutboxProcessor
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.FilePullAttemptStore
 import org.yapyap.routing.store.FilePullClass
 import org.yapyap.routing.store.OutboxTag
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /** Small-path plug into the shared candidate core: coverage-built REQUESTs, ACK→WAITING. */
@@ -35,10 +36,17 @@ internal class FileRequestStrategy(
 ) : CandidateStrategy<FileId>, OutboxAttemptStrategy<FileId> {
     override val ledger: CandidateLedger<FileId> = pullAttempts.candidateLedger(FilePullClass.SMALL)
 
-    override suspend fun candidateAccounts(id: FileId): List<AccountId> = requests.requestCandidates(id)
+    override suspend fun candidateDevices(id: FileId): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccounts(requests.requestCandidates(id), Audience.EVERYONE)
+            .filter { it != ctx.localDeviceId }
 
-    override suspend fun idsWithCandidate(account: AccountId): List<FileId> =
-        pullAttempts.idsOf(FilePullClass.SMALL).filter { id -> account in requests.requestCandidates(id) }
+    override suspend fun idsWithCandidate(device: PeerId): List<FileId> {
+        val account = ctx.devices.getAccountIdForDevice(device) ?: return emptyList()
+        return pullAttempts.idsOf(FilePullClass.SMALL).filter { id -> account in requests.requestCandidates(id) }
+    }
+
+    override fun retryDelay(id: FileId, attempts: Int): Duration =
+        ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: FileId): Boolean = requests.heldCoverage(id) != null
 

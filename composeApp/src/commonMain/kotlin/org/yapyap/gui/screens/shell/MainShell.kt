@@ -89,7 +89,6 @@ import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PinnedController
 import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
-import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
@@ -101,7 +100,7 @@ import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
-import org.yapyap.gui.state.isCallChatRoom
+import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -130,7 +129,6 @@ import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
 import yapyap.composeapp.generated.resources.toast_room_copied
 import yapyap.composeapp.generated.resources.update_failed
 import kotlin.math.roundToInt
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 private val ROOM_PANE_WIDTH = 300.dp
@@ -243,7 +241,12 @@ private fun ShellContent(
     val members = remember(runtime) {
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
-    val store = remember(session) { ReadStateStore(session) }
+    val shellWatched by session.watched.collectAsState()
+    val unread by runtime.messaging.unread.collectAsState()
+    val ringsHere by remember(runtime) { session.ringsHere(runtime) }.collectAsState(false)
+    val hintWindow = prefs.chat.catchUpHintWindow
+    val loadingNewest by remember(runtime, hintWindow) { catchingUp(runtime.messaging.missingNewest, hintWindow) }.collectAsState(emptySet())
+    val unwakeable by runtime.push.unwakeableAccounts.collectAsState()
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
@@ -550,10 +553,6 @@ private fun ShellContent(
     val unavailableMsg = stringResource(Res.string.chat_message_unavailable)
     var inboxOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selected, selectedItem?.preview?.timestamp) {
-        selected?.let { store.markRead(it, Clock.System.now().toEpochMilliseconds()) }
-    }
-
     val newcomerState by runtime.onboarding.newcomerState.collectAsState()
     val cancelledMsg = stringResource(Res.string.toast_onboarding_cancelled)
     val cancelFailedMsg = stringResource(Res.string.toast_onboarding_cancel_failed)
@@ -596,8 +595,8 @@ private fun ShellContent(
             ShellShortcut.PreviousRoom -> openAdjacentRoom(-1)
             ShellShortcut.NextRoom -> openAdjacentRoom(1)
             ShellShortcut.MarkAllRead -> {
-                val now = Clock.System.now().toEpochMilliseconds()
-                allItems.forEach { store.markRead(it.details.roomId, now) }
+                val rooms = unread.orEmpty().keys
+                scope.launch { rooms.forEach { runGuarded { runtime.messaging.markRead(it) } } }
             }
         }
     }
@@ -856,7 +855,7 @@ private fun ShellContent(
                 val roomId = item.details.roomId
                 val roomType = item.details.type
                 val roomCall = liveCalls[roomId]
-                val callChat = !inSpace && isCallChatRoom(roomType)
+                val callChat = !inSpace && item.details.rings
                 val blockedAccount = item.details.directAccount
                     ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT }
                 CompositionLocalProvider(LocalLoadMediaOnClick provides loadsMediaOnClick(item.placement)) {
@@ -874,7 +873,12 @@ private fun ShellContent(
                     keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
                     onError = { session.showToast(it, ToastKind.Error) },
                     onNotice = { session.showToast(it, ToastKind.Info) },
-                    lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
+                    unread = unread.orEmpty()[roomId],
+                    unreadCounted = unread != null,
+                    inView = shellWatched && !overlayOpen && fullView == null && pendingOpen == null &&
+                            !(compact && showRight),
+                    loadingNewest = roomId in loadingNewest,
+                    unwakeable = item.details.type == RoomType.DIRECT && item.details.directAccount in unwakeable,
                     onRoomRef = ::select,
                     activePanel = panel.takeIf { showRight },
                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },
@@ -916,13 +920,10 @@ private fun ShellContent(
                     placement = item.placement,
                     blockedAccount = blockedAccount,
                     onUnblock = friendsController::unblock,
-                    onMarkRead = {
-                        store.markRead(
-                            roomId,
-                            Clock.System.now().toEpochMilliseconds()
-                        )
+                    onMarkRead = { scope.launch { runGuarded { runtime.messaging.markRead(roomId) } } },
+                    persistDraft = { text ->
+                        session.prefsController.update { it.copy(drafts = it.drafts + (roomKey(roomId) to text)) }
                     },
-                    persistDraft = { store.saveDraft(roomId, it) },
                     share = shareFor?.takeIf { it.first == roomId }?.second,
                     onShareTaken = { shareFor = null },
                     callStrip = if (voice && (roomCall != null || roomType == RoomType.VOICE_CHANNEL)) {
@@ -1227,7 +1228,7 @@ private fun ShellContent(
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.
         // A read-only device cannot join, so nothing rings for it.
         // Only a room on Main rings; a call elsewhere shows inside its room.
-        val ringingRoom = if (voice && !readOnly) ringableRooms(ringing, allItems).firstOrNull() else null
+        val ringingRoom = if (voice && !readOnly && ringsHere) ringableRooms(ringing, allItems).firstOrNull() else null
         if (ringingRoom != null) {
             val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(

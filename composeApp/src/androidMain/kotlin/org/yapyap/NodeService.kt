@@ -19,7 +19,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.yapyap.composeapp.R
-import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.AndroidNotifications
 
@@ -29,8 +28,9 @@ private const val NODE_CHANNEL = "node"
  * Keeps the process, and with it the node, alive in the background: a `specialUse` foreground service with a quiet
  * ongoing notification. In the always-on background mode [BackgroundRunner] starts it when the node is Running or
  * the app leaves the screen during a boot, and stops it when the node settles anywhere else; [BootReceiver] starts it
- * after a reboot or an update, and it then starts the session itself. In the periodic mode it runs only through a
- * call. It never stops the node.
+ * after a reboot or an update, and it then starts the session itself. In the periodic and push modes it runs only
+ * through a call ([BackgroundRunner.serviceWanted]), and Android does not start it again after the process dies. It
+ * never stops the node.
  *
  * While this device is in a call it is a `microphone` service too, which lets the call record with the screen off or
  * another app in front, and its notification names the call. Android grants that only while the app is on screen,
@@ -44,9 +44,9 @@ class NodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val periodic = app.session.prefsController.prefs.value.notifications.background == BackgroundMode.PERIODIC
-        // A restart after the process died finds the periodic mode with no call to hold.
-        if (periodic && app.calls.active.value == null || !enterForeground(app.calls.active.value)) {
+        // A start the runner no longer wants (a call that ended before it ran), and a restart after the process died
+        // outside the always-on mode, find nothing to run for.
+        if (!app.background.serviceWanted() || !enterForeground(app.calls.active.value)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -55,7 +55,7 @@ class NodeService : Service() {
             following = scope.launch { app.calls.active.collect { call -> enterForeground(call) } }
         }
         if (app.session.orchestrator == null) app.session.start()
-        return START_STICKY
+        return if (app.background.serviceSticky()) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -94,11 +94,8 @@ class NodeService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or microphone,
             )
 
-            // Before Android 14 a type is only asked for the microphone, which needs it from Android 11.
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-                startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call), microphone)
-
-            else -> startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call))
+            // Before Android 14 a type is only asked for the microphone.
+            else -> startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call), microphone)
         }
     }
 
@@ -116,10 +113,12 @@ class NodeService : Service() {
             setShowBadge(false)
         }
         val open = AndroidNotifications.appLaunchIntent(this)
+        val title = if (call != null) R.string.node_call_title else R.string.node_running_title
+        val text = call?.roomTitle ?: getString(R.string.node_running_text)
         return NotificationCompat.Builder(this, NODE_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(if (call != null) R.string.node_call_title else R.string.node_running_title))
-            .setContentText(call?.roomTitle ?: getString(R.string.node_running_text))
+            .setContentTitle(getString(title))
+            .setContentText(text)
             .setCategory(if (call != null) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setShowWhen(false)
@@ -129,16 +128,18 @@ class NodeService : Service() {
 
     companion object {
         /**
-         * Starts the service, or refreshes a running one. Android 12+ refuses a start from the background without
-         * the battery-optimization exemption. [BackgroundRunner] starts it while the app is on screen or just after
-         * it leaves, which Android still allows; the other starts that can land in the background (the node coming up
-         * after a reboot, an update or a sticky restart) find the service already running, so the refusal is
-         * dropped.
+         * Starts the service, or refreshes a running one. Android refuses a start from the background
+         * (`ForegroundServiceStartNotAllowedException`) without the battery-optimization exemption or an exemption of
+         * the moment, such as a high-priority FCM message's. [BackgroundRunner] starts it while the app is on screen
+         * or just after it leaves, which Android still allows; the other starts that can land in the background (the
+         * node coming up after a reboot, an update or a sticky restart) find the service already running, so a refusal
+         * is dropped.
          */
         fun start(context: Context) {
             try {
                 ContextCompat.startForegroundService(context, Intent(context, NodeService::class.java))
             } catch (_: IllegalStateException) {
+                // Refused.
             }
         }
 

@@ -46,13 +46,38 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                        |
 | `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
 | `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
-| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
+| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; `PushGateway` public Firebase identifiers; one entry per kind, unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
 | `SetNetworkPolicySource` | the https url of the network's policy file (at most 256 bytes); empty returns to the upstream default                                                                                                                             | Admins only; the last valid one wins (§3 "The policy source follows the fold")    |
+| `SetPushTarget`         | the author device's push target (FCM: Firebase project ID + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`), or none to clear it | The author device is the subject (`docs/mobile/push-notifications.md`)                               |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
 present block holds at least one entry); each kind keeps unknown tags (`unknownExtensions`) and re-encodes them. An
 unknown kind decodes to `GlobalEventPayload.Unknown`.
+
+**Device services and push targets on the wire** ([`mobile/push-notifications.md`](mobile/push-notifications.md),
+§2):
+
+- `SetDeviceServices` (kind 11; 9 was never released, don't reuse it) is a list of at most 16 entries
+  (`DeviceService.MAX_SERVICES`), one per kind. An entry is its kind byte and a length-prefixed body of at most 4096
+  bytes, so a decoder keeps an entry of a kind it does not know (`DeviceService.Unknown`) and writes it back unchanged.
+  The entry kinds:
+    - **1, `IceServer`:** a STUN or TURN server's urls, username and credential
+      ([`headless/plan.md`](headless/plan.md) §9).
+    - **2, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
+      application id, API key, sender id). Several devices may offer one project.
+    - Every member reads every entry: the gateway's service-account key stays on it, while a TURN credential is
+      shared with the whole network by design.
+- `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
+    - **1, `Fcm`:** the Firebase project ID the phone registered with, and its token there.
+    - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh` and `auth`.
+    - Neither names a gateway: any device that can reach the target may push to it.
+    - A kind this version does not know decodes as `PushTarget.Unknown`. A token, or an endpoint with its `auth`
+      secret, lets anyone push to the device, so neither is ever printed.
+- A `PushWake` (SYSTEM kind 9) names only the target device, never a token or what it is for: the gateway reads the
+  target's committed `SetPushTarget` and pushes when it can reach it. It answers once the push service did: an ACK, a
+  NACK `DECLINED` when it can't push to that phone, or `UNAVAILABLE` (reason 7) when the push service failed. The
+  optional `sealedPayload` is reserved: senders leave it null and gateways ignore it.
 
 ## 2. Canonical order and the fold
 
@@ -474,7 +499,8 @@ RbacProjector(
 
 - `stateChanges: Flow<RbacStateChange>` — emits `DeviceAdded`, `DeviceRemoved`, `AccountAdded`,
   `AccountRemoved`, `AdminGranted`, `AdminRevoked`, `OwnerTransferred` (owner handover: the
-  successor also emits `AdminGranted`; the genesis commit from an empty baseline is silent).
+  successor also emits `AdminGranted`; the genesis commit from an empty baseline is silent),
+  `AccountMetadataChanged`, `DeviceServicesChanged` and `PushTargetChanged`.
   Consumers: banned-source check, sprint 4d socket
   firewall, UI, and (once wired) the pending-reverify trigger. (Crypto forgets banned peers by a
   maintenance sweep over `devices.status`, not through this flow — [`e2ee.md`](e2ee.md#bans-and-keys).)
@@ -486,7 +512,9 @@ RbacProjector(
   `SetSignedPreKey` is: valid iff its author device is ACTIVE and unsealed at that position, the author is the
   subject, and the last valid one in canonical order is the device's list (`FoldDevice.servicesNodeId`). The commit
   writes it to `device_services`; tombstoning the device deletes its rows, and readers take only confirmed ACTIVE
-  devices of ACTIVE accounts. The list is checked when decoded (bounded counts and sizes, `stun:`/`turn:`/`turns:`
+  devices of ACTIVE accounts. An entry of a kind this version does not know is stored as it came, and read after an
+  upgrade. A device publishes its list only through `DeviceServicesPublisher`, which keeps the ICE server from the
+  settings and the push gateway from its setup side by side. The list is checked when decoded (bounded counts and sizes, `stun:`/`turn:`/`turns:`
   urls), so a malformed one is a forgery of a known kind.
 - **The policy source follows the fold.** `SetNetworkPolicySource` ([`updates.md`](updates.md) §2.2) is admin-gated
   as `GrantAdmin` is: valid iff its author device is live and its account an effective admin, unsealed, at that
@@ -512,9 +540,18 @@ RbacProjector(
     - **Hot media:** after the commit the publisher pushes the `avatar` and `bg` refs to the other ACTIVE GLOBAL member
       accounts; receivers pull them on `AccountMetadataChanged` (and at boot), only when the declared size is within the
       small-file cap and the MIME type is an image. Mechanics: [`spaces/spaces.md`](spaces/spaces.md) Module A.
+- **Push targets follow the fold** ([`mobile/push-notifications.md`](mobile/push-notifications.md)). `SetPushTarget`
+  has the rules of `SetDeviceServices` and is tracked apart from it: the last valid one in canonical order sets the
+  device's push target, and one without a target clears it. A target of a kind this version does not know wins like any
+  other, and is committed as no target (the device has moved to a target this version cannot use). Either way the event
+  stays VERIFIED, so nothing after it waits on it.
+    - **Commit:** `device_push_targets`, rewritten when the defining node moves, through
+      `IdentityWriter.setDevicePushTarget`. A ban's tombstone deletes it, so a banned device is never woken. The commit
+      emits `PushTargetChanged(deviceId)`, a ban included. Routing reads the target through `DeviceDirectory`, the
+      orchestrator through `IdentityReader` (`getPushTarget`).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
-  `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
-  and the `signed_prekeys` table. Chain-derived fields: account pub key,
+  `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`,
+  and the `signed_prekeys` table (a device's push target is chain-derived: `SetPushTarget`, above). Chain-derived fields: account pub key,
   `role` (`AccountRole`: MEMBER / ADMIN / OWNER — owner implies admin), status, display name; device keys, account
   binding, device_type, status — and the
   onion endpoint only for fresh/provisional rows (a live-updated onion on a confirmed row is

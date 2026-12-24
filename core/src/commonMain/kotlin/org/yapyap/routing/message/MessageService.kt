@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import org.yapyap.logging.LogComponent
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -14,20 +16,24 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.message.port.ReadStateIntake
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SpaceOfferVerdict
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.policy.SyncPeerPolicy
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.OutcomeConsumer
 import org.yapyap.routing.router.OutcomeMailbox
@@ -59,11 +65,13 @@ internal class MessageService(
     private val syncProvider: SyncPayloadProvider,
     /** Null on a node that takes no offers (no runtime): its offers are declined. */
     private val spaceOffers: SpaceOfferIntake?,
+    private val readStates: ReadStateIntake?,
     private val peerPolicy: SyncPeerPolicy,
     private val maxIdlePoll: StateFlow<Duration>,
     torLinkKeeper: LinkKeeper,
     webRtcLinkKeeper: LinkKeeper,
     override val frontiers: Flow<PingFrontiers>,
+    private val pushWakes: PushWakes,
 ) : MessageCarrier, MessageInbound, OutcomeConsumer {
 
     override val outcomeTags: Set<OutboxTag.Kind> = setOf(OutboxTag.Kind.MESSAGE, OutboxTag.Kind.SYNC)
@@ -74,7 +82,7 @@ internal class MessageService(
 
     private val outcomes = OutcomeMailbox()
 
-    private val outboundMessenger = OutboundMessenger(ctx, outboxProcessor, webRtcLinkKeeper)
+    private val outboundMessenger = OutboundMessenger(ctx, outboxProcessor, webRtcLinkKeeper, pushWakes)
     private val typingDispatcher = TypingIndicatorDispatcher(ctx, systemSender, webRtcLinkKeeper)
     private val pullProcessor = MessagePullProcessor(
         ctx = ctx,
@@ -87,20 +95,37 @@ internal class MessageService(
         linkKeeper = torLinkKeeper,
     )
 
+    /** Whether a missing message is being asked for or waits to be ([NodeActivity.syncing]). */
+    val syncing: Flow<Boolean> = pullProcessor.active
+
     val inboundHandler = MessageInboundHandler(ctx, incomingMessageFlow, this)
 
     override val incomingMessages: Flow<DagPayload> = incomingMessageFlow.asSharedFlow()
     override val deliveries: Flow<MessageAck> = deliveryFlow.asSharedFlow()
     override val typingIndicators: Flow<TypingIndicatorEvent> = typingIndicatorFlow.asSharedFlow()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean,
+    ): AccountPushReport {
         lifecycle.requireStarted("sending messages")
-        return outboundMessenger.sendMessage(target, payload, audience)
+        return outboundMessenger.sendMessage(target, payload, audience, wakePhones)
     }
 
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {
         lifecycle.requireStarted("sending space offers")
         return outboundMessenger.sendSpaceOffer(target, offer)
+    }
+
+    override val ownDeviceLinks: Flow<Unit> = ctx.peerLinks.linkUps
+        .filter { it.peer in outboundMessenger.ownDevices() }
+        .map { }
+
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean {
+        lifecycle.requireStarted("sending read state")
+        return outboundMessenger.sendReadState(state, linkedOnly)
     }
 
     override suspend fun sendTypingIndicator(
@@ -116,6 +141,8 @@ internal class MessageService(
         lifecycle.requireStarted("starting sync requests")
         pullProcessor.start(syncId, firstAttemptAt)
     }
+
+    override suspend fun endSync(syncId: SyncId) = pullProcessor.end(syncId)
 
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) {
         lifecycle.requireStarted("reopening sync requests")
@@ -144,6 +171,15 @@ internal class MessageService(
             SpaceOfferVerdict.Processed -> InboundHandleResult.Success()
             SpaceOfferVerdict.NotReady -> InboundHandleResult.Deferred()
         }
+    }
+
+    override suspend fun onReadState(state: ReadStatePayload, sourceDevice: PeerId): InboundHandleResult {
+        val intake = readStates ?: return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
+        if (ctx.devices.getAccountIdForDevice(sourceDevice) != ctx.localIdentity.getLocalAccountId()) {
+            return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
+        }
+        intake.receive(state)
+        return InboundHandleResult.Success(userTraffic = false)
     }
 
     override suspend fun onSyncRequested(
@@ -186,6 +222,7 @@ internal class MessageService(
         outcomes.runIn(scope, LogComponent.ROUTER) { outcome ->
             when (val tag = outcome.tag) {
                 is OutboxTag.Message -> if (outcome is OutboxOutcome.Acked) {
+                    pushWakes.messageConfirmed(outcome.target, tag.messageId)
                     // A device we can't place in an account can't be shown as anyone's delivery.
                     val account = ctx.devices.getAccountIdForDevice(outcome.target) ?: return@runIn
                     deliveryFlow.emit(MessageAck(tag.messageId, account))
@@ -193,7 +230,7 @@ internal class MessageService(
 
                 is OutboxTag.Sync -> pullProcessor.onAttemptOutcome(outcome)
 
-                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer ->
+                OutboxTag.Bootstrap, OutboxTag.FileRequest, is OutboxTag.FileTransfer, OutboxTag.PushWake ->
                     error("Not a message outcome: ${tag.kind}")
             }
         },

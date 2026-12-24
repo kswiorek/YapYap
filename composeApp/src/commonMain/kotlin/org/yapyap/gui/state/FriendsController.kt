@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
 import kotlin.time.Clock
+import kotlin.time.Duration
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.friends_action_failed
 
@@ -35,8 +36,11 @@ class FriendsController(
 ) {
     val relations: StateFlow<Relations> get() = friends.relations
 
+    /** How long a request sent again after a decline is held back. */
+    val requestCooldown: Duration get() = prefs.prefs.value.friendRequestCooldown
+
     val listing: StateFlow<FriendsListing> = combine(friends.relations, accounts) { rel, accts ->
-        friendsListing(rel, accts, clock.now())
+        friendsListing(rel, accts, clock.now(), requestCooldown)
     }.stateIn(scope, SharingStarted.Eagerly, FriendsListing.EMPTY)
 
     /** Incoming requests the Pending tab has not shown yet; the badge on the Friends entry. */

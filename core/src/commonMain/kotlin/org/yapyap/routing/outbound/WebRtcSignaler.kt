@@ -12,7 +12,6 @@ import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The SIGNAL family's outbound half: a WebRTC signaling message from our transport to a peer's,
@@ -63,7 +62,7 @@ internal class WebRtcSignaler(
             target = signal.target,
             routingHeader = SignalHeader.of(signal).encode(),
             content = ctx.envelopeProtections.signal.seal(signal),
-            expiresAt = ctx.clock.now() + SIGNAL_LIFETIME,
+            expiresAt = ctx.clock.now() + ctx.routerConfig.value.signalLifetime,
             dispositionRequested = false,
         )
         if (overSession && ctx.webRtcTransport.hasSession(signal.target)) {
@@ -82,9 +81,5 @@ internal class WebRtcSignaler(
             }
         }
         dispatcher.dispatch(envelope = envelope, transport = RouterTransport.TOR)
-    }
-
-    private companion object {
-        val SIGNAL_LIFETIME = 600.seconds
     }
 }

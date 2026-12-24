@@ -2,6 +2,7 @@ package org.yapyap.routing.outbound
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.persistence.openMemoryDatabase
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
@@ -9,12 +10,14 @@ import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -133,5 +136,35 @@ class OutboxSchedulingJvmTest {
         // Chunk retries at the flat file delay; marker follows the message schedule (Tor 60s here).
         assertEquals(now + org.yapyap.routing.router.RouterConfig().fileChunkRetryDelay, chunkNext)
         assertTrue(markerNext != null && markerNext != chunkNext, "marker uses message schedule, not flat")
+    }
+
+    @Test
+    fun pushWakeMark_goesFromWantedToOwed_andBack() = runTest {
+        connection = openMemoryDatabase()
+        val outbox = DefaultPacketOutbox(connection!!.database)
+        val now = epochSeconds(10_000L)
+        val phone = PeerId("wakephoneaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val otherPhone = PeerId("wakeotheraaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val message = OutboxTag.Message(MessageId(Uuid.random()))
+        val wanted = envelope(Uuid.random(), phone, 10_000L)
+        val unwanted = envelope(Uuid.random(), phone, 10_000L)
+        val other = envelope(Uuid.random(), otherPhone, 10_000L)
+        outbox.enqueue(wanted, now, pushWake = PushWakeMark.WANTED, tag = message)
+        outbox.enqueue(unwanted, now, tag = message)
+        outbox.enqueue(other, now, pushWake = PushWakeMark.WANTED, tag = message)
+
+        assertFalse(outbox.markWakeOwed(unwanted.packetId))
+        assertTrue(outbox.markWakeOwed(wanted.packetId))
+        assertFalse(outbox.markWakeOwed(wanted.packetId), "owed already")
+        assertTrue(outbox.hasOwedWake(phone, now))
+        assertFalse(outbox.hasOwedWake(phone, wanted.expiresAt), "expired")
+        assertEquals(listOf(phone), outbox.targetsOwedWakes())
+
+        outbox.resetOwedWakes(phone)
+        assertEquals(PushWakeMark.WANTED, outbox.getByPacketId(wanted.packetId)?.pushWake)
+
+        outbox.clearWakes(message, listOf(phone))
+        assertFalse(outbox.markWakeOwed(wanted.packetId))
+        assertTrue(outbox.markWakeOwed(other.packetId), "another account's phone")
     }
 }

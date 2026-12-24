@@ -3,6 +3,7 @@ package org.yapyap.routing.message
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.router.InboundHandleResult
@@ -22,6 +23,12 @@ internal interface MessageInbound {
      * DECLINED. An unplaceable sender's offer is processed by dropping it.
      */
     suspend fun onSpaceOffer(offer: SpaceOfferPayload.Offer, sourceDevice: PeerId): InboundHandleResult
+
+    /**
+     * Read state from [sourceDevice]: stored through the orchestrator's intake → ACK. From a device of another account,
+     * or on a node without an intake → DECLINED.
+     */
+    suspend fun onReadState(state: ReadStatePayload, sourceDevice: PeerId): InboundHandleResult
 
     /**
      * A pull-path request from [sourceDevice]: the orchestrator is consulted synchronously and

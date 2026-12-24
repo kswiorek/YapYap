@@ -53,7 +53,7 @@ provided through a composition local:
   too: once Coil has the image in its disk cache, `WebImage` checks the cached bytes (`isAnimatedSignature`: a GIF, or a
   WebP whose header sets the animation flag) and Skia plays that same cache entry, so nothing is downloaded twice.
   Android uses Coil's `coil-gif`
-  decoder (`AnimatedImageDecoder` on API 28+, `GifDecoder` below), registered through `addPlatformDecoders()`. iOS
+  decoder (`AnimatedImageDecoder`), registered through `addPlatformDecoders()`. iOS
   draws the first frame only, as the iOS GUI is a stub. Details in §3.4 and §6.3.
 
 ## 3. File state in the GUI
@@ -420,7 +420,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   `EmbedPrefs.maxPerMessage = 5`. Both have defaults, so old prefs files decode unchanged. Views
   under `MessageBody` reach the prefs through `LocalUiPreferences`.
 - **Dependencies** (`libs.versions.toml`): Coil 3.4.0 (`coil-compose`, `coil-network-ktor3`; the
-  newest that targets CMP 1.9 and Kotlin 2.3), `ktor-client-core` 3.6.2 and the engines (`ktor-client-java` on the JVM,
+  newest that targets CMP 1.9 and Kotlin 2.3), `ktor-client-core` 3.6.2 and the engines (`ktor-client-okhttp` on the JVM,
   `-okhttp` on Android, `-darwin` on iOS), and `ktor-client-mock`
   for tests.
 - **Media** (`libs.versions.toml`): `coil-gif` (Coil's GIF decoders, Android) and `composemediaplayer` 0.10.0 (the

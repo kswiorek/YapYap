@@ -11,9 +11,11 @@ import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -191,5 +193,8 @@ class DefaultSignatureProviderTest {
 
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? =
             resolveTorEndpointForDevice(deviceId)
+        override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+        override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+        override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
     }
 }

@@ -299,13 +299,14 @@ internal class KmpTorBackend(
 
     override suspend fun recheckReachability() {
         if (_publishState.value != TorPublishState.PUBLISHED) return
-        repeat(RECHECK_ATTEMPTS) { attempt ->
+        val attempts = config.value.reachabilityRecheckAttempts
+        repeat(attempts) { attempt ->
             when (checkSelfReachability()) {
                 ProbeOutcome.REACHABLE -> return
                 ProbeOutcome.NOT_FOUND, ProbeOutcome.FETCH_STALLED, ProbeOutcome.FAILED -> signalNewNym()
-                ProbeOutcome.TIMED_OUT -> if (attempt + 1 >= TIMEOUTS_BEFORE_REFRESH) signalNewNym()
+                ProbeOutcome.TIMED_OUT -> if (attempt + 1 >= config.value.probeTimeoutsBeforeRefresh) signalNewNym()
             }
-            if (attempt < RECHECK_ATTEMPTS - 1) delay(config.value.probeRefreshRetryDelay)
+            if (attempt < attempts - 1) delay(config.value.probeRefreshRetryDelay)
         }
         // Still claiming PUBLISHED with nobody able to dial us is the worst state:
         // say so, and let the supervisor act on it.
@@ -433,10 +434,10 @@ internal class KmpTorBackend(
         if (monitor != null && !monitor.state.value.online) return
         setNetworkDisabled(runtime, false)
         // Re-enabling reopens the SOCKS listener on a new auto port.
-        withTimeoutOrNull(SOCKS_REOPEN_TIMEOUT) {
+        withTimeoutOrNull(config.value.socksReopenTimeout) {
             while (true) {
                 querySocksPort(runtime)?.let { socksPort = it; return@withTimeoutOrNull }
-                delay(150.milliseconds)
+                delay(config.value.socksReopenPoll)
             }
         }
         // Back from NoNetwork: Tor's own events take over again, starting
@@ -1033,7 +1034,7 @@ internal class KmpTorBackend(
                         // timeout in a row means that state is stale (intro points
                         // remembered as failed while our service was rebuilding its
                         // circuits): refresh then.
-                        if (++consecutiveTimeouts >= TIMEOUTS_BEFORE_REFRESH) {
+                        if (++consecutiveTimeouts >= config.value.probeTimeoutsBeforeRefresh) {
                             consecutiveTimeouts = 0
                             signalNewNym()
                         }
@@ -1151,7 +1152,7 @@ internal class KmpTorBackend(
                 )
                 return stalled
             }
-            delay(FETCH_STALL_POLL)
+            delay(config.value.descriptorFetchStallPoll)
         }
     }
 
@@ -1493,19 +1494,6 @@ internal class KmpTorBackend(
         private const val BOOTSTRAP_PHASE_KEY: String = "status/bootstrap-phase"
 
         private const val SOCKS_LISTENERS_KEY: String = "net/listeners/socks"
-
-        private val SOCKS_REOPEN_TIMEOUT: Duration = 10_000L.milliseconds
-
-        /** Accepted streams queued for the transport before new ones are refused. */
-
-        /** How often a running probe checks for an unanswered descriptor fetch. */
-        private val FETCH_STALL_POLL: Duration = 1_000L.milliseconds
-
-        /** Consecutive self-dial timeouts after which Tor's cached onion lookups are dropped. */
-        private const val TIMEOUTS_BEFORE_REFRESH: Int = 2
-
-        /** Probes per periodic reachability re-check before declaring DEGRADED. */
-        private const val RECHECK_ATTEMPTS: Int = 3
 
         // Tor's files under torStateRoot (kmp-tor layout: work/data is Tor's
         // DataDirectory, cache its CacheDirectory). The onion key lives beside

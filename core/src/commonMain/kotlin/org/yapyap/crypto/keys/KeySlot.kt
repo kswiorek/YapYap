@@ -33,7 +33,7 @@ internal sealed class KeySlot(val keyringName: String) {
     // Getters, not stored lists: a stored list in the companion is built during KeySlot's class
     // init, which a nested object can trigger before its own INSTANCE is set (the list then holds null).
     companion object {
-        /** The local device and account keys: everything well-known except the master key and bootstrap session. */
+        /** The local device and account keys. */
         val localIdentity: List<KeySlot>
             get() = listOf(
                 DeviceSigningPrivate,

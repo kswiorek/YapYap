@@ -198,12 +198,24 @@ entry whose peer has no open link waits for one, with exactly two exceptions —
 endpoint (Tor dials a stream on demand) and large-file fetches (a dedicated WebRTC data channel that never touches the
 outbox, the envelope pipeline or Tor payloads).
 
-Sources: docs (guide.md §6) · confidence 89.
+The rule covers outbox entries, a `PushWake` to a gateway among them: it is a candidate-loop request, answered by an ACK
+or NACK. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off takes an open link to its target,
+and with none Tor dials a stream on demand (`SystemSender`). A typing indicator, call presence and own-device state go
+only over an open link, or not at all. An ACK or NACK answers over the link the packet came in on. A new SYSTEM packet
+picks one of these on purpose; it never queues in the outbox to wait for a link.
+
+Sources: docs (guide.md §6); code (`routing/outbound/SystemSender.kt`); push phase P4
+(docs/mobile/push-notifications.md, Phase P4 Status), owner-approved 2026-12-19 · confidence 89.
 Evidence:
 
 - guide.md §6: "The outbox has no processing round: each due entry is claimed … and sent on its own … Sends never open a
   connection: an entry whose peer has no open link waits for one, with two exceptions" — bootstrap with explicit
   endpoint; large-file fetches.
+- guide.md §6: "The rule covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
+  takes an open link to its target, and with none Tor dials a stream on demand."
+- `SystemSender.transportFor`: "The preferred open link to [target]; with none, Tor dials a stream on demand";
+  `sendTypingIndicator`, `sendCallPresence` and `sendOwnDeviceState` return when no open link resolves; `sendAck`/`sendNack` take the
+  transport and Tor reply link of the packet they answer.
 
 ### Unknown-device ACK/NACK accepted only for our bootstrap packet
 

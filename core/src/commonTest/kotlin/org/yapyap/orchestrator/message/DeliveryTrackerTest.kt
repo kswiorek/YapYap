@@ -3,10 +3,12 @@ package org.yapyap.orchestrator.message
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.DeliveryTracker
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
@@ -51,6 +53,7 @@ class DeliveryTrackerTest {
         messages,
         deliveries,
         FakeIdentityResolver(localAccount, localDevice),
+        MutableStateFlow(OrchestratorConfig()),
     )
     private var tick = 0L
 

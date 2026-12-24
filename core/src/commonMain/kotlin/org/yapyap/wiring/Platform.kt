@@ -35,7 +35,8 @@ internal interface Platform {
 
     fun logger(logDirectory: Path): AppLogger
 
-    fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher
+    /** Watches [file], one of the data directory's text files that the user may edit. */
+    fun configFileWatcher(file: Path): ConfigFileWatcher
 
     fun fileAccess(): FileAccess
 }

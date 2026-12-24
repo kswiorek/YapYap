@@ -1,13 +1,12 @@
 package org.yapyap.orchestrator.runtime.admin
 
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -15,6 +14,7 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
@@ -28,6 +28,7 @@ import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -39,8 +40,10 @@ import org.yapyap.testfixtures.InMemoryIdentityStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 private class RecordingProjector : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     val stateChangesFlow = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<IdentityStateChange> = stateChangesFlow
     val grantedAdmins = mutableListOf<AccountId>()
@@ -86,6 +89,7 @@ private class RecordingProjector : GlobalEventProjector {
         policyUrls += url
     }
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
+    override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
         removedDevices += targetDeviceId

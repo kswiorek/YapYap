@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -33,12 +34,15 @@ public interface CallService {
     public val ringing: StateFlow<Set<RoomId>>
 
     /** Joins [roomId]'s call, leaving the current one first. Never refused for a missing direct connection. */
-    public suspend fun join(roomId: RoomId): JoinResult
+    public suspend fun join(roomId: RoomId): Outcome<JoinRefusal>
 
     /** Leaves the current call; a no-op when not in one. */
     public suspend fun leave()
 
-    /** Stops [roomId] ringing on this device only; other devices of the account keep ringing. */
+    /**
+     * Stops [roomId]'s call ringing here and on the account's other devices that are linked, or that link while it could
+     * still ring. The caller is told nothing.
+     */
     public suspend fun decline(roomId: RoomId)
 
     /** Self mute, kept across calls. */
@@ -62,7 +66,7 @@ public interface CallService {
      * closed, and a new screen closes the old one's sound. Refused, the source staying the caller's, when not in a
      * call, when [source] is closed, or for SCREEN_AUDIO while no screen is published.
      */
-    public suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult
+    public suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal>
 
     /** Stops sending what was published as [kind] and closes it (a screen, its sound too); a no-op when nothing is. */
     public suspend fun unpublish(kind: SourceKind)

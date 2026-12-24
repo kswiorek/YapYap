@@ -1,5 +1,8 @@
 # R8 rules for the release build, beyond those the libraries ship themselves (org.webrtc, SQLCipher, kmp-tor,
-# WorkManager, ktor, kotlinx-serialization, coroutines, Coil, Media3). SQLDelight generates plain code and needs none.
+# WorkManager, ktor, kotlinx-serialization, coroutines, Coil, Media3, and in the play flavor Firebase, whose rules keep
+# the component registrars it finds through manifest meta-data). SQLDelight generates plain code and needs none. The
+# UnifiedPush connector ships no rules and needs none: the system reaches its components and our push services
+# through the manifest, which AAPT keeps, and it calls Tink's WebPush primitives directly (no keysets, no protobuf).
 
 # The crypto provider (cryptography-kotlin's JDK provider over BouncyCastle) asks BouncyCastle's JCA provider for
 # Ed25519, X25519, ChaCha20-Poly1305, HMAC and SHA-256 by name, and that provider loads its algorithm classes by

@@ -1,7 +1,5 @@
 package org.yapyap.orchestrator.onboarding
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,30 +11,19 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.store.BootstrapSessionStore
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.fold.global.GlobalEventProjector
-import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.IdentityStore
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.Invite
-import org.yapyap.protocol.envelopes.MediaEntry
-import org.yapyap.protocol.envelopes.MetadataEntry
-import org.yapyap.protocol.envelopes.RecoveryRequest
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapPacketEvent
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.NoopBootstrapCarrier
+import org.yapyap.testfixtures.NoopGlobalEventProjector
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,35 +51,6 @@ private class NoopSyncCoordinator : SyncCoordinator {
     ) = Unit
 
     override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
-}
-
-private class NoopGlobalEventProjector : GlobalEventProjector {
-    override val stateChanges: Flow<IdentityStateChange> = emptyFlow()
-    override fun start(scope: CoroutineScope) = Unit
-    override suspend fun stop() = Unit
-    override suspend fun publishGenesisAccount(
-        account: AccountIdentity,
-        device: DeviceIdentity,
-        deviceType: DeviceType,
-        torEndpoint: TorEndpoint,
-        accountKeySignature: ByteArray,
-    ) = Unit
-
-    override suspend fun publishSponsoredNewAccount(invite: Invite, grantAdmin: Boolean) = Unit
-    override suspend fun publishOwnAccountDevice(invite: Invite) = Unit
-    override suspend fun publishRelayedDevice(request: RecoveryRequest) = Unit
-    override suspend fun publishGrantAdmin(targetAccountId: AccountId) = Unit
-    override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = Unit
-    override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
-    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
-    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
-    override val networkPolicySource: StateFlow<NetworkPolicySource> =
-        MutableStateFlow(NetworkPolicySource.Default)
-    override suspend fun publishSetNetworkPolicySource(url: String) = Unit
-    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
-    override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
-    override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
-    override suspend fun seedProvisionalMember(accountId: AccountId) = Unit
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

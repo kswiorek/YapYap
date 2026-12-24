@@ -36,7 +36,7 @@ internal class TestPlatform(
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 
-    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
+    override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = NioFileAccess()
 }

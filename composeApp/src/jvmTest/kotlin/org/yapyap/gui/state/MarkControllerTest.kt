@@ -5,7 +5,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.runtime.message.MarkResult
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -157,7 +157,7 @@ class MarkControllerTest {
 
     @Test
     fun flush_refusedByTheCore_reportsItAndDropsTheWish() = runTest {
-        messaging.markResult = MarkResult.Refused(SendRefusal.NotPermitted)
+        messaging.markResult = Outcome.Refused(SendRefusal.NotPermitted)
         val controller = controller()
 
         controller.setPin(target, add = true, published = false)

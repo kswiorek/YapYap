@@ -264,8 +264,8 @@ to **the store that owns the tables**, handed out as a named view, never assembl
   due/scheduling methods belong on a "store" at all, and whether the outbox's due logic should be
   extracted and shared. The grounded answer: the due loop lives in `CandidateRequestCore`, the loop
   driver (`RetryLoop`) is already shared with the outbox processor (CandidateRequestCore.kt:61), and the
-  backoff policy (`computeBackoff`) is in the core — what the port persists (next-attempt time, attempt
-  count, declined children, WAITING) is the loop's row state, written through the same port as the
+  backoff policy (`RouterConfig.candidateRetryDelayAfter`) is in the core — what the port persists (next-attempt
+  time, attempt count, declined children, WAITING) is the loop's row state, written through the same port as the
   scheduling calls. Splitting a pure-CRUD store from a scheduling port would give one table two write
   paths, push row composition into the generic loop, and change no behavior; unifying with the outbox's
   due machinery beyond `RetryLoop` was considered and rejected — the outbox's claim/per-target-cap/

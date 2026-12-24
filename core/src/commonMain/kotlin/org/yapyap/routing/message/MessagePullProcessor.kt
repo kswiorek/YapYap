@@ -2,7 +2,10 @@ package org.yapyap.routing.message
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.SyncId
@@ -19,6 +22,8 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.SyncPeerPolicy
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
@@ -67,15 +72,22 @@ internal class MessagePullProcessor(
 
     fun wake() = core.wake()
 
+    /** Whether a sync is being asked for, or waits for its first attempt ([NodeActivity.syncing]). */
+    val active: Flow<Boolean> = core.activity.map { it.isNotEmpty() }.distinctUntilChanged()
+
     /** Starts asking for [syncId] (idempotent). */
     suspend fun start(syncId: SyncId, firstAttemptAt: Instant) = core.start(syncId, firstAttemptAt)
+
+    /** [syncId]'s message is here. */
+    suspend fun end(syncId: SyncId) = core.forgetExternal(syncId)
 
     /**
      * [account] asserts it can serve [syncId] after all. When every candidate device has
      * declined (the sync is inert), its devices may be asked again; mid-round rotation
      * is left alone, so one candidate cannot hog the requests while others never get a turn.
      */
-    suspend fun reopen(syncId: SyncId, account: AccountId) = core.reopen(syncId, account)
+    suspend fun reopen(syncId: SyncId, account: AccountId) =
+        core.reopen(syncId, ctx.devices.getAllPeerDevicesForAccount(account, Audience.EVERYONE))
 
     /** How one attempt's outbox entry ended. */
     suspend fun onAttemptOutcome(outcome: OutboxOutcome) = core.onAttemptOutcome(outcome)
@@ -91,9 +103,15 @@ private class MessagePullStrategy(
 ) : CandidateStrategy<SyncId>, OutboxAttemptStrategy<SyncId> {
     override val ledger: CandidateLedger<SyncId> = store.candidateLedger()
 
-    override suspend fun candidateAccounts(id: SyncId): List<AccountId> = syncs.syncCandidates(id)
+    override suspend fun candidateDevices(id: SyncId): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccounts(syncs.syncCandidates(id), Audience.EVERYONE)
+            .filter { it != ctx.localDeviceId }
 
-    override suspend fun idsWithCandidate(account: AccountId): List<SyncId> = syncs.syncsWithCandidate(account)
+    override suspend fun idsWithCandidate(device: PeerId): List<SyncId> =
+        ctx.devices.getAccountIdForDevice(device)?.let { syncs.syncsWithCandidate(it) }.orEmpty()
+
+    override fun retryDelay(id: SyncId, attempts: Int): Duration =
+        ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: SyncId): Boolean = syncs.syncRequest(id) != null
 

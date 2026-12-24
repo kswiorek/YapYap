@@ -130,6 +130,10 @@ kotlin {
         if (enableAndroid) {
             androidMain.get().dependsOn(jvmCommonMain)
         }
+        jvmCommonMain.dependencies {
+            // The push senders' HTTP engine: the one that lets us check the address a WebPush endpoint resolves to.
+            implementation(libs.ktor.client.okhttp)
+        }
         commonMain {
             kotlin.srcDir(generateBuildInfo)
         }
@@ -142,17 +146,21 @@ kotlin {
             implementation(libs.ktor.network)
             implementation(libs.ktor.io)
             implementation(libs.ktor.client.webrtc)
+            // The push gateway's HTTP senders (transport/push): FCM HTTP v1 and WebPush.
+            implementation(libs.ktor.client.core)
             implementation(libs.coroutines.extensions)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
             implementation(libs.tomlkt)
             implementation(libs.kotlinx.serialization.core)
-            // The release feed (wiring/ReleaseFeed.kt); never the wire format (guide: hand-written codecs).
+            // Google's OAuth2 and FCM JSON (transport/push) and the release feed (wiring/ReleaseFeed.kt); never the wire
+            // format (guide: hand-written codecs).
             implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutinesTest)
+            implementation(libs.ktor.client.mock)
         }
         if (enableAndroid) {
             androidMain.dependencies {
@@ -173,6 +181,7 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.native.driver)
+            implementation(libs.ktor.client.darwin)
         }
         jvmMain.dependencies {
             implementation(libs.cryptography.provider.jdk.bc)

@@ -223,9 +223,9 @@ Evidence:
 ### Fold commit is a merge, never a blind swap
 
 Projection commits preserve local-only fields (`is_local_account` / `is_local_device`, `reliability_score`,
-`last_seen_timestamp`, `push_token`, and the local `signed_prekeys` rows: the device's own unpublished or retired
+`last_seen_timestamp`, and the local `signed_prekeys` rows: the device's own unpublished or retired
 prekeys, as `LocalIdentityStore` writes them); chain-derived fields are
-overwritten. A live-updated onion endpoint on a confirmed row is preserved (Tor rotation has no chain event; the fold
+overwritten (a device's services and push target are chain-derived, from `SetDeviceServices` / `SetPushTarget`). A live-updated onion endpoint on a confirmed row is preserved (Tor rotation has no chain event; the fold
 must not clobber it). The `rooms` row is merged; `room_members` is fully recomputed per commit — via targeted update,
 never `INSERT OR REPLACE`, which would clobber local-only columns. Absence from the fold output is ambiguous
 (unverifiable vs. invalidated) and the fold disambiguates — a gap must never be projected as a removal.
@@ -234,7 +234,8 @@ Sources: docs (global events.md §7; room events.md §5) · confidence 90.
 Evidence:
 
 - global events.md §7: "**Commit is a merge, never a blind swap.** Preserve local-only fields: `is_local_account` /
-  `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`, and the `signed_prekeys` table."
+  `is_local_device`, `reliability_score`, `last_seen_timestamp`, and the `signed_prekeys` table (a device's push
+  target is chain-derived: `SetPushTarget`, above)."
 - e2ee.md (SPK rotation): `signed_prekeys` keeps a single writer for chain-derived rows (the global fold); a rotating
   device's own unpublished row is written by `LocalIdentityStore`. `one_time_prekeys` and `peer_one_time_prekeys` are
   crypto-owned (guide.md §4), not projected state, so the fold neither writes nor preserves them.
@@ -287,7 +288,7 @@ Evidence:
 
 What we serve a removed member is what we show of them: the boundary is the removal node's ancestor closure (the member
 era). ACTIVE row renders; REMOVED row renders only inside the closure of its `removal_node_id`; no row hides. The rule
-is enforced in SQL (`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq` — one recursive CTE over
+is enforced in SQL (`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq` — one recursive CTE over
 `message_parents` joined against `room_members`, shared by window pages, roomPreview, and the live-ingest check), so
 hidden rows never leave the DB: no per-message ancestry computation in Kotlin, no stored flags, no pagination holes,
 nothing for the GUI to re-derive. The serve gate is the matching trichotomy: ACTIVE → full serve; REMOVED → the ancestor

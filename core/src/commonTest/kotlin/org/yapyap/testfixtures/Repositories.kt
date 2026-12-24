@@ -1,5 +1,7 @@
 package org.yapyap.testfixtures
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
@@ -17,6 +19,7 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.Gap
+import org.yapyap.orchestrator.store.HeldHistory
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageMark
@@ -33,6 +36,7 @@ import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -46,15 +50,16 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MessageAttachment
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Shared pure-Kotlin in-memory repositories and fakes for commonTest.
@@ -148,6 +153,17 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> =
         frontierWithout(roomId, excluding?.let { findDescendantsOrSelf(it) }.orEmpty())
+
+    override suspend fun findHeldHistory(roomId: RoomId): HeldHistory {
+        val inRoom = byId.values.filter { it.payload.roomId == roomId }
+        val shown = inRoom.filterNot { it.verificationState.isHidden() }
+        val followed = shown.flatMap { it.payload.prevIds }.toSet()
+        return HeldHistory(
+            frontier = findRoomFrontier(roomId).map { it.payload.messageId }.toSet(),
+            tips = shown.filter { it.payload.messageId !in followed },
+            missing = inRoom.flatMap { it.payload.prevIds }.filter { it !in byId }.toSet(),
+        )
+    }
 
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> {
         if (messageId !in byId) return emptySet()
@@ -329,6 +345,9 @@ internal class FakeMessageRepository : MessageRepository {
         val row = byId[messageId] ?: return false
         return row.payload.roomId == roomId && isRenderableRow(row)
     }
+
+    override suspend fun renderableAmong(roomId: RoomId, messageIds: Collection<MessageId>): Set<MessageId> =
+        messageIds.filter { isRenderable(roomId, it) }.toSet()
 
     /** Mirrors the SQL render predicate: not hidden, not INVALID, not a mark, and visible by membership. */
     private suspend fun isRenderableRow(row: StoredMessage): Boolean =
@@ -662,7 +681,8 @@ internal class FakeRoomRepository(
 internal class FakeCausalHoldRepository(
     private val messageRepo: FakeMessageRepository,
 ) : CausalHoldRepository {
-    private val rows = mutableListOf<Gap>()
+    /** Replaced whole, never changed in place: a test may read while a processor writes. */
+    private val rows = MutableStateFlow<List<Gap>>(emptyList())
 
     override suspend fun insert(
         gapId: Uuid,
@@ -670,30 +690,30 @@ internal class FakeCausalHoldRepository(
         orphanedMessageId: MessageId,
         detectedTimestamp: Instant
     ) {
-        rows.add(Gap(gapId, missingPrevId, orphanedMessageId, detectedTimestamp))
+        rows.update { it + Gap(gapId, missingPrevId, orphanedMessageId, detectedTimestamp) }
     }
 
     override suspend fun findByMissingPrevId(missingPrevId: MessageId): List<Gap> =
-        rows.filter { it.missingPrevId == missingPrevId }
+        rows.value.filter { it.missingPrevId == missingPrevId }
 
     override suspend fun findByRoom(roomId: RoomId): List<Gap> =
         // Mirror the SQL JOIN: a causal_hold row belongs to the room of its orphaned message.
-        rows.filter { row ->
+        rows.value.filter { row ->
             val orphan = messageRepo.findById(row.orphanedMessageId)
             orphan?.payload?.roomId == roomId
         }
 
-    override suspend fun findAll(): List<Gap> = rows.toList()
+    override suspend fun findAll(): List<Gap> = rows.value
 
     override suspend fun countByOrphan(orphanedMessageId: MessageId): Long =
-        rows.count { it.orphanedMessageId == orphanedMessageId }.toLong()
+        rows.value.count { it.orphanedMessageId == orphanedMessageId }.toLong()
 
     override suspend fun deleteByMissingPrevId(missingPrevId: MessageId) {
-        rows.removeAll { it.missingPrevId == missingPrevId }
+        rows.update { all -> all.filterNot { it.missingPrevId == missingPrevId } }
     }
 
     override suspend fun deleteByOrphanedMessageId(orphanedMessageId: MessageId) {
-        rows.removeAll { it.orphanedMessageId == orphanedMessageId }
+        rows.update { all -> all.filterNot { it.orphanedMessageId == orphanedMessageId } }
     }
 }
 
@@ -743,6 +763,9 @@ internal class FakeIdentityResolver(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 internal class FakeSignatureProvider : SignatureProvider {

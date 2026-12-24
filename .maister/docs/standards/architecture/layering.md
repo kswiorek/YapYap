@@ -104,8 +104,8 @@ The protocol package depends on nothing else in the core. Codecs encode and deco
 happen elsewhere (room ids are hashed by the DAG's `RoomIds` from bytes protocol defines). The wire format is
 hand-written: wire enums carry `wireValue: Byte` constants with a `fromWireValue` companion factory that errors on
 unknown bytes; payloads and envelopes encode/decode through `ByteReader`/`ByteWriter` with `require()` bounds checks and
-bounded string reads. `kotlinx.serialization` is for config persistence only (TOML/JSON config slices, GUI prefs) —
-never on the wire.
+bounded string reads. `kotlinx.serialization` is for config persistence (TOML/JSON config slices, GUI prefs) and, in
+`transport/push` only, the JSON of Google's OAuth2 and FCM APIs — never on YapYap's wire.
 
 Sources: docs (guide.md §2, §9), code · confidence 90.
 Evidence:
@@ -118,6 +118,8 @@ Evidence:
   `wireValue: Byte` + `fromWireValue`; kotlinx.serialization is imported only by the config files (RuntimeConfig,
   RouterConfig, TorBackendConfig, WebRtcBackendConfig, CryptoSessionConfig, OrchestratorConfig, ConfigStore + GUI
   prefs), never on the wire.
+- docs/mobile/push-notifications.md P3 (owner plan): kotlinx-serialization-json "for Google OAuth2/FCM JSON payloads
+  only — never on YapYap's wire"; `transport/push` reads and builds that JSON as `JsonElement` trees.
 
 ```kotlin
 internal enum class PacketType(val wireValue: Byte) {

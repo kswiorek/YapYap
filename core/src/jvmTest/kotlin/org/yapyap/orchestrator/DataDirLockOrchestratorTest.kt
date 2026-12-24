@@ -6,6 +6,7 @@ import org.yapyap.orchestrator.boot.DataDirectoryInUseException
 import org.yapyap.orchestrator.boot.currentProcessPid
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -65,6 +66,27 @@ class DataDirLockOrchestratorTest {
         } finally {
             deleteRecursively(dir)
         }
+    }
+
+    @Test
+    fun reset_keepingOwnerFiles_leavesOnlyWhatTheUserWrote() = runBlocking {
+        val dir = Files.createTempDirectory("yapyap-reset-orch").toFile()
+        try {
+            val orchestrator = orchestrator(Path(dir.absolutePath))
+            orchestrator.start()
+            dir.resolve("services.toml").writeText("# mine")
+            dir.resolve("userSettings.toml").writeText("# mine too")
+
+            orchestrator.resetApp(keepOwnerFiles = true)
+            assertEquals(setOf("app.lock", "services.toml", "userSettings.toml"), dir.list()!!.toSet())
+            assertEquals("# mine", dir.resolve("services.toml").readText())
+
+            orchestrator.resetApp()
+            assertEquals(setOf("app.lock"), dir.list()!!.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+        Unit
     }
 
     private fun deleteRecursively(path: Path) {

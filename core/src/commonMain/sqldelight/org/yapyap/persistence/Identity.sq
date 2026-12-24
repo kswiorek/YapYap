@@ -60,6 +60,19 @@ CREATE TABLE signed_prekeys (
     FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
+-- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token or the
+-- WebPush endpoint, by `target_kind` (the PushTarget kind byte); `project_id` is set only for FCM, the WebPush keys
+-- only for UnifiedPush.
+CREATE TABLE device_push_targets (
+    device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
+    target_kind INTEGER NOT NULL,
+    project_id TEXT,
+    token_or_endpoint TEXT NOT NULL,
+    p256dh_pub_key BLOB,
+    auth_secret BLOB,
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
+
 putAccount:
 INSERT OR REPLACE INTO accounts (
     account_id,
@@ -286,6 +299,25 @@ JOIN devices d ON d.device_id = s.device_id
 JOIN accounts a ON a.account_id = d.account_id
 WHERE d.status = 'ACTIVE' AND a.status = 'ACTIVE' AND d.provisional = 0
 ORDER BY s.device_id, s.service_kind;
+
+putDevicePushTarget:
+INSERT OR REPLACE INTO device_push_targets (
+    device_id,
+    target_kind,
+    project_id,
+    token_or_endpoint,
+    p256dh_pub_key,
+    auth_secret
+) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteDevicePushTarget:
+DELETE FROM device_push_targets
+WHERE device_id = ?;
+
+selectDevicePushTarget:
+SELECT *
+FROM device_push_targets
+WHERE device_id = ?;
 
 CREATE INDEX devices_account_idx ON devices(account_id);
 CREATE INDEX signed_prekeys_device_idx ON signed_prekeys(device_id);

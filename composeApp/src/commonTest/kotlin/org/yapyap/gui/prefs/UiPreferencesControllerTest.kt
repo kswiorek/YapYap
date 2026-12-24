@@ -63,6 +63,18 @@ class UiPreferencesControllerTest {
     }
 
     @Test
+    fun init_noFile_takesThePushBackgroundMode() = runTest {
+        assertEquals(BackgroundMode.PUSH, controller().prefs.value.notifications.background)
+    }
+
+    @Test
+    fun init_fileSavedBeforePush_keepsItsBackgroundMode() = runTest {
+        // Every file written since the background mode came holds it, the default included.
+        val controller = controller("""{"notifications":{"sound":true,"background":"always_on"}}""")
+        assertEquals(BackgroundMode.ALWAYS_ON, controller.prefs.value.notifications.background)
+    }
+
+    @Test
     fun write_failingRepeatedly_reportsOnce() = runTest {
         writeFailure = IllegalStateException("disk full")
         val controller = controller()

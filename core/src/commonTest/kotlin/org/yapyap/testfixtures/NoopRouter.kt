@@ -12,6 +12,7 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BootstrapPayload
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.router.AccountPushReport
@@ -25,8 +26,11 @@ import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.Push
 import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.Router
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -43,12 +47,21 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport =
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean,
+    ): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
+
+    override val ownDeviceLinks: Flow<Unit> = emptyFlow()
+    override suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean = true
 
     override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) = Unit
 
     override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) = Unit
+    override suspend fun endSync(syncId: SyncId) = Unit
 
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) = Unit
 
@@ -74,6 +87,7 @@ internal open class NoopPresence : Presence {
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
         MutableStateFlow(LocalTransportStatus.WarmingUp)
     override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNKNOWN)
+    override val activity: StateFlow<NodeActivity> = MutableStateFlow(NodeActivity())
     override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()
     override fun localTorEndpoint(): TorEndpoint = TorEndpoint("local.onion", 80)
     override suspend fun announceOnline() = Unit
@@ -86,6 +100,8 @@ internal open class NoopRouter(
     override val presence: Presence = NoopPresence(),
     override val files: FileCarrier = NoopFileCarrier(),
     override val calls: CallCarrier = NoopCallCarrier(),
+    override val push: Push = FakePush(),
+    override val ownDevices: OwnDevices = FakeOwnDevices(),
 ) : Router {
     override suspend fun start() = Unit
     override suspend fun stop() = Unit

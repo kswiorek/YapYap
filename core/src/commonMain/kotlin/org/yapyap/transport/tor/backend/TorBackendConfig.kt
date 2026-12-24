@@ -60,6 +60,8 @@ internal data class TorBackendConfig(
      * cached lookups with NEWNYM, which Tor rate-limits to one per 10 s).
      */
     val probeRefreshRetryDelay: Duration = 10.seconds,
+    /** Consecutive self-dial timeouts after which Tor's cached onion lookups are dropped. */
+    val probeTimeoutsBeforeRefresh: Int = 2,
     /**
      * Budget for a single self-dial probe (dial + rendezvous round trip).
      * Aligned with Tor's own `SocksTimeout`, like [socksSocketTimeout]: on slow
@@ -75,6 +77,8 @@ internal data class TorBackendConfig(
      * a hanging relay otherwise holds the probe for Tor's full two minutes.
      */
     val descriptorFetchStallTimeout: Duration = 20.seconds,
+    /** How often a running probe or send checks for a fetch past [descriptorFetchStallTimeout]. */
+    val descriptorFetchStallPoll: Duration = 1.seconds,
     /**
      * Minimum interval between onion-lookup refreshes (NEWNYM) requested from
      * outside the backend's own recovery — peer sends stuck on a fetch, the
@@ -120,6 +124,12 @@ internal data class TorBackendConfig(
     val guardResetMinInterval: Duration = 1.days,
     /** Supervisor: how often to silently re-prove our onion is dialable while healthy. */
     val reachabilityRecheckInterval: Duration = 15.minutes,
+    /** Probes per periodic reachability re-check before declaring DEGRADED. */
+    val reachabilityRecheckAttempts: Int = 3,
+    /** How long to wait for Tor's SOCKS listener to reopen, on a new port, after its network was re-enabled. */
+    val socksReopenTimeout: Duration = 10.seconds,
+    /** How often the reopened SOCKS listener's port is asked for within [socksReopenTimeout]. */
+    val socksReopenPoll: Duration = 150.milliseconds,
     /**
      * Sessions (long-lived streams, see `TorTransport`): how long one session dial may keep
      * retrying before the session reports FAILED. Shorter than [socksRetryTimeout] on
@@ -172,6 +182,11 @@ internal data class TorBackendConfig(
         require(probeTimeout > 0L.milliseconds) { "probeTimeoutMillis must be > 0" }
         require(descriptorFetchStallTimeout > 0L.milliseconds) { "descriptorFetchStallTimeout must be > 0" }
         require(onionLookupRefreshMinInterval > 0L.milliseconds) { "onionLookupRefreshMinInterval must be > 0" }
+        require(probeTimeoutsBeforeRefresh > 0) { "probeTimeoutsBeforeRefresh must be > 0" }
+        require(descriptorFetchStallPoll > Duration.ZERO) { "descriptorFetchStallPoll must be > 0" }
+        require(reachabilityRecheckAttempts > 0) { "reachabilityRecheckAttempts must be > 0" }
+        require(socksReopenTimeout > Duration.ZERO) { "socksReopenTimeout must be > 0" }
+        require(socksReopenPoll > Duration.ZERO) { "socksReopenPoll must be > 0" }
         require(probeBudget > 0L.milliseconds) { "probeBudgetMillis must be > 0" }
         require(sessionDialBudget > Duration.ZERO) { "sessionDialBudget must be > 0" }
         require(sessionAcceptTimeout > Duration.ZERO) { "sessionAcceptTimeout must be > 0" }

@@ -42,11 +42,14 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowDown
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Undo
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
@@ -57,29 +60,28 @@ import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.IncomingShare
-import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.state.seesNewest
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.account_unblock
-import yapyap.composeapp.generated.resources.chat_unblock_to_message
+import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
+import yapyap.composeapp.generated.resources.chat_loading_new
 import yapyap.composeapp.generated.resources.chat_newer_content
 import yapyap.composeapp.generated.resources.chat_not_sent
 import yapyap.composeapp.generated.resources.chat_retry
@@ -87,7 +89,10 @@ import yapyap.composeapp.generated.resources.chat_sending
 import yapyap.composeapp.generated.resources.chat_typing_many
 import yapyap.composeapp.generated.resources.chat_typing_one
 import yapyap.composeapp.generated.resources.chat_typing_two
+import yapyap.composeapp.generated.resources.chat_unblock_to_message
+import yapyap.composeapp.generated.resources.chat_unwakeable
 import yapyap.composeapp.generated.resources.drop_to_attach
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Asks the chat view to bring a message of the room into view; a new instance is a new request, even for the same id. */
 class MessageJump(val messageId: MessageId)
@@ -117,6 +122,7 @@ fun ChatView(
     /** Leaves the room; null where it cannot be left (a room of a space). */
     onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
+    /** The user has seen everything the room holds. */
     onMarkRead: () -> Unit,
     /** Publishes the room's reactions and pins. */
     marks: MarkController,
@@ -139,8 +145,16 @@ fun ChatView(
     onOpenThread: (rootId: MessageId, createName: String?, anchor: MessageId?) -> Unit = { _, _, _ -> },
     /** Shows a neutral toast. */
     onNotice: (String) -> Unit = {},
-    /** When the room was last read, in epoch milliseconds, as it was when it opened; messages after it are NEW. */
-    lastReadAt: Long = 0L,
+    /** What the user has not read in this room; null when there is nothing. */
+    unread: RoomUnread? = null,
+    /** False while the unread messages have not been counted yet, right after the start. */
+    unreadCounted: Boolean = true,
+    /** Whether the user can be looking at the chat, in the focused window with nothing over it: only then is it read. */
+    inView: Boolean = true,
+    /** Whether to say that the room's newest messages are still being fetched. */
+    loadingNewest: Boolean = false,
+    /** Whether to say that nobody can notify the other member's phone of the message waiting for it (DMs only). */
+    unwakeable: Boolean = false,
     /** Brings the message of the newest request into view, wherever it is in the room's history. */
     jumpTo: MessageJump? = null,
     mentionMembers: List<MentionCandidate> = emptyList(),
@@ -186,25 +200,10 @@ fun ChatView(
     var composer by remember(roomId) { mutableStateOf(initialDraft) }
     val listState = rememberLazyListState()
     val rowHeights = remember(roomId) { RowHeights() }
-    var pinnedToBottom by remember(roomId) { mutableStateOf(true) }
+    val pinned = rememberPinnedToEndState(roomId)
     // While newer messages are not loaded the list ends before the present, so it never follows the end.
     val atPresent = !ui.hasMoreNewer
 
-    // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
-    LaunchedEffect(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size, atPresent) {
-        val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
-        if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) listState.scrollToEnd()
-        onMarkRead()
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
-            .collectLatest { (first, total) ->
-                pinnedToBottom = first + listState.layoutInfo.visibleItemsInfo.size >= total - 1
-                if (first < 3) controller.loadOlder()
-                if (pinnedToBottom) controller.loadNewer()
-            }
-    }
-    KeepEndOnResize(listState) { pinnedToBottom && !controller.state.value.hasMoreNewer }
     // The prefs controller debounces the writes.
     LaunchedEffect(composer) {
         persistDraft(composer)
@@ -217,30 +216,56 @@ fun ChatView(
         onShareTaken()
     }
 
-    // The NEW divider stays where the room opened until it is closed: marking the room read moves lastReadAt on.
-    val openedReadAt = remember(roomId) { lastReadAt }
+    // The NEW divider stays where it was when the room opened until it is closed, though reading clears the mark.
     var firstUnread by remember(roomId) { mutableStateOf<MessageId?>(null) }
-    var unreadResolved by remember(roomId) { mutableStateOf(false) }
-    LaunchedEffect(ui.items) {
-        if (!unreadResolved && ui.items.isNotEmpty()) {
-            firstUnread = firstUnreadId(ui.items, openedReadAt, localId)
-            unreadResolved = true
+    var dividerPlaced by remember(roomId) { mutableStateOf(false) }
+    LaunchedEffect(roomId, unreadCounted) {
+        if (unreadCounted && !dividerPlaced) {
+            firstUnread = unread?.first
+            dividerPlaced = true
+        }
+    }
+    var startedJump by remember(roomId) { mutableStateOf<MessageJump?>(null) }
+    LaunchedEffect(jumpTo) {
+        jumpTo?.let { controller.jumpTo(it.messageId) }
+        startedJump = jumpTo
+    }
+    val jumping by controller.jumping.collectAsState()
+    // Read only what the user can have seen: the newest messages, on screen for a moment.
+    val seen = seesNewest(
+        inView = inView,
+        atPresent = atPresent,
+        pinnedToEnd = pinned.pinnedToEnd,
+        laidOut = ui.items.isNotEmpty(),
+        // The view knows of a jump before the controller does.
+        jumping = jumping || startedJump != jumpTo,
+    )
+    val currentUnread by rememberUpdatedState(unread)
+    val currentOnMarkRead by rememberUpdatedState(onMarkRead)
+    LaunchedEffect(roomId, seen) {
+        if (!seen) return@LaunchedEffect
+        snapshotFlow { currentUnread }.filterNotNull().collect {
+            delay(SEEN_AFTER)
+            currentOnMarkRead()
         }
     }
     val calls = remember(ui.calls, localId, callLive, callLines) {
         if (callLines) CallLogReader.read(ui.calls, localId, callLive) else emptyMap()
     }
     val rows = remember(ui.items, firstUnread, calls) { groupItems(ui.items, firstUnread, calls) }
-    LaunchedEffect(jumpTo) { jumpTo?.let { controller.jumpTo(it.messageId) } }
-    // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
-    LaunchedEffect(ui.scrollTarget, rows) {
-        val target = ui.scrollTarget ?: return@LaunchedEffect
-        val index = rows.indexOfFirst { group -> group.items.any { it.messageId == target } }
-        if (index >= 0) {
-            runGuarded { listState.scrollToItem(index) }
-            controller.scrolled()
-        }
-    }
+    MessageWindowScrollEffects(
+        listState = listState,
+        rows = rows,
+        atPresent = atPresent,
+        scrollTarget = ui.scrollTarget,
+        pinned = pinned,
+        key = roomId,
+        followKey = Triple(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size),
+        followable = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty(),
+        onLoadOlder = controller::loadOlder,
+        onLoadNewer = controller::loadNewer,
+        onScrolled = controller::scrolled,
+    )
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
@@ -289,9 +314,9 @@ fun ChatView(
             callbacks = messageCallbacks,
             listState = listState,
             rowHeights = rowHeights,
-            showJumpToPresent = !pinnedToBottom || !atPresent,
+            showJumpToPresent = !pinned.pinnedToEnd || !atPresent,
             onJumpToPresent = {
-                pinnedToBottom = true
+                pinned.pinnedToEnd = true
                 if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
             },
             header = {
@@ -350,6 +375,8 @@ fun ChatView(
             // exactly where the composer begins, so the panel's bottom edge clears it with no measurement.
             overlay = trailingOverlay,
             bottom = {
+                if (loadingNewest) QuietLine(stringResource(Res.string.chat_loading_new))
+                if (unwakeable) QuietLine(stringResource(Res.string.chat_unwakeable))
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 if (placement == RoomPlacement.MAIN) TypingIndicator(ui.typingNames)
@@ -403,6 +430,19 @@ fun ChatView(
         )
         if (dropHovered) DropOverlay()
     }
+}
+
+/** How long the newest messages are on screen before they count as read; a room only passed through stays unread. */
+private val SEEN_AFTER = 500.milliseconds
+
+/** A muted line above the composer that says how things stand. */
+@Composable
+private fun QuietLine(text: String) {
+    BasicText(
+        text,
+        style = yapType.bodyXs.copy(color = yapColors.textMuted),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 /** The pill floating over the bottom of a message list while the view is away from the newest message. */

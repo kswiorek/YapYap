@@ -51,3 +51,8 @@ application {
         "-Dstderr.encoding=UTF-8",
     )
 }
+
+tasks.test {
+    // HomeAssistantAddOnTest runs it.
+    inputs.file("packaging/home-assistant/yapyap_relay/run.sh")
+}

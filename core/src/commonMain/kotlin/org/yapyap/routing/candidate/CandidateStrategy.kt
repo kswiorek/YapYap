@@ -1,12 +1,12 @@
 package org.yapyap.routing.candidate
 
 import kotlinx.coroutines.flow.Flow
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.store.OutboxTag
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -31,8 +31,8 @@ internal data class CandidateWaiting(val device: PeerId, val until: Instant)
  * declined children into this view; the loop never assembles the join itself.
  */
 internal interface CandidateLedger<K> {
-    /** Starts tracking [id] (idempotent: a known id keeps its state). */
-    suspend fun start(id: K, firstAttemptAt: Instant)
+    /** Starts tracking [id]; false when it is known already, and then keeps its state. */
+    suspend fun start(id: K, firstAttemptAt: Instant): Boolean
 
     /** Stops tracking [id]; its declined devices go with it. */
     suspend fun drop(id: K)
@@ -63,6 +63,15 @@ internal interface CandidateLedger<K> {
     suspend fun clearWaiting(id: K)
 }
 
+/** How far asking for an id is that doesn't rest ([CandidateRequestCore.activity]). */
+internal enum class AskingState {
+    /** Its next attempt is about to be made. */
+    DUE,
+
+    /** An attempt is out: its request has no outcome yet, or its call runs. */
+    ASKED,
+}
+
 /** One built outbox attempt: the envelope plus the tag its outcome routes by. */
 internal data class BuiltAttempt(
     val envelope: BinaryEnvelope,
@@ -78,9 +87,10 @@ internal sealed interface AttemptExecutor<K> {
     class Outbox<K>(val outbox: OutboxProcessor, val strategy: OutboxAttemptStrategy<K>) : AttemptExecutor<K>
 
     /**
-     * Run the attempt as a call (a large-file pull). At most [maxConcurrent] run at once (read live,
+     * Run the attempt as a call (a large-file pull, a wake). At most [maxConcurrent] run at once (read live,
      * so a settings change applies to the next call); the core records the attempt
-     * (recordAttempt) before calling, so a crash mid-call never re-asks at once.
+     * (recordAttempt) before calling, so a crash mid-call never re-asks at once. [run] is cancelled when the loop
+     * stops, or by [CandidateRequestCore.cancel].
      */
     class Call<K>(val maxConcurrent: Flow<Int>, val run: suspend (id: K, device: PeerId) -> CallOutcome) :
         AttemptExecutor<K>
@@ -107,11 +117,17 @@ internal sealed interface SuccessAction {
 internal interface CandidateStrategy<K> {
     val ledger: CandidateLedger<K>
 
-    /** Accounts that may hold [id]'s target; mapped to devices (link-filtered) by the core. */
-    suspend fun candidateAccounts(id: K): List<AccountId>
+    /**
+     * Devices that may serve [id], linked or not; the peer policy picks one that can be asked. This device is one of
+     * them only where the attempt is a call that can be made here.
+     */
+    suspend fun candidateDevices(id: K): List<PeerId>
 
-    /** Ids [account] is a candidate for (link-up fast path). */
-    suspend fun idsWithCandidate(account: AccountId): List<K>
+    /** Ids [device] is a candidate for (link-up fast path). */
+    suspend fun idsWithCandidate(device: PeerId): List<K>
+
+    /** The wait before an id asked for [attempts] times is looked at again; a candidate's link coming up skips it. */
+    fun retryDelay(id: K, attempts: Int): Duration
 
     /** False once [id] is satisfied or gone: the core drops the row and stops asking. */
     suspend fun isWanted(id: K): Boolean

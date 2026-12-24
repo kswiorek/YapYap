@@ -19,7 +19,7 @@ import kotlin.uuid.Uuid
  */
 internal interface FilePullAttemptStore {
     /** Starts tracking [fileId] (idempotent: a known file keeps its state). */
-    suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant)
+    suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant): Boolean
 
     /** Stops tracking [fileId]; its declined devices go with it. */
     suspend fun drop(fileId: FileId)
@@ -69,9 +69,8 @@ internal class DefaultFilePullAttemptStore(
 ) : FilePullAttemptStore {
     private val queries = database.filePullAttemptQueries
 
-    override suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant) {
-        withContext(dbDispatcher) { queries.insertFilePullAttempt(fileId, firstAttemptAt, pullClass.name) }
-    }
+    override suspend fun start(fileId: FileId, pullClass: FilePullClass, firstAttemptAt: Instant): Boolean =
+        withContext(dbDispatcher) { queries.insertFilePullAttempt(fileId, firstAttemptAt, pullClass.name).value > 0 }
 
     override suspend fun drop(fileId: FileId) {
         withContext(dbDispatcher) { queries.deleteFilePullAttempt(fileId) }
@@ -177,7 +176,7 @@ private class FilePullCandidateLedger(
     private val store: FilePullAttemptStore,
     private val pullClass: FilePullClass,
 ) : CandidateLedger<FileId> {
-    override suspend fun start(id: FileId, firstAttemptAt: Instant) =
+    override suspend fun start(id: FileId, firstAttemptAt: Instant): Boolean =
         store.start(id, pullClass, firstAttemptAt)
 
     override suspend fun drop(id: FileId) = store.drop(id)

@@ -189,6 +189,18 @@ internal class SystemSender(
     private fun transportFor(target: PeerId): RouterTransport =
         transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: RouterTransport.TOR
 
+    /** Tells [target], another device of this account, [payload] over the preferred open link, like [sendCallPresence]. */
+    suspend fun sendOwnDeviceState(target: PeerId, payload: SystemPayload.OwnDeviceState) {
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: return
+        sendSystemEnvelope(payload, target, transport)
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.OWN_DEVICE_STATE_SENT,
+            message = "Own device state sent",
+            fields = mapOf("target" to target, "transport" to transport, "active" to payload.active),
+        )
+    }
+
     /** SYSTEM packets are header-only and hop-signed: the payload is the routing header. */
     private suspend fun sendSystemEnvelope(
         payload: SystemPayload,

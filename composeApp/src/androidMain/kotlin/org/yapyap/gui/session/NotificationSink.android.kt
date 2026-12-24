@@ -1,14 +1,17 @@
 package org.yapyap.gui.session
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.getSystemService
 import org.yapyap.YapYapApplication
 import org.yapyap.composeapp.R
 import org.yapyap.gui.state.roomKey
@@ -21,7 +24,7 @@ actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
 
 /**
- * Android's notifications, on the messages channel: one per room, which the room's next message replaces. Tapping
+ * Android's notifications, on the messages channel: one per room and kind, which the room's next one replaces. Tapping
  * one opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
  * posted.
  */
@@ -38,19 +41,41 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
         )
     }
 
-    override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+    override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
         if (!context.mayPostNotifications()) return
-        val notification = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
+        // A dark screen locks after a delay, and shows the notification from then on.
+        val locked = context.getSystemService<KeyguardManager>()?.isKeyguardLocked == true ||
+                context.getSystemService<PowerManager>()?.isInteractive == false
+        val lockedBody = content.lockedBody
+        val body = if (locked && lockedBody != null) lockedBody else content.body
+        val builder = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
+            .setContentTitle(content.title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setSilent(silent)
+            .setSilent(content.silent)
             .setAutoCancel(true)
             .setContentIntent(RoomIntents.openIntent(context, roomId))
-            .build()
-        manager.notify(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID, notification)
+        if (lockedBody != null) {
+            // What the system shows once the phone is locked, when the user has it hide sensitive content.
+            builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
+                NotificationCompat.Builder(context, MESSAGES_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(content.title)
+                    .setContentText(lockedBody)
+                    .build(),
+            )
+        }
+        manager.notify(roomKey(roomId), notificationId(kind), builder.build())
+    }
+
+    override fun clear(kind: NotificationKind, roomId: RoomId) = manager.cancel(roomKey(roomId), notificationId(kind))
+
+    private fun notificationId(kind: NotificationKind): Int = when (kind) {
+        NotificationKind.MESSAGE -> AndroidNotifications.MESSAGE_NOTIFICATION_ID
+        NotificationKind.FRIEND_REQUEST -> AndroidNotifications.FRIEND_REQUEST_NOTIFICATION_ID
+        NotificationKind.MISSING_MESSAGES -> AndroidNotifications.MISSING_MESSAGES_NOTIFICATION_ID
     }
 }
 

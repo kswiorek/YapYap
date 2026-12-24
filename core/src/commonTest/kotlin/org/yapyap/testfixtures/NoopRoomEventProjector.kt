@@ -24,6 +24,7 @@ import org.yapyap.protocol.envelopes.SettingEntry
 internal open class NoopRoomEventProjector : RoomEventProjector {
     override val stateChanges: Flow<RoomStateChange> = emptyFlow()
     override val publishedJoins: Flow<PublishedJoin> = emptyFlow()
+    override suspend fun admissionOf(roomId: RoomId, account: AccountId): MessageId? = null
     override fun start(scope: CoroutineScope, onBootProgress: (done: Int, total: Int) -> Unit) = Unit
     override suspend fun stop() = Unit
     override suspend fun publishRoomCreated(draft: RoomCreatedDraft): RoomId = error(UNUSED)

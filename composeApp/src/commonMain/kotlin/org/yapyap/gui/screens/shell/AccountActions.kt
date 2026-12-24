@@ -62,7 +62,7 @@ fun relationItem(account: AccountId, actions: AccountActions): ContextMenuItem? 
     val relations by actions.friends.relations.collectAsState()
     val readOnly = LocalReadOnly.current
     val friends = actions.friends
-    return when (relationOption(relations, account, remember { Clock.System.now() })) {
+    return when (relationOption(relations, account, remember { Clock.System.now() }, friends.requestCooldown)) {
         null -> null
         RelationOption.AddFriend -> ContextMenuItem(
             FontAwesomeIcons.Solid.UserPlus, stringResource(Res.string.account_add_friend), enabled = !readOnly,

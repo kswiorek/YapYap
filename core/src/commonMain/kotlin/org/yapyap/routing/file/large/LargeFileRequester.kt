@@ -22,6 +22,7 @@ import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 
 /**
@@ -35,6 +36,7 @@ internal class LargeFileRequester(
     private val routerConfig: StateFlow<RouterConfig>,
     private val channels: LargeFileChannels,
     private val io: LargeFileChannelIo,
+    private val userTraffic: UserTraffic,
 ) {
     /**
      * Pull [fileId] from [peer]'s holder, starting at [fromOffset] (the checkpointed P). Bounded:
@@ -252,6 +254,7 @@ internal class LargeFileRequester(
                 )
                 is FileAppendResult.Appended -> {
                     session.nextOffset += frame.bytes.size
+                    userTraffic.mark()
                     // PROGRESS names the durable checkpoint P (design §8): only when P moves.
                     if (result.committedBytes > session.lastSentProgress) {
                         session.lastSentProgress = result.committedBytes
@@ -262,6 +265,7 @@ internal class LargeFileRequester(
 
                 FileAppendResult.Ready -> {
                     session.nextOffset += frame.bytes.size
+                    userTraffic.mark()
                     io.sendProgress(session.channel, total)
                     session.result.complete(LargeFileResult.SATISFIED)
                     return

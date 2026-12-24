@@ -1,6 +1,8 @@
 package org.yapyap.wiring
 
 import org.yapyap.config.NumberUnit
+import org.yapyap.config.SettingGroups
+import org.yapyap.orchestrator.NotifyMyPhone
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
 import kotlin.math.roundToLong
@@ -31,6 +33,15 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.router.relayStoragePledgeBytes },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(relayStoragePledgeBytes = v)) },
     ),
+    ToggleField(
+        id = "forwardUnifiedPush",
+        title = "Wake UnifiedPush phones",
+        description = "Send the wake-up push to phones that use UnifiedPush instead of Google when another member asks. The push server sees this device's IP address. Phones start with it off.",
+        group = "Router",
+        source = FieldSource.USER,
+        readValue = { it.router.forwardUnifiedPush },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(forwardUnifiedPush = v)) },
+    ),
     NumberField(
         id = "autoDownloadMaxBytes",
         title = "Automatic download limit",
@@ -60,35 +71,30 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.singleDevicePerCall },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(singleDevicePerCall = v)) },
     ),
-    TextField(
-        id = "iceServerUrls",
-        title = "Offered ICE server",
-        description = "A STUN or TURN server this device offers the network for calls and direct links, as stun:, turn: or turns: urls separated by spaces. A turn server is offered once its username and credential are set too. Every member can read it.",
-        group = "Services",
+    ChoiceField(
+        id = "notifyMyPhone",
+        title = "Notify my phone",
+        description = "When this PC wakes your phone for a message it received.",
+        group = SettingGroups.MY_PHONE,
         source = FieldSource.USER,
-        readValue = { it.orchestrator.iceServerUrls.joinToString(" ") },
+        titles = mapOf(
+            "when_away" to "When I'm away",
+            "always" to "Always",
+            "when_off" to "Only when this PC is off",
+        ),
+        readValue = { it.orchestrator.notifyMyPhone.name.lowercase() },
         writeValue = { cfg, v ->
-            cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUrls = v.split(' ', ',').filter { it.isNotBlank() }))
+            cfg.copy(orchestrator = cfg.orchestrator.copy(notifyMyPhone = NotifyMyPhone.valueOf(v.uppercase())))
         },
     ),
-    TextField(
-        id = "iceServerUsername",
-        title = "Offered ICE server username",
-        description = "The username of the offered TURN server, if it needs one.",
-        group = "Services",
+    ToggleField(
+        id = "handOverOnQuit",
+        title = "Send unread messages to my phone when I quit",
+        description = "Quitting YapYap here wakes your phone for the messages you have not read yet.",
+        group = SettingGroups.MY_PHONE,
         source = FieldSource.USER,
-        readValue = { it.orchestrator.iceServerUsername },
-        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUsername = v.trim())) },
-    ),
-    TextField(
-        id = "iceServerCredential",
-        title = "Offered ICE server credential",
-        description = "The credential of the offered TURN server. Every member of the network can read it.",
-        group = "Services",
-        source = FieldSource.USER,
-        isSecret = true,
-        readValue = { it.orchestrator.iceServerCredential },
-        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerCredential = v.trim())) },
+        readValue = { it.orchestrator.handOverOnQuit },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(handOverOnQuit = v)) },
     ),
     PeriodField(
         id = "messageLifetime",
@@ -152,6 +158,15 @@ internal val FIELDS: List<Field> = listOf(
         source = FieldSource.NETWORK,
         readValue = { it.router.ackLifetime },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ackLifetime = v)) },
+    ),
+    PeriodField(
+        id = "signalLifetime",
+        title = "Link signal lifetime",
+        description = "How long a signal that sets up a direct link stays valid on its way.",
+        group = "Lifetimes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.signalLifetime },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(signalLifetime = v)) },
     ),
     NumberField(
         id = "fastRetryBudget",
@@ -250,6 +265,18 @@ internal val FIELDS: List<Field> = listOf(
         max = 100L,
         readValue = { percentOf(it.router.minRelayScore) },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(minRelayScore = fractionOf(v))) },
+    ),
+    NumberField(
+        id = "initialReliability",
+        title = "Starting reliability",
+        description = "The score of a device nothing is known about yet, which relay choice starts from.",
+        group = "Relays",
+        source = FieldSource.NETWORK,
+        unit = NumberUnit.PERCENT,
+        min = 0L,
+        max = 100L,
+        readValue = { percentOf(it.router.initialReliability) },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(initialReliability = fractionOf(v))) },
     ),
     PeriodField(
         id = "fileRelayIdleTtl",
@@ -434,6 +461,24 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.router.syncAttemptTimeout },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(syncAttemptTimeout = v)) },
     ),
+    PeriodField(
+        id = "candidateRetryDelay",
+        title = "Request retry delay",
+        description = "Wait before a missing message or file is asked for again; doubles per attempt.",
+        group = "Sync",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.candidateRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(candidateRetryDelay = v)) },
+    ),
+    PeriodField(
+        id = "candidateMaxRetryDelay",
+        title = "Longest request retry delay",
+        description = "Cap on the doubling of the request retry delay. Not shorter than it.",
+        group = "Sync",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.candidateMaxRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(candidateMaxRetryDelay = v)) },
+    ),
     NumberField(
         id = "syncMaxMessages",
         title = "Sync page size",
@@ -600,6 +645,87 @@ internal val FIELDS: List<Field> = listOf(
         min = 1L,
         readValue = { it.router.largeFileStreamWindowBytes },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(largeFileStreamWindowBytes = v)) },
+    ),
+    PeriodField(
+        id = "pushDesktopAckWait",
+        title = "Desktop confirmation wait",
+        description = "How long a linked desktop has to confirm a message before the account's phones are woken for it.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushDesktopAckWait },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushDesktopAckWait = v)) },
+    ),
+    PeriodField(
+        id = "pushWakeMessageAttemptTimeout",
+        title = "Message wake timeout",
+        description = "A push provider that has not answered this long is passed over for the next one.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushWakeMessageAttemptTimeout },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeMessageAttemptTimeout = v)) },
+    ),
+    PeriodField(
+        id = "pushWakeCallAttemptTimeout",
+        title = "Call wake timeout",
+        description = "The message wake timeout for a ringing call.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushWakeCallAttemptTimeout },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallAttemptTimeout = v)) },
+    ),
+    PeriodField(
+        id = "pushWakeMessageArrivalWait",
+        title = "Message wake arrival",
+        description = "A phone not heard from this long after its push was accepted is woken through another provider.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushWakeMessageArrivalWait },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeMessageArrivalWait = v)) },
+    ),
+    PeriodField(
+        id = "pushWakeCallArrivalWait",
+        title = "Call wake arrival",
+        description = "The message wake arrival for a ringing call.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushWakeCallArrivalWait },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallArrivalWait = v)) },
+    ),
+    PeriodField(
+        id = "pushWakeCallRetryDelay",
+        title = "Call wake retry delay",
+        description = "Wait before a call's wake that no provider took is tried again. A message's uses the request retry delay.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.pushWakeCallRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallRetryDelay = v)) },
+    ),
+    PeriodField(
+        id = "ownDeviceGrace",
+        title = "Device absence grace",
+        description = "How long another desktop of the account still counts as active after its last link closed. Not longer than declined calls are kept.",
+        group = "Own devices",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.ownDeviceGrace },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ownDeviceGrace = v)) },
+    ),
+    PeriodField(
+        id = "ownDeviceDeclinesKept",
+        title = "Declined calls kept",
+        description = "How long calls declined on a device that lost its links stay declined. Not shorter than a call rings or than the device absence grace.",
+        group = "Own devices",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.ownDeviceDeclinesKept },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ownDeviceDeclinesKept = v)) },
+    ),
+    PeriodField(
+        id = "ownDeviceRetryDelay",
+        title = "Device state retry delay",
+        description = "Wait before a state that could not be sent to an own device is tried again.",
+        group = "Own devices",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.ownDeviceRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ownDeviceRetryDelay = v)) },
     ),
 
 )

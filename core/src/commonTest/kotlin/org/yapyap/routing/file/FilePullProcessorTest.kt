@@ -144,6 +144,7 @@ class FilePullProcessorTest {
             routerConfig = MutableStateFlow(config),
             fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
             events = events,
+            userTraffic = ctx.userTraffic,
             clock = clock,
         )
 

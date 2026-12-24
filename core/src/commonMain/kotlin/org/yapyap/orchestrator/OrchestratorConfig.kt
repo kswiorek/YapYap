@@ -1,9 +1,8 @@
 package org.yapyap.orchestrator
 
-import org.yapyap.protocol.envelopes.DeviceService
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -64,8 +63,16 @@ internal data class OrchestratorConfig(
      * the router's bootstrap envelope TTL (checked in `wiring/ConfigInvariants`).
      */
     val onboardingSessionLifetime: Duration = 40.minutes,
-    /** Refresh cadence of this device's call presence while in a call; receivers expire it at ~2.5x this. */
+    /**
+     * Refresh cadence of this device's call presence while in a call; receivers expire it at
+     * [callPresenceExpiryFactor] times this.
+     */
     val callPresenceInterval: Duration = 15.seconds,
+    /**
+     * A participant's call presence expires this many of its refresh intervals after it was last heard: above 2, so one
+     * lost refresh does not drop anyone.
+     */
+    val callPresenceExpiryFactor: Double = 2.5,
     /** A call rings while every participant joined less than this long ago (docs/av/design.md §5). */
     val callRingWindow: Duration = 45.seconds,
     /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
@@ -102,36 +109,24 @@ internal data class OrchestratorConfig(
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
-    /**
-     * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
-     * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
-     */
-    val iceServerUrls: List<String> = emptyList(),
-    val iceServerUsername: String = "",
-    val iceServerCredential: String = "",
+    /** Delivery tracking: newest undelivered messages checked per ping and room; older ones wait for later pings. */
+    val deliveryMaxPendingChecked: Int = 200,
+    /** Delivery tracking: messages visited per ping and room when walking down from the peer's tips. */
+    val deliveryMaxWalk: Int = 5_000,
+    /** Delivery tracking and read state: a walk goes this much further back than the oldest message it is about, for clock skew. */
+    val deliveryClockSkewSlack: Duration = 10.minutes,
+    /** Read state: messages visited when working out what is unread in a room; what it had left counts as unread. */
+    val unreadMaxWalk: Int = 5_000,
+    /** Read state: how long changes to rooms gather before their unread messages are counted, so a sync counts rarely. */
+    val unreadRecountDelay: Duration = 250.milliseconds,
+    /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
+    val readStateSendDelay: Duration = 2.seconds,
+    /** When this desktop gets the user's phones woken for messages it received (docs/mobile/push-notifications.md §5.3). */
+    val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
+    /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
+    val handOverOnQuit: Boolean = false,
 ) {
-    /**
-     * The services this device offers the network, built from the fields above: the ICE server when it has urls.
-     * Built with the config, so a server the wire would refuse makes the config itself invalid. A TURN server without
-     * its username and credential is not offered yet: the three are set one at a time.
-     */
-    val offeredServices: List<DeviceService> =
-        if (iceServerUrls.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(
-                DeviceService.IceServer(
-                    urls = iceServerUrls,
-                    username = iceServerUsername.ifEmpty { null },
-                    credential = iceServerCredential.ifEmpty { null },
-                ),
-            ).filter { it.usable }
-        }
-
     init {
-        iceServerUrls.forEach { url ->
-            require(DeviceService.IceServer.isValidUrl(url)) { "'$url' is not a stun:, turn: or turns: url" }
-        }
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
@@ -150,6 +145,7 @@ internal data class OrchestratorConfig(
         require(removalRePushBackoff > Duration.ZERO) { "removalRePushBackoff must be > 0" }
         require(onboardingSessionLifetime > Duration.ZERO) { "onboardingSessionLifetime must be > 0" }
         require(callPresenceInterval > Duration.ZERO) { "callPresenceInterval must be > 0" }
+        require(callPresenceExpiryFactor > 2.0) { "callPresenceExpiryFactor must be > 2" }
         require(callRingWindow > Duration.ZERO) { "callRingWindow must be > 0" }
         require(metadataBudgetBytes > 0) { "metadataBudgetBytes must be > 0" }
         require(reconcileGrace >= Duration.ZERO) { "reconcileGrace must be >= 0" }
@@ -157,6 +153,24 @@ internal data class OrchestratorConfig(
         require(spaceOfferLifetime > Duration.ZERO) { "spaceOfferLifetime must be > 0" }
         require(maxSpaceOffersPerInviter > 0) { "maxSpaceOffersPerInviter must be > 0" }
         require(historyPushMax > 0) { "historyPushMax must be > 0" }
+        require(deliveryMaxPendingChecked > 0) { "deliveryMaxPendingChecked must be > 0" }
+        require(deliveryMaxWalk > 0) { "deliveryMaxWalk must be > 0" }
+        require(deliveryClockSkewSlack >= Duration.ZERO) { "deliveryClockSkewSlack must be >= 0" }
+        require(unreadMaxWalk > 0) { "unreadMaxWalk must be > 0" }
+        require(unreadRecountDelay >= Duration.ZERO) { "unreadRecountDelay must be >= 0" }
+        require(readStateSendDelay >= Duration.ZERO) { "readStateSendDelay must be >= 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
+}
+
+/** When a desktop hands the messages it received over to the user's phones. */
+internal enum class NotifyMyPhone {
+    /** Once the user is away from this desktop and not active on another one. */
+    WHEN_AWAY,
+
+    /** At once, active or not. */
+    ALWAYS,
+
+    /** Never: while this desktop runs it is the one that alerts. Senders wake the phones when it is off. */
+    WHEN_OFF,
 }

@@ -22,8 +22,16 @@ change.
 - **TURN server:** its address, username and password. The relay offers it to the whole network for calls and direct
   links. The **YapYap TURN** add-on in this repository is one; its documentation says how to set it up. Every member of
   the network can read all three.
+- **Firebase:** lets the relay wake phones with push notifications. Both fields take the whole content of a file from
+  the Firebase console, so open the file, copy everything and paste it. In the console, create a project, add an
+  Android app with the package name `org.yapyap` and download its `google-services.json`. Then, under **Project
+  settings**, **Service accounts**, generate a new private key. The relay checks the key with Google when it starts, and
+  the **Log** tab says "The push gateway's key works", or why not. Clearing both fields turns it off, and so
+  does a field with something wrong in it, which the **Log** tab says at the start. Without them the relay
+  still wakes phones that use UnifiedPush.
 
-The add-on writes the relay's `userSettings.toml` from these at every start, so changes made in that file are lost.
+The add-on writes the relay's `userSettings.toml` and `services.toml` from these at every start, so changes made in those
+files are lost.
 
 ## Is it working?
 
@@ -35,4 +43,5 @@ one.
 ## What it keeps
 
 `/data/relay` holds the encrypted database and the Tor state; `/data/keys/keyring` holds the device's keys. Both are
-in Home Assistant backups of this add-on: anyone with such a backup has the relay's keys.
+in Home Assistant backups of this add-on: anyone with such a backup has the relay's keys, and the Firebase key if you
+set one.

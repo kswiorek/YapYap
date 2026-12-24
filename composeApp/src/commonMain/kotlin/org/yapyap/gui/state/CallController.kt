@@ -32,11 +32,10 @@ import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.JoinResult
-import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -51,10 +50,10 @@ import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_no_microphone
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
-import yapyap.composeapp.generated.resources.refusal_not_ready
 import yapyap.composeapp.generated.resources.call_share_failed
 import yapyap.composeapp.generated.resources.call_share_gone
 import yapyap.composeapp.generated.resources.call_share_sound_failed
+import yapyap.composeapp.generated.resources.refusal_not_ready
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -256,8 +255,8 @@ class CallController(
     fun join(roomId: RoomId) = act {
         if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
         when (val result = calls.join(roomId)) {
-            JoinResult.Joined -> Unit
-            is JoinResult.Refused -> onError(
+            Outcome.Published -> Unit
+            is Outcome.Refused -> onError(
                 getString(
                     when (result.reason) {
                         JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
@@ -290,7 +289,7 @@ class CallController(
         val voice = prefs.prefs.value.voice
         val device = chosenCamera(voice.cameraDevice) ?: return@act onError(getString(Res.string.call_camera_none))
         when (val opened = media.open(device, voice.cameraQuality.format)) {
-            is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is PublishResult.Refused) {
+            is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is Outcome.Refused) {
                 media.close(opened.source)
             }
 
@@ -365,7 +364,7 @@ class CallController(
         }
         val format = quality?.format() ?: prefs.prefs.value.voice.streamQuality().format()
         when (val opened = media.open(device, format)) {
-            is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
+            is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is Outcome.Refused) {
                 media.close(opened.source)
             } else {
                 shareDesktopSound(audioApp)
@@ -390,7 +389,7 @@ class CallController(
             is OpenResult.Opened -> if (calls.publish(
                     SourceKind.SCREEN_AUDIO,
                     opened.source
-                ) is PublishResult.Refused
+                ) is Outcome.Refused
             ) {
                 media.close(opened.source)
             }

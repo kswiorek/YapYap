@@ -107,6 +107,7 @@ internal class FileService(
         routerConfig = ctx.routerConfig,
         fileLimits = ctx.fileLimits,
         events = events,
+        userTraffic = ctx.userTraffic,
         clock = ctx.clock,
     )
 
@@ -181,7 +182,7 @@ internal class FileService(
             when (val tag = outcome.tag) {
                 is OutboxTag.FileTransfer -> engine.onOutcome(tag.transferId, outcome)
                 OutboxTag.FileRequest -> pullProcessor.onAttemptOutcome(outcome)
-                is OutboxTag.Message, OutboxTag.Bootstrap, is OutboxTag.Sync ->
+                is OutboxTag.Message, OutboxTag.Bootstrap, is OutboxTag.Sync, OutboxTag.PushWake ->
                     error("Not a file outcome: ${tag.kind}")
             }
         },

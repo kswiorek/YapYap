@@ -71,6 +71,12 @@ internal class DatabaseFactory(
                     signing_pub_keyAdapter = SigningPublicKeyAdapter,
                     encryption_pub_keyAdapter = EncryptionPublicKeyAdapter,
                 ),
+                device_servicesAdapter = Device_services.Adapter(
+                    device_idAdapter = PeerIdAdapter(),
+                ),
+                device_push_targetsAdapter = Device_push_targets.Adapter(
+                    device_idAdapter = PeerIdAdapter(),
+                ),
                 device_routesAdapter = Device_routes.Adapter(
                     device_idAdapter = PeerIdAdapter(),
                     last_seen_timestampAdapter = InstantEpochSecondsAdapter,
@@ -202,6 +208,11 @@ internal class DatabaseFactory(
                     next_retry_atAdapter = InstantEpochSecondsAdapter,
                     tag_idAdapter = UuidAdapter(),
                 ),
+                read_tipsAdapter = Read_tips.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    message_idAdapter = MessageIdAdapter,
+                ),
+                read_positionsAdapter = Read_positions.Adapter(room_idAdapter = RoomIdAdapter()),
                 pending_syncsAdapter = Pending_syncs.Adapter(
                     sync_idAdapter = SyncIdAdapter,
                     room_idAdapter = RoomIdAdapter(),
@@ -311,9 +322,6 @@ internal class DatabaseFactory(
                 metadata_entriesAdapter = Metadata_entries.Adapter(
                     subject_kindAdapter = EnumColumnAdapter(),
                     scope_room_idAdapter = RoomIdAdapter(),
-                ),
-                device_servicesAdapter = Device_services.Adapter(
-                    device_idAdapter = PeerIdAdapter(),
                 ),
                 media_refsAdapter = Media_refs.Adapter(
                     subject_kindAdapter = EnumColumnAdapter(),

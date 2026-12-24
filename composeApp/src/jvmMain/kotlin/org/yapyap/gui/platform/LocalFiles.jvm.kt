@@ -81,24 +81,38 @@ actual suspend fun pickFiles(): List<LocalFile> {
 }
 
 actual suspend fun pickImage(): LocalFile? {
-    val title = getString(Res.string.file_dialog_choose_image)
+    val picked = pickOneFile(
+        title = getString(Res.string.file_dialog_choose_image),
+        filterName = getString(Res.string.file_dialog_images_filter),
+        extensions = PICKABLE_IMAGE_EXTENSIONS,
+    ) ?: return null
+    return withContext(Dispatchers.IO) { picked.toLocalFile() }
+}
+
+actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? {
+    val picked = pickOneFile(title, filterName, extensions) ?: return null
+    return withContext(Dispatchers.IO) {
+        require(picked.length() <= maxBytes) { "${picked.name} is larger than $maxBytes bytes" }
+        picked.readText()
+    }
+}
+
+/** One file from the portal's or AWT's open dialog, offering only [extensions]; null when the user cancels. */
+private suspend fun pickOneFile(title: String, filterName: String, extensions: List<String>): File? {
     val portal = PortalFileDialogs.available
-    val picked = if (portal != null) {
-        val globs = PICKABLE_IMAGE_EXTENSIONS.flatMap { listOf("*.$it", "*.${it.uppercase()}") }
-        portal.openOne(title, PortalFileFilter(getString(Res.string.file_dialog_images_filter), globs))
+    return if (portal != null) {
+        val globs = extensions.flatMap { listOf("*.$it", "*.${it.uppercase()}") }
+        portal.openOne(title, PortalFileFilter(filterName, globs))
     } else {
         withContext(Dispatchers.Main) {
             val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
             // The name filter is honoured on Linux and macOS, the wildcard file name on Windows.
-            dialog.setFilenameFilter { _, name ->
-                name.substringAfterLast('.', "").lowercase() in PICKABLE_IMAGE_EXTENSIONS
-            }
-            dialog.file = PICKABLE_IMAGE_EXTENSIONS.joinToString(";") { "*.$it" }
+            dialog.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in extensions }
+            dialog.file = extensions.joinToString(";") { "*.$it" }
             dialog.isVisible = true
             dialog.files.firstOrNull()
         }
-    } ?: return null
-    return withContext(Dispatchers.IO) { picked.toLocalFile() }
+    }
 }
 
 /**

@@ -25,6 +25,7 @@ Evidence:
   full-text search index, is written only with the projection, and the message reprojector rewrites the projected
   columns and the attachment and FTS rows);
   rooms/room_members → orchestrator (room fold); pending_syncs → orchestrator (sync coordinator);
+  read_positions/read_tips → orchestrator (`ReadPositions`);
   sync_attempts/sync_declined_devices → routing (message pull processor); device_routes/outbox/dedup → routing (router);
   file seal/transfer tables split per envelope-redesign.md §5.
 

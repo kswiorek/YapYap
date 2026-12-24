@@ -7,7 +7,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.CallChange
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -111,31 +110,6 @@ class ChatRowsTest {
 
         assertEquals(listOf(false, true), rows.map { it.startsUnread })
         assertEquals(listOf(1, 1), rows.map { it.items.size })
-    }
-
-    @Test
-    fun firstUnreadId_isTheFirstMessageFromOthersAfterTheReadMark() {
-        val old = text(bob, secondsAgo = 100)
-        val mine = text(alice, secondsAgo = 40)
-        val unread = text(bob, secondsAgo = 30)
-        val readAt = (now - 50.seconds).toEpochMilliseconds()
-
-        assertEquals(unread.messageId, firstUnreadId(listOf(old, mine, unread, text(bob, 10)), readAt, alice))
-    }
-
-    @Test
-    fun firstUnreadId_withoutAReadMarkOrNewMessages_isNull() {
-        val items = listOf(text(bob, secondsAgo = 100))
-
-        assertNull(firstUnreadId(items, lastReadAtMillis = 0, localId = alice))
-        assertNull(firstUnreadId(items, lastReadAtMillis = now.toEpochMilliseconds(), localId = alice))
-    }
-
-    @Test
-    fun firstUnreadId_ignoresTheOwnMessages() {
-        val items = listOf(text(alice, secondsAgo = 10))
-
-        assertNull(firstUnreadId(items, (now - 60.seconds).toEpochMilliseconds(), alice))
     }
 
     private fun call(

@@ -33,7 +33,9 @@ public sealed interface GlobalEventRefusal {
     /** Target exists but its current state makes the op a fold no-op: a BANNED
      *  account, an already-admin (or owner) grant target, a non-admin revoke
      *  target. The fold stores these VERIFIED with no shadow effect — this
-     *  refusal is the GUI's only feedback. */
+     *  refusal is the GUI's only feedback. Also a push target naming a device
+     *  that offers no gateway of that kind: the fold would take it, but nothing
+     *  would ever wake this device through it. */
     public data object TargetNotEligible : GlobalEventRefusal
 
     /** Admin op targeting the local account's own rows — the self-service paths

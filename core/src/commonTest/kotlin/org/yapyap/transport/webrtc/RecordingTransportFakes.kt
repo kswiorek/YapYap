@@ -122,7 +122,11 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         openChannelPeers.remove(peer)
     }
 
+    /** Runs before each send of an envelope goes through, to hold it up. */
+    var beforeSend: suspend () -> Unit = {}
+
     override suspend fun sendEnvelope(targetId: PeerId, envelope: BinaryEnvelope) {
+        beforeSend()
         sendEnvelopeCalls.add(targetId to envelope)
         sendEnvelopeFailure?.let {
             sendEnvelopeFailure = null

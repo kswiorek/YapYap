@@ -49,6 +49,7 @@ import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
 import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -172,11 +173,13 @@ class SyncIntegrationTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncProvider = provider,
             spaceOffers = null,
+            readStates = null,
             peerPolicy = DefaultSyncPeerPolicy(stack.ctx),
             maxIdlePoll = MutableStateFlow(1.seconds),
             torLinkKeeper = stack.torLinkKeeper,
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
+            pushWakes = RecordingPushWakes(),
         )
     }
 
@@ -474,9 +477,14 @@ private class RecordingRouter {
         override val typingIndicators: Flow<TypingIndicatorEvent> = MutableSharedFlow()
         override val frontiers: Flow<PingFrontiers> = emptyFlow()
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+        override suspend fun sendMessage(
+            target: AccountId,
+            payload: DagPayload,
+            audience: Audience,
+            wakePhones: Boolean,
+        ): AccountPushReport {
             sent.add(payload)
-            return super.sendMessage(target, payload, audience)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
 
         override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) = onStartSync(syncId, firstAttemptAt)

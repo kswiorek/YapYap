@@ -124,6 +124,7 @@ class SpacesController(
         .stateIn(scope, SharingStarted.Eagerly, runtime.spaces.handovers.value.isNotEmpty())
 
     private val _busy = MutableStateFlow(false)
+    private val actions = BusyGuard(scope, _busy)
 
     /**
      * True while one of the space calls (create, offer, invite, save) runs; a second one is dropped, so the buttons that
@@ -152,20 +153,17 @@ class SpacesController(
     /** Accepts the offer; one already being joined is left alone, and the guard drops a second call while one runs. */
     fun acceptOffer(offer: SpaceOfferView) = exclusive {
         if (offer.joining) return@exclusive
-        val outcome = runGuarded { runtime.spaces.acceptOffer(offer.spaceId, offer.inviter) }.getOrElse {
-            notifyFailure(Res.string.space_offer_accept_failed)
-            return@exclusive
-        }
-        when (outcome) {
-            Outcome.Published -> notify(getString(Res.string.space_offer_accepted), ToastKind.Success)
-
-            is Outcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
-        }
+        outcomeAction(
+            call = { runtime.spaces.acceptOffer(offer.spaceId, offer.inviter) },
+            onFailure = { notify(failureMessage(it, Res.string.space_offer_accept_failed), ToastKind.Error) },
+            onRefused = { notify(RefusalText.space(it), ToastKind.Error) },
+            onPublished = { notify(getString(Res.string.space_offer_accepted), ToastKind.Success) },
+        )
     }
 
     fun dismissOffer(offer: SpaceOfferView) = exclusive {
         runGuarded { runtime.spaces.dismissOffer(offer.spaceId, offer.inviter) }
-            .onFailure { notifyFailure(Res.string.space_offer_dismiss_failed) }
+            .onFailure { notify(failureMessage(it, Res.string.space_offer_dismiss_failed), ToastKind.Error) }
     }
 
     /**
@@ -176,19 +174,20 @@ class SpacesController(
         val spaceId = space.details.spaceId
         var sent = 0
         for (target in targets) {
-            val outcome = runGuarded {
-                if (space.canCreateRooms) runtime.spaces.invite(spaceId, target) else runtime.spaces.shareOffer(
-                    spaceId,
-                    target
-                )
-            }.getOrElse {
-                notifyFailure(Res.string.space_invite_failed)
-                continue
-            }
-            when (outcome) {
-                Outcome.Published -> sent++
-
-                is Outcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
+            val problem = outcomeProblem(
+                call = {
+                    if (space.canCreateRooms) runtime.spaces.invite(spaceId, target) else runtime.spaces.shareOffer(
+                        spaceId,
+                        target
+                    )
+                },
+                failureText = { failureMessage(it, Res.string.space_invite_failed) },
+                refusalText = { RefusalText.space(it) },
+            )
+            if (problem == null) {
+                sent++
+            } else {
+                notify(problem, ToastKind.Error)
             }
         }
         if (sent > 0) notify(getPluralString(Res.plurals.space_invite_sent, sent, sent), ToastKind.Success)
@@ -202,9 +201,12 @@ class SpacesController(
     fun chooseImage(kind: ProfileImageKind, onChosen: (PickedFile) -> Unit) {
         scope.launch {
             val picked = runGuarded { pickImage() }.getOrNull() ?: return@launch
-            val prepared = runGuarded { prepareImage(picked, kind) }.getOrNull()
+            val prepared = runGuarded { prepareImage(picked, kind) }.getOrElse {
+                notify(failureMessage(it, Res.string.refusal_profile_image_unreadable), ToastKind.Error)
+                return@launch
+            }
             if (prepared == null) {
-                notifyFailure(Res.string.refusal_profile_image_unreadable)
+                notify(getString(Res.string.refusal_profile_image_unreadable), ToastKind.Error)
             } else {
                 onChosen(prepared)
             }
@@ -294,39 +296,22 @@ class SpacesController(
     }
 
     /** Runs a space mutation; a refusal ends in its toast and false, an infrastructure failure in [failure] and false. */
-    private suspend fun publish(failure: StringResource, call: suspend () -> Outcome<SpaceEventRefusal>): Boolean {
-        val outcome = runGuarded { call() }.getOrElse {
-            notifyFailure(failure)
-            return false
-        }
-        return when (outcome) {
-            Outcome.Published -> true
-
-            is Outcome.Refused -> {
-                notify(RefusalText.space(outcome.reason), ToastKind.Error)
-                false
-            }
-        }
-    }
+    private suspend fun publish(failure: StringResource, call: suspend () -> Outcome<SpaceEventRefusal>): Boolean =
+        outcomeAction(
+            call = call,
+            onFailure = { notify(failureMessage(it, failure), ToastKind.Error) },
+            onRefused = { notify(RefusalText.space(it), ToastKind.Error) },
+        )
 
     /** Runs a create call and returns the new id; a refusal ends in its toast and null, an infrastructure failure in [failure] and null. */
     private suspend fun <T> create(
         failure: StringResource,
         call: suspend () -> CreateResult<T, SpaceEventRefusal>
-    ): T? {
-        val result = runGuarded { call() }.getOrElse {
-            notifyFailure(failure)
-            return null
-        }
-        return when (result) {
-            is CreateResult.Created -> result.value
-
-            is CreateResult.Refused -> {
-                notify(RefusalText.space(result.reason), ToastKind.Error)
-                null
-            }
-        }
-    }
+    ): T? = createAction(
+        call = call,
+        onFailure = { notify(failureMessage(it, failure), ToastKind.Error) },
+        onRefused = { notify(RefusalText.space(it), ToastKind.Error) },
+    )
 
     /**
      * Puts [roomId] in [slot] of the space's room tree; nothing is written when it already is there. [onSettled] runs
@@ -436,18 +421,7 @@ class SpacesController(
 
     private fun toggled(keys: List<String>, key: String): List<String> = if (key in keys) keys - key else keys + key
 
-    private fun exclusive(block: suspend () -> Unit) {
-        if (!_busy.compareAndSet(expect = false, update = true)) return
-        scope.launch {
-            try {
-                block()
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    private suspend fun notifyFailure(message: StringResource) = notify(getString(message), ToastKind.Error)
+    private fun exclusive(block: suspend () -> Unit) = actions.run(block)
 }
 
 /** The writes of one save that went through so far, with role ids as the draft has them. */

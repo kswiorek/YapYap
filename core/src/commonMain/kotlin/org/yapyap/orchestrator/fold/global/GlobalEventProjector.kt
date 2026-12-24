@@ -1,16 +1,17 @@
 package org.yapyap.orchestrator.fold.global
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +54,7 @@ import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -61,6 +63,7 @@ import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.MessageCarrier
+import kotlin.time.Instant
 
 /**
  * Committed fold diff of the global control room. Consumers: the onboarding provider
@@ -82,6 +85,9 @@ internal sealed interface IdentityStateChange {
 
     /** The device's committed services changed: a new `SetDeviceServices`, or the device's removal cleared them. */
     data class DeviceServicesChanged(val deviceId: PeerId) : IdentityStateChange
+
+    /** The device's push target changed: a new one, or none once it cleared it or was banned. */
+    data class PushTargetChanged(val deviceId: PeerId) : IdentityStateChange
 }
 
 /** The network's policy file as the chain names it (docs/updates.md §2.2). */
@@ -127,6 +133,12 @@ internal interface GlobalEventProjector {
     /** The network's policy file from the last committed fold; [NetworkPolicySource.Unfolded] before the first. */
     val networkPolicySource: StateFlow<NetworkPolicySource>
 
+    /**
+     * When [deviceId] joined the network, by its `AddDevice` node; null while the fold doesn't know the device. Waits
+     * for the boot fold.
+     */
+    suspend fun deviceAddedAt(deviceId: PeerId): Instant?
+
     fun start(scope: CoroutineScope)
     suspend fun stop()
 
@@ -171,8 +183,6 @@ internal interface GlobalEventProjector {
     /** Rotates this device's signed prekey: appends `SetSignedPreKey`; the fold activates it. */
     suspend fun publishSetSignedPreKey(spk: SignedPreKey)
 
-    /** Replaces this device's offered services: appends `SetDeviceServices` carrying [services], folds and commits. */
-    suspend fun publishSetDeviceServices(services: List<DeviceService>)
 
     /**
      * Names the network's policy file: appends `SetNetworkPolicySource` carrying [url] (empty: the upstream default),
@@ -186,6 +196,18 @@ internal interface GlobalEventProjector {
      * other active global members. The pull leg covers a push that fails.
      */
     suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>)
+
+    /**
+     * Whole-replaces the services this device offers: appends `SetDeviceServices`; the fold commits it. An empty
+     * list withdraws them all. A [DeviceService.Unknown] is refused: a device publishes only kinds it knows.
+     */
+    suspend fun publishSetDeviceServices(services: List<DeviceService>)
+
+    /**
+     * Publishes this device's push target, or clears it with null: appends `SetPushTarget`; the fold commits it. A
+     * [PushTarget.Unknown] is refused.
+     */
+    suspend fun publishSetPushTarget(target: PushTarget?)
 
     /**
      * Provisional GLOBAL membership for an account the chain has not committed yet: the
@@ -240,6 +262,15 @@ internal class DefaultGlobalEventProjector(
     /** Devices of the last committed fold, backing [activeDevicesAddedBy]. */
     private var lastFoldDevices: Map<PeerId, FoldDevice> = emptyMap()
 
+    /** Completes when the boot fold ended, or failed. */
+    private val bootFolded = CompletableDeferred<Unit>()
+
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? {
+        bootFolded.await()
+        val device = foldMutex.withLock { lastFoldDevices[deviceId] } ?: return null
+        return messageRepository.findById(device.nodeId)?.payload?.createdAt
+    }
+
     private var collectJob: Job? = null
     private var reverifyJob: Job? = null
     private var scope: CoroutineScope? = null
@@ -248,7 +279,13 @@ internal class DefaultGlobalEventProjector(
         this.scope = scope
         // Boot fold: commits whatever global history is already stored (idempotent full re-fold).
         // The GLOBAL room itself is seeded by the schema (docs/global events.md §9).
-        scope.launch { foldAndCommit("boot") }
+        scope.launch {
+            try {
+                foldAndCommit("boot")
+            } finally {
+                bootFolded.complete(Unit)
+            }
+        }
         if (collectJob?.isActive == true) return
         // Chat messages wait PENDING on authors we can't resolve yet: a newly committed device
         // may resolve them (docs/room events.md §10), and the boot sweep re-checks them all.
@@ -427,13 +464,19 @@ internal class DefaultGlobalEventProjector(
         publish(listOf(GlobalEventPayload.SetSignedPreKey(spk.publicKey.bytes, spk.signature)))
     }
 
-    override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
-        publish(listOf(GlobalEventPayload.SetDeviceServices(services)))
-    }
-
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
         publish(listOf(GlobalEventPayload.UpdateAccountMetadata(entries, media)))
         mediaPush.pushHot(RoomId.GLOBAL, media)
+    }
+
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
+        require(services.none { it is DeviceService.Unknown }) { "a device publishes only service kinds it knows" }
+        publish(listOf(GlobalEventPayload.SetDeviceServices(services)))
+    }
+
+    override suspend fun publishSetPushTarget(target: PushTarget?) {
+        require(target !is PushTarget.Unknown) { "a device publishes only push target kinds it knows" }
+        publish(listOf(GlobalEventPayload.SetPushTarget(target)))
     }
 
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> =
@@ -580,6 +623,7 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.SetDeviceServices,
             is GlobalEventPayload.SetNetworkPolicySource,
             is GlobalEventPayload.UpdateAccountMetadata,
+            is GlobalEventPayload.SetPushTarget,
             is GlobalEventPayload.Unknown,
             null -> true
         }
@@ -719,6 +763,17 @@ internal class DefaultGlobalEventProjector(
         return if (event.url.isEmpty()) NetworkPolicySource.Default else NetworkPolicySource.Url(event.url)
     }
 
+    /**
+     * The device's push target at commit: the one [FoldDevice.pushTargetNodeId] names, or none when that event
+     * cleared it, when it is of a kind this version does not know, or without a push target node.
+     */
+    private fun committedPushTarget(dev: FoldDevice, nodes: Map<MessageId, FoldNode>): PushTarget? {
+        val nodeId = dev.pushTargetNodeId ?: return null
+        val event = nodes[nodeId]?.event as? GlobalEventPayload.SetPushTarget
+            ?: error("fold invariant violated: device ${dev.deviceId} push target node is not a SetPushTarget")
+        return event.target.takeUnless { it is PushTarget.Unknown }
+    }
+
     /** What one account commits from its defining and metadata nodes. */
     private class AccountMaterial(
         val displayName: String,
@@ -801,14 +856,21 @@ internal class DefaultGlobalEventProjector(
                 status = IdentityStatus.ACTIVE,
             )
             currentSignedPreKey(dev, nodes)?.let { identityWriter.setDeviceSignedPreKey(it) }
-            if (lastCommit == null || dev.servicesNodeId != lastCommit?.devices?.get(dev.deviceId)?.servicesNodeId) {
+            // Rewritten only when the defining node moved; a device absent from the last commit is always written,
+            // so rows left from before a gap never outlive it.
+            val before = lastCommit?.devices?.get(dev.deviceId)
+            if (before == null || before.servicesNodeId != dev.servicesNodeId) {
                 identityWriter.replaceDeviceServices(dev.deviceId, servicesOf(dev, nodes))
+            }
+            if (before == null || before.pushTargetNodeId != dev.pushTargetNodeId) {
+                identityWriter.setDevicePushTarget(dev.deviceId, committedPushTarget(dev, nodes))
             }
         }
         for (accountId in result.tombstonedAccounts) {
             identityWriter.tombstoneAccount(accountId)
             roomRepository.removeMember(RoomId.GLOBAL, accountId)
         }
+        // The tombstone deletes the device's services and push target too.
         for (deviceId in result.tombstonedDevices) {
             identityWriter.tombstoneDevice(deviceId)
         }
@@ -868,11 +930,15 @@ internal class DefaultGlobalEventProjector(
             if (dev.servicesNodeId != before?.servicesNodeId) {
                 changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
             }
+            if (dev.pushTargetNodeId != before?.pushTargetNodeId) {
+                changes.add(IdentityStateChange.PushTargetChanged(deviceId))
+            }
         }
         for ((deviceId, before) in baseline.devices) {
             if (deviceId !in output.devices && deviceId in result.tombstonedDevices) {
                 changes.add(IdentityStateChange.DeviceRemoved(deviceId))
                 if (before.servicesNodeId != null) changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
+                if (before.pushTargetNodeId != null) changes.add(IdentityStateChange.PushTargetChanged(deviceId))
             }
         }
         lastCommit = output

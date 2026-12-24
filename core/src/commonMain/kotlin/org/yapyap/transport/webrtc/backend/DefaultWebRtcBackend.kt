@@ -172,7 +172,7 @@ internal class DefaultWebRtcBackend(
         accepting = true
         val startedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         this.scope = startedScope
-        this.fileInbox = FileChannelInbox(startedScope) { frame -> incomingFileFlow.emit(frame) }
+        this.fileInbox = FileChannelInbox(startedScope, config) { frame -> incomingFileFlow.emit(frame) }
         networkMonitor?.let { monitor ->
             startedScope.launch {
                 // The current state is the baseline; each new generation is a network change.
@@ -307,8 +307,8 @@ internal class DefaultWebRtcBackend(
         engine.createPeerConnection {
             iceServers = iceServers(servers)
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
-            dataChannelEventsReplay = EVENT_BUFFER
-            iceCandidatesReplay = EVENT_BUFFER
+            dataChannelEventsReplay = config.value.eventReplayDepth
+            iceCandidatesReplay = config.value.eventReplayDepth
         }
 
     private fun iceServers(servers: List<WebRtcIceServerConfig>): List<WebRtc.IceServer> =
@@ -321,6 +321,7 @@ internal class DefaultWebRtcBackend(
                 engine,
                 iceServers(config.value.iceServers),
                 current.reachabilityProbeTimeout,
+                candidateReplay = current.eventReplayDepth,
             )
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -492,7 +493,7 @@ internal class DefaultWebRtcBackend(
                     session,
                     sender,
                     encoding,
-                    perConnectionBitrate(encoding, others.size + 1),
+                    perConnectionBitrate(encoding, others.size + 1, config.value.minBudgetShareBps),
                     preferCodecs = existing == null,
                 )
             }
@@ -550,7 +551,7 @@ internal class DefaultWebRtcBackend(
         sharers: List<Session>,
         connections: Int,
     ) {
-        val bitrate = perConnectionBitrate(encoding, connections)
+        val bitrate = perConnectionBitrate(encoding, connections, config.value.minBudgetShareBps)
         for (session in sharers) {
             session.signalMutex.withLock {
                 if (session.disposed.value) return@withLock
@@ -1637,9 +1638,6 @@ internal class DefaultWebRtcBackend(
 
     private companion object {
         const val ENVELOPE_CHANNEL_PREFIX = "yapyap-env-"
-
-        /** Replay depth for the connection's data channel and ICE candidate events. */
-        const val EVENT_BUFFER = 256
     }
 }
 

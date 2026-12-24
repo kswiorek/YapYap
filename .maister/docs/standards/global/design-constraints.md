@@ -38,6 +38,43 @@ Evidence:
   peer-to-peer, signaled over Tor."
 - README.md (Premise 13): "All communications are end-to-end encrypted, including group chats and file transfers."
 
+### Push gateways are optional and run by members
+
+Waking a phone takes a push service the core does not run: Google's FCM, or the server of a UnifiedPush distributor
+(ntfy, Sunup and others). That does not break "no dependent servers", because nothing depends on a push: a wake
+carries no content, is only a latency optimization, and a lost or refused one is made up by the pull path and the
+periodic sync (guide.md §6). There is no YapYap push server either. Any member running an always-on node may make it a
+push gateway with a Firebase project; desktops and relays forward UnifiedPush without setup. The service-account key
+stays on that node, in its `services.toml`, and the chain carries only public identifiers (`SetDeviceServices`). Gateways that can
+reach a phone are interchangeable: a phone publishes where it is woken, never by whom, so no gateway is a single point of
+failure. A network may have several, or none. While none that reaches a phone is linked, the sender sees so in the DM and
+nothing fails.
+
+The two push paths trade differently, and the user picks (both in the `play` build, UnifiedPush only in `foss`):
+
+- **FCM:** a high-priority wake runs the app even in Doze, on any phone with Play services and no extra app. Google sees
+  the wake's timing, the phone's token and which project pushed, not its content, the sender, or whether it was a call.
+  It needs a member to run a gateway with a Firebase project, and Google lowers the priority of wakes that lead to no
+  notification, so only user-visible content wakes.
+- **UnifiedPush:** no Google, for de-Googled phones and F-Droid. It needs a distributor app on the phone, and the
+  distributor's server sees the wake's timing and the address of the gateway that posted, never the sender's. A
+  distributor that requires a VAPID key is not supported: an endpoint bound to one key takes one gateway only.
+
+Sources: docs (docs/mobile/push-notifications.md, Decisions and §2;
+guide.md §6–§7) · confidence 88.
+Evidence:
+
+- guide.md §6: a wake that reaches nobody "is a latency problem, never a loss".
+- push-notifications.md §2.1: "The phone publishes its project, not a provider."
+- push-notifications.md §1.5: "The GUI shows one quiet line in that DM"; D9 rejects an error on send.
+- push-notifications.md §2.2: VAPID is removed; a gateway posts only to `https` URLs that resolve to a public address.
+- guide.md §7: the key is in `services.toml`, "never in the database, the chain or a log".
+- push-notifications.md (Research notes): a service-account key "must stay confidential and never be embedded in or
+  distributed to end-user clients"; the four Firebase client fields are public identifiers.
+- push-notifications.md (Spike Findings): an FCM high-priority wake started the foreground service in deep Doze
+  without a battery exemption; a UnifiedPush wake did on API 36 and was refused on API 31, so every wake runs as
+  expedited work with a network constraint.
+
 ### Relay retention and selection premise
 
 Relay peers hold store-and-forward copies so delivery does not need sender and recipient online simultaneously; relay

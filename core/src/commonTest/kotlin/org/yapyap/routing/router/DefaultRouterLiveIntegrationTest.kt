@@ -21,8 +21,8 @@ import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.call.RecordingCallMedia
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
@@ -40,12 +40,15 @@ import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
@@ -296,6 +299,7 @@ class DefaultRouterLiveIntegrationTest {
         val bobRooms = callRoomRepository(room, aliceAccount, bobAccount)
         val aliceService = DefaultCallService(
             callCarrier = aliceRouter.calls,
+            ownDevices = aliceRouter.ownDevices,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = aliceLocalCall,
@@ -309,6 +313,7 @@ class DefaultRouterLiveIntegrationTest {
         )
         val bobService = DefaultCallService(
             callCarrier = bobRouter.calls,
+            ownDevices = bobRouter.ownDevices,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = bobLocalCall,
@@ -337,7 +342,7 @@ class DefaultRouterLiveIntegrationTest {
             bobRouter.presence.announceOnline()
 
             // Joined before the links are necessarily up: the link-up snapshot carries the presence if the send misses.
-            assertEquals(JoinResult.Joined, aliceService.join(room))
+            assertEquals(Outcome.Published, aliceService.join(room))
 
             withTimeout(420_000L.milliseconds) {
                 bobService.calls.first { calls ->
@@ -399,6 +404,7 @@ class DefaultRouterLiveIntegrationTest {
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
             spaceOffers = null,
+            readStates = null,
             callPresenceSnapshotProvider = callPresence,
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),
@@ -407,6 +413,9 @@ class DefaultRouterLiveIntegrationTest {
             fileTransferStore = InMemoryFileTransferStore(),
             fileIncomingStore = InMemoryFileIncomingStore(),
             filePullAttemptStore = InMemoryFilePullAttemptStore(),
+            fcm = RecordingFcmClient(),
+            webPush = RecordingWebPushClient(),
+            pushGatewayCredentials = FakePushGatewayCredentials(),
         )
     }
 

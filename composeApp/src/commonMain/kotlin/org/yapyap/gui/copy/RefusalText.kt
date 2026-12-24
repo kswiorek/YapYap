@@ -8,6 +8,7 @@ import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
 import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
@@ -16,17 +17,23 @@ import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
+import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.refusal_friend_local
 import yapyap.composeapp.generated.resources.refusal_friend_not_applicable
 import yapyap.composeapp.generated.resources.refusal_friend_removed
 import yapyap.composeapp.generated.resources.refusal_friend_unknown
+import yapyap.composeapp.generated.resources.refusal_global_invalid_policy_url
 import yapyap.composeapp.generated.resources.refusal_global_not_own_device
 import yapyap.composeapp.generated.resources.refusal_global_onboarding_active
 import yapyap.composeapp.generated.resources.refusal_global_recovery_key_required
-import yapyap.composeapp.generated.resources.refusal_global_invalid_policy_url
 import yapyap.composeapp.generated.resources.refusal_global_self_service_required
 import yapyap.composeapp.generated.resources.refusal_global_target_not_eligible
 import yapyap.composeapp.generated.resources.refusal_global_target_not_found
+import yapyap.composeapp.generated.resources.refusal_hosting_access_denied
+import yapyap.composeapp.generated.resources.refusal_hosting_access_not_checked
+import yapyap.composeapp.generated.resources.refusal_hosting_file_unreadable
+import yapyap.composeapp.generated.resources.refusal_hosting_invalid_ice_server
+import yapyap.composeapp.generated.resources.refusal_hosting_invalid_key
 import yapyap.composeapp.generated.resources.refusal_invalid_successor
 import yapyap.composeapp.generated.resources.refusal_not_admin
 import yapyap.composeapp.generated.resources.refusal_not_ready
@@ -58,7 +65,6 @@ import yapyap.composeapp.generated.resources.refusal_space_not_found
 import yapyap.composeapp.generated.resources.refusal_space_not_member
 import yapyap.composeapp.generated.resources.refusal_space_not_owner
 import yapyap.composeapp.generated.resources.refusal_space_offer_not_found
-import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.refusal_space_room
 import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
 import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
@@ -70,7 +76,8 @@ private enum class ImageSubject { PROFILE_PICTURE, SPACE_PICTURE }
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
  * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
- * for use in coroutines; [sendText] is the composable twin for views that render a send refusal.
+ * for use in coroutines; [sendText], [globalText] and [hostingText] are the composable twins for views that render
+ * a refusal.
  */
 object RefusalText {
     suspend fun send(r: SendRefusal, overBy: Long = 0): String = getString(sendResource(r), overBy)
@@ -133,21 +140,17 @@ object RefusalText {
         },
     )
 
-    suspend fun global(r: GlobalEventRefusal): String = getString(
-        when (r) {
-            GlobalEventRefusal.NotAdmin -> Res.string.refusal_not_admin
-            GlobalEventRefusal.NotReady -> Res.string.refusal_not_ready
-            GlobalEventRefusal.TargetNotFound -> Res.string.refusal_global_target_not_found
-            GlobalEventRefusal.NotOwnDevice -> Res.string.refusal_global_not_own_device
-            GlobalEventRefusal.OnboardingActive -> Res.string.refusal_global_onboarding_active
-            GlobalEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
-            GlobalEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
-            GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
-            GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
-            GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
-            GlobalEventRefusal.InvalidPolicyUrl -> Res.string.refusal_global_invalid_policy_url
-        },
-    )
+    suspend fun global(r: GlobalEventRefusal): String = getString(globalResource(r))
+
+    /** [global]'s composable twin, for a refusal shown as state. */
+    @Composable
+    fun globalText(r: GlobalEventRefusal): String = stringResource(globalResource(r))
+
+    suspend fun hosting(r: HostingRefusal): String = getString(hostingResource(r))
+
+    /** [hosting]'s composable twin, for the services pane. */
+    @Composable
+    fun hostingText(r: HostingRefusal): String = stringResource(hostingResource(r))
 
     suspend fun profile(r: ProfileUpdateRefusal): String = getString(profileResource(r))
 
@@ -158,6 +161,28 @@ object RefusalText {
             is SponsorRefusal.MalformedInvite -> Res.string.refusal_sponsor_malformed_invite
         },
     )
+
+    private fun globalResource(r: GlobalEventRefusal): StringResource = when (r) {
+        GlobalEventRefusal.NotAdmin -> Res.string.refusal_not_admin
+        GlobalEventRefusal.NotReady -> Res.string.refusal_not_ready
+        GlobalEventRefusal.TargetNotFound -> Res.string.refusal_global_target_not_found
+        GlobalEventRefusal.NotOwnDevice -> Res.string.refusal_global_not_own_device
+        GlobalEventRefusal.OnboardingActive -> Res.string.refusal_global_onboarding_active
+        GlobalEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
+        GlobalEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+        GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
+        GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
+        GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
+        GlobalEventRefusal.InvalidPolicyUrl -> Res.string.refusal_global_invalid_policy_url
+    }
+
+    private fun hostingResource(r: HostingRefusal): StringResource = when (r) {
+        HostingRefusal.FileUnreadable -> Res.string.refusal_hosting_file_unreadable
+        HostingRefusal.InvalidIceServer -> Res.string.refusal_hosting_invalid_ice_server
+        HostingRefusal.InvalidServiceAccountJson -> Res.string.refusal_hosting_invalid_key
+        HostingRefusal.AccessDenied -> Res.string.refusal_hosting_access_denied
+        HostingRefusal.AccessNotChecked -> Res.string.refusal_hosting_access_not_checked
+    }
 
     private fun profileResource(r: ProfileUpdateRefusal): StringResource = when (r) {
         ProfileUpdateRefusal.InvalidName -> Res.string.refusal_profile_invalid_name

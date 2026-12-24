@@ -1,6 +1,7 @@
 package org.yapyap.routing.router
 
 import org.yapyap.routing.link.LinkKeeperConfig
+import org.yapyap.transport.push.FCM_MAX_TTL
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -46,6 +47,8 @@ internal data class RouterConfig(
      * deliberately coarser than the old poll quantum.
      */
     val sessionAwaitReopenDelay: Duration = 5.seconds,
+    /** How long a WebRTC signal stays valid from its send; one that arrives later is dropped. */
+    val signalLifetime: Duration = 10.minutes,
     /** How often call media statistics (audio levels) are read while a call carries media: about 4× a second. */
     val callStatsInterval: Duration = 250.milliseconds,
     /** How often our microphone's level is read while the loudness gate needs it: 20× a second. */
@@ -80,15 +83,25 @@ internal data class RouterConfig(
      */
     val syncAttemptTimeout: Duration = 90.seconds,
     /**
+     * Candidate requests (syncs and file requests): wait before an id is looked at again, doubling per attempt up to
+     * [candidateMaxRetryDelay]. A candidate's link coming up asks at once, whatever the wait.
+     */
+    val candidateRetryDelay: Duration = 30.seconds,
+    /** Candidate requests: cap on [candidateRetryDelay]'s doubling; how often an id nobody can serve is looked at. */
+    val candidateMaxRetryDelay: Duration = 1.hours,
+    /** Candidate requests: due ids looked at per pass; a full page starts the next pass at once. */
+    val candidateDuePage: Int = 10,
+    /**
      * A message sent over a link but not ACKed within this long gets its relay copies, and a
      * file OFFER its deposit (the link may only look open). Healthy links ACK in about a second,
      * so this rarely fires while the peer is really there.
      */
     val relayBackupAfter: Duration = 30.seconds,
     /**
-     * How long closing waits for relays to confirm messages nobody has confirmed yet; past it the rest goes at the
-     * next start. A healthy relay answers in about a second. With the log-off after it (8 seconds) it has to leave
-     * the transports time to stop within the 20 seconds the desktop app gives a close.
+     * How long closing waits for relays to confirm messages nobody has confirmed yet, and for the answers to the wakes
+     * phones are owed; past it the rest goes at the next start. A healthy relay answers in about a second. With the
+     * log-off after it (8 seconds) it has to leave the transports time to stop within the 20 seconds the desktop app
+     * gives a close.
      */
     val closingHandOverBudget: Duration = 6.seconds,
     /** Tor links (kept open to every active peer): wait after the first failed open, doubling per failure. */
@@ -122,6 +135,12 @@ internal data class RouterConfig(
      */
     val dispositionSendBudget: Duration = 30.seconds,
 
+    /**
+     * How long stopping the router waits for the log-off to reach the linked peers. Best-effort: a stalled stream must
+     * not use up the shutdown, and peers notice our absence anyway.
+     */
+    val logOffTimeout: Duration = 8.seconds,
+
     val pingInterval: Duration = 5.minutes,
     /**
      * How often [org.yapyap.routing.presence.PeerAvailabilityRegistry]'s sweep samples peer availability: for each peer it
@@ -138,6 +157,8 @@ internal data class RouterConfig(
      */
     val reliabilityHalfLife: Duration = 24.hours,
     val maxBillableGap: Duration = 30.days,
+    /** Neutral starting reliability score (between 0 and 1) for a device never measured. */
+    val initialReliability: Double = 0.5,
     /**
      * Outbound bootstrap envelope lifetime (wire TTL): how long a queued intro /
      * recovery-request ciphertext stays deliverable in the outbox. Short enough
@@ -164,10 +185,12 @@ internal data class RouterConfig(
     val filePullDelay: Duration = 60.seconds,
     /**
      * Cadence of the routing file sweeps (the seal registry's, the relay forwards' and the target
-     * side's); each transfer session ticks three times per interval. Distinct from the orchestrator's
+     * side's); each transfer session ticks [transferTicksPerSweep] times per interval. Distinct from the orchestrator's
      * `fileSweepInterval`, which paces the request-trigger sweep.
      */
     val fileSweepInterval: Duration = 45.seconds,
+    /** Session ticks per [fileSweepInterval]: a transfer's expiry, gone checks and OFFER re-arms run this often. */
+    val transferTicksPerSweep: Int = 3,
     /**
      * A seal's lifetime: every transfer of it, at every hop, and every relay copy expire with it.
      * Must stay below crypto's superseded-session retention (checked in `wiring/ConfigInvariants`),
@@ -248,6 +271,48 @@ internal data class RouterConfig(
     val relayStoragePledgeBytes: Long = 100L * 1024L * 1024L,
     /** Fraction of [relayStoragePledgeBytes] that relayed files may use; relayed messages get the rest. */
     val fileRelayShare: Double = 0.8,
+    /**
+     * Push wakes (docs/mobile/push-notifications.md §1.2): how long a linked desktop of the account has to confirm a
+     * message before its phones are woken for it.
+     */
+    val pushDesktopAckWait: Duration = 10.seconds,
+    /** Push wakes: a request to a provider unanswered this long moves on to the next one. */
+    val pushWakeMessageAttemptTimeout: Duration = 30.seconds,
+    /** [pushWakeMessageAttemptTimeout] for a ringing call. */
+    val pushWakeCallAttemptTimeout: Duration = 5.seconds,
+    /** Push wakes: a phone not heard from this long after its push was accepted counts as not reached by it. */
+    val pushWakeMessageArrivalWait: Duration = 60.seconds,
+    /** [pushWakeMessageArrivalWait] for a ringing call. */
+    val pushWakeCallArrivalWait: Duration = 15.seconds,
+    /** Push wakes: wait before a call's wake that no provider took is tried again; a message's uses [candidateRetryDelay]. */
+    val pushWakeCallRetryDelay: Duration = 5.seconds,
+    /**
+     * How long another desktop of the account whose last link closed still counts as active, so that a short
+     * interruption wakes no phone.
+     */
+    val ownDeviceGrace: Duration = 30.seconds,
+    /**
+     * How long the calls declined on a device whose last link closed stay declined. At least `ownDeviceGrace` and
+     * `OrchestratorConfig.callRingWindow`, so that a device that quits takes no decline back.
+     */
+    val ownDeviceDeclinesKept: Duration = 45.seconds,
+    /** How long after what a device said something it sent earlier counts as overtaken, not as its clock set back. */
+    val ownDeviceReorderSpan: Duration = 5.seconds,
+    /** How long until a state that couldn't be sent to an own device is tried again, unless something changes first. */
+    val ownDeviceRetryDelay: Duration = 10.seconds,
+    /** How often the accounts nobody can wake are looked at again while a message waits, for what nothing signals. */
+    val unwakeableRecheck: Duration = 1.minutes,
+    /** Push provider: a phone pushed to within this window is not pushed to again, whoever asks. */
+    val pushGatewayCoalesce: Duration = 5.seconds,
+    /** Push provider: how long the push service may take to answer. */
+    val pushGatewaySendTimeout: Duration = 20.seconds,
+    /** Push provider: pushes being sent to FCM or a WebPush endpoint at once. */
+    val pushGatewayMaxInFlight: Int = 8,
+    /**
+     * Whether this device pushes to phones that use UnifiedPush when another member asks. A user setting; phones start
+     * with it off (`wiring/runtimeDefaultsFor`). The push server sees the address of the device that posts.
+     */
+    val forwardUnifiedPush: Boolean = true,
 ) {
     init {
         require(binaryEnvelopeLifetime > Duration.ZERO) { "binaryEnvelopeLifetime must be > 0" }
@@ -272,6 +337,13 @@ internal data class RouterConfig(
         require(linkPreference.isNotEmpty()) { "linkPreference must not be empty" }
         require(noLinkRecheckDelay > Duration.ZERO) { "noLinkRecheckDelay must be > 0" }
         require(syncAttemptTimeout > Duration.ZERO) { "syncAttemptTimeout must be > 0" }
+        require(candidateRetryDelay > Duration.ZERO) { "candidateRetryDelay must be > 0" }
+        require(candidateMaxRetryDelay >= candidateRetryDelay) {
+            "candidateMaxRetryDelay must be >= candidateRetryDelay"
+        }
+        require(candidateDuePage > 0) { "candidateDuePage must be > 0" }
+        require(signalLifetime > Duration.ZERO) { "signalLifetime must be > 0" }
+        require(logOffTimeout > Duration.ZERO) { "logOffTimeout must be > 0" }
         require(torLinkRetryDelay > Duration.ZERO) { "torLinkRetryDelay must be > 0" }
         require(torLinkMaxRetryDelay >= torLinkRetryDelay) { "torLinkMaxRetryDelay must be >= torLinkRetryDelay" }
         require(torLinkMaxConcurrentOpens > 0) { "torLinkMaxConcurrentOpens must be > 0" }
@@ -287,6 +359,7 @@ internal data class RouterConfig(
         require(sweepInterval > Duration.ZERO) { "sweepInterval must be > 0" }
         require(reliabilityHalfLife > Duration.ZERO) { "reliabilityHalfLife must be > 0" }
         require(maxBillableGap > Duration.ZERO) { "maxBillableGap must be > 0" }
+        require(initialReliability in 0.0..1.0) { "initialReliability must be in [0,1]" }
         require(bootstrapIntroLifetime > Duration.ZERO) { "bootstrapIntroLifetime must be > 0" }
         require(relayTargetSuccessProbability in 0.0..1.0) { "relayTargetSuccessProbability must be in [0,1]" }
         require(maxRelays > 0) { "maxRelays must be > 0" }
@@ -294,6 +367,7 @@ internal data class RouterConfig(
         require(smallFileMaxBytes > 0) { "smallFileMaxBytes must be > 0" }
         require(filePullDelay >= Duration.ZERO) { "filePullDelay must be >= 0" }
         require(fileSweepInterval > Duration.ZERO) { "fileSweepInterval must be > 0" }
+        require(transferTicksPerSweep > 0) { "transferTicksPerSweep must be > 0" }
         require(fileTransferTtl > Duration.ZERO) { "fileTransferTtl must be > 0" }
         require(maxInFlightChunks > 0) { "maxInFlightChunks must be > 0" }
         require(fileChunkRetryDelay > Duration.ZERO) { "fileChunkRetryDelay must be > 0" }
@@ -313,7 +387,34 @@ internal data class RouterConfig(
         require(fileRelayIdleTtl < fileTransferTtl) { "fileRelayIdleTtl must be shorter than the transfer TTL" }
         require(relayStoragePledgeBytes > 0) { "relayStoragePledgeBytes must be > 0" }
         require(fileRelayShare > 0.0 && fileRelayShare < 1.0) { "fileRelayShare must be in (0, 1)" }
+        require(pushDesktopAckWait >= Duration.ZERO) { "pushDesktopAckWait must be >= 0" }
+        require(pushWakeMessageAttemptTimeout > Duration.ZERO) { "pushWakeMessageAttemptTimeout must be > 0" }
+        require(pushWakeCallAttemptTimeout > Duration.ZERO) { "pushWakeCallAttemptTimeout must be > 0" }
+        require(pushWakeMessageArrivalWait > Duration.ZERO) { "pushWakeMessageArrivalWait must be > 0" }
+        require(pushWakeCallArrivalWait > Duration.ZERO) { "pushWakeCallArrivalWait must be > 0" }
+        require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
+        require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
+        require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
+        require(ownDeviceReorderSpan >= Duration.ZERO) { "ownDeviceReorderSpan must be >= 0" }
+        require(ownDeviceRetryDelay > Duration.ZERO) { "ownDeviceRetryDelay must be > 0" }
+        require(closingHandOverBudget >= Duration.ZERO) { "closingHandOverBudget must be >= 0" }
+        require(unwakeableRecheck > Duration.ZERO) { "unwakeableRecheck must be > 0" }
+        require(pushGatewayCoalesce >= Duration.ZERO) { "pushGatewayCoalesce must be >= 0" }
+        require(pushGatewaySendTimeout > Duration.ZERO) { "pushGatewaySendTimeout must be > 0" }
+        require(pushGatewayMaxInFlight > 0) { "pushGatewayMaxInFlight must be > 0" }
     }
+
+    /** The wait before a candidate request asked [attempts] times is looked at again (see [candidateRetryDelay]). */
+    fun candidateRetryDelayAfter(attempts: Int): Duration =
+        // Capped shift: an id nobody can serve keeps counting attempts, and an Int shift past 30 overflows.
+        (candidateRetryDelay * (1 shl attempts.coerceIn(0, 30))).coerceAtMost(candidateMaxRetryDelay)
+
+    /**
+     * How long a push service holds a push for a phone it can't reach: as long as a message lives, for a call too, or
+     * the service could tell the two apart. Capped at FCM's maximum, which the FCM sender requires.
+     */
+    val pushWakeTtl: Duration
+        get() = binaryEnvelopeLifetime.coerceAtMost(FCM_MAX_TTL)
 
     /** Bytes of relayed file ciphertext this device admits ([fileRelayShare] of the pledge). */
     val fileRelayBudgetBytes: Long

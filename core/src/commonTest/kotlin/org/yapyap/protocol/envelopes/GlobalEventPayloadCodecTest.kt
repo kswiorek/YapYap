@@ -210,6 +210,10 @@ class GlobalEventPayloadCodecTest {
             GlobalEventPayload.SetDeviceServices(listOf(DeviceService.IceServer(listOf("turn:relay.example:3478"), "user", "secret"))),
             GlobalEventPayload.SetNetworkPolicySource("https://example.org/network.toml"),
             GlobalEventPayload.SetNetworkPolicySource(""),
+            GlobalEventPayload.SetDeviceServices(
+                listOf(DeviceService.PushGateway(FcmClientConfig("project", "1:2:android:3", "key", "2"))),
+            ),
+            GlobalEventPayload.SetPushTarget(PushTarget.Fcm("project", "token")),
         )
     }
 
@@ -224,6 +228,8 @@ class GlobalEventPayloadCodecTest {
         is GlobalEventPayload.SetDeviceServices -> unknownExtensions
         is GlobalEventPayload.SetNetworkPolicySource -> unknownExtensions
         is GlobalEventPayload.UpdateAccountMetadata -> unknownExtensions
+        is GlobalEventPayload.SetDeviceServices -> unknownExtensions
+        is GlobalEventPayload.SetPushTarget -> unknownExtensions
         is GlobalEventPayload.Unknown -> error("not a known kind")
     }
 

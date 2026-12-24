@@ -39,6 +39,13 @@ val PICKABLE_IMAGE_EXTENSIONS: List<String> = listOf("png", "jpg", "jpeg", "gif"
 expect suspend fun pickImage(): LocalFile?
 
 /**
+ * The system's file picker for one small text file titled [title], offering the files that end in one of [extensions]
+ * (filter named [filterName]), and the file's text as UTF-8; null when the user cancels. Throws when the file is larger
+ * than [maxBytes] or can't be read, and where unsupported: only the desktop picks files this way, a push gateway's.
+ */
+expect suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String?
+
+/**
  * Makes this element accept dropped files: [onHover] reports a file drag entering and leaving,
  * [onDrop] gets the dropped files. Unchanged where the platform has no file drops. Composable so
  * the drop target outlives recompositions: a drag in progress belongs to the target it entered.

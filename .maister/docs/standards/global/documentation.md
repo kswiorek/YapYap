@@ -44,7 +44,7 @@ Evidence:
 
 guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface. Not done yet
 includes: GUI file actions on mobile (the desktop file screens are built), file-transfer
-soak and test matrix, audio/video media tracks, mobile push/background behavior, metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
+soak and test matrix, audio/video media tracks, mobile push measured on a real phone (built, wakes not yet delivered on one), metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
 
 Sources: docs (guide.md §8) · confidence 88.
 Evidence:

@@ -1,7 +1,8 @@
 ## Release Builds
 
-The release builds' code shrinking: R8 on Android's release build (`androidApp`) and ProGuard on the desktop's
-(`composeApp`, re-enabled 2026-12-18). This file derives from the mobile plan's Phase 9 (docs/mobile/plan.md).
+The release builds' code shrinking: R8 on Android's release build (`androidApp`), ProGuard on the desktop's
+(`composeApp`, re-enabled 2026-12-18), and what each of Android's flavors may carry. This file derives from the mobile
+plan's Phase 9 (docs/mobile/plan.md) and push P6 (docs/mobile/push-notifications.md).
 
 ### A class loaded by name gets a keep rule, with its reason
 
@@ -41,3 +42,24 @@ Sources: docs (mobile/plan.md, Phase 9 Outcome).
 Evidence:
 
 - The Ed25519 failure showed only on the release APK; the debug APK set up the same account without it.
+
+### The foss flavor carries no Google services
+
+`:androidApp`'s `foss` flavor is for devices without Google Play services and for F-Droid, so nothing of Google's
+services reaches its APK, from `:androidApp` or any library under it. A dependency that needs Play services (Firebase,
+`com.google.android.gms`) is declared `playImplementation` in `:androidApp` and nowhere else: never in `:composeApp` or
+`:core`, which have no flavors and so reach both APKs. `:androidApp:checkFossDependencies`, wired into `check` and run by
+`android.yml` and `android-release.yml`, walks the resolved graph of `fossReleaseRuntimeClasspath` and fails on any
+`com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport` module. That way a library that
+pulls Play services in transitively fails the build, not F-Droid's scan or a de-Googled phone. A Google-made library
+that is not a Google service (Tink, ZXing) is fine in both flavors.
+
+Sources: docs (mobile/push-notifications.md, Settled Decision 6 and Phase P6 Status) · androidApp/build.gradle.kts ·
+owner decision 2026-12-20.
+Evidence:
+
+- `checkFossDependencies` passes on the foss classpath; pointed at the play classpath it fails, listing
+  `com.google.android.datatransport:transport-api`, `com.google.android.gms:play-services-base` and the rest.
+- The foss release APK's dex holds no `com.google.firebase`, `com.google.android.gms` or
+  `com.google.android.datatransport` class, and its manifest no Google component; the UnifiedPush connector (in
+  `:composeApp`, both flavors) brings only Tink.

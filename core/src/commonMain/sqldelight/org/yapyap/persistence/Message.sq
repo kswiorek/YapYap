@@ -139,7 +139,7 @@ CREATE INDEX messages_thread_display_order_idx ON messages(
 -- Marks are never transcript rows (payload_type NOT IN ('REACTION', 'PIN')) and a node the room fold judged
 -- INVALID never renders (authorization IS NULL OR 'VALID').
 -- KEEP IN SYNC with selectRenderablePageAsc, selectRenderableCallNodes, selectRenderableThreadPageDesc,
--- selectRenderableThreadPageAsc, selectIsRenderable, selectThreadSummaries, searchRenderable, selectMarksForTargets
+-- selectRenderableThreadPageAsc, selectRenderableAmong, selectThreadSummaries, searchRenderable, selectMarksForTargets
 -- and selectPinned (same bounds/anc CTE + per-bit visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
@@ -404,11 +404,10 @@ WHERE message_fts MATCH :match
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
--- Single-message render check for the live ingest path (window inserts and the
--- incoming-message event never go through a page query). Same CTE + visibility
--- predicate as selectRenderablePageDesc — KEEP IN SYNC.
--- A missing row (unknown id, wrong room) reads as not renderable (fail closed).
-selectIsRenderable:
+-- Render check of given messages: the live ingest path (window inserts and the incoming-message event never go
+-- through a page query) and the unread count. Same CTE + visibility predicate as selectRenderablePageDesc — KEEP IN
+-- SYNC. A missing row (unknown id, wrong room) is not returned (fail closed).
+selectRenderableAmong:
 WITH RECURSIVE
 bounds(account, bit, node) AS (
     SELECT account_id, 0, removal_node_id FROM room_members
@@ -424,20 +423,18 @@ anc(root, node) AS (
     SELECT anc.root, mp.parent_id
     FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
-SELECT EXISTS(
-    SELECT 1 FROM messages m
-    WHERE m.room_id = :roomId
-      AND m.message_id = :messageId
-      AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
-      AND (m.authorization IS NULL OR m.authorization = 'VALID')
-      AND m.payload_type NOT IN ('REACTION', 'PIN')
-      AND (EXISTS (SELECT 1 FROM room_members rm
-               WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
-                 AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
-           OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
-                      WHERE b.account = m.sender_account_id AND anc.node = m.message_id
-                        AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
-);
+SELECT m.message_id FROM messages m
+WHERE m.room_id = :roomId
+  AND m.message_id IN :messageIds
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END));
 
 -- ---- message CRUD ----
 
@@ -509,6 +506,29 @@ WHERE m.room_id = :roomId
       AND c.verification_state = 'VERIFIED'
       AND c.message_id NOT IN (SELECT id FROM excluded)
   );
+
+-- The held messages no other held message of the room follows: where a walk over everything held starts. Unlike the
+-- frontier it includes orphans and messages not verified yet. Those that can never be shown are left out, and what
+-- only they follow is a tip itself.
+selectHeldTips:
+SELECT * FROM messages m
+WHERE m.room_id = :roomId
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND NOT EXISTS (
+    SELECT 1 FROM message_parents mp
+    JOIN messages c ON c.message_id = mp.message_id
+    WHERE mp.parent_id = m.message_id
+      AND c.room_id = m.room_id
+      AND c.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  );
+
+-- The parents of the room's messages that are not held.
+selectMissingParents:
+SELECT DISTINCT mp.parent_id FROM messages m
+JOIN message_parents mp ON mp.message_id = m.message_id
+WHERE m.room_id = :roomId
+  AND m.is_orphaned = 1
+  AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.message_id = mp.parent_id);
 
 updateMessageVerificationState:
 UPDATE messages SET verification_state = ? WHERE message_id = ?;

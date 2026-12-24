@@ -6,6 +6,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -30,6 +31,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
@@ -49,6 +52,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
         revertSpaceSchema()
@@ -68,6 +73,12 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
+        exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
+        exec(
+            "CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL, " +
+                    "verification_state TEXT NOT NULL, is_orphaned INTEGER NOT NULL, ancestry_complete INTEGER NOT NULL)",
+        )
+        exec("CREATE TABLE message_parents (message_id TEXT NOT NULL, parent_id TEXT NOT NULL)")
         exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
         exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
         exec(
@@ -108,6 +119,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
         revertScopedMetadata()
@@ -135,6 +148,8 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
         revertDeviceServices()
         revertRelationSchema()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('dm', 'DIRECT', '')")
@@ -150,16 +165,75 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
-    fun initialize_storeBeforeDeviceServices_addsTheTable() {
+    fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
         revertDeviceServices()
+        insertDevice()
         exec("PRAGMA user_version = 8")
 
         assertFalse(initializer.initialize(driver))
 
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
         assertEquals(1L, longPragma("foreign_keys"))
-        assertTrue(tableExists("device_services"))
+        exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('d', 1, x'00')")
+        assertFailsWith<Exception> {
+            exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('missing', 1, x'00')")
+        }
+        assertTrue(tableExists("device_push_targets"))
+    }
+
+    @Test
+    fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
+        initializer.initialize(driver)
+        revertReadTips()
+        revertPushTargets()
+        insertDevice()
+        exec("INSERT INTO device_services (device_id, service_kind, body) VALUES ('d', 1, x'00')")
+        exec("PRAGMA user_version = 9")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(1L, count("SELECT count(*) FROM device_services"))
+        assertEquals(0L, count("SELECT count(push_wake) FROM outbox"))
+        exec("INSERT INTO device_push_targets (device_id, target_kind, token_or_endpoint) VALUES ('d', 1, 'token')")
+        assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
+    }
+
+    @Test
+    fun initialize_storeBeforeReadTips_countsEverythingHeldAsRead() {
+        initializer.initialize(driver)
+        revertReadTips()
+        exec("INSERT INTO rooms (room_id, type, name) VALUES ('r', 'TEXT_CHANNEL', 'R')")
+        for ((id, room, parents) in listOf(
+            Triple("first", "r", emptyList()),
+            Triple("left", "r", listOf("first")),
+            Triple("right", "r", listOf("first")),
+            Triple("orphan", "r", listOf("missing")),
+            Triple("global", GLOBAL_ROOM, emptyList<String>()),
+        )) {
+            exec(
+                "INSERT INTO messages (message_id, room_id, sender_account_id, author_device_id, verification_state, " +
+                        "created_at_epoch_seconds, payload_type, message_payload, is_orphaned, ancestry_complete) " +
+                        "VALUES ('$id', '$room', 'a', 'd', 'VERIFIED', 1, 'TEXT', x'00', ${if (id == "orphan") "1, 0" else "0, 1"})",
+            )
+            parents.forEach { exec("INSERT INTO message_parents (message_id, parent_id) VALUES ('$id', '$it')") }
+        }
+        exec("PRAGMA user_version = 10")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, count("SELECT count(*) FROM read_positions WHERE room_id = 'r' AND baseline_known = 1"))
+        assertEquals(1L, count("SELECT count(*) FROM read_positions"))
+        assertEquals(4L, count("SELECT count(*) FROM read_tips WHERE room_id = 'r'"))
+        assertEquals(2L, count("SELECT count(*) FROM read_tips WHERE message_id IN ('left', 'right') AND kind = 'TIP'"))
+        // What the orphan is missing arrives after the upgrade: that was not read.
+        assertEquals(1L, count("SELECT count(*) FROM read_tips WHERE message_id = 'orphan' AND kind = 'PARTIAL'"))
+        assertEquals(1L, count("SELECT count(*) FROM read_tips WHERE message_id = 'missing' AND kind = 'HOLE'"))
     }
 
     @Test
@@ -167,6 +241,30 @@ class DatabaseInitializerJvmTest {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    private fun insertDevice() {
+        exec(
+            "INSERT INTO accounts (account_id, is_local_account, role, status, display_name) " +
+                    "VALUES ('a', 0, 'MEMBER', 'ACTIVE', 'A')",
+        )
+        exec(
+            "INSERT INTO devices (device_id, is_local_device, account_id, device_type, onion_address, onion_port, " +
+                    "signing_pub_key, encryption_pub_key, status) " +
+                    "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
+        )
+    }
+
+    /** Undoes migration 10 on a current store: the read tips go. */
+    private fun revertReadTips() {
+        exec("DROP TABLE read_tips")
+        exec("DROP TABLE read_positions")
+    }
+
+    /** Undoes migration 9 on a current store: the push target table and the outbox's wake mark go. */
+    private fun revertPushTargets() {
+        exec("DROP TABLE device_push_targets")
+        exec("ALTER TABLE outbox DROP COLUMN push_wake")
     }
 
     /** Undoes migration 8 on a current store: the device services table goes. */
@@ -277,4 +375,8 @@ class DatabaseInitializerJvmTest {
         parameters = 0,
         binders = null,
     ).value
+
+    private companion object {
+        const val GLOBAL_ROOM = "00000000000000000000000000000000"
+    }
 }

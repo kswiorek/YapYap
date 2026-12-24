@@ -134,6 +134,32 @@ public sealed interface MessageDisplayItem {
 }
 
 /**
+ * How far something has gone through a room's history. [tips] cover those messages and everything before them; one may
+ * name a message this device does not hold yet. [partial] tips cover the same except past [holes], the messages that
+ * were missing then: a hole that arrives later, and what comes with it, is not covered. Positions come from
+ * [MessagingService.unreadMessages]; a caller stores one as it is.
+ */
+public data class ReadPosition(
+    val tips: Set<MessageId>,
+    val partial: Set<MessageId>,
+    val holes: Set<MessageId>,
+) {
+    public companion object {
+        /** Covers nothing. */
+        public val NOTHING: ReadPosition = ReadPosition(emptySet(), emptySet(), emptySet())
+    }
+}
+
+/**
+ * The unread messages of a room: how many, thread replies included, the [first] one in the main chat (null when all
+ * are in threads), and the [last] one, thread replies included.
+ */
+public data class RoomUnread(val count: Int, val first: MessageId?, val last: MessageId)
+
+/** Unread [messages], oldest first, and the [position] that covers them. */
+public data class UnreadMessages(val messages: List<MessageDisplayItem>, val position: ReadPosition)
+
+/**
  * One reaction key on a message: who reacted with it, in the order they did, and whether the local account
  * is among them.
  */
@@ -344,18 +370,6 @@ public sealed interface SendMessageResult {
 
     /** Refused before any write — nothing appended, nothing sent. */
     public data class Refused(val reason: SendRefusal) : SendMessageResult
-}
-
-/**
- * Outcome of a reaction or pin. Domain refusals are values; infrastructure failures (transport, storage)
- * still throw.
- */
-public sealed interface MarkResult {
-    /** Appended to the room DAG and sent to its members. */
-    public data object Done : MarkResult
-
-    /** Refused before any write — nothing appended, nothing sent. */
-    public data class Refused(val refusal: SendRefusal) : MarkResult
 }
 
 public sealed interface SendRefusal {

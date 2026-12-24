@@ -155,7 +155,7 @@ bit and enforced in SQL ([`room events.md`](room%20events.md) §12; docs/spaces/
   `room_access_boundaries` rows for the other bits, matched by bit index. Never held means no boundary, so hidden.
 - One recursive CTE over `message_parents`, seeded from both boundary sources and keyed by (account, bit), is repeated
   in the eight renderable reads (the window pages in both directions, the call list, the thread pages and
-  summaries, `selectIsRenderable`, search) and in the two mark reads; each carries a `KEEP IN SYNC` comment, since
+  summaries, `selectRenderableAmong`, search) and in the two mark reads; each carries a `KEEP IN SYNC` comment, since
   SQLDelight has no query fragments. A change of access or settings re-runs the open windows' mark reads (the room
   fold's
   `AccessChanged` signal).

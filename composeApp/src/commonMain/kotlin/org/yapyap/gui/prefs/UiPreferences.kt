@@ -10,25 +10,40 @@ import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.message.ReadPosition
+import org.yapyap.protocol.MessageId
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
- * 06-yapyap-mapping.md §3): read state, pins, mutes, drafts, embed dismissals.
+ * 06-yapyap-mapping.md §3): alerts, pins, mutes, drafts, embed dismissals.
  * Honest UI: two devices will disagree — that is expected, not a bug.
  */
 @Serializable
 data class UiPreferences(
     val appearance: AppearancePrefs = AppearancePrefs(),
     val notifications: NotificationPrefs = NotificationPrefs(),
+    val push: PushPrefs = PushPrefs(),
     val chat: ChatPrefs = ChatPrefs(),
     val embeds: EmbedPrefs = EmbedPrefs(),
     val files: FilePrefs = FilePrefs(),
     val voice: VoicePrefs = VoicePrefs(),
-    /** roomId-as-string → epoch millis of last read. RoomId has no stable string form in the
-     *  API surface, so the GUI keys by [org.yapyap.protocol.RoomId.value] string. */
-    val lastReadAt: Map<String, Long> = emptyMap(),
+    /**
+     * How far this device has alerted in each room with unread messages, so a notification the user dismissed does not
+     * come back at the next start. Keyed by the room's id string, as every per-room preference is.
+     */
+    val alerted: Map<String, AlertedPosition> = emptyMap(),
+    /**
+     * Rooms whose newest messages were missing when a run in the background ended, which this phone told of, so that it
+     * does so once until they are there.
+     */
+    val toldOfMissing: List<String> = emptyList(),
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
     /** Space rooms the local account keeps out of the sidebar; a space's room is hidden here, never left. */
@@ -41,9 +56,24 @@ data class UiPreferences(
      * accounts whose request is still incoming are kept.
      */
     val seenFriendRequests: Map<String, Long> = emptyMap(),
+    /**
+     * Days after the local account declines an account's request that a further request of that account is held back
+     * (docs/friends/friends.md §4.4); it shows once they have passed.
+     */
+    val friendRequestCooldownDays: Int = 30,
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
+    /** [friendRequestCooldownDays] as a duration; none for a negative number of days. */
+    val friendRequestCooldown: Duration get() = friendRequestCooldownDays.coerceAtLeast(0).days
+
     fun encode(): String = json.encodeToString(serializer(), this)
+
+    /**
+     * How this device registers for push: as [push] says in the push background mode, and not at all in the others,
+     * whose node either keeps running or wakes by its own sync alone.
+     */
+    fun activePush(): PushPrefs =
+        if (notifications.background == BackgroundMode.PUSH) push else push.copy(provider = PushProviderChoice.OFF)
 
     companion object {
         const val CURRENT_SCHEMA = 1
@@ -102,19 +132,121 @@ data class NotificationPrefs(
     val sound: Boolean = true,
     val showMentionBadges: Boolean = true,
     val notifyWhenFocused: Boolean = false,
-    /** How the node runs while the app is not on screen; only Android offers the choice ([org.yapyap.gui.session.backgroundModeChoice]). */
-    val background: BackgroundMode = BackgroundMode.ALWAYS_ON,
-)
+    /**
+     * How the node runs while the app is not on screen; only Android offers the choice
+     * ([org.yapyap.gui.session.backgroundModeChoice]). A new install takes push; a file saved before push came keeps
+     * its mode, since every saved file holds one.
+     */
+    val background: BackgroundMode = BackgroundMode.PUSH,
+    /** Minutes without input after which the user counts as away from this computer. Desktop. */
+    val awayAfterMinutes: Int = 2,
+    /** Whether a locked screen counts as away at once. Desktop. */
+    val lockCountsAsAway: Boolean = true,
+    /** Whether this phone stays quiet while the user is active on one of their desktops. Phone. */
+    val quietWhileActiveOnPc: Boolean = true,
+    /** Which messages alert on this phone. Phone. */
+    val alertFor: AlertFor = AlertFor.ALL,
+    /** Where a notification shows what a message says. Phone. */
+    val messageText: MessageTextShown = MessageTextShown.ALWAYS,
+    /**
+     * Where a call rings when the user is active on another of their desktops. One set to "notify my phone: always"
+     * never counts as active, since the phones are to alert whatever happens there.
+     */
+    val ringHere: RingHere = RingHere.ALWAYS,
+    /**
+     * Seconds a room's notification waits on a phone while the room's newest messages are still coming, since those may
+     * turn out to be read already. No setting shows it. Phone.
+     */
+    val readCatchUpSeconds: Int = 10,
+) {
+    /** [readCatchUpSeconds] as a duration. */
+    val readCatchUpWait: Duration get() = readCatchUpSeconds.coerceAtLeast(0).seconds
+
+    /** [awayAfterMinutes] as a duration; at least a minute, whatever the file says. */
+    val awayAfter: Duration get() = awayAfterMinutes.coerceAtLeast(1).minutes
+}
+
+@Serializable
+enum class AlertFor {
+    @SerialName("all")
+    ALL,
+
+    /** Only DMs and messages that mention the user. */
+    @SerialName("direct_and_mentions")
+    DIRECT_AND_MENTIONS,
+}
+
+@Serializable
+enum class MessageTextShown {
+    @SerialName("always")
+    ALWAYS,
+
+    @SerialName("not_on_lock_screen")
+    NOT_ON_LOCK_SCREEN,
+
+    @SerialName("never")
+    NEVER,
+}
+
+@Serializable
+enum class RingHere {
+    @SerialName("always")
+    ALWAYS,
+
+    /** Unless the user is active on another of their desktops and not on this device. */
+    @SerialName("unless_active_elsewhere")
+    UNLESS_ACTIVE_ELSEWHERE,
+}
 
 @Serializable
 enum class BackgroundMode {
-    /** The node keeps running in a foreground service: messages arrive at once, at a battery cost. */
-    @SerialName("always_on")
-    ALWAYS_ON,
+    /**
+     * As [PERIODIC], and a push from the network wakes the node to sync when a message or a call waits for it
+     * (docs/mobile/push-notifications.md). Until a push gateway or a UnifiedPush distributor is there to register
+     * with, only the periodic sync wakes it.
+     */
+    @SerialName("push")
+    PUSH,
 
     /** The node stops soon after the app leaves the screen and wakes every 15 to 45 minutes to sync. */
     @SerialName("periodic")
     PERIODIC,
+
+    /** The node keeps running in a foreground service: messages arrive at once, at a battery cost. */
+    @SerialName("always_on")
+    ALWAYS_ON,
+}
+
+/**
+ * How this device asks to be woken by push (docs/mobile/push-notifications.md); only Android registers for push.
+ *
+ * @property preferredProjectId the Firebase project the user picked, used for FCM while any device offers it; null
+ *   lets the app choose.
+ * @property unifiedPushDistributor the package of the UnifiedPush distributor the user picked; null takes the
+ *   system's default distributor, or the only one installed.
+ */
+@Serializable
+data class PushPrefs(
+    val provider: PushProviderChoice = PushProviderChoice.AUTO,
+    val preferredProjectId: String? = null,
+    val unifiedPushDistributor: String? = null,
+)
+
+@Serializable
+enum class PushProviderChoice {
+    /** FCM through a gateway of the network when this build and device have it and a gateway offers it, else UnifiedPush. */
+    @SerialName("auto")
+    AUTO,
+
+    @SerialName("fcm")
+    FCM,
+
+    @SerialName("unified_push")
+    UNIFIED_PUSH,
+
+    /** No push: this device is woken by its own sync only. */
+    @SerialName("off")
+    OFF,
 }
 
 @Serializable
@@ -122,7 +254,12 @@ data class ChatPrefs(
     val sendWithEnter: Boolean = true,
     val showCharCount: Boolean = true,
     val timestamps24h: Boolean = true,
-)
+    /** Minutes a chat says that it is still fetching its newest messages; the fetching goes on. No setting shows it. */
+    val catchUpHintMinutes: Int = 2,
+) {
+    /** [catchUpHintMinutes] as a duration. */
+    val catchUpHintWindow: Duration get() = catchUpHintMinutes.coerceAtLeast(0).minutes
+}
 
 @Serializable
 data class EmbedPrefs(
@@ -358,4 +495,23 @@ enum class CameraQuality(val format: VideoFormat) {
 
     @SerialName("hd")
     HD(VideoFormat.CAMERA_720P),
+}
+
+/** A [ReadPosition] in the preferences file, its message ids as strings. */
+@Serializable
+data class AlertedPosition(
+    val tips: List<String> = emptyList(),
+    val partial: List<String> = emptyList(),
+    val holes: List<String> = emptyList(),
+) {
+    fun toPosition(): ReadPosition = ReadPosition(ids(tips), ids(partial), ids(holes))
+
+    private fun ids(texts: List<String>): Set<MessageId> = texts.map { MessageId(Uuid.parse(it)) }.toSet()
+
+    companion object {
+        fun of(position: ReadPosition): AlertedPosition =
+            AlertedPosition(texts(position.tips), texts(position.partial), texts(position.holes))
+
+        private fun texts(ids: Set<MessageId>): List<String> = ids.map { it.value.toString() }
+    }
 }

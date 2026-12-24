@@ -244,7 +244,7 @@ internal class DefaultSyncCoordinator(
             // delivery — normal for store-and-forward) keeps its row forever: later
             // Inserteds target other IDs, gap closure re-emits nothing for it, and
             // duplicate re-ingests return null.
-            pendingSyncRepository.deleteSyncsByTarget(roomId, result.payload.messageId)
+            endSyncFor(roomId, result.payload.messageId)
             for (missing in result.missingPrevIds) {
                 insertSyncForTarget(roomId, missing, listOf(authorAccount))
             }
@@ -258,16 +258,20 @@ internal class DefaultSyncCoordinator(
      */
     private suspend fun processInserted(result: IngestResult.Inserted) {
         syncMutex.withLock {
-            pendingSyncRepository.deleteSyncsByTarget(
-                roomId = result.payload.roomId,
-                targetMessageId = result.payload.messageId,
-            )
+            endSyncFor(result.payload.roomId, result.payload.messageId)
         }
     }
 
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    /** [messageId] arrived: whatever asked for it stops, here and in the router. */
+    private suspend fun endSyncFor(roomId: RoomId, messageId: MessageId) {
+        val sync = pendingSyncRepository.findSyncByTarget(roomId, messageId) ?: return
+        pendingSyncRepository.deleteSync(sync.syncId)
+        messageCarrier.endSync(sync.syncId)
+    }
 
     /**
      * [revealers] are the accounts that revealed this target or are known to hold it: the ping sender

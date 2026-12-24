@@ -22,7 +22,8 @@ private const val CALLS_CHANNEL = "calls"
 /**
  * Android's side of calls outside the audio system: a call-style notification on the calls channel, which rings with
  * the ringtone until the call stops ringing, and the active call state for [org.yapyap.NodeService]'s microphone
- * service type and the periodic mode's call wake. Answer opens the app and joins ([CallIntents.answer]); Decline
+ * service type and the periodic mode's call wake. [org.yapyap.BackgroundRunner] keeps the node while a call rings
+ * here ([ringing]). Answer opens the app and joins ([CallIntents.answer]); Decline
  * declines without opening it ([CallDeclineReceiver]); tapping it opens the room, where the in-app dialog rings. It
  * asks to show full screen, which a locked phone turns into the lock screen's call alert; answering unlocks first.
  * Without the notification permission (Android 13+) nothing rings outside the app. The call's audio mode, focus,
@@ -36,6 +37,11 @@ class AndroidCallSink(context: Context) : CallSink {
 
     /** The call this device is in, as [inCall] last said. */
     val active: StateFlow<ActiveCall?> = _active.asStateFlow()
+
+    private val _ringing = MutableStateFlow<RingingCall?>(null)
+
+    /** The call ringing outside the app, until it is answered, declined or stops ringing; null while none does. */
+    val ringing: StateFlow<RingingCall?> = _ringing.asStateFlow()
 
     init {
         AndroidTelecom.init(this.context)
@@ -62,9 +68,12 @@ class AndroidCallSink(context: Context) : CallSink {
         if (call == null) {
             notifications.cancel(AndroidNotifications.CALL_NOTIFICATION_ID)
             AndroidTelecom.ring(null)
+            _ringing.value = null
             return
         }
+        // Without the permission nothing rings outside the app, and nothing waits for the user.
         if (!context.mayPostNotifications()) return
+        _ringing.value = call
         AndroidTelecom.ring(call)
         val caller = Person.Builder().setName(call.caller).build()
         val open = RoomIntents.openIntent(context, call.roomId)
@@ -99,6 +108,7 @@ class AndroidCallSink(context: Context) : CallSink {
     fun stopRinging() {
         notifications.cancel(AndroidNotifications.CALL_NOTIFICATION_ID)
         AndroidTelecom.ring(null)
+        _ringing.value = null
     }
 }
 

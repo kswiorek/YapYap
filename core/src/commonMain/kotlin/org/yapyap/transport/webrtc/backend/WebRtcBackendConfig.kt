@@ -1,6 +1,7 @@
 package org.yapyap.transport.webrtc.backend
 
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -44,8 +45,20 @@ internal data class WebRtcBackendConfig(
     val reachabilityProbeInterval: Duration = 10.minutes,
     /** How long one probe gathers candidates; what arrived by then counts. */
     val reachabilityProbeTimeout: Duration = 10.seconds,
+    /**
+     * Replay depth of a connection's data channel and ICE candidate events, which are emitted without suspending: deep
+     * enough that a busy collector loses none. Read when a connection is built.
+     */
+    val eventReplayDepth: Int = 256,
+    /** How often a file channel's backpressure wait re-reads the live buffered amount between events. */
+    val bufferedAmountRecheck: Duration = 250.milliseconds,
+    /** The least a crowded call's share of an upload budget may be, so a sender still moves (docs/av/design.md §9). */
+    val minBudgetShareBps: Int = 100_000,
 ) {
     init {
         require(answerTimeout > Duration.ZERO) { "answerTimeout must be > 0" }
+        require(eventReplayDepth > 0) { "eventReplayDepth must be > 0" }
+        require(bufferedAmountRecheck > Duration.ZERO) { "bufferedAmountRecheck must be > 0" }
+        require(minBudgetShareBps > 0) { "minBudgetShareBps must be > 0" }
     }
 }

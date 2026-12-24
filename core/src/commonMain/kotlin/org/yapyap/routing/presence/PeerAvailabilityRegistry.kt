@@ -6,7 +6,6 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.store.PeerAvailability
 import org.yapyap.routing.store.PeerAvailabilityStore
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -53,7 +52,7 @@ internal class PeerAvailabilityRegistry(
     private val onlineEventsFlow = MutableSharedFlow<PeerId>(extraBufferCapacity = 64)
 
     private var localDeviceId: PeerId? = null
-    private var selfScore: Double = 0.5
+    private var selfScore: Double = routerConfig.value.initialReliability
     private var lastSelfActiveAt: Instant = Instant.DISTANT_PAST
     private var lastSelfSweepAt: Instant = Instant.DISTANT_PAST
 
@@ -217,13 +216,13 @@ internal class PeerAvailabilityRegistry(
      * Effective reliability of [deviceId] in `[0, 1]`: the geometric mean of our measured score and
      * the peer's self-reported score (`sqrt(measured * reported)`). Falls back to the measured score
      * alone until the peer's first report arrives. A peer seen but not measured yet (new since the
-     * last sweep) counts as neutral, as it does after a restart; null for a peer never seen.
+     * last sweep) counts as `RouterConfig.initialReliability`, as it does after a restart; null for a peer never seen.
      */
     @OptIn(InternalCoroutinesApi::class)
     fun reliabilityScore(deviceId: PeerId): Double? =
         synchronized(lock) {
             val measured = reliability[deviceId]
-                ?: if (deviceId in lastSeen) PeerAvailability.DEFAULT_RELIABILITY else return@synchronized null
+                ?: if (deviceId in lastSeen) routerConfig.value.initialReliability else return@synchronized null
             val reported = reported[deviceId] ?: measured
             sqrt(measured * reported)
         }
@@ -297,7 +296,7 @@ internal class PeerAvailabilityRegistry(
             val lastSeen = synchronized(lock) { lastSeen[peer] }
             val pingedAt = synchronized(lock) { lastPingAt[peer] } ?: Instant.DISTANT_PAST
 
-            val score = synchronized(lock) { reliability[peer] } ?: PeerAvailability.DEFAULT_RELIABILITY
+            val score = synchronized(lock) { reliability[peer] } ?: config.initialReliability
             val hadScore = synchronized(lock) { reliability.containsKey(peer) }
 
             val sawTraffic = lastSeen != null && lastSeen >= now - window

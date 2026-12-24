@@ -72,12 +72,6 @@ public data class SelfCallState(
     val watching: Map<AccountId, Set<SourceKind>>,
 )
 
-public sealed interface PublishResult {
-    public data object Published : PublishResult
-
-    public data class Refused(val reason: PublishRefusal) : PublishResult
-}
-
 public enum class PublishRefusal {
     /** This device is in no call. */
     NOT_IN_CALL,
@@ -87,12 +81,6 @@ public enum class PublishRefusal {
 
     /** [SourceKind.SCREEN_AUDIO] while no screen is published: a share's sound goes only with its screen. */
     NO_SCREEN,
-}
-
-public sealed interface JoinResult {
-    public data object Joined : JoinResult
-
-    public data class Refused(val reason: JoinRefusal) : JoinResult
 }
 
 public enum class JoinRefusal {

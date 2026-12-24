@@ -14,12 +14,17 @@ import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
+import kotlin.time.Duration
 
 /** Call carrier that never receives or sends presence; for tests that never exercise calls. */
 internal open class NoopCallCarrier : CallCarrier {
     override val inbound: Flow<CallInbound> = emptyFlow()
 
-    override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) = Unit
+    override suspend fun sendPresence(
+        targets: Collection<AccountId>,
+        presence: SystemPayload.CallPresence,
+        ringingFor: Duration?,
+    ) = Unit
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = Unit
 

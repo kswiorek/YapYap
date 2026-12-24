@@ -9,8 +9,6 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.session.ToastKind
-import org.yapyap.gui.session.runGuarded
-import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
@@ -39,41 +37,29 @@ class RoomMembersController(
     private val notify: (String, ToastKind) -> Unit,
 ) {
     private val _creating = MutableStateFlow(false)
+    private val creatingAction = BusyGuard(scope, _creating)
 
     /** True while a create-room call is in flight; the create dialog disables its confirm on it. */
     val creating: StateFlow<Boolean> = _creating.asStateFlow()
 
     /** Creates a room; an unnamed one stays unnamed (the list shows the participants). [onCreated] gets its id. */
-    fun createRoom(name: String, members: Set<AccountId>, onCreated: (RoomId) -> Unit) {
-        if (!_creating.compareAndSet(expect = false, update = true)) return
-        scope.launch {
-            try {
-                val result = runGuarded { runtime.rooms.createRoom(name, members) }.getOrElse {
-                    notifyFailure(Res.string.create_failed)
-                    return@launch
-                }
-                when (result) {
-                    is CreateResult.Created -> onCreated(result.value)
-                    is CreateResult.Refused ->
-                        notify(RefusalText.createRoom(result.reason), ToastKind.Error)
-                }
-            } finally {
-                _creating.value = false
-            }
-        }
+    fun createRoom(name: String, members: Set<AccountId>, onCreated: (RoomId) -> Unit) = creatingAction.run {
+        createAction(
+            call = { runtime.rooms.createRoom(name, members) },
+            onFailure = { notify(failureMessage(it, Res.string.create_failed), ToastKind.Error) },
+            onRefused = { notify(RefusalText.createRoom(it), ToastKind.Error) },
+        )?.let(onCreated)
     }
 
     /** Leaves [roomId], handing ownership to [successor] when the local account owns it. [onLeft] runs once it is published. */
     fun leaveRoom(roomId: RoomId, successor: AccountId?, onLeft: () -> Unit) {
         scope.launch {
-            val outcome = runGuarded { runtime.rooms.leaveRoom(roomId, successor) }.getOrElse {
-                notifyFailure(Res.string.toast_leave_failed)
-                return@launch
-            }
-            when (outcome) {
-                is Outcome.Published -> onLeft()
-                is Outcome.Refused -> notify(RefusalText.roomEvent(outcome.reason), ToastKind.Error)
-            }
+            outcomeAction(
+                call = { runtime.rooms.leaveRoom(roomId, successor) },
+                onFailure = { notify(failureMessage(it, Res.string.toast_leave_failed), ToastKind.Error) },
+                onRefused = { notify(RefusalText.roomEvent(it), ToastKind.Error) },
+                onPublished = { onLeft() },
+            )
         }
     }
 
@@ -97,14 +83,22 @@ class RoomMembersController(
             var firstAddProblem: String? = null
             var firstGrantProblem: String? = null
             for ((id, role) in picked) {
-                val addProblem = problemOf { runtime.rooms.addMember(roomId, id) }
+                val addProblem = outcomeProblem(
+                    call = { runtime.rooms.addMember(roomId, id) },
+                    failureText = { failureMessage(it, Res.string.room_action_failed) },
+                    refusalText = { RefusalText.roomEvent(it) },
+                )
                 if (addProblem != null) {
                     firstAddProblem = firstAddProblem ?: addProblem
                     continue
                 }
                 added++
                 if (role == RoomMemberRole.ADMIN) {
-                    val grantProblem = problemOf { runtime.rooms.grantAdmin(roomId, id) }
+                    val grantProblem = outcomeProblem(
+                        call = { runtime.rooms.grantAdmin(roomId, id) },
+                        failureText = { failureMessage(it, Res.string.room_action_failed) },
+                        refusalText = { RefusalText.roomEvent(it) },
+                    )
                     if (grantProblem != null) {
                         grantFailed++
                         firstGrantProblem = firstGrantProblem ?: grantProblem
@@ -133,19 +127,14 @@ class RoomMembersController(
         }
     }
 
-    /** Null when [op] published; otherwise the user-facing reason it did not. */
-    private suspend fun problemOf(op: suspend () -> Outcome<RoomEventRefusal>): String? =
-        when (val outcome = runGuarded { op() }.getOrElse { return getString(Res.string.room_action_failed) }) {
-            is Outcome.Published -> null
-            is Outcome.Refused -> RefusalText.roomEvent(outcome.reason)
-        }
-
     private fun runOp(success: StringResource, op: suspend () -> Outcome<RoomEventRefusal>) {
         scope.launch {
-            val problem = problemOf(op)
-            if (problem == null) notify(getString(success), ToastKind.Success) else notify(problem, ToastKind.Error)
+            outcomeAction(
+                call = op,
+                onFailure = { notify(failureMessage(it, Res.string.room_action_failed), ToastKind.Error) },
+                onRefused = { notify(RefusalText.roomEvent(it), ToastKind.Error) },
+                onPublished = { notify(getString(success), ToastKind.Success) },
+            )
         }
     }
-
-    private suspend fun notifyFailure(message: StringResource) = notify(getString(message), ToastKind.Error)
 }
