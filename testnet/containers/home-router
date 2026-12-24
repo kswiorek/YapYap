@@ -1,0 +1,18 @@
+#!/bin/sh
+# A home's router: <its network behind the router> <ordinary|symmetric>. It gives every connection of the home its own
+# address on the internet, and lets nothing in that was not asked for. An ordinary one keeps a device's port whoever it
+# talks to, which lets two devices behind such routers reach each other; a symmetric one takes a new port for every
+# address, as many mobile networks do, which defeats that.
+set -eu
+home="$1"
+[ "$2" = symmetric ] && ports=--random-fully || ports=
+iptables -P FORWARD DROP
+iptables -A FORWARD -s "$home" -j ACCEPT
+iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+# Dropped silently: an answer, or a remembered connection, would take the port the device is about to use.
+iptables -A INPUT -p udp ! -s "$home" -j DROP
+# shellcheck disable=SC2086
+iptables -t nat -A POSTROUTING -s "$home" ! -d "$home" -j MASQUERADE $ports
+echo routing
+trap 'exit 0' TERM INT
+while true; do sleep 1; done

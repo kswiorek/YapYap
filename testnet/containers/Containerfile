@@ -12,6 +12,17 @@ RUN dir=io/matthewnelson/kmp/tor/resource/exec/tor/native/linux-libc/x86_64 \
  && gzip -c testnet-tor > $dir/tor.gz \
  && jar uf /patched/*.jar $dir/tor.gz
 
+# A certificate for the push server under Google's names (PushServer.kt), and trust stores that accept it.
+FROM docker.io/library/eclipse-temurin:21-jdk AS certificates
+WORKDIR /certificates
+COPY --from=yapyap-testnet-relay-base /opt/jre/lib/security/cacerts relay-cacerts
+RUN cp $JAVA_HOME/lib/security/cacerts node-cacerts \
+ && keytool -genkeypair -keystore push-server.p12 -storepass testnet -alias push -keyalg RSA -validity 3650 \
+      -dname CN=testnet -ext san=dns:fcm.googleapis.com,dns:oauth2.googleapis.com,dns:push.example \
+ && keytool -exportcert -keystore push-server.p12 -storepass testnet -alias push -file push-server.crt \
+ && for store in node relay; do chmod 644 $store-cacerts \
+      && keytool -importcert -noprompt -keystore $store-cacerts -storepass changeit -alias testnet -file push-server.crt; done
+
 FROM docker.io/library/eclipse-temurin:21-jdk AS node
 # What the WebRTC library links to, and a sound server for desktop-node.
 RUN apt-get update -qq \
@@ -22,13 +33,16 @@ COPY desktop-node /usr/local/bin/desktop-node
 COPY node /opt/node
 COPY --from=tor-program /testnet /opt/testnet
 COPY --from=tor-program /patched /opt/node/lib
+COPY --from=certificates /certificates/push-server.p12 /opt/push-server.p12
+COPY --from=certificates /certificates/node-cacerts /opt/java/openjdk/lib/security/cacerts
 ENTRYPOINT ["/usr/local/bin/desktop-node"]
 
 FROM yapyap-testnet-relay-base AS relay
 COPY --from=tor-program /testnet /opt/testnet
 COPY --from=tor-program /patched /opt/yapyap-relay/lib
+COPY --from=certificates /certificates/relay-cacerts /opt/jre/lib/security/cacerts
 
 FROM docker.io/library/alpine:3.24 AS tor
-RUN apk add --no-cache tor
-COPY tor-network /usr/local/bin/tor-network
+RUN apk add --no-cache tor iptables coturn
+COPY tor-network home-router stun-turn /usr/local/bin/
 ENTRYPOINT ["/usr/local/bin/tor-network"]

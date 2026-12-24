@@ -32,11 +32,19 @@ internal abstract class SimulatedDevice(val name: String, val container: String)
         podman("pause", container)
     }
 
+    /** The device goes on after [freeze] where it was, as after a short interruption. */
+    fun unfreeze() {
+        podman("unpause", container)
+    }
+
     /** Starts a device after [freeze] as it is found in the morning: the app starts again. */
     fun restartFrozen() {
         podman("kill", container)
         start()
     }
+
+    /** Whether the app runs; a frozen device's does. */
+    val isOn: Boolean get() = podman("inspect", "--format", "{{.State.Running}}", container) == "true"
 
     fun saveLog(directory: File) {
         val log = ProcessBuilder("podman", "logs", container).redirectErrorStream(true).start()
@@ -55,7 +63,7 @@ internal class Desktop(name: String, container: String) : SimulatedDevice(name, 
 
     fun command(command: String, vararg lines: String): String = podman(
         "exec", container, "curl", "--silent", "--show-error", "--fail-with-body",
-        "http://127.0.0.1:8080/$command", "--data-binary", lines.joinToString("\n"),
+        "http://127.0.0.1:8080/$command", "--data-raw", lines.joinToString("\n"),
     )
 
     /** Waits until the node runs and others can reach it. */
@@ -63,11 +71,31 @@ internal class Desktop(name: String, container: String) : SimulatedDevice(name, 
         await("$name online", 180.seconds) { command("state") == "Running" && command("transport") == "Online" }
     }
 
+    /** The room's name, or `@` and an account's name for the direct chat with it (TestNodeCommands.kt). */
     fun send(room: String, text: String) {
         command("send", room, text)
     }
 
-    fun has(room: String, text: String): Boolean = text in command("messages", room).lines()
+    fun has(room: String, text: String): Boolean = text in messages(room)
+
+    fun messages(room: String): List<String> = command("messages", room).lines()
+
+    fun unread(room: String): Int = command("unread", room).toInt()
+
+    /** The other devices in this device's call. */
+    fun peersInCall(): List<CallPeer> = command("in-call").lines().filter { it.isNotEmpty() }.map { line ->
+        val (account, connection, level) = line.split(' ')
+        CallPeer(account, connected = connection == "CONNECTED", level = level.toFloat())
+    }
+}
+
+/** Another device in a call: how loud it arrives goes from 0 to 1. */
+internal data class CallPeer(val account: String, val connected: Boolean, val level: Float) {
+    val audible: Boolean get() = connected && level > SILENCE
+
+    private companion object {
+        const val SILENCE = 0.005f
+    }
 }
 
 /** The headless relay's released image. */
@@ -82,11 +110,41 @@ internal class Relay(name: String, container: String) : SimulatedDevice(name, co
         await("$name online", 180.seconds) { "tor: Online" in command("status") }
     }
 
+    /** Writes the relay's `services.toml`, as its owner does over ssh. */
+    fun host(services: String) {
+        podmanWithInput(
+            services,
+            "exec",
+            "--interactive",
+            container,
+            "sh",
+            "-c",
+            "cat > /var/lib/yapyap/data/services.toml"
+        )
+    }
+
     fun heldMessages(): Int = HELD.find(command("status"))?.groupValues?.get(1)?.toInt() ?: 0
 
     private companion object {
         val HELD = Regex("""messages held for others: (\d+)""")
     }
+}
+
+/** The push services phones are woken through (PushServer.kt). */
+internal class Pushes(private val container: String) {
+    /** How many pushes came for [target], an FCM token or the last part of a UnifiedPush endpoint. */
+    fun count(target: String): Int =
+        podman(
+            "exec",
+            container,
+            "curl",
+            "--silent",
+            "--show-error",
+            "--fail-with-body",
+            "--insecure",
+            "https://127.0.0.1/pushes"
+        )
+            .lines().count { it == target }
 }
 
 /** Polls [condition] until it holds and returns how long it took; the test fails after [timeout]. */

@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // The sandbox (docs/testnet.md): real nodes in containers on a private Tor network. `main` is the desktop node the
@@ -69,5 +70,8 @@ tasks.test {
     maxParallelForks = 3
     if (testnetEnabled) dependsOn(images)
     systemProperty("testnet.logs", layout.buildDirectory.dir("testnet-logs").get().asFile.path)
-    testLogging { showStandardStreams = true }
+    testLogging {
+        showStandardStreams = true
+        exceptionFormat = TestExceptionFormat.FULL
+    }
 }

@@ -1,8 +1,17 @@
 #!/bin/sh
 # The desktop node with what a desktop has and a container lacks: a sound server, without which the core's WebRTC does
-# not start. It plays into nothing.
+# not start. Its speaker plays into nothing and its microphone always hears a steady tone,
+# at a pitch of the device's own, as people's voices differ.
 rm -f /tmp/pulse.sock
-pulseaudio -n --daemonize=yes --exit-idle-time=-1 --use-pid-file=no --log-level=error --load=module-null-sink \
-  --load="module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1" 2> /dev/null
+pitch=$((300 + $(hostname | cksum | cut -d ' ' -f 1) % 700))
+cat > /tmp/sound.pa <<SOUND
+load-module module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1
+load-module module-null-sink sink_name=speaker
+load-module module-null-sink sink_name=room
+load-module module-sine sink=room frequency=$pitch
+set-default-sink speaker
+set-default-source room.monitor
+SOUND
+pulseaudio -n --daemonize=yes --exit-idle-time=-1 --use-pid-file=no --log-level=error --file=/tmp/sound.pa 2> /dev/null
 export PULSE_SERVER=unix:/tmp/pulse.sock
 exec /opt/node/bin/yapyap-testnode
