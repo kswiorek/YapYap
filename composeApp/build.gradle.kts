@@ -412,8 +412,11 @@ compose.desktop {
                 runtimeEntitlementsFile.set(project.file("packaging/macos/runtime-entitlements.plist"))
                 // TCC usage strings for devices WebRTC opens; macOS terminates the process on camera/microphone
                 // access without them. The local network prompt covers WebRTC peers on the same network.
+                // App Nap slows down an app with no visible window: messages must keep coming while it is minimized.
                 infoPlist {
                     extraKeysRawXml = """
+                        <key>LSAppNapIsDisabled</key>
+                        <true/>
                         <key>NSMicrophoneUsageDescription</key>
                         <string>YapYap uses the microphone for voice calls and voice messages.</string>
                         <key>NSCameraUsageDescription</key>

@@ -38,6 +38,8 @@ enum class NotificationKind {
  *   there too, unless the system hides it.
  * @property silent asks a platform that sounds its own notifications to stay quiet (the desktop plays its sound through
  *   [NotificationSound] instead).
+ * @property update whether this only changes what the room's last notification of its kind says (a burst that has
+ *   alerted already); otherwise it is news of its own, and must be seen even where the last one is still listed.
  * @property conversation the new messages one by one, for a platform that lists them; [title] and [body] are the last
  *   one's. Null for a notification of anything else.
  */
@@ -46,6 +48,7 @@ data class NotificationContent(
     val body: String,
     val lockedBody: String? = null,
     val silent: Boolean = false,
+    val update: Boolean = false,
     val conversation: ConversationContent? = null,
 )
 

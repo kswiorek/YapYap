@@ -64,6 +64,7 @@ import org.yapyap.gui.session.DesktopArgs
 import org.yapyap.gui.session.DesktopUpdater
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
+import org.yapyap.gui.session.TrayNotificationSink
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.parseDesktopArgs
 import org.yapyap.gui.session.platformNotificationSink
@@ -141,11 +142,12 @@ fun main(args: Array<String>) {
     val wayland = preferWaylandToolkit()
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
     val prefs = PrefsFile(dataDir)
+    val notificationSink = platformNotificationSink()
     lateinit var session: YapSession
     session = YapSession(
         orchestratorFactory = OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT, cli.loopback, cli.keyringNamespace),
         dataDirectory = dataDir,
-        notificationSink = platformNotificationSink(),
+        notificationSink = notificationSink,
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
         updater = DesktopUpdater.ofThisProcess(args.toList()) { next -> closeThen(session, next) },
@@ -154,6 +156,11 @@ fun main(args: Array<String>) {
         writePrefs = prefs::write,
     )
     installMacQuitHandler(session)
+    if (captionPlatform == CaptionPlatform.Mac && notificationSink is TrayNotificationSink &&
+        session.prefsController.prefs.value.notifications.desktopNotifications
+    ) {
+        notificationSink.prepare()
+    }
     if (wayland) {
         SwingUtilities.invokeLater { openWaylandWindow(session, cli) }
         return
@@ -360,14 +367,13 @@ private fun WindowContent(
                 loadAppIcon()?.let { window.iconImage = it }
             }
             DisposableEffect(window, session) {
-                val listener = object : WindowAdapter() {
-                    override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
-
-                    override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
+                val focus = WindowFocus(window, session::setWindowFocused)
+                window.addWindowListener(focus)
+                window.addWindowFocusListener(focus)
+                onDispose {
+                    window.removeWindowListener(focus)
+                    window.removeWindowFocusListener(focus)
                 }
-                session.setWindowFocused(window.isFocused)
-                window.addWindowFocusListener(listener)
-                onDispose { window.removeWindowFocusListener(listener) }
             }
             if (cli.nativeTitlebar) {
                 // OS frame owns min/max/close: no custom bar, no edge overlay.

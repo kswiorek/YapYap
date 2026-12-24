@@ -98,6 +98,14 @@ No editable fields — changing identity is a network event, not a setting.
 | Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
 | Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
 
+**Desktop notifications** raises a system notification for a new message while nobody watches the window: it is
+minimized, hidden, behind another window or on another workspace (`WindowFocus`), or the user is away. A message that
+comes while the window is watched counts as seen, unless *Notify when the window is focused* is on. Off, nothing is
+raised and no sound plays. Each room has one notification: a burst updates it silently, and a later message closes it and
+raises a new one, since a desktop shows no popup for a replaced one. Linux gets them over D-Bus
+(`org.freedesktop.Notifications`), Windows and macOS as a tray balloon. macOS shows them only
+once the user allows them; the tray icon is added at the start, so that it asks then and not with the first message.
+
 The desktop rows show where the session has an `InputMonitor`, the phone rows where `Capabilities.pushNotifications` is
 set. What they do is in [`../mobile/push-notifications.md`](../mobile/push-notifications.md) §3.3 and §5. *Not on the lock
 screen* replaces the text of a message that comes while the phone is locked or its screen is off; one shown before the lock keeps its text
