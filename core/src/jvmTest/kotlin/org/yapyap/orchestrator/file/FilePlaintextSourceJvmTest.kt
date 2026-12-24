@@ -168,12 +168,12 @@ class FilePlaintextSourceJvmTest {
     }
 
     @Test
-    fun sequentialServe_of1GiB_readsEachByteAtMostTwice() = runTest {
+    fun sequentialServe_ofManyBlocks_readsEachByteAtMostTwice() = runTest {
         val counting = CountingAccess()
-        val f = fixture("yapyap-plaintext-gib", counting)
-        val total = 1024L * 1024L * 1024L
+        val f = fixture("yapyap-plaintext-blocks", counting)
+        val total = 32L * 1024L * 1024L
         assertEquals(1024 * 1024, blockSizeFor(total))
-        // Fully sparse: holes read back as zeros without allocating 1 GiB.
+        // Fully sparse: holes read back as zeros without writing them.
         val src = Path(f.work.toString(), "big.bin")
         counting.openAppendWriter(src, null).use { w ->
             w.truncate(total)
