@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.session.ConversationContent
 import org.yapyap.gui.session.NotificationContent
 import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
@@ -29,8 +30,10 @@ fun raiseNotification(
     body: String,
     alert: Boolean = true,
     lockedBody: String? = null,
+    conversation: ConversationContent? = null,
 ) {
     // Requested before the notification is raised, so the sound is already requested when its text is seen.
     if (alert && notifications.sound) sound.play()
-    sink.notify(kind, room, NotificationContent(title, body, lockedBody, silent = !alert || !notifications.sound))
+    val silent = !alert || !notifications.sound
+    sink.notify(kind, room, NotificationContent(title, body, lockedBody, silent, conversation))
 }

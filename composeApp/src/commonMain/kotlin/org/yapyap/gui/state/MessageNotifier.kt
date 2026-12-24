@@ -18,9 +18,11 @@ import org.yapyap.gui.prefs.AlertedPosition
 import org.yapyap.gui.prefs.MessageTextShown
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.session.ConversationContent
 import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
+import org.yapyap.gui.session.NotifiedMessage
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -66,9 +68,9 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * raises only its entry's count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
- * the room's notification silently (a replacing notification on libnotify and Android; the AWT tray fallback has no
- * replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on; with it off,
- * the notification is raised silent.
+ * the room's notification silently (Android lists them under each other, libnotify shows the last one; the AWT tray
+ * fallback has no replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on;
+ * with it off, the notification is raised silent.
  *
  * Every message of a room that may notify also goes to [handOver], whatever this device shows itself: on a desktop the
  * core wakes the user's phones for it if they are away. One per running node: [YapSession] starts it.
@@ -178,7 +180,7 @@ class MessageNotifier(
         if (mayNotifyOf(prefs.prefs.value, room)) {
             if (messages.isNotEmpty()) handOver(id, messages.map { it.messageId })
             if (notificationsAllowed(prefs.prefs.value.notifications, watched.value)) {
-                messages.lastOrNull { alertsFor(room, it) }?.let { notify(room, it) }
+                notify(room, messages.filter { alertsFor(room, it) })
             }
         }
         prefs.update { it.copy(alerted = it.alerted + (roomKey(id) to AlertedPosition.of(position))) }
@@ -193,30 +195,45 @@ class MessageNotifier(
                     accounts.value.firstOrNull { it.isLocal }?.let { MentionMatcher.mentionsMe(message.text, it.accountId) } == true
         }
 
-    private suspend fun notify(room: RoomListItem, message: MessageDisplayItem) {
+    private suspend fun notify(room: RoomListItem, messages: List<MessageDisplayItem>) {
         val roomId = room.details.roomId
         val names = accounts.value.associate { it.accountId to it.displayName }
         val roomTitles = rooms.value.associate { it.details.roomId to it.title }
         val references = ReferenceNames(
             names, roomTitles, getString(Res.string.room_unknown_user), getString(Res.string.mention_unknown_room),
         )
-        val text = bodyOf(message, references) ?: return
         val shown = prefs.prefs.value.notifications.messageText
         val withoutText = getString(Res.string.notify_new_message)
-        val sender = names[message.accountId] ?: getString(Res.string.files_unknown_sender)
-        val spaceName = room.details.spaceId?.let { id -> spaces.value.firstOrNull { it.spaceId == id }?.name }
-        val title = spaceName?.let { getString(Res.string.notify_space_room, it, room.title) } ?: room.title
+        val unknownSender = getString(Res.string.files_unknown_sender)
+        val notified = messages.mapNotNull { message ->
+            val text = bodyOf(message, references) ?: return@mapNotNull null
+            NotifiedMessage(
+                sender = names[message.accountId] ?: unknownSender,
+                text = if (shown == MessageTextShown.NEVER) withoutText else text,
+                sentAt = message.timestamp,
+            )
+        }
+        val last = notified.lastOrNull() ?: return
+        val roomName = nameOf(room)
         val now = clock()
-        val last = lastNotifiedAt[roomId]
-        val alert = last == null || now - last >= MESSAGE_BURST_WINDOW
+        val before = lastNotifiedAt[roomId]
+        val alert = before == null || now - before >= MESSAGE_BURST_WINDOW
         lastNotifiedAt[roomId] = now
         raiseNotification(
             sink, sound, prefs.prefs.value.notifications, NotificationKind.MESSAGE, roomId,
-            title = getString(Res.string.notify_title, sender, title),
-            body = if (shown == MessageTextShown.NEVER) withoutText else text,
+            title = roomName?.let { getString(Res.string.notify_title, last.sender, it) } ?: last.sender,
+            body = last.text,
             alert = alert,
             lockedBody = withoutText.takeIf { shown == MessageTextShown.NOT_ON_LOCK_SCREEN },
+            conversation = ConversationContent(roomName, group = room.details.members.size > 2, notified),
         )
+    }
+
+    /** What the notification calls [room]; null for one without a name, whose title only repeats who is in it. */
+    private suspend fun nameOf(room: RoomListItem): String? {
+        if (room.details.name.isBlank()) return null
+        val space = room.details.spaceId?.let { id -> spaces.value.firstOrNull { it.spaceId == id } } ?: return room.title
+        return getString(Res.string.notify_space_room, space.name, room.title)
     }
 
     private suspend fun bodyOf(item: MessageDisplayItem, references: ReferenceNames): String? = when (item) {

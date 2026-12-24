@@ -18,10 +18,12 @@ import org.yapyap.gui.prefs.AlertedPosition
 import org.yapyap.gui.prefs.MessageTextShown
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.session.ConversationContent
 import org.yapyap.gui.session.NotificationContent
 import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
+import org.yapyap.gui.session.NotifiedMessage
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -44,6 +46,7 @@ import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -55,6 +58,7 @@ import kotlin.uuid.Uuid
 class MessageNotifierTest {
     private val me = AccountId("me")
     private val alice = AccountId("alice")
+    private val bob = AccountId("bob")
     private val room =
         RoomDetails(
             RoomId(Uuid.random()),
@@ -154,12 +158,21 @@ class MessageNotifierTest {
     private val sound = RecordingNotificationSound()
     private var now: Duration = Duration.ZERO
 
-    private data class Shown(val roomId: RoomId, val title: String, val body: String, val silent: Boolean, val lockedBody: String?)
+    private data class Shown(
+        val roomId: RoomId,
+        val title: String,
+        val body: String,
+        val silent: Boolean,
+        val lockedBody: String?,
+        val conversation: ConversationContent?,
+    )
 
     private class RecordingNotificationSink : NotificationSink {
         val shown = Channel<Shown>(Channel.UNLIMITED)
         override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
-            shown.trySend(Shown(roomId, content.title, content.body, content.silent, content.lockedBody))
+            shown.trySend(
+                Shown(roomId, content.title, content.body, content.silent, content.lockedBody, content.conversation),
+            )
         }
 
         val cleared = mutableListOf<RoomId>()
@@ -217,7 +230,7 @@ class MessageNotifierTest {
     )
 
     private fun TestScope.start(scope: CoroutineScope = backgroundScope) {
-        val accounts = listOf(account(me, "Me"), account(alice, "Alice"))
+        val accounts = listOf(account(me, "Me"), account(alice, "Alice"), account(bob, "Bob"))
         MessageNotifier(
             scope = scope,
             messaging = messaging,
@@ -239,11 +252,12 @@ class MessageNotifierTest {
         text: String = "hello",
         attachments: List<MessageAttachment> = emptyList(),
         inRoom: RoomDetails = room,
+        from: AccountId = alice,
     ) {
         val id = MessageId(Uuid.random())
         messaging.arrive(
             inRoom.roomId,
-            MessageDisplayItem.Text(id, alice, Instant.fromEpochMilliseconds(0), text, attachments),
+            MessageDisplayItem.Text(id, from, Instant.fromEpochMilliseconds(0), text, attachments),
         )
         runCurrent()
     }
@@ -324,6 +338,35 @@ class MessageNotifierTest {
         deliver(inRoom = spaceRoom)
         val title = nextNotification().title
         assertTrue("Alice" in title && "Club" in title && "Lobby" in title, title)
+    }
+
+    @Test
+    fun message_inRoomWithoutAName_titlesWithTheSenderAlone() = runTest {
+        val unnamed = room.copy(roomId = RoomId(Uuid.random()), name = "")
+        rooms.value += listed(unnamed).copy(title = "Alice")
+        start()
+        deliver(inRoom = unnamed)
+        val shown = nextNotification()
+        assertEquals("Alice", shown.title)
+        assertNull(checkNotNull(shown.conversation).roomName)
+    }
+
+    @Test
+    fun messages_arrivedTogether_areAllListedWithTheirSenders() = runTest {
+        deliver(text = "one")
+        deliver(text = "two", from = bob)
+        start()
+        val shown = nextNotification()
+        assertEquals("two", shown.body)
+        val epoch = Instant.fromEpochMilliseconds(0)
+        assertEquals(
+            ConversationContent(
+                roomName = "General",
+                group = false,
+                messages = listOf(NotifiedMessage("Alice", "one", epoch), NotifiedMessage("Bob", "two", epoch)),
+            ),
+            shown.conversation,
+        )
     }
 
     @Test

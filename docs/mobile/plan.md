@@ -241,7 +241,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
     `backgroundModeChoice()` (Android only).
 - Notifications (L2 shared `AndroidNotifications.kt`): channels `messages` (high), `node` (low, ongoing service),
   `calls` (high, ringtone). IDs in `AndroidNotifications` (`MESSAGE_NOTIFICATION_ID=1`, `CALL_NOTIFICATION_ID=2`,
-  `NODE_NOTIFICATION_ID=3`). One message notification per room (tag=`roomKey`), replaced by next message; tap opens
+  `NODE_NOTIFICATION_ID=3`). One message notification per room (tag=`roomKey`) lists its messages with their senders (`MessagingStyle`;
+  earlier ones are read back from the shown notification, so a dismissed one starts afresh); tap opens
   room via `RoomIntents.open` (`OPEN_ROOM` action + room URI, ignores recents replay). `MessageNotifier` burst:
   first message alerts, messages within **2 s** per room update silently (measured from 2026-12-18 emulator log:
   72 ingested events, synced clusters 12/25/32, max intra-burst gap 0.686 s, next separate 5.38 s+; desktop

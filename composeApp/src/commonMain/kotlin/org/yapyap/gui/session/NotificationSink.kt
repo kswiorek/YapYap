@@ -1,6 +1,7 @@
 package org.yapyap.gui.session
 
 import org.yapyap.protocol.RoomId
+import kotlin.time.Instant
 
 /**
  * Outbound user-visible notification: the platform's own notifications where it has them. The room is the one the
@@ -18,7 +19,10 @@ interface NotificationSink {
     }
 }
 
-/** What a notification is about. A room shows one of each kind at a time; the next one of its kind replaces it. */
+/**
+ * What a notification is about. A room shows one of each kind at a time: the next one of its kind replaces it, or adds
+ * its messages to it where the platform can ([NotificationContent.conversation]).
+ */
 enum class NotificationKind {
     MESSAGE,
     FRIEND_REQUEST,
@@ -34,12 +38,25 @@ enum class NotificationKind {
  *   there too, unless the system hides it.
  * @property silent asks a platform that sounds its own notifications to stay quiet (the desktop plays its sound through
  *   [NotificationSound] instead).
+ * @property conversation the new messages one by one, for a platform that lists them; [title] and [body] are the last
+ *   one's. Null for a notification of anything else.
  */
 data class NotificationContent(
     val title: String,
     val body: String,
     val lockedBody: String? = null,
     val silent: Boolean = false,
+    val conversation: ConversationContent? = null,
 )
+
+/**
+ * The [messages] a notification adds to those its room's notification lists already, oldest first.
+ *
+ * @property roomName null for a room without a name, which goes by who writes in it.
+ * @property group whether more than one other account may write in the room.
+ */
+data class ConversationContent(val roomName: String?, val group: Boolean, val messages: List<NotifiedMessage>)
+
+data class NotifiedMessage(val sender: String, val text: String, val sentAt: Instant)
 
 expect fun platformNotificationSink(): NotificationSink
