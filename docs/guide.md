@@ -101,7 +101,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
 - Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per account
-  only** (`onlineAccounts`); which device carries an account stays inside the router.
+  only** (`onlineAccounts`, which leaves relays out); which device carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).

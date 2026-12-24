@@ -246,10 +246,11 @@ internal fun buildSyncRoutingStack(
     peersByAccount: Map<AccountId, List<PeerId>> = emptyMap(),
     torByPeer: MutableMap<PeerId, TorEndpoint> = mutableMapOf(),
     clock: FakeClock = FakeClock(epochSeconds(10_000L)),
+    relayDevices: Set<PeerId> = emptySet(),
 ): SyncRoutingStack {
     val tor = RecordingTorTransport()
     val webRtc = RecordingWebRtcTransport()
-    val identity = FakeIdentityResolverForRouter(localDevice, peersByAccount, torByPeer)
+    val identity = FakeIdentityResolverForRouter(localDevice, peersByAccount, torByPeer, relayDevices = relayDevices)
     val routerConfig = RouterConfig()
     val ctx = testRoutingContext(
         identity = identity,
