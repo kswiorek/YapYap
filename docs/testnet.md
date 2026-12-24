@@ -118,10 +118,11 @@ time:
 
 ### Seen on the way
 
-- **Open fault:** a message that another desktop holds for Bob can wait after he is back. When his app starts again while
-  the holder's old, dead link to him still looks open, the new link replaces it and nobody is told that he returned, so
-  what is held for him isn't sent until the next link comes up. `BobFrozenTest` fails when it happens, about every second
-  run: a message took 65 to 90 seconds, once with the relay holding it too.
+- A message that another desktop held for Bob could wait after he was back (65 to 90 seconds, in about every second run
+  of `BobFrozenTest`), for two reasons, both fixed. His new link replaced the holder's old, dead one while that still
+  looked open, and nobody was told that he returned. And his WebRTC offer to the holder waited behind one to Alice, who
+  was gone, so the holder kept sending over the dead direct link. Since then all came within 12 seconds of his return
+  in 25 rounds (2026-12-24).
 - Messages of one second are shown in the order of their random ids, on every device and also the sender's: a page is
   sorted by `created_at_epoch_seconds, message_id`.
 - With echo cancellation switched off, a microphone that hears the very tone the speaker plays still arrives almost

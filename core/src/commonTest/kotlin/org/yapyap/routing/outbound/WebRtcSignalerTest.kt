@@ -1,8 +1,10 @@
 package org.yapyap.routing.outbound
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.protocol.AccountId
@@ -30,6 +32,7 @@ import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class WebRtcSignalerTest {
 
@@ -37,6 +40,8 @@ class WebRtcSignalerTest {
         PeerId("signalertestlocalaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     private val remotePeer =
         PeerId("signalertestremoteAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+    private val gonePeer =
+        PeerId("signalertestgoneBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB")
     private val nowSeconds = 10_000L
     private val now = epochSeconds(nowSeconds)
 
@@ -56,8 +61,11 @@ class WebRtcSignalerTest {
                 signingKey = SigningPublicKey(byteArrayOf(1)),
                 encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
             ),
-            peersByAccount = mapOf(AccountId("signaler-account") to listOf(remotePeer)),
-            torByPeer = mutableMapOf(remotePeer to TorEndpoint("peer.onion", 80)),
+            peersByAccount = mapOf(AccountId("signaler-account") to listOf(remotePeer, gonePeer)),
+            torByPeer = mutableMapOf(
+                remotePeer to TorEndpoint("peer.onion", 80),
+                gonePeer to TorEndpoint("gone.onion", 80),
+            ),
         )
         val routerConfig = RouterConfig()
         val ctx = RoutingContext(
@@ -76,10 +84,10 @@ class WebRtcSignalerTest {
         return Setup(tor, webRtc, WebRtcSignaler(ctx, EnvelopeDispatcher(ctx)))
     }
 
-    private fun testSignal(payload: Byte = 7): WebRtcSignal = WebRtcSignal(
+    private fun testSignal(payload: Byte = 7, target: PeerId = remotePeer): WebRtcSignal = WebRtcSignal(
         kind = WebRtcSignalKind.OFFER,
         source = localPeer,
-        target = remotePeer,
+        target = target,
         sourceSession = WebRtcSessionId.next(),
         targetSession = WebRtcSessionId.next(),
         payload = byteArrayOf(payload),
@@ -180,6 +188,22 @@ class WebRtcSignalerTest {
             val (_, torEnvelope) = s.tor.sends.single()
             assertEquals(PacketType.SIGNAL, torEnvelope.packetType)
             assertEquals(remotePeer, torEnvelope.target)
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun runIn_oneTargetsSendHangs_theOtherTargetsSignalGoes() = runBlocking {
+        val s = setup()
+        s.tor.beforeSend = { endpoint, _ -> if (endpoint.onionAddress == "gone.onion") awaitCancellation() }
+        val job = s.signaler.runIn(this)
+        try {
+            yield() // let the signaler subscribe before anything is emitted
+            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false))
+            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(), overSession = false))
+
+            withTimeout(5.seconds) { while (s.tor.sends.none { it.first.onionAddress == "peer.onion" }) yield() }
         } finally {
             job.cancelAndJoin()
         }

@@ -114,10 +114,10 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     `m=` kinds or `a=mid`s do not match the current local offer is ignored as stale instead of failing the session
     with "The order of m-lines in answer doesn't match order in offer" (desktop v0.3.1 call logs, 2026-12-18:
     repeated failures and reconnects around joining a call).
-  - A signal is sent only while its session is live. Signals leave one at a time (`WebRtcSignaler`), so one can
-    wait behind another's Tor dial for that dial's whole budget (60 s). When its turn comes the router asks the
-    transport (`WebRtcTransport.isCurrent`), and one whose session has failed, closed or been replaced since is not
-    sent. A late *first* offer is the one the receiver cannot tell from a live one: it would even make a polite
+  - A signal is sent only while its session is live. A peer's signals leave one at a time (`WebRtcSignaler`), so one
+    can wait behind another's Tor dial for that dial's whole budget (60 s); no peer's wait behind another peer's. When its
+    turn comes the router asks the transport (`WebRtcTransport.isCurrent`), and one whose session has failed, closed or
+    been replaced since is not sent. A late *first* offer is the one the receiver cannot tell from a live one: it would even make a polite
     receiver roll its own live offer back for it (seen in the soak below). A refusal is always sent.
   - Both shapes of the restart gap (below) end in one exchange. A restarted peer refuses the old side's ICE restart,
     and the old side's keeper opens afresh. Or its first offer, from a session newer than the one the old side is

@@ -132,8 +132,8 @@ kept open in the background, and sends only use connections that are already ope
   session the receiver doesn't have, or one it cannot apply, gets a `REFUSAL`, which fails the offerer's session
   at once; a first offer from a newer peer session replaces the session paired with an older one (the peer
   restarted); other signals for a session the receiver doesn't have are dropped. The sender drops them too: the
-  router sends a signal only if `WebRtcTransport.isCurrent` still holds when its turn comes, since signals leave
-  one at a time and one can wait behind another's Tor dial ([`webrtc-health.md`](webrtc-health.md) §1).
+  router sends a signal only if `WebRtcTransport.isCurrent` still holds when its turn comes, since a
+  peer's signals leave one at a time and one can wait behind another's Tor dial ([`webrtc-health.md`](webrtc-health.md) §1).
 - Ktor reports a channel the remote opened only by its `Open` event, so an `Open` for a channel the backend
   does not hold is an inbound one. Each channel's messages wait in Ktor's unbounded receive buffer (never
   dropped) and one reader per channel takes them in order; file channels feed `FileChannelInbox`, which emits

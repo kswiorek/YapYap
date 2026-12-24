@@ -2,15 +2,18 @@ package org.yapyap.routing.outbound
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.PacketType
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -24,35 +27,47 @@ internal class WebRtcSignaler(
     private val ctx: RoutingContext,
     private val dispatcher: EnvelopeDispatcher,
 ) {
-    /** Subscribes to the transport's outbound signals; the router never hand-pumps them. */
+    /**
+     * Subscribes to the transport's outbound signals; the router never hand-pumps them. Each peer's leave in order, in
+     * a coroutine of its own, so that a Tor dial to one that is gone holds up no other peer's.
+     */
     fun runIn(scope: CoroutineScope): Job = scope.launch {
+        val peers = HashMap<PeerId, Channel<OutgoingWebRtcSignal>>()
         ctx.webRtcTransport.outgoingSignals.collect { outgoing ->
-            val signal = outgoing.signal
-            // Signals wait their turn here behind slower ones (a Tor dial runs up to its budget). One whose
-            // session has ended meanwhile would only disturb the peer's current session: a late first offer
-            // would even make a polite peer roll its own live offer back.
-            if (!ctx.webRtcTransport.isCurrent(signal)) {
-                AppLog.debug(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.OUTBOX_DISPATCH_FAILED,
-                    message = "WebRTC signal not sent: its session has ended",
-                    fields = mapOf("kind" to signal.kind, "target" to signal.target, "session" to signal.sourceSession),
-                )
-                return@collect
-            }
-            try {
-                signal(signal, outgoing.overSession)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Ephemeral by design: the session attempt fails and the opener retries.
-                AppLog.debug(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.OUTBOX_DISPATCH_FAILED,
-                    message = "WebRTC signal not sent",
-                    fields = mapOf("target" to signal.target, "error" to e.toString()),
-                )
-            }
+            peers.getOrPut(outgoing.signal.target) {
+                Channel<OutgoingWebRtcSignal>(Channel.UNLIMITED).also { signals ->
+                    launch { for (signal in signals) sendIfCurrent(signal) }
+                }
+            }.trySend(outgoing)
+        }
+    }
+
+    private suspend fun sendIfCurrent(outgoing: OutgoingWebRtcSignal) {
+        val signal = outgoing.signal
+        // Signals wait their turn behind the peer's slower ones (a Tor dial runs up to its budget). One whose
+        // session has ended meanwhile would only disturb the peer's current session: a late first offer
+        // would even make a polite peer roll its own live offer back.
+        if (!ctx.webRtcTransport.isCurrent(signal)) {
+            AppLog.debug(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_DISPATCH_FAILED,
+                message = "WebRTC signal not sent: its session has ended",
+                fields = mapOf("kind" to signal.kind, "target" to signal.target, "session" to signal.sourceSession),
+            )
+            return
+        }
+        try {
+            signal(signal, outgoing.overSession)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Ephemeral by design: the session attempt fails and the opener retries.
+            AppLog.debug(
+                component = LogComponent.ROUTER,
+                event = LogEvent.OUTBOX_DISPATCH_FAILED,
+                message = "WebRTC signal not sent",
+                fields = mapOf("target" to signal.target, "error" to e.toString()),
+            )
         }
     }
 
