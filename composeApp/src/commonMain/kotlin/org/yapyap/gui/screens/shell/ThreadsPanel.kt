@@ -18,13 +18,12 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +34,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Comments
 import compose.icons.fontawesomeicons.solid.Times
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.EmptyState
@@ -48,7 +47,6 @@ import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.prefs.ChatPrefs
-import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.OpenThreadState
 import org.yapyap.gui.state.QuoteCache
@@ -75,9 +73,6 @@ import yapyap.composeapp.generated.resources.threads_no_replies
 import yapyap.composeapp.generated.resources.threads_panel_title
 import yapyap.composeapp.generated.resources.threads_root_unavailable
 import yapyap.composeapp.generated.resources.threads_unnamed
-
-/** How close to the first or last row the list scrolls before the thread loads older or newer messages. */
-private const val LOAD_MORE_THRESHOLD = 3
 
 /**
  * W27: the room's threads, or one open thread with its composer. The open thread's window closes when
@@ -238,6 +233,7 @@ private fun ThreadView(
     modifier: Modifier,
 ) {
     val colors = yapColors
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var composer by remember(open.rootId) { mutableStateOf("") }
     var replyTarget by remember(open.rootId) { mutableStateOf<ReplyTarget?>(null) }
@@ -246,45 +242,30 @@ private fun ThreadView(
     val rows = remember(open.items) { groupItems(open.items) }
     val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
     val rowHeights = remember(open.rootId) { RowHeights() }
+    val pinned = rememberPinnedToEndState(open.rootId)
 
-    // Keyed on the end of the list: a page of older replies prepended by loadOlder must not pull the view down.
-    LaunchedEffect(open.rootId, open.items.lastOrNull()?.messageId, atPresent) {
-        // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
-        if (atPresent && open.scrollTarget == null) listState.scrollToEnd()
-    }
-    // The thread's window loads its page at once, so the target is in the first rows that arrive; when it
-    // is not, the window could not open around it and shows the latest replies instead.
-    LaunchedEffect(open.scrollTarget, rows) {
-        val target = open.scrollTarget ?: return@LaunchedEffect
-        // The root header is list row 0, the replies follow it.
-        val row = when {
-            target == open.rootId -> 0
-            rows.isEmpty() -> return@LaunchedEffect
-            else -> rows.indexOfFirst { group -> group.items.any { it.messageId == target } }
-                .let { if (it >= 0) it + 1 else rows.size }
-        }
-        runGuarded { listState.scrollToItem(row) }
-        controller.scrolled()
-    }
-    LaunchedEffect(listState, open.rootId) {
-        snapshotFlow {
-            Triple(
-                listState.firstVisibleItemIndex,
-                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
-                listState.layoutInfo.totalItemsCount,
-            )
-        }.collectLatest { (first, last, total) ->
-            if (first < LOAD_MORE_THRESHOLD) controller.loadOlder()
-            if (last != null && last >= total - LOAD_MORE_THRESHOLD) controller.loadNewer()
-        }
-    }
-    // Whether the list shows its end, kept from the last scroll: a list that only got shorter still counts.
-    var pinnedToEnd by remember(open.rootId) { mutableStateOf(true) }
-    LaunchedEffect(listState, open.rootId) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { pinnedToEnd = !listState.canScrollForward }
-    }
-    KeepEndOnResize(listState) { pinnedToEnd && atPresent }
+    MessageWindowScrollEffects(
+        listState = listState,
+        rows = rows,
+        atPresent = atPresent,
+        scrollTarget = open.scrollTarget,
+        pinned = pinned,
+        key = open.rootId,
+        followKey = Pair(open.rootId, open.items.lastOrNull()?.messageId),
+        onLoadOlder = controller::loadOlder,
+        onLoadNewer = controller::loadNewer,
+        onScrolled = controller::scrolled,
+        targetRow = { groups, target ->
+            // The root header is list row 0, the replies follow it. When the target is not among the
+            // rows, the window could not open around it and shows the latest replies instead.
+            when {
+                target == open.rootId -> 0
+                groups.isEmpty() -> null
+                else -> groups.indexOfFirst { group -> group.items.any { it.messageId == target } }
+                    .let { if (it >= 0) it + 1 else groups.size }
+            }
+        },
+    )
 
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
     val context = remember(
@@ -319,8 +300,11 @@ private fun ThreadView(
         callbacks = callbacks,
         listState = listState,
         rowHeights = rowHeights,
-        showJumpToPresent = !atPresent,
-        onJumpToPresent = controller::jumpToPresent,
+        showJumpToPresent = !pinned.pinnedToEnd || !atPresent,
+        onJumpToPresent = {
+            pinned.pinnedToEnd = true
+            if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
+        },
         header = {
             Row(
                 Modifier.fillMaxWidth().height(49.dp).padding(start = 4.dp, end = 8.dp),

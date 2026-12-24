@@ -18,14 +18,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import org.yapyap.gui.session.runGuarded
+import kotlinx.coroutines.flow.collectLatest
 import org.yapyap.gui.components.YapScrollbar
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.yapColors
+import org.yapyap.protocol.MessageId
+
+/** How close to the first or last row the list scrolls before it loads older or newer messages. */
+private const val LOAD_MORE_THRESHOLD = 3
 
 /**
  * The message column shared by a room's chat and an open thread: [header], a rule, the message list with
@@ -108,5 +116,73 @@ internal fun KeepEndOnResize(listState: LazyListState, followsEnd: () -> Boolean
     val follows by rememberUpdatedState(followsEnd)
     LaunchedEffect(listState) {
         snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { if (follows()) listState.scrollToEnd() }
+    }
+}
+
+/** Whether a message list is pinned to its end; the view sets it true when it jumps to the present. */
+internal class PinnedToEndState {
+    var pinnedToEnd by mutableStateOf(true)
+}
+
+@Composable
+internal fun rememberPinnedToEndState(key: Any? = Unit): PinnedToEndState = remember(key) { PinnedToEndState() }
+
+private data class WindowScrollSnapshot(
+    val first: Int,
+    val last: Int?,
+    val total: Int,
+    val canScrollForward: Boolean,
+)
+
+/**
+ * The shared scroll/paging effects of a message window (chat and threads): keep the end in view when
+ * pinned and at the present, report the pinned state, load pages near either edge, scroll to a jump
+ * target once its row exists, and keep the end on resize.
+ */
+@Composable
+internal fun MessageWindowScrollEffects(
+    listState: LazyListState,
+    rows: List<ChatGroup>,
+    atPresent: Boolean,
+    scrollTarget: MessageId?,
+    pinned: PinnedToEndState,
+    followKey: Any?,
+    onLoadOlder: () -> Unit,
+    onLoadNewer: () -> Unit,
+    onScrolled: () -> Unit,
+    key: Any? = Unit,
+    followable: Boolean = true,
+    targetRow: (List<ChatGroup>, MessageId) -> Int? = { groups, target ->
+        groups.indexOfFirst { group -> group.items.any { it.messageId == target } }.takeIf { it >= 0 }
+    },
+) {
+    // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
+    LaunchedEffect(followKey, atPresent) {
+        if (pinned.pinnedToEnd && atPresent && scrollTarget == null && followable) listState.scrollToEnd()
+    }
+    LaunchedEffect(listState, key) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            WindowScrollSnapshot(
+                first = listState.firstVisibleItemIndex,
+                last = layout.visibleItemsInfo.lastOrNull()?.index,
+                total = layout.totalItemsCount,
+                canScrollForward = listState.canScrollForward,
+            )
+        }.collectLatest { snapshot ->
+            pinned.pinnedToEnd = !snapshot.canScrollForward
+            if (snapshot.first < LOAD_MORE_THRESHOLD) onLoadOlder()
+            if (pinned.pinnedToEnd || (snapshot.last != null && snapshot.last >= snapshot.total - LOAD_MORE_THRESHOLD)) {
+                onLoadNewer()
+            }
+        }
+    }
+    KeepEndOnResize(listState) { pinned.pinnedToEnd && atPresent }
+    // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
+    LaunchedEffect(scrollTarget, rows) {
+        val target = scrollTarget ?: return@LaunchedEffect
+        val row = targetRow(rows, target) ?: return@LaunchedEffect
+        runGuarded { listState.scrollToItem(row) }
+        onScrolled()
     }
 }

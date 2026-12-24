@@ -101,6 +101,16 @@ internal data class DirectRelationWrite(
     val at: Instant,
 )
 
+/**
+ * Where the held history of a room ends: its [frontier] (`findRoomFrontier`), the [tips], which are the messages no other
+ * held one follows, with orphans and unverified ones but without those that can never be shown, and the parents of held
+ * messages that are [missing].
+ */
+internal data class HeldHistory(val frontier: Set<MessageId>, val tips: List<StoredMessage>, val missing: Set<MessageId>)
+
+/** Ids per render check, well below SQLite's limit of bound parameters. */
+private const val RENDER_CHECK_BATCH = 500
+
 internal interface MessageRepository {
 
     /**
@@ -141,6 +151,9 @@ internal interface MessageRepository {
      * [excluding] and its descendants when that is set.
      */
     suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId? = null): List<StoredMessage>
+
+    /** Where what is held of [roomId] ends, all three read at one moment. */
+    suspend fun findHeldHistory(roomId: RoomId): HeldHistory
 
     /** [messageId] and every stored message descending from it; empty when [messageId] is not stored. */
     suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId>
@@ -232,6 +245,9 @@ internal interface MessageRepository {
      * [renderableMessagesInRoom] — a missing row reads as not renderable.
      */
     suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean
+
+    /** Those of [messageIds] that [isRenderable] holds for. */
+    suspend fun renderableAmong(roomId: RoomId, messageIds: Collection<MessageId>): Set<MessageId>
 
     suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage>
 
@@ -491,6 +507,17 @@ internal class DefaultMessageRepository(
             rows
         }
 
+    override suspend fun findHeldHistory(roomId: RoomId): HeldHistory =
+        withContext(dbDispatcher) {
+            queries.transactionWithResult {
+                HeldHistory(
+                    frontier = queries.selectRoomFrontier(null, roomId).executeAsList().map { it.message_id }.toSet(),
+                    tips = queries.selectHeldTips(roomId).executeAsList().map { it.toRow() },
+                    missing = queries.selectMissingParents(roomId).executeAsList().toSet(),
+                )
+            }
+        }
+
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> =
         withContext(dbDispatcher) {
             queries.selectDescendantsOrSelf(messageId).executeAsList().toSet()
@@ -647,8 +674,12 @@ internal class DefaultMessageRepository(
     }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean =
+        messageId in renderableAmong(roomId, listOf(messageId))
+
+    override suspend fun renderableAmong(roomId: RoomId, messageIds: Collection<MessageId>): Set<MessageId> =
         withContext(dbDispatcher) {
-            queries.selectIsRenderable(roomId, messageId).executeAsOne()
+            messageIds.chunked(RENDER_CHECK_BATCH)
+                .flatMapTo(mutableSetOf()) { queries.selectRenderableAmong(roomId, it).executeAsList() }
         }
 
     override suspend fun hasMessages(roomId: RoomId): Boolean =

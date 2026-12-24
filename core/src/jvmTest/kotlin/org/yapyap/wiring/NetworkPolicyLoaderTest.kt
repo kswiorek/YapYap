@@ -24,6 +24,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,6 +90,38 @@ class NetworkPolicyLoaderTest {
         val harness = Harness(this, store())
         // sweepInterval must stay longer than pingInterval (15m by default).
         harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("maxRelays = 5", "pingInterval = \"1h\"")
+        runCurrent()
+
+        assertEquals(RuntimeConfig().router.maxRelays, harness.store.routerConfig.value.maxRelays)
+        assertIs<NetworkPolicyProblem.Rejected>(harness.loader.status.value.problem)
+    }
+
+    @Test
+    fun policy_retryTimings_landTogether_whateverTheirOrder() = runTest {
+        val harness = Harness(this, store())
+        // Above the default cap of an hour, so it can land only with the longer cap that comes after it.
+        harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy(
+            "candidateRetryDelay = \"2h\"",
+            "candidateMaxRetryDelay = \"4h\"",
+            "pushWakeCallAttemptTimeout = \"3s\"",
+            "ownDeviceGrace = \"20s\"",
+            "initialReliability = 40",
+        )
+        runCurrent()
+
+        val router = harness.store.routerConfig.value
+        assertNull(harness.loader.status.value.problem)
+        assertEquals(2.hours, router.candidateRetryDelay)
+        assertEquals(4.hours, router.candidateMaxRetryDelay)
+        assertEquals(3.seconds, router.pushWakeCallAttemptTimeout)
+        assertEquals(20.seconds, router.ownDeviceGrace)
+        assertEquals(0.4, router.initialReliability)
+    }
+
+    @Test
+    fun policy_declinesKeptForLessThanTheRing_isRejectedWhole() = runTest {
+        val harness = Harness(this, store())
+        harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("ownDeviceDeclinesKept = \"40s\"", "maxRelays = 5")
         runCurrent()
 
         assertEquals(RuntimeConfig().router.maxRelays, harness.store.routerConfig.value.maxRelays)

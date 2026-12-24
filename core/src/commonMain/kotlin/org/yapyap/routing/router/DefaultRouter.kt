@@ -35,12 +35,14 @@ import org.yapyap.routing.inbound.SystemInboundHandler
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.message.MessageService
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
+import org.yapyap.routing.message.port.ReadStateIntake
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.outbound.WebRtcSignaler
+import org.yapyap.routing.own.OwnDeviceService
 import org.yapyap.routing.policy.DefaultRelaySelectionPolicy
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.policy.LinkPreferencePolicy
@@ -48,6 +50,9 @@ import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.presence.PingProvider
 import org.yapyap.routing.presence.PresenceService
+import org.yapyap.routing.push.DefaultPushGatewayService
+import org.yapyap.routing.push.DefaultPushWakes
+import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.FilePullAttemptStore
 import org.yapyap.routing.store.FileSealStore
@@ -57,15 +62,17 @@ import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
 import org.yapyap.routing.store.PeerAvailabilityStore
 import org.yapyap.routing.store.SyncAttemptStore
+import org.yapyap.transport.push.FcmClient
+import org.yapyap.transport.push.WebPushClient
 import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * The routing layer's composition root and lifecycle. Builds the shared kernel (links, outbox,
- * inbound pipeline, policies), the five services, and starts/stops them in dependency order.
+ * inbound pipeline, policies), the five services and the two push components, and starts/stops
+ * them in dependency order.
  * Everything concern-specific lives in its service; everything here serves at least two.
  *
  * Takes the ambient world ([RoutingContext], built by the composition root) plus the stores
@@ -89,6 +96,7 @@ internal class DefaultRouter(
     private val frontierSnapshotProvider: FrontierSnapshotProvider,
     // Where received space offers are stored; null on a node that takes none (headless), which declines them.
     spaceOffers: SpaceOfferIntake?,
+    readStates: ReadStateIntake?,
     // This device's own call presence, sent to a device when a link to it comes up.
     callPresenceSnapshotProvider: CallPresenceSnapshotProvider,
     // File orchestrator ports (content out, content in, request/serve policy).
@@ -100,6 +108,10 @@ internal class DefaultRouter(
     fileTransferStore: FileTransferStore,
     fileIncomingStore: FileIncomingStore,
     filePullAttemptStore: FilePullAttemptStore,
+    // Push (docs/mobile/push-notifications.md): the HTTP senders, and the gateway's secret.
+    fcm: FcmClient,
+    webPush: WebPushClient,
+    pushGatewayCredentials: PushGatewayCredentialsProvider,
 ) : Router {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -213,6 +225,20 @@ internal class DefaultRouter(
         relaySelection = relaySelectionPolicy,
     )
 
+    /** This device as a push provider, for members' wakes and its own. */
+    private val pushGatewayService = DefaultPushGatewayService(ctx, fcm, webPush, pushGatewayCredentials)
+
+    /** Gets phones woken by push for user-visible messages and ringing calls. */
+    private val pushWakes = DefaultPushWakes(
+        ctx = ctx,
+        outbox = outboxProcessor,
+        rows = packetOutbox,
+        ownGateway = pushGatewayService,
+        availability = peerAvailabilityRegistry,
+        linkKeeper = torLinkKeeper,
+        maxIdlePoll = retryLoopMaxIdlePollSeconds,
+    )
+
     private val messageService = MessageService(
         ctx = ctx,
         lifecycle = lifecycle,
@@ -221,11 +247,13 @@ internal class DefaultRouter(
         syncAttemptStore = syncAttemptStore,
         syncProvider = syncPayloadProvider,
         spaceOffers = spaceOffers,
+        readStates = readStates,
         peerPolicy = peerPolicy,
         maxIdlePoll = retryLoopMaxIdlePollSeconds,
         torLinkKeeper = torLinkKeeper,
         webRtcLinkKeeper = webRtcLinkKeeper,
         frontiers = pingProvider.frontiers,
+        pushWakes = pushWakes,
     )
 
     private val bootstrapService = BootstrapService(
@@ -241,6 +269,8 @@ internal class DefaultRouter(
         peerAvailabilityStore = peerAvailabilityStore,
         linkKeepers = listOf(torLinkKeeper, webRtcLinkKeeper),
         pingProvider = pingProvider,
+        syncing = messageService.syncing,
+        delivering = combine(outboxProcessor.awaitingFirstAck, pushWakes.busy) { unconfirmed, waking -> unconfirmed || waking },
     )
 
     private val fileService = FileService(
@@ -272,14 +302,18 @@ internal class DefaultRouter(
         callPresenceSnapshotProvider,
         callHandles,
         CallMediaRouter(ctx, callHandles, webRtcLinkKeeper),
+        pushWakes,
     )
+
+    private val ownDeviceService = OwnDeviceService(ctx, systemSender)
 
     /**
      * The services started once the transports are up, uniformly; those owning outbox traffic
      * are fed outcomes by the tag kinds they declare. Presence is not here: it starts before the
      * transports (see [start]).
      */
-    private val services: List<RouterService> = listOf(messageService, bootstrapService, fileService, callService)
+    private val services: List<RouterService> =
+        listOf(messageService, bootstrapService, fileService, callService, pushWakes, ownDeviceService)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -296,7 +330,7 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService, callService),
+            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGatewayService, ownDeviceService),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,
@@ -323,6 +357,8 @@ internal class DefaultRouter(
     override val presence: Presence get() = presenceService
     override val files: FileCarrier get() = fileService
     override val calls: CallCarrier get() = callService
+    override val push: Push get() = pushWakes
+    override val ownDevices: OwnDevices get() = ownDeviceService
 
     // --- lifecycle ----------------------------------------------------------------------
 
@@ -428,18 +464,19 @@ internal class DefaultRouter(
         handOverUnconfirmedMessages()
         val lastEndpoint = ctx.torTransport.localTorEndpoint
         lifecycle.markStopped()
-        inboundEnvelopeProcessor.stopDispositions()
+        val dispositions = inboundEnvelopeProcessor.stopDispositions()
 
         torLinkKeeper.stop()
         webRtcLinkKeeper.stop()
         pingProvider.stop()
         peerAvailabilityRegistry.stop()
+        ownDeviceService.stopTelling()
         // Bounded: logOff only goes to linked peers, but a stalled stream write
         // must still never burn the shutdown budget (and the UI-thread wait above
         // it) and starve the Tor stop below, orphaning the daemon. Peers expire
         // us via sweep regardless.
         runCatching {
-            withTimeoutOrNull(8.seconds) { pingProvider.logOff() }
+            withTimeoutOrNull(ctx.routerConfig.value.logOffTimeout) { pingProvider.logOff() }
         }
 
         // Best-effort per transport: a failing WebRTC stop must never skip the
@@ -470,6 +507,7 @@ internal class DefaultRouter(
             webRtcLinkKeeperJob,
             outboxRetryJob,
             outboxOutcomeJob,
+            dispositions,
         ).plus(serviceJobs).plus(presenceJobs).forEach { it.cancelAndJoin() }
 
         torIncomingJob = null
@@ -492,10 +530,16 @@ internal class DefaultRouter(
         started = false
     }
 
-    /** First on a stop, while links, their keepers and inbound ACKs still work. */
+    /**
+     * First on a stop, while links, their keepers and inbound ACKs still work: gets what this device alone holds to
+     * relays, and the phones it owes a wake woken. The orchestrator has stopped, so it sends nothing more.
+     */
     private suspend fun handOverUnconfirmedMessages() {
         val finished = try {
-            withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) { outboxProcessor.handOverToRelays() } != null
+            withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) {
+                outboxProcessor.handOverToRelays()
+                pushWakes.awaitAsked()
+            } != null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -511,7 +555,7 @@ internal class DefaultRouter(
             AppLog.info(
                 component = LogComponent.ROUTER,
                 event = LogEvent.OUTBOX_PROCESSED,
-                message = "Stopping with messages no relay has confirmed; they go at the next start",
+                message = "Stopping with messages no relay has confirmed or wakes nobody has answered; they go at the next start",
             )
         }
     }

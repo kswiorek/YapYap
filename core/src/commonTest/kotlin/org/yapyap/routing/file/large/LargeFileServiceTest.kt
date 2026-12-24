@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.LargeFileAbortReason
@@ -19,6 +20,7 @@ import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.file.LargeFileResult
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
@@ -29,10 +31,13 @@ import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeFilePorts
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -44,8 +49,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Focused unit tests for [LargeFileService]: serve gating, block-list checks,
@@ -78,6 +81,9 @@ class LargeFileServiceTest {
 
         override suspend fun getAccountStatus(accountId: AccountId): IdentityStatus? = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
+        override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+        override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+        override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
     }
 
     private class BytePlaintext(
@@ -158,6 +164,7 @@ class LargeFileServiceTest {
         chunkSize: Int = 32 * 1024,
         events: MutableSharedFlow<FileEvent> = MutableSharedFlow(extraBufferCapacity = 64),
         clock: FakeClock = FakeClock(now),
+        userTraffic: UserTraffic = UserTraffic(clock),
     ) = LargeFileService(
         devices = devices,
         transport = transport,
@@ -171,6 +178,7 @@ class LargeFileServiceTest {
             maxSealBytes = 64 * 1024
         ),
         events = events,
+        userTraffic = userTraffic,
         clock = clock,
     )
 
@@ -470,7 +478,9 @@ class LargeFileServiceTest {
     }
 
     @Test
-    fun allPayloads_decodeAsFetchFrames() = runBlocking {
+    fun allPayloads_decodeAsFetchFrames_andCountAsTrafficOnBothSides() = runBlocking {
+        val holderTraffic = UserTraffic(FakeClock(now))
+        val requesterTraffic = UserTraffic(FakeClock(now))
         val aliceTransport = RecordingWebRtcTransport()
         val bobTransport = RecordingWebRtcTransport()
         val data = ByteArray(32 * 1024) { it.toByte() }
@@ -481,6 +491,7 @@ class LargeFileServiceTest {
             aliceTransport,
             BytePlaintext(info, data),
             TestGate(canServe = true),
+            userTraffic = holderTraffic,
         )
         val requesterGate = TestGate(totalBytes = data.size.toLong())
         val requester = service(
@@ -489,6 +500,7 @@ class LargeFileServiceTest {
             bobTransport,
             BytePlaintext(null, ByteArray(0)),
             requesterGate,
+            userTraffic = requesterTraffic,
         )
         val scope = CoroutineScope(SupervisorJob())
         holder.runIn(scope)
@@ -506,6 +518,8 @@ class LargeFileServiceTest {
             }
             assertTrue(aliceTransport.sendEnvelopeCalls.isEmpty())
             assertTrue(bobTransport.sendEnvelopeCalls.isEmpty())
+            assertEquals(now, holderTraffic.lastAt.value)
+            assertEquals(now, requesterTraffic.lastAt.value)
         } finally {
             pumpJob.cancel()
             scope.cancel()

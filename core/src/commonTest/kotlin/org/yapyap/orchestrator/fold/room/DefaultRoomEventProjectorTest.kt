@@ -1,12 +1,12 @@
 package org.yapyap.orchestrator.fold.room
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
@@ -26,6 +26,7 @@ import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.PairRelation
@@ -58,6 +59,7 @@ import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -83,8 +85,10 @@ import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.fileIdOfName
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -196,6 +200,7 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
 }
 
 private class FakeGlobalEventProjector : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     private val _changes = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<IdentityStateChange> = _changes.asSharedFlow()
 
@@ -228,6 +233,7 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
         MutableStateFlow(NetworkPolicySource.Default)
     override suspend fun publishSetNetworkPolicySource(url: String) = error("not used")
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used")
+    override suspend fun publishSetPushTarget(target: PushTarget?) = error("not used")
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error("not used")
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = error("not used")
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit
@@ -236,9 +242,14 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
 private class FakeRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean,
+    ): AccountPushReport {
         sent.add(target to payload)
-        return super.sendMessage(target, payload, audience)
+        return super.sendMessage(target, payload, audience, wakePhones)
     }
 }
 
@@ -465,6 +476,27 @@ class DefaultRoomEventProjectorTest {
         assertEquals(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL), h.seen[0])
         // Regression: the projector writes zero verdicts and zero flags.
         assertEquals(before, h.flagSnapshot())
+    }
+
+    @Test
+    fun admissionOf_afterTheBootSweep_isTheNodeThatMadeTheAccountAMember() = runTest {
+        val h = Harness()
+        val room = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        h.known(ROwner, RMember)
+        val genesis = h.roomEvent(room, ROwner, emptyList(), roomCreated())
+        h.store(genesis)
+        val add = h.roomEvent(room, ROwner, listOf(genesis.messageId), RoomEventPayload.MemberAdd(RMember))
+        h.store(add)
+        val asked = async { h.projector.admissionOf(room, RMember) }
+        runCurrent()
+        assertFalse(asked.isCompleted, "answered before the rooms were folded")
+
+        h.startIn(backgroundScope)
+
+        assertEquals(add.messageId, asked.await())
+        assertEquals(genesis.messageId, h.projector.admissionOf(room, ROwner))
+        assertNull(h.projector.admissionOf(room, RAdmin))
     }
 
     @Test

@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PacketType
@@ -19,6 +20,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -33,7 +35,9 @@ import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeFilePorts
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
@@ -42,6 +46,7 @@ import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.routing.router.outboxProcessorUnderTest
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeClock
@@ -60,8 +65,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 /**
  * Large request path, routing side: the fetch strategy opens a WebRTC
@@ -161,6 +164,9 @@ class LargeFileStrategyTest {
             if (deviceId in map) IdentityStatus.ACTIVE else null
         override suspend fun getAccountStatus(accountId: AccountId) = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId) = null
+        override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+        override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+        override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
     }
 
     private class Fixture(
@@ -264,6 +270,7 @@ class LargeFileStrategyTest {
             routerConfig = configFlow,
             fileLimits = fileLimits,
             events = events,
+            userTraffic = UserTraffic(clock),
             clock = clock,
         )
         val processor = FilePullProcessor(
@@ -291,6 +298,7 @@ class LargeFileStrategyTest {
                 routerConfig = configFlow,
                 fileLimits = fileLimits,
                 events = holderEvents,
+                userTraffic = UserTraffic(clock),
                 clock = clock,
             )
         }

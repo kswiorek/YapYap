@@ -1,9 +1,9 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -23,6 +23,7 @@ import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.FriendService
 import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -32,6 +33,7 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
@@ -45,6 +47,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.routing.router.NodeActivity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -150,7 +153,10 @@ class RoomsControllerTest {
             override val spaces: SpaceService get() = error(UNUSED)
             override val friends = friends
             override val media: Media get() = error(UNUSED)
+            override val push: PushService get() = error(UNUSED)
+            override val hosting: HostingService get() = error(UNUSED)
             override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
+            override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }
@@ -177,27 +183,21 @@ class RoomsControllerTest {
     }
 
     @Test
-    fun items_previewFromOthersNewerThanLastRead_isUnread() = runTest {
-        val messaging = PreviewMessaging(
-            mapOf(roomA.roomId to preview(alice, 200, "hi"), roomB.roomId to preview(me, 200, "mine")),
+    fun items_unread_followsTheCoresReadState() = runTest {
+        val messaging = FakeMessagingService()
+        val message = MessageId(Uuid.random())
+        messaging.arrive(
+            roomA.roomId,
+            MessageDisplayItem.Text(message, alice, Instant.fromEpochMilliseconds(200), "hi", emptyList()),
         )
-        val controller = items(listOf(roomA, roomB), messaging) { prefs ->
-            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomB.roomId) to 0L)) }
-        }
+        val controller = items(listOf(roomA, roomB), messaging)
         awaitItems(controller)
-        val byTitle = controller.items.value.associateBy { it.title }
-        assertTrue(byTitle.getValue("Alpha").unread)
-        assertFalse(byTitle.getValue("Beta").unread)
-    }
+        assertEquals(listOf("Alpha"), controller.items.value.filter { it.unread }.map { it.title })
 
-    @Test
-    fun items_previewAtOrBeforeLastRead_isRead() = runTest {
-        val messaging = PreviewMessaging(mapOf(roomA.roomId to preview(alice, 200, "hi")))
-        val controller = items(listOf(roomA), messaging) { prefs ->
-            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomA.roomId) to 200L)) }
+        messaging.markRead(roomA.roomId)
+        withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { controller.items.first { rows -> rows.none { it.unread } } }
         }
-        awaitItems(controller)
-        assertFalse(controller.items.value.single().unread)
     }
 
     @Test

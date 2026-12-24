@@ -51,7 +51,7 @@ class FileChannelInboxTest {
         val channels = 4
         val perChannel = 10_000
         val seen = List(channels) { mutableListOf<Int>() }
-        val inbox = FileChannelInbox(scope) { frame ->
+        val inbox = FileChannelInbox(scope, MutableStateFlow(WebRtcBackendConfig())) { frame ->
             // A consumer that suspends at random: a launch per message would reorder here.
             if (Random.nextInt(8) == 0) yield()
             seen[frame.channel.label.substringAfterLast('-').toInt()] += indexOf(frame)
@@ -77,7 +77,7 @@ class FileChannelInboxTest {
     fun close_flushesFramesAlreadyReceived_beforeReportingTheChannelGone() = runBlocking {
         val emitted = mutableListOf<Int>()
         val release = CompletableDeferred<Unit>()
-        val inbox = FileChannelInbox(scope) { frame ->
+        val inbox = FileChannelInbox(scope, MutableStateFlow(WebRtcBackendConfig())) { frame ->
             release.await()
             emitted += indexOf(frame)
         }
@@ -99,7 +99,7 @@ class FileChannelInboxTest {
 
     @Test
     fun awaitBufferedBelow_wakesOnTheCallback_andOnClose() = runBlocking {
-        val inbox = FileChannelInbox(scope) { }
+        val inbox = FileChannelInbox(scope, MutableStateFlow(WebRtcBackendConfig())) { }
         inbox.open(channel(0)) { }
         inbox.open(channel(1)) { }
         val live0 = MutableStateFlow(500L)
@@ -133,7 +133,7 @@ class FileChannelInboxTest {
 
     @Test
     fun awaitBufferedBelow_seesADrainNoCallbackReported() = runBlocking {
-        val inbox = FileChannelInbox(scope) { }
+        val inbox = FileChannelInbox(scope, MutableStateFlow(WebRtcBackendConfig())) { }
         inbox.open(channel(0)) { }
         // The buffer drains between the sender's read and its wait, and the low-threshold event (which
         // fires only when the amount crosses its low threshold) never comes: the re-read wakes it.

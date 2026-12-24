@@ -83,6 +83,11 @@ internal data class FoldDevice(
     val signedPreKeyNodeId: MessageId?,
     /** Node carrying the device's offered services: the last valid `SetDeviceServices` in canonical order, or null. */
     val servicesNodeId: MessageId?,
+    /**
+     * The last valid `SetPushTarget` in canonical order, the source of the device's push target at commit, or null
+     * when none applied (it has none).
+     */
+    val pushTargetNodeId: MessageId? = null,
 )
 
 internal data class FoldOutput(
@@ -650,6 +655,16 @@ internal suspend fun replayFold(
                     continue
                 }
                 removeAccount(event.targetAccountId)
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
+            is GlobalEventPayload.SetPushTarget -> {
+                // Same rules as SetDeviceServices. The latest valid one wins, a clearing one included.
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                devices[authorId] = shadowAuthor.copy(pushTargetNodeId = id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

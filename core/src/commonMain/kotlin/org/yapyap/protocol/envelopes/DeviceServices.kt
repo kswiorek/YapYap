@@ -91,9 +91,46 @@ internal sealed interface DeviceService {
         }
     }
 
+    /**
+     * A push provider: it pushes through FCM to the phones registered under the Firebase project [fcm] names, whose
+     * own service-account key or one that project's owner let in never leaves it.
+     */
+    data class PushGateway(
+        val fcm: FcmClientConfig,
+        /** Fields from a newer writer that this version does not know, kept so the entry encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : DeviceService {
+        override val kindWire: Byte = KIND
+
+        override fun encodeBody(): ByteArray {
+            val writer = ByteWriter(64)
+            fcm.encode(writer)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            const val KIND: Byte = 2
+
+            fun decodeBody(body: ByteArray): PushGateway {
+                val reader = ByteReader(body)
+                val fcm = FcmClientConfig.decode(reader)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return PushGateway(fcm, unknownExtensions)
+            }
+        }
+    }
+
     /** A service of a kind this version does not know: stored and re-encoded verbatim, ignored by readers. */
     class Unknown(override val kindWire: Byte, body: ByteArray) : DeviceService {
         private val body: ByteArray = body.copyOf()
+
+        init {
+            require(kindWire != IceServer.KIND && kindWire != PushGateway.KIND) {
+                "kind $kindWire is a known device service kind"
+            }
+        }
 
         override fun encodeBody(): ByteArray = body.copyOf()
 
@@ -109,9 +146,14 @@ internal sealed interface DeviceService {
         const val MAX_SERVICES: Int = 16
         const val MAX_BODY_BYTES: Int = 4096
 
+        /** The push-gateway entry of [services], or null when the device offers none. */
+        fun pushGatewayIn(services: List<DeviceService>): PushGateway? =
+            services.filterIsInstance<PushGateway>().firstOrNull()
+
         /** One service from its [kindWire] and [body], as stored or carried. */
         fun decode(kindWire: Byte, body: ByteArray): DeviceService = when (kindWire) {
             IceServer.KIND -> IceServer.decodeBody(body)
+            PushGateway.KIND -> PushGateway.decodeBody(body)
             else -> Unknown(kindWire, body)
         }
 

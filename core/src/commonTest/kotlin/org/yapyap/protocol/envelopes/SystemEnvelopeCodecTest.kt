@@ -1,20 +1,23 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.uuid.Uuid
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 class SystemEnvelopeCodecTest {
 
@@ -239,6 +242,66 @@ class SystemEnvelopeCodecTest {
         assertTrue(SystemPayload.decode(ping) is SystemPayload.Ping)
         val logOff = SystemPayload.LogOff.encode()
         assertTrue(SystemPayload.decode(logOff) is SystemPayload.LogOff)
+        val wake = SystemPayload.PushWake(PeerId("phone")).encode()
+        assertTrue(SystemPayload.decode(wake) is SystemPayload.PushWake)
+    }
+
+    @Test
+    fun systemPayload_pushWake_withAndWithoutSealedPayload_roundTrip() {
+        for (original in listOf(
+            SystemPayload.PushWake(PeerId("phone")),
+            SystemPayload.PushWake(
+                PeerId("phone"),
+                ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES) { 3 },
+            ),
+        )) {
+            val decoded = SystemPayload.decode(original.encode())
+
+            assertEquals(original, decoded)
+            assertEquals(SystemEnvelopeKind.PUSH_WAKE, decoded.kind)
+            assertContentEquals(original.encode(), decoded.encode())
+        }
+    }
+
+    @Test
+    fun systemPayload_pushWake_emptyOrOverBoundSealedPayload_refused() {
+        assertFailsWith<IllegalArgumentException> {
+            SystemPayload.PushWake(PeerId("phone"), ByteArray(0))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            SystemPayload.PushWake(
+                PeerId("phone"),
+                ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1),
+            )
+        }
+        val writer = ByteWriter(MAX_PUSH_SEALED_PAYLOAD_BYTES + 32)
+        writer.writeByte(SystemEnvelopeKind.PUSH_WAKE.wireValue)
+        writer.writePeerId(PeerId("phone"))
+        writer.writeNullableByteArray(ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1))
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(writer.toByteArray()) }
+    }
+
+    @Test
+    fun systemPayload_pushWake_decode_rejectsTrailingBytes() {
+        val encoded = SystemPayload.PushWake(PeerId("phone")).encode()
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
+    }
+
+    @Test
+    fun systemPayload_ownDeviceState_roundTrip() {
+        for (state in listOf(
+            SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()),
+            SystemPayload.OwnDeviceState(active = false, declinedCalls = List(3) { RoomId(Uuid.random()) }.toSet()),
+        )) {
+            assertEquals<SystemPayload>(state, SystemPayload.decode(state.encode()))
+        }
+    }
+
+    @Test
+    fun systemPayload_ownDeviceState_decode_rejectsTrailingBytesAndAnUnknownFlag() {
+        val encoded = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()).encode()
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded.copyOf().also { it[1] = 2 }) }
     }
 
     @Test

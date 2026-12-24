@@ -1,13 +1,12 @@
 package org.yapyap.orchestrator.runtime.identity
 
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -15,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.protocol.AccountId
@@ -31,6 +31,7 @@ import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -58,6 +59,7 @@ private class FakeRouter : NoopPresence() {
 }
 
 private class FakeProjector : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     val stateChangesFlow = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<IdentityStateChange> = stateChangesFlow
     override fun start(scope: CoroutineScope) = Unit
@@ -82,6 +84,7 @@ private class FakeProjector : GlobalEventProjector {
         MutableStateFlow(NetworkPolicySource.Default)
     override suspend fun publishSetNetworkPolicySource(url: String) = Unit
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
+    override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit

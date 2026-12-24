@@ -22,9 +22,13 @@ import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
+import org.yapyap.orchestrator.hosting.HostedServicesStore
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.push.PhoneHandover
+import org.yapyap.orchestrator.push.PushGatewayKeys
+import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
@@ -40,12 +44,16 @@ import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.DefaultFriendService
 import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.hosting.DefaultHostingService
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.DefaultIdentityService
 import org.yapyap.orchestrator.runtime.identity.IdentityService
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.onboarding.DefaultOnboardingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.DefaultPushService
+import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.DefaultRoomService
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
@@ -65,7 +73,10 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.MessageCarrier
+import org.yapyap.routing.router.NodeActivity
+import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.Presence
+import org.yapyap.routing.router.Push
 import kotlin.time.Clock
 
 public interface OrchestratorRuntime {
@@ -99,17 +110,26 @@ public interface OrchestratorRuntime {
     /** Friends, friend requests and blocks. */
     public val friends: FriendService
 
+    /** Push wakes: the network's push gateways, where this device is woken, and what its own gateway forwarded. */
+    public val push: PushService
+
+    /** The services this device hosts for the network: a TURN server, a push gateway. */
+    public val hosting: HostingService
+
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
 
     /** The release newer than this build, once the feed names one; null while there is none or updates are the store's. */
     public val updates: StateFlow<AvailableUpdate?>
+
+    /** What the node is busy with, for a shell that stops it once it is idle. */
+    public val activity: StateFlow<NodeActivity>
     // sync added in a later sprint
 }
 
 internal class DefaultOrchestratorRuntime(
     dagEngine: DagEngine,
-    messageCarrier: MessageCarrier,
+    private val messageCarrier: MessageCarrier,
     bootstrapCarrier: BootstrapCarrier,
     presence: Presence,
     callCarrier: CallCarrier,
@@ -124,7 +144,7 @@ internal class DefaultOrchestratorRuntime(
     localIdentity: LocalIdentity,
     maxTextMessageBytes: Int,
     maxContentBytes: Int,
-    orchestratorConfig: StateFlow<OrchestratorConfig>,
+    private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     userSettings: UserSettings,
     networkPolicy: StateFlow<NetworkPolicyStatus>,
     override val updates: StateFlow<AvailableUpdate?>,
@@ -148,7 +168,14 @@ internal class DefaultOrchestratorRuntime(
     fileAccess: FileAccess,
     metadata: MetadataReader,
     smallFileMaxBytes: StateFlow<Long>,
+    hostedServices: HostedServicesStore,
+    pushGatewayKeys: PushGatewayKeys,
+    pushWakes: Push,
+    ownDevices: OwnDevices,
+    readTracker: ReadTracker,
 ) : OrchestratorRuntime {
+
+    override val activity: StateFlow<NodeActivity> = presence.activity
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
 
@@ -158,6 +185,7 @@ internal class DefaultOrchestratorRuntime(
 
     override val calls = DefaultCallService(
         callCarrier = callCarrier,
+        ownDevices = ownDevices,
         media = callMedia,
         log = callLog,
         localCallState = localCallState,
@@ -185,6 +213,7 @@ internal class DefaultOrchestratorRuntime(
         outgoingAttachments = outgoingAttachments,
         localCallNodes = callLog.appended,
         roomEvents = roomEventProjector,
+        readTracker = readTracker,
     )
 
     override val files = DefaultFileTransferService(
@@ -301,6 +330,19 @@ internal class DefaultOrchestratorRuntime(
         onboardingState = onboardingProvider.state,
     )
 
+    // Views off the committed services and targets (re-read on fold events) and the router's gateway stats.
+    override val push = DefaultPushService(
+        identityReader = identityReader,
+        projector = globalEventProjector,
+        localIdentity = localIdentity,
+        onboardingState = onboardingProvider.state,
+        push = pushWakes,
+        ownDevices = ownDevices,
+        phoneHandover = PhoneHandover(ownDevices, pushWakes, readTracker, orchestratorConfig),
+    )
+
+    override val hosting = DefaultHostingService(hostedServices, pushGatewayKeys)
+
     // Read-only roster: rows + router presence + fold events.
     override val identity = DefaultIdentityService(
         identityReader = identityReader,
@@ -321,10 +363,13 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.start(scope)
         spaces.start(scope)
         friends.start(scope)
+        push.start(scope)
+        hosting.start(scope)
     }
 
     suspend fun stop() {
         calls.stop()
+        push.stop()
         messaging.stop()
         rooms.stop()
         admin.stop()

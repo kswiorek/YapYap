@@ -45,6 +45,8 @@ import kotlin.time.Duration.Companion.seconds
  */
 internal class LoopbackTorBackend(
     private val config: StateFlow<TorBackendConfig>,
+    /** How long one dial of a local peer may take. */
+    private val dialTimeout: Duration = 10.seconds,
 ) : TorBackend {
 
     private val incomingFlow = MutableSharedFlow<TorIncomingFrame>(
@@ -141,7 +143,7 @@ internal class LoopbackTorBackend(
         try {
             // Fail fast by design: a dead peer in dev should surface immediately,
             // not stall like the real backend's multi-minute SOCKS retry loop.
-            return withTimeout(DIAL_TIMEOUT) {
+            return withTimeout(dialTimeout) {
                 // No socket timeout: an open session is legitimately idle between keepalives.
                 val socket = aSocket(selector).tcp().connect(LOOPBACK_HOST, targetPort)
                 try {
@@ -182,7 +184,6 @@ internal class LoopbackTorBackend(
 
     companion object {
         const val LOOPBACK_HOST: String = "127.0.0.1"
-        private val DIAL_TIMEOUT = 10.seconds
 
         private val LOOPBACK_ADDRESS = Regex("^loopback-(\\d{1,5})\\.onion$")
 

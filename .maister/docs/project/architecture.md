@@ -40,10 +40,22 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
   modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
-  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in
-  either mode as a `microphone` service too; `BootReceiver`; `CallDeclineReceiver`, a ringing call's Decline;
-  `YapTelecomService`, the self-managed `ConnectionService`; `QrScanActivity`, the CameraX invite scanner; the
-  periodic mode's `SyncWorker` and `LingerWorker`, which `BackgroundRunner` schedules). Each entry point builds its
+  (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in every
+  mode as a `microphone` service too; `BootReceiver`;
+  `CallDeclineReceiver`, a ringing call's Decline; `YapTelecomService`, the self-managed `ConnectionService`;
+  `QrScanActivity`, the CameraX invite scanner; the periodic and push modes' `SyncWorker` and `LingerWorker`, and
+  `PushWakeWorker`, a push wake's expedited run, which `BackgroundRunner` schedules
+  through `AndroidBackgroundPlatform`; `YapUnifiedPushService`, a UnifiedPush distributor's wakes and endpoints).
+  Off screen a run lasts until `IdleTimer` finds the node idle, from the runtime's `NodeActivity`.
+  `BackgroundRunner` is host-tested through two ports, `BackgroundNode` (the session) and
+  `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/mobile/push-notifications.md`)
+  keeps this device's push target in step with `OrchestratorRuntime.push.gateways`, the push prefs and what FCM and
+  the distributor gave the app. Its settings (P8) are the Notifications pane's `PushWakeRows`, an `expect`
+  composable whose Android actual reads the manager (the desktop and iOS draw nothing); what a desktop
+  hosts is Settings → Services (`ServicesPane`, `ServicesController`, in common code), each gated on
+  `Capabilities` (`pushNotifications`, `hostsServices`). `YapYapApplication` is abstract: each of `androidApp`'s `play` and `foss` flavors
+  subclasses it as `FlavorApplication` with its FCM bridge (`PlayFcmBridge` and `YapFirebaseMessagingService` in
+  `androidApp/src/play`; none in foss). Each entry point builds its
   platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
   `YapSession`; on Android that is `YapYapApplication`, so the session outlives every activity
 - **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src`, `androidApp/src` and `headless/src`)
@@ -68,26 +80,35 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/`
-- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 8 services (messaging, config,
-  onboarding, identity, rooms, files, admin, account); `DagEngine` keeps per-room DAGs (all messages flow through them);
+- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 15 services (messaging, config, updates,
+  onboarding, identity, rooms, files, admin, account, calls, spaces, friends, push, hosting, media); `DagEngine` keeps per-room
+  DAGs (all messages flow through them);
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
-  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows
+  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `hosting/` is what this
+  device runs for the network (a TURN server, a push gateway), read from `services.toml` and published by
+  `DeviceServicesPublisher`; `push/` hands messages over to the user's phones when they are away (`PhoneHandover`); `read/` keeps what the
+  account has read, shared between its devices
 - **Key files**: `OrchestratorRuntime.kt`, `DagEngine.kt`, `fold/`, `pipeline/`, `onboarding/`, `sync/`, `runtime/`
 
 ### Router (`org.yapyap.routing.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/routing/`
-- **Purpose**: device-level delivery. Router = lifecycle + 4 carriers (messages, bootstrap, presence, files);
+- **Purpose**: device-level delivery. Router = lifecycle + one service per concern (messages, bootstrap, presence,
+  files, calls, `push`: waking phones and this device's gateway stats, and `ownDevices`);
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
-  request/retry/payload
+  request/retry/payload; `push/` wakes offline devices by push (`PushWakes`, on the candidate loop syncs and files
+  use) and, as a gateway, forwards wakes to FCM or WebPush (`PushGatewayService`); `own/` tells the account's own
+  devices whether the user is active and which calls they declined
 - **Key files**: `Router.kt`, `outbound/`, `inbound/`, `sync/`, `DefaultRouter.kt`
 
 ### Transports (`org.yapyap.transport.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/transport/`
 - **Purpose**: `SessionTransport<K>` implementations — Tor (long-lived streams via kmp-tor) and WebRTC (data channels
-  via the Ktor WebRTC client, signaling over Tor)
+  via the Ktor WebRTC client, signaling over Tor). Beside them, the push senders (`transport/push`: `FcmClient` for
+  FCM HTTP v1, `WebPushClient` for WebPush with RFC 8291 encryption, to public addresses only), which post one wake per call over
+  Ktor's HTTP client; the router's push engine (`routing/push`) uses them
 
 ### Protocol (`org.yapyap.protocol.*`)
 
@@ -136,7 +157,9 @@ append.
 
 **Delivery model**: effectively-once rests on the **pull path** — pings advertise DAG frontiers, peers issue sync
 requests and pull missing messages; the push path is a latency optimization. ACK happens only after successful
-decrypt-and-handle; DEFER is silent (never NACKed).
+decrypt-and-handle; DEFER is silent (never NACKed). A push wake is one more latency optimization on top: it carries
+no content and only boots a sleeping phone to pull, so a lost wake is made up by the periodic sync
+(`docs/guide.md` §6).
 
 ## External Integrations
 
@@ -146,6 +169,10 @@ decrypt-and-handle; DEFER is silent (never NACKed).
   DB master key and key store
 - **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
   encrypted at-rest storage
+- **Push services** (optional, `docs/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push
+  gateway with a Firebase project, and WebPush endpoints of UnifiedPush distributors (ntfy, Sunup and others), posted
+  by any linked desktop or relay. Both carry only a wake marker; nothing depends on
+  them (`.maister/docs/standards/global/design-constraints.md`)
 
 ## Database Schema
 

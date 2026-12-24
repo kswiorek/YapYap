@@ -137,18 +137,18 @@ BinaryEnvelope v2
 
 ## 4. Families
 
-| Family    | Kind                             | Routing header                                                                   | Content                                     |
-|-----------|----------------------------------|----------------------------------------------------------------------------------|---------------------------------------------|
-| MESSAGE   | DAG node, sync request           | `origin`, `finalTarget`                                                          | `RATCHET` (origin → final target)           |
-| SIGNAL    | WebRTC signaling                 | `kind`, `sourceSession`, `targetSession` (optional), extensions (optional)       | `RATCHET`                                   |
-| SYSTEM    | ACK, NACK, typing, ping, log-off | `kind` and its fields (as today's payloads)                                      | empty                                       |
-| BOOTSTRAP | intro, recovery, …               | today's bootstrap header (scheme, id); bound as AAD as today                     | today's bootstrap payload                   |
-| FILE      | OFFER                            | `kind`, `transferId`, `origin`, `finalTarget`, `chunkSize`, `byteFrom`, `byteTo` | the seal: `RATCHET` (origin → final target) |
-| FILE      | CHUNK                            | `kind`, `transferId`, `chunkIndex`                                               | `CHUNK_AEAD`                                |
-| FILE      | ACK                              | `kind`, `transferId`, `highestContiguousIndex`, `missingRanges` (capped)         | empty                                       |
-| FILE      | CANCEL                           | `kind`, `transferId`, `reason`                                                   | empty                                       |
-| FILE      | COMPLETE                         | `kind`, `sealId`                                                                 | empty                                       |
-| FILE      | REQUEST                          | `kind`                                                                           | `RATCHET`: `fileId`, held coverage          |
+| Family    | Kind                                                       | Routing header                                                                   | Content                                     |
+|-----------|------------------------------------------------------------|----------------------------------------------------------------------------------|---------------------------------------------|
+| MESSAGE   | DAG node, sync request                                     | `origin`, `finalTarget`                                                          | `RATCHET` (origin → final target)           |
+| SIGNAL    | WebRTC signaling                                           | `kind`, `sourceSession`, `targetSession` (optional), extensions (optional)       | `RATCHET`                                   |
+| SYSTEM    | ACK, NACK, typing, ping, log-off, call presence, push wake, own-device state | `kind` and its fields (as today's payloads)                                      | empty                                       |
+| BOOTSTRAP | intro, recovery, …                                         | today's bootstrap header (scheme, id); bound as AAD as today                     | today's bootstrap payload                   |
+| FILE      | OFFER                                                      | `kind`, `transferId`, `origin`, `finalTarget`, `chunkSize`, `byteFrom`, `byteTo` | the seal: `RATCHET` (origin → final target) |
+| FILE      | CHUNK                                                      | `kind`, `transferId`, `chunkIndex`                                               | `CHUNK_AEAD`                                |
+| FILE      | ACK                                                        | `kind`, `transferId`, `highestContiguousIndex`, `missingRanges` (capped)         | empty                                       |
+| FILE      | CANCEL                                                     | `kind`, `transferId`, `reason`                                                   | empty                                       |
+| FILE      | COMPLETE                                                   | `kind`, `sealId`                                                                 | empty                                       |
+| FILE      | REQUEST                                                    | `kind`                                                                           | `RATCHET`: `fileId`, held coverage          |
 
 - MESSAGE: for a direct send `origin == source` and `finalTarget == target`; the fields are still
   written, so direct and relayed packets have one shape. `messageEnvelopeId` goes: the DAG id lives in

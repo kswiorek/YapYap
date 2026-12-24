@@ -344,9 +344,10 @@ class DefaultSyncCoordinatorTest {
     fun inserted_targetArrives_deletesSync() = runTest {
         val coordinator = buildCoordinator()
         val target = textMsg(roomId, prevIds = emptyList())
+        val targetSync = SyncId(Uuid.random())
         val other = textMsg(roomId, prevIds = emptyList())
         pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = roomId,
+            syncId = targetSync, roomId = roomId,
             targetMessageId = target.messageId,
             candidateAccounts = listOf(remoteAccount),
         )
@@ -364,6 +365,7 @@ class DefaultSyncCoordinatorTest {
         val rows = pendingRepo.all()
         assertEquals(1, rows.size)
         assertEquals(other.messageId, rows.single().targetMessageId)
+        assertEquals(listOf(targetSync), router.ended)
         coordinator.stop()
     }
 

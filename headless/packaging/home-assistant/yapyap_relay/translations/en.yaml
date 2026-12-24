@@ -16,3 +16,13 @@ configuration:
   turn_password:
     name: TURN password
     description: The password the TURN server expects. Every member of the network can read it.
+  firebase_google_services:
+    name: Firebase app file (google-services.json)
+    description: >-
+      To wake phones through Firebase: the whole content of the google-services.json file of your Firebase project's
+      Android app. Every member of the network can read the identifiers in it.
+  firebase_service_account:
+    name: Firebase service account key
+    description: >-
+      The whole content of the private key file (JSON) of the project's service account. It is a secret and stays on
+      this relay.

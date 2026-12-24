@@ -36,13 +36,14 @@ import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VideoSubscription
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.JoinResult
-import org.yapyap.orchestrator.runtime.call.PublishResult
+import org.yapyap.orchestrator.runtime.call.JoinRefusal
+import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
@@ -87,9 +88,9 @@ class CallControllerTest {
 
         val joins = mutableListOf<RoomId>()
 
-        override suspend fun join(roomId: RoomId): JoinResult {
+        override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
             joins += roomId
-            return JoinResult.Joined
+            return Outcome.Published
         }
 
         override suspend fun leave() = error(UNUSED)
@@ -103,9 +104,9 @@ class CallControllerTest {
         /** Every watch change as (account, kind, on), in order. */
         val watches = mutableListOf<Triple<AccountId, SourceKind, Boolean>>()
 
-        override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
+        override suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal> {
             publishes += kind to source
-            return PublishResult.Published
+            return Outcome.Published
         }
 
         override suspend fun unpublish(kind: SourceKind) {

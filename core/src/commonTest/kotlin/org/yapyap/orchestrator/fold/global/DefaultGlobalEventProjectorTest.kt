@@ -38,11 +38,14 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.accountSignedDeviceBindingBytes
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
@@ -55,6 +58,7 @@ import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
@@ -80,7 +84,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.DeviceRole
 
 private class TestAccount(
     val accountId: AccountId,
@@ -292,12 +295,20 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 private class RecordingProjectorRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean,
+    ): AccountPushReport {
         sent.add(target to payload)
         return AccountPushReport(devicesTotal = 0, devicesQueued = 0, devicesDeferred = 0, devicesFailed = 0)
     }
@@ -498,6 +509,21 @@ class DefaultGlobalEventProjectorTest {
         for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
             assertEquals(VerificationState.VERIFIED, row.verificationState)
         }
+    }
+
+    @Test
+    fun deviceAddedAt_isTheTimeOfItsAddDevice() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        runCurrent()
+        assertNull(h.projector.deviceAddedAt(h.oldPhone.deviceId))
+
+        h.genesis()
+        runCurrent()
+
+        val added = h.messageRepo.findAllInRoom(RoomId.GLOBAL).map { it.payload as DagPayload.GlobalEvent }
+            .single { it.decodeEvent() is GlobalEventPayload.AddDevice }
+        assertEquals(added.createdAt, h.projector.deviceAddedAt(h.oldPhone.deviceId))
     }
 
     @Test
@@ -2950,6 +2976,246 @@ class DefaultGlobalEventProjectorTest {
             1,
             h.messageRepo.findAllInRoom(RoomId.GLOBAL).count {
                 (it.payload as? DagPayload.GlobalEvent)?.decodeEvent() is GlobalEventPayload.UpdateAccountMetadata
+            },
+        )
+    }
+
+    private fun pushGateway(projectId: String = "yapyap-push"): DeviceService.PushGateway =
+        DeviceService.PushGateway(FcmClientConfig(projectId, "1:2:android:3", "api-key", "2"))
+
+    /** An entry from a newer writer: kind 2 is reserved for ICE servers, which this version does not read. */
+    private fun unknownEntry(): DeviceService = DeviceService.Unknown(77, byteArrayOf(7, 7))
+
+    /** Stores [event] in [h] as a node the genesis device authored elsewhere, as ingest would. */
+    private suspend fun storeFromGenesisDevice(h: Harness, event: GlobalEventPayload, at: Long): MessageId {
+        val node = globalNode(h.crypto, h.oldPhone, h.frontier(), epochSeconds(at), event)
+        h.store(node)
+        return node.messageId
+    }
+
+    @Test
+    fun publishSetDeviceServices_gateway_commitsItAndEmitsDeviceServicesChanged() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        h.tickTo(11_000L)
+        h.projector.publishSetDeviceServices(listOf(pushGateway()))
+        runCurrent()
+
+        val device = h.oldPhone.deviceId
+        assertEquals(mapOf(device to listOf<DeviceService>(pushGateway())), h.identityRepo.getActiveDeviceServices())
+        assertEquals(
+            listOf(IdentityStateChange.DeviceServicesChanged(device)),
+            h.seen.filterIsInstance<IdentityStateChange.DeviceServicesChanged>(),
+        )
+    }
+
+    @Test
+    fun publishSetDeviceServices_emptyListAfterAGateway_withdrawsIt() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        h.projector.publishSetDeviceServices(listOf(pushGateway()))
+        runCurrent()
+
+        h.tickTo(12_000L)
+        h.projector.publishSetDeviceServices(emptyList())
+        runCurrent()
+
+        assertTrue(h.identityRepo.getActiveDeviceServices().isEmpty())
+        assertEquals(2, h.seen.count { it is IdentityStateChange.DeviceServicesChanged })
+    }
+
+    @Test
+    fun commit_unknownServiceKindBesideAGateway_commitsBoth() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val node = storeFromGenesisDevice(
+            h,
+            GlobalEventPayload.SetDeviceServices(listOf(pushGateway(), unknownEntry())),
+            at = 11_000L,
+        )
+        runCurrent()
+
+        assertEquals(VerificationState.VERIFIED, h.verdictOf(node))
+        assertEquals(
+            mapOf(h.oldPhone.deviceId to listOf(pushGateway(), unknownEntry())),
+            h.identityRepo.getActiveDeviceServices(),
+        )
+    }
+
+    @Test
+    fun commit_newerListWithoutTheGateway_withdrawsIt() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        h.projector.publishSetDeviceServices(listOf(pushGateway()))
+        runCurrent()
+
+        storeFromGenesisDevice(h, GlobalEventPayload.SetDeviceServices(listOf(unknownEntry())), at = 12_000L)
+        runCurrent()
+
+        assertEquals(
+            mapOf(h.oldPhone.deviceId to listOf(unknownEntry())),
+            h.identityRepo.getActiveDeviceServices(),
+        )
+    }
+
+    @Test
+    fun publishSetDeviceServices_unknownKind_isRefusedAndAppendsNothing() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val stored = h.messageRepo.findAllInRoom(RoomId.GLOBAL).size
+
+        assertFailsWith<IllegalArgumentException> {
+            h.projector.publishSetDeviceServices(listOf(pushGateway(), unknownEntry()))
+        }
+
+        assertEquals(stored, h.messageRepo.findAllInRoom(RoomId.GLOBAL).size)
+    }
+
+    @Test
+    fun publishSetPushTarget_fcm_commitsItAndEmitsPushTargetChanged() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val target = PushTarget.Fcm("project", "fcm-token")
+        h.tickTo(11_000L)
+        h.projector.publishSetPushTarget(target)
+        runCurrent()
+
+        assertEquals(target, h.identityRepo.getPushTarget(h.oldPhone.deviceId))
+        assertEquals(
+            listOf(IdentityStateChange.PushTargetChanged(h.oldPhone.deviceId)),
+            h.seen.filterIsInstance<IdentityStateChange.PushTargetChanged>(),
+        )
+    }
+
+    @Test
+    fun publishSetPushTarget_null_clearsTheTarget() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
+        runCurrent()
+
+        h.tickTo(12_000L)
+        h.projector.publishSetPushTarget(null)
+        runCurrent()
+
+        assertNull(h.identityRepo.getPushTarget(h.oldPhone.deviceId))
+        assertEquals(2, h.seen.count { it is IdentityStateChange.PushTargetChanged })
+    }
+
+    @Test
+    fun commit_pushTargetOfUnknownKindAfterATarget_leavesNoTarget() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
+        runCurrent()
+
+        val node = storeFromGenesisDevice(
+            h,
+            GlobalEventPayload.SetPushTarget(PushTarget.Unknown(9, byteArrayOf(1, 2))),
+            at = 12_000L,
+        )
+        runCurrent()
+
+        assertEquals(VerificationState.VERIFIED, h.verdictOf(node))
+        assertNull(h.identityRepo.getPushTarget(h.oldPhone.deviceId))
+    }
+
+    @Test
+    fun publishSetPushTarget_unknownKind_isRefusedAndAppendsNothing() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val stored = h.messageRepo.findAllInRoom(RoomId.GLOBAL).size
+
+        assertFailsWith<IllegalArgumentException> {
+            h.projector.publishSetPushTarget(PushTarget.Unknown(9, byteArrayOf(1, 2)))
+        }
+
+        assertEquals(stored, h.messageRepo.findAllInRoom(RoomId.GLOBAL).size)
+    }
+
+    @Test
+    fun commit_bannedDevice_clearsItsServicesAndPushTargetAndEmitsBothChanges() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.tickTo(11_000L)
+        val (_, member) = h.sponsoredMember("member")
+        runCurrent()
+        h.become(member, admin = false)
+        h.tickTo(12_000L)
+        h.projector.publishSetDeviceServices(listOf(pushGateway()))
+        h.projector.publishSetPushTarget(PushTarget.Fcm("project", "fcm-token"))
+        runCurrent()
+        assertTrue(member.deviceId in h.identityRepo.getActiveDeviceServices())
+        assertNotNull(h.identityRepo.getPushTarget(member.deviceId))
+        h.seen.clear()
+
+        h.become(h.oldPhone, admin = true)
+        h.tickTo(13_000L)
+        h.projector.publishRemoveDevice(member.deviceId)
+        runCurrent()
+
+        assertEquals(IdentityStatus.BANNED, h.identityRepo.getDeviceStatus(member.deviceId))
+        assertNull(h.identityRepo.getPushTarget(member.deviceId))
+        assertTrue(member.deviceId !in h.identityRepo.getActiveDeviceServices())
+        assertContains(h.seen, IdentityStateChange.DeviceRemoved(member.deviceId))
+        assertContains(h.seen, IdentityStateChange.DeviceServicesChanged(member.deviceId))
+        assertContains(h.seen, IdentityStateChange.PushTargetChanged(member.deviceId))
+    }
+
+    @Test
+    fun commit_bootBaseline_commitsStoredServicesAndTargetSilently() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val target = PushTarget.Fcm("project", "fcm-token")
+        h.tickTo(11_000L)
+        h.projector.publishSetDeviceServices(listOf(pushGateway()))
+        h.projector.publishSetPushTarget(target)
+        runCurrent()
+
+        val rebooted = Harness(h.crypto, h.account, h.oldPhone)
+        for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
+            rebooted.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, VerificationState.PENDING)
+        }
+        rebooted.startIn(backgroundScope)
+        runCurrent()
+
+        assertEquals(
+            listOf<DeviceService>(pushGateway()),
+            rebooted.identityRepo.getActiveDeviceServices()[h.oldPhone.deviceId],
+        )
+        assertEquals(target, rebooted.identityRepo.getPushTarget(h.oldPhone.deviceId))
+        assertTrue(
+            rebooted.seen.none {
+                it is IdentityStateChange.DeviceServicesChanged || it is IdentityStateChange.PushTargetChanged
             },
         )
     }

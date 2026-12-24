@@ -10,6 +10,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.inbound.InboundEnvelopeHandler
@@ -22,8 +23,9 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * The MESSAGE family's inbound face: relay transit for packets whose final target is another
  * device, and locally the content dispatch — a [DagPayload] node goes to the orchestrator's
- * pipeline, a [SpaceOfferPayload.Offer] and a pull-path [SyncPayload.Request] to [MessageInbound], whose
- * answer (stored or ignored, served or declined) is the packet's disposition. The type split is the guard: the DAG flow cannot carry a request.
+ * pipeline, a [SpaceOfferPayload.Offer], a [ReadStatePayload] and a pull-path [SyncPayload.Request] to
+ * [MessageInbound], whose answer (stored or ignored, served or declined) is the packet's disposition. The type split is
+ * the guard: the DAG flow cannot carry a request.
  */
 internal class MessageInboundHandler(
     private val ctx: RoutingContext,
@@ -68,6 +70,8 @@ internal class MessageInboundHandler(
                 // A type this version does not know: acknowledged and dropped (R19).
                 is SpaceOfferPayload.Unknown -> InboundHandleResult.Success()
             }
+
+            is ReadStatePayload -> inbound.onReadState(content, header.origin)
 
             is SyncPayload -> when (content) {
                 is SyncPayload.Request -> inbound.onSyncRequested(content, header.origin)

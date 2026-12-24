@@ -53,14 +53,15 @@ public interface Orchestrator {
 
     /**
      * Terminal offline wipe: deletes local persistence (`vault.db*`, keyring
-     * entries, `tor/`, `state.toml`, `logs/`) and lands in
+     * entries, `tor/`, `state.toml`, `userSettings.toml`, `services.toml`, `logs/`) and lands in
      * [OrchestratorState.Stopped]. Callable only from
      * [OrchestratorState.ResetRequired], `Stopped`, `Failed` or `SetupRequired`;
      * refuses in `Running`/`Starting`. Call [start] next: it reopens the
      * database, recreates the schema/directories, and re-diagnoses into
-     * `SetupRequired` on the fresh empty directory.
+     * `SetupRequired` on the fresh empty directory. [keepOwnerFiles] leaves what the user wrote, `userSettings.toml` and
+     * `services.toml`: for a reset nobody asked for.
      */
-    public suspend fun resetApp()
+    public suspend fun resetApp(keepOwnerFiles: Boolean = false)
 
     /**
      * Domain APIs. Prefer throwing/checking state over nullable returns

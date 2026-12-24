@@ -45,6 +45,20 @@ internal object ConfigInvariants {
             )
         }
 
+        // A signal is sealed like a message, so the same two hold for one that arrives late.
+        if (router.signalLifetime >= crypto.supersededSessionRetention) {
+            add(
+                "Link signal lifetime (${router.signalLifetime}) must be shorter than the superseded " +
+                        "session retention (${crypto.supersededSessionRetention})",
+            )
+        }
+        if (router.signalLifetime >= crypto.retiredSignedPreKeyRetention) {
+            add(
+                "Link signal lifetime (${router.signalLifetime}) must be shorter than the retired " +
+                        "signed prekey retention (${crypto.retiredSignedPreKeyRetention})",
+            )
+        }
+
         // The push keeps up to maxInFlightChunks chunks in flight; staging must hold a full
         // window that arrives out of order, or a reordered window can never land.
         val window = router.maxInFlightChunks.toLong() * FILE_LIMITS.chunkSizeBytes
@@ -99,6 +113,14 @@ internal object ConfigInvariants {
             add(
                 "Onboarding session lifetime (${orchestrator.onboardingSessionLifetime}) must be longer than " +
                         "the bootstrap intro lifetime (${router.bootstrapIntroLifetime})",
+            )
+        }
+
+        // A device that quits must not take back a decline while the call may still ring elsewhere (§5.2 there).
+        if (router.ownDeviceDeclinesKept < orchestrator.callRingWindow) {
+            add(
+                "Declines of a device that left (kept for ${router.ownDeviceDeclinesKept}) must hold for the call ring " +
+                        "window (${orchestrator.callRingWindow})",
             )
         }
     }

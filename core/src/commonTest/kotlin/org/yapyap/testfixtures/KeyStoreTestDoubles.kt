@@ -22,6 +22,7 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -91,6 +92,7 @@ internal class InMemoryIdentityStore(
     private val torForDevice = mutableMapOf<String, TorEndpoint>()
     private val deviceTypes = mutableMapOf<String, DeviceType>()
     val deviceServices: MutableMap<PeerId, List<DeviceService>> = mutableMapOf()
+    private val pushTargets = mutableMapOf<String, PushTarget>()
 
     override suspend fun getAccountIdentity(accountId: AccountId): AccountIdentity? =
         accounts[accountId.id]
@@ -181,6 +183,23 @@ internal class InMemoryIdentityStore(
         if (!devices.containsKey(deviceId.id)) return
         deviceStatuses[deviceId.id] = IdentityStatus.BANNED
         provisionalDevices.remove(deviceId.id)
+        deviceServices.remove(deviceId)
+        pushTargets.remove(deviceId.id)
+    }
+
+    override suspend fun setDevicePushTarget(deviceId: PeerId, target: PushTarget?) {
+        require(target !is PushTarget.Unknown) { "a push target of an unknown kind is not committed" }
+        if (!devices.containsKey(deviceId.id)) return
+        if (target == null) pushTargets.remove(deviceId.id) else pushTargets[deviceId.id] = target
+    }
+
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = pushTargets[deviceId.id]
+
+    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = when (target) {
+        is PushTarget.Fcm -> getActiveDeviceServices()
+            .filterValues { DeviceService.pushGatewayIn(it)?.fcm?.projectId == target.projectId }.keys.toList()
+
+        is PushTarget.UnifiedPush, is PushTarget.Unknown -> emptyList()
     }
 
     override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? =

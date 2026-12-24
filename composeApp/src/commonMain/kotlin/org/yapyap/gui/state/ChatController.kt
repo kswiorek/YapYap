@@ -2,15 +2,12 @@ package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.files.AttachedFile
@@ -24,16 +21,12 @@ import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.OutgoingSend
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.chat_load_newer_failed
-import yapyap.composeapp.generated.resources.chat_load_older_failed
-import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.chat_open_failed
 import yapyap.composeapp.generated.resources.chat_picker_failed
 import yapyap.composeapp.generated.resources.chat_send_failed
@@ -98,63 +91,53 @@ class ChatController(
 ) {
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
-    private var window: RoomMessageWindow? = null
     private var typingJob: Job? = null
-    private var windowJob: Job? = null
     private val pickedBySend = mutableMapOf<Uuid, List<PickedFile>>()
     private val replyBySend = mutableMapOf<Uuid, MessageId?>()
     private val acknowledging = mutableSetOf<Uuid>()
-    private var pendingJump: MessageId? = null
-    private val flash = JumpFlash(scope) { id -> _state.update { it.copy(highlighted = id) } }
+    private val windowSession = MessageWindowSession(
+        scope = scope,
+        onError = onError,
+        openFailedMessage = Res.string.chat_open_failed,
+        onOpenFailed = { message -> _state.update { it.copy(openError = message) } },
+        items = { _state.value.items },
+        loadingOlder = { _state.value.loadingOlder },
+        hasMoreOlder = { _state.value.hasMoreOlder },
+        loadingNewer = { _state.value.loadingNewer },
+        hasMoreNewer = { _state.value.hasMoreNewer },
+        onLoaded = { items, hasMoreOlder, hasMoreNewer ->
+            // Dedupe: drop pending rows whose text now appears as a real item
+            // from the local account (replaced, never duplicated).
+            val me = localId()
+            val realTexts = items
+                .filterIsInstance<MessageDisplayItem.Text>()
+                .filter { it.accountId == me }
+                .map { it.text }.toSet()
+            _state.update {
+                it.copy(
+                    items = items,
+                    pending = it.pending.filter { p -> p.text !in realTexts },
+                    hasMoreOlder = hasMoreOlder,
+                    hasMoreNewer = hasMoreNewer,
+                )
+            }
+            acknowledgeLandedSends()
+        },
+        onHasMoreOlder = { hasMore -> _state.update { it.copy(hasMoreOlder = hasMore) } },
+        onHasMoreNewer = { hasMore -> _state.update { it.copy(hasMoreNewer = hasMore) } },
+        onLoadingOlder = { loading -> _state.update { it.copy(loadingOlder = loading) } },
+        onLoadingNewer = { loading -> _state.update { it.copy(loadingNewer = loading) } },
+        onScrollTarget = { id -> _state.update { it.copy(scrollTarget = id) } },
+        onHighlighted = { id -> _state.update { it.copy(highlighted = id) } },
+    )
 
     fun start() {
-        // The window lives exactly as long as this job: cancelling it (dispose, or the
-        // composition scope going away with the view) closes the window in `finally`.
-        // A close launched from dispose would never run once the scope is cancelled,
-        // leaving the room registered as open and every later openRoom refused.
-        windowJob = scope.launch {
-            val w = runGuarded { messaging.openRoom(roomId) }.getOrElse {
-                val message = getString(Res.string.chat_open_failed)
-                _state.update { it.copy(openError = message) }
-                return@launch
-            }
-            window = w
-            try {
-                launch { w.calls.collect { calls -> _state.update { it.copy(calls = calls) } } }
-                launch {
-                    w.displayItems.collect { items ->
-                        // Dedupe: drop pending rows whose text now appears as a real item
-                        // from the local account (replaced, never duplicated).
-                        val me = localId()
-                        val realTexts = items
-                            .filterIsInstance<MessageDisplayItem.Text>()
-                            .filter { it.accountId == me }
-                            .map { it.text }.toSet()
-                        _state.update {
-                            it.copy(
-                                items = items,
-                                pending = it.pending.filter { p -> p.text !in realTexts },
-                                hasMoreOlder = w.hasMoreOlder.value,
-                                hasMoreNewer = w.hasMoreNewer.value,
-                            )
-                        }
-                        acknowledgeLandedSends()
-                    }
-                }
-                launch {
-                    w.hasMoreOlder.collect { hasMore -> _state.update { it.copy(hasMoreOlder = hasMore) } }
-                }
-                launch {
-                    w.hasMoreNewer.collect { hasMore -> _state.update { it.copy(hasMoreNewer = hasMore) } }
-                }
-                pendingJump?.let { jumpTo(it) }
-                pendingJump = null
-                awaitCancellation()
-            } finally {
-                window = null
-                withContext(NonCancellable) { runGuarded { w.close() } }
-            }
-        }
+        windowSession.open(
+            openWindow = { messaging.openRoom(roomId) },
+            onWindowOpened = { w, jobScope ->
+                jobScope.launch { w.calls.collect { calls -> _state.update { it.copy(calls = calls) } } }
+            },
+        )
         scope.launch {
             messaging.outgoingSends.collect { sends ->
                 _state.update { it.copy(sends = sends.values.filter { send -> send.roomId == roomId }) }
@@ -170,59 +153,20 @@ class ChatController(
         }
     }
 
-    fun loadOlder() {
-        val w = window ?: return
-        if (_state.value.loadingOlder || !_state.value.hasMoreOlder) return
-        _state.update { it.copy(loadingOlder = true) }
-        scope.launch {
-            runGuarded { w.loadOlder(50) }.onFailure { onError(getString(Res.string.chat_load_older_failed)) }
-            _state.update { it.copy(loadingOlder = false) }
-        }
-    }
+    fun loadOlder() = windowSession.loadOlder()
 
-    fun loadNewer() {
-        val w = window ?: return
-        if (_state.value.loadingNewer || !_state.value.hasMoreNewer) return
-        _state.update { it.copy(loadingNewer = true) }
-        scope.launch {
-            runGuarded { w.loadNewer(50) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
-            _state.update { it.copy(loadingNewer = false) }
-        }
-    }
+    fun loadNewer() = windowSession.loadNewer()
 
-    /**
-     * Brings the message [id] into view: a loaded message is only scrolled to, any other one reloads the
-     * window around it. The target and a short highlight land in the state; a message this room cannot
-     * show goes to [onError]. A jump asked for before the window is open waits for it.
-     */
-    fun jumpTo(id: MessageId) {
-        val w = window ?: run {
-            pendingJump = id
-            return
-        }
-        scope.launch {
-            val loaded = _state.value.items.any { it.messageId == id }
-            if (!loaded && !runGuarded { w.jumpTo(id) }.getOrDefault(false)) {
-                onError(getString(Res.string.chat_message_unavailable))
-                return@launch
-            }
-            _state.update { it.copy(scrollTarget = id) }
-            flash.show(id)
-        }
-    }
+    fun jumpTo(id: MessageId) = windowSession.jumpTo(id)
+
+    /** Whether a jump has not reached its message yet: the view is not where the user will look. */
+    val jumping: StateFlow<Boolean> get() = windowSession.jumping
 
     /** The view has scrolled to [ChatUiState.scrollTarget]. */
-    fun scrolled() {
-        _state.update { it.copy(scrollTarget = null) }
-    }
+    fun scrolled() = windowSession.scrolled()
 
     /** Reloads the latest messages when the window was opened around an older one. */
-    fun jumpToPresent() {
-        val w = window ?: return
-        scope.launch {
-            runGuarded { w.jumpTo(null) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
-        }
-    }
+    fun jumpToPresent() = windowSession.jumpToPresent()
 
     /**
      * Sends [text] with the tray's files, as a reply to [replyTo] when set. [onAccepted] runs once the text no longer needs to stay in
@@ -420,7 +364,7 @@ class ChatController(
     fun dispose() {
         typingJob?.cancel()
         scope.launch { runGuarded { messaging.setTyping(roomId, false) } }
-        windowJob?.cancel()
+        windowSession.cancel()
     }
 }
 

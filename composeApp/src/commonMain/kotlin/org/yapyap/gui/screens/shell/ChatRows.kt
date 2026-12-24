@@ -92,14 +92,3 @@ fun groupItems(
     flush()
     return out
 }
-
-/**
- * The first message another account sent after [lastReadAtMillis], where the NEW divider goes; null
- * when nothing is unread or the room was never read (no baseline to divide at).
- */
-fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAtMillis: Long, localId: AccountId?): MessageId? {
-    if (lastReadAtMillis <= 0L) return null
-    return items.firstOrNull {
-        it is MessageDisplayItem.Text && it.accountId != localId && it.timestamp.toEpochMilliseconds() > lastReadAtMillis
-    }?.messageId
-}

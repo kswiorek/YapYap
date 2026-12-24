@@ -5,18 +5,15 @@ import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcPeerConnection
 import org.yapyap.transport.webrtc.types.SenderEncoding
 
-/** The least a crowded call's share of a budget may be, so a sender still moves (docs/av/design.md §9). */
-private const val MIN_BUDGET_SHARE_BPS = 100_000
-
 /**
  * The max bitrate of one connection's sender of [encoding] when the source goes to [connections] connections: the
  * encoding's own, or its share of the upload budget, never above the encoding's own and never below
- * [MIN_BUDGET_SHARE_BPS] for the share.
+ * [minShareBps] for the share.
  */
-internal fun perConnectionBitrate(encoding: SenderEncoding, connections: Int): Int {
+internal fun perConnectionBitrate(encoding: SenderEncoding, connections: Int, minShareBps: Int): Int {
     val budget = encoding.budgetBps ?: return encoding.maxBitrateBps
     if (connections <= 0) return encoding.maxBitrateBps
-    return minOf(encoding.maxBitrateBps, maxOf(budget / connections, MIN_BUDGET_SHARE_BPS))
+    return minOf(encoding.maxBitrateBps, maxOf(budget / connections, minShareBps))
 }
 
 /**

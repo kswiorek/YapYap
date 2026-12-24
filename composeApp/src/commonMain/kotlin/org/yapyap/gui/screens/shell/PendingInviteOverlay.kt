@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -133,33 +134,40 @@ fun PendingInviteOverlay(
                 onCopy = copyInvite,
                 modifier = Modifier.padding(top = 12.dp),
             )
+            val actions = buildList {
+                if (newcomerState.inProgress) {
+                    add(
+                        InviteAction(
+                            stringResource(Res.string.invite_cancel_onboarding),
+                            YapButtonVariant.Danger,
+                            FontAwesomeIcons.Solid.Ban,
+                            onCancelOnboarding
+                        )
+                    )
+                }
+                add(
+                    InviteAction(
+                        stringResource(if (copied) Res.string.invite_copied else Res.string.invite_copy),
+                        YapButtonVariant.Secondary,
+                        FontAwesomeIcons.Solid.Copy,
+                        copyInvite,
+                    )
+                )
+                add(
+                    InviteAction(
+                        stringResource(Res.string.common_done),
+                        YapButtonVariant.Primary,
+                        FontAwesomeIcons.Solid.Check,
+                        onDismiss
+                    )
+                )
+            }
             if (compact) {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (newcomerState.inProgress) {
-                        YapButton(
-                            stringResource(Res.string.invite_cancel_onboarding),
-                            onClick = onCancelOnboarding,
-                            variant = YapButtonVariant.Danger,
-                            icon = FontAwesomeIcons.Solid.Ban,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    YapButton(
-                        stringResource(if (copied) Res.string.invite_copied else Res.string.invite_copy),
-                        onClick = copyInvite,
-                        variant = YapButtonVariant.Secondary,
-                        icon = FontAwesomeIcons.Solid.Copy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    YapButton(
-                        stringResource(Res.string.common_done),
-                        onClick = onDismiss,
-                        icon = FontAwesomeIcons.Solid.Check,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    actions.forEach { InviteActionButton(it, Modifier.fillMaxWidth()) }
                 }
             } else {
                 Row(
@@ -167,28 +175,30 @@ fun PendingInviteOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (newcomerState.inProgress) {
-                        YapButton(
-                            stringResource(Res.string.invite_cancel_onboarding),
-                            onClick = onCancelOnboarding,
-                            variant = YapButtonVariant.Danger,
-                            icon = FontAwesomeIcons.Solid.Ban,
-                        )
-                    }
+                    val leading = if (newcomerState.inProgress) 1 else 0
+                    actions.take(leading).forEach { InviteActionButton(it) }
                     Spacer(Modifier.weight(1f))
-                    YapButton(
-                        stringResource(if (copied) Res.string.invite_copied else Res.string.invite_copy),
-                        onClick = copyInvite,
-                        variant = YapButtonVariant.Secondary,
-                        icon = FontAwesomeIcons.Solid.Copy,
-                    )
-                    YapButton(
-                        stringResource(Res.string.common_done),
-                        onClick = onDismiss,
-                        icon = FontAwesomeIcons.Solid.Check,
-                    )
+                    actions.drop(leading).forEach { InviteActionButton(it) }
                 }
             }
         }
     }
+}
+
+private class InviteAction(
+    val label: String,
+    val variant: YapButtonVariant,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun InviteActionButton(action: InviteAction, modifier: Modifier = Modifier) {
+    YapButton(
+        action.label,
+        onClick = action.onClick,
+        variant = action.variant,
+        icon = action.icon,
+        modifier = modifier,
+    )
 }

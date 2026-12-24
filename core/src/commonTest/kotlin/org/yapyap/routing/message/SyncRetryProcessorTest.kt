@@ -5,6 +5,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -310,9 +311,56 @@ class SyncRetryProcessorTest {
         h.runFor()
 
         // attempts=1 → 30 * 2^1 = 60s; the inert sync gets cheaper per round,
-        // capped at an hour by computeBackoff.
+        // capped at an hour by RouterConfig.candidateMaxRetryDelay.
         assertTrue(h.stack.outbox.enqueued.isEmpty())
         assertEquals(now + 60L.seconds, h.attempts.nextAttemptAt(syncId))
         assertEquals(2, h.attempts.attemptsOf(syncId))
+    }
+
+    @Test
+    fun active_fromTheStartUntilTheRequestIsAnswered() = runBlocking {
+        val h = harness()
+        assertFalse(h.processor.active.first())
+        val syncId = h.pendingSync()
+        assertTrue(h.processor.active.first(), "waits for its first attempt")
+
+        h.runFor()
+        assertTrue(h.processor.active.first(), "the request is out")
+        val request = h.stack.outbox.enqueued.single()
+        h.processor.onAttemptOutcome(OutboxOutcome.Acked(OutboxTag.Sync(syncId), remoteDevice, request.packetId))
+
+        assertFalse(h.processor.active.first())
+    }
+
+    @Test
+    fun active_noCandidateLinked_endsWithTheFirstAttempt() = runBlocking {
+        val h = harness(unlinked = setOf(remoteDevice))
+        h.pendingSync()
+
+        h.runFor()
+
+        assertFalse(h.processor.active.first())
+    }
+
+    @Test
+    fun active_syncStartedAgain_doesNotWaitForAFirstAttempt() = runBlocking {
+        val h = harness(unlinked = setOf(remoteDevice))
+        val syncId = h.pendingSync()
+        h.runFor()
+
+        h.processor.start(syncId, firstAttemptAt = now)
+
+        assertFalse(h.processor.active.first())
+    }
+
+    @Test
+    fun end_messageArrivedBeforeTheFirstAttempt_stopsAtOnce() = runBlocking {
+        val h = harness(unlinked = setOf(remoteDevice))
+        val syncId = h.pendingSync()
+
+        h.processor.end(syncId)
+
+        assertFalse(h.processor.active.first())
+        assertFalse(h.attempts.contains(syncId))
     }
 }

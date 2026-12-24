@@ -15,6 +15,9 @@ actual suspend fun pickFiles(): List<LocalFile> = unsupported()
 
 actual suspend fun pickImage(): LocalFile? = unsupported()
 
+actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? =
+    unsupported()
+
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 

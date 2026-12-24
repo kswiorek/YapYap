@@ -83,7 +83,7 @@ internal class JvmPlatform(
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, logConfig) { _, line -> println(line) }
 
-    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = JvmConfigFileWatcher(userSettingsFile)
+    override fun configFileWatcher(file: Path): ConfigFileWatcher = JvmConfigFileWatcher(file)
 
     override fun fileAccess(): FileAccess = NioFileAccess()
 }

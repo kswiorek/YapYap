@@ -6,6 +6,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SenderTuningTest {
+    private fun share(encoding: SenderEncoding, connections: Int) =
+        perConnectionBitrate(encoding, connections, minShareBps = 100_000)
+
     private fun encoding(maxBitrateBps: Int = 2_500_000, budgetBps: Int? = null) = SenderEncoding(
         codecs = listOf("video/H264"),
         maxBitrateBps = maxBitrateBps,
@@ -16,23 +19,23 @@ class SenderTuningTest {
 
     @Test
     fun perConnectionBitrate_withoutBudget_returnsEncodingMax() =
-        assertEquals(2_500_000, perConnectionBitrate(encoding(), connections = 4))
+        assertEquals(2_500_000, share(encoding(), connections = 4))
 
     @Test
     fun perConnectionBitrate_noConnections_returnsEncodingMax() =
-        assertEquals(2_500_000, perConnectionBitrate(encoding(budgetBps = 6_000_000), connections = 0))
+        assertEquals(2_500_000, share(encoding(budgetBps = 6_000_000), connections = 0))
 
     @Test
     fun perConnectionBitrate_budgetSplitBelowMax_returnsShare() =
-        assertEquals(2_000_000, perConnectionBitrate(encoding(budgetBps = 6_000_000), connections = 3))
+        assertEquals(2_000_000, share(encoding(budgetBps = 6_000_000), connections = 3))
 
     @Test
     fun perConnectionBitrate_budgetShareAboveMax_returnsMax() =
-        assertEquals(2_500_000, perConnectionBitrate(encoding(budgetBps = 9_000_000), connections = 2))
+        assertEquals(2_500_000, share(encoding(budgetBps = 9_000_000), connections = 2))
 
     @Test
     fun perConnectionBitrate_crowdedBudget_returnsFloor() =
-        assertEquals(100_000, perConnectionBitrate(encoding(budgetBps = 1_000_000), connections = 40))
+        assertEquals(100_000, share(encoding(budgetBps = 1_000_000), connections = 40))
 
     @Test
     fun preferredCodecOrder_preferredMimes_putsThemFirstInPreferenceOrder() {

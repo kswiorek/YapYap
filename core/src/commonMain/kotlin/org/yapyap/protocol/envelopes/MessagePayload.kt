@@ -34,6 +34,7 @@ internal sealed interface MessagePayload {
                 MessagePayloadFamily.DAG -> DagPayload.decode(bytes)
                 MessagePayloadFamily.SYNC -> SyncPayload.decode(bytes)
                 MessagePayloadFamily.SPACE_OFFER -> SpaceOfferPayload.decode(bytes)
+                MessagePayloadFamily.READ_STATE -> ReadStatePayload.decode(bytes)
             }
         }
     }

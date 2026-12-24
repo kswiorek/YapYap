@@ -13,9 +13,9 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.RoomMember
@@ -37,6 +37,7 @@ import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -81,6 +82,7 @@ class DefaultCallServiceSpaceTest {
         val config = MutableStateFlow(OrchestratorConfig())
         val service = DefaultCallService(
             callCarrier = carrier,
+            ownDevices = FakeOwnDevices(),
             media = media,
             log = RecordingCallLog(),
             localCallState = LocalCallState(rooms, clock, config),
@@ -162,7 +164,7 @@ class DefaultCallServiceSpaceTest {
 
         val result = h.service.join(spaceText)
 
-        assertEquals(JoinResult.Refused(JoinRefusal.ROOM_GONE), result)
+        assertEquals(Outcome.Refused(JoinRefusal.ROOM_GONE), result)
         assertTrue(h.carrier.sends.isEmpty())
     }
 
@@ -179,14 +181,14 @@ class DefaultCallServiceSpaceTest {
         )
         val h = harness(rooms)
 
-        assertEquals(JoinResult.Joined, h.service.join(spaceText))
+        assertEquals(Outcome.Published, h.service.join(spaceText))
     }
 
     @Test
     fun join_standaloneTextChannel_stillJoins() = runTest {
         val h = harness(rooms(speaker))
 
-        assertEquals(JoinResult.Joined, h.service.join(standaloneText))
+        assertEquals(Outcome.Published, h.service.join(standaloneText))
     }
 
     @Test
@@ -197,7 +199,7 @@ class DefaultCallServiceSpaceTest {
         val result = h.service.join(spaceVoice)
         h.scope.runCurrent()
 
-        assertEquals(JoinResult.Joined, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(false, h.media.enabledBySource[h.media.openedMics.single()])
         assertTrue(h.carrier.sends.single().presence.flags.muted)
         assertTrue(h.service.current.value!!.self.muted)

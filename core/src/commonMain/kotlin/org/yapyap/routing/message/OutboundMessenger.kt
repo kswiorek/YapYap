@@ -15,14 +15,17 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.PeerSendOutcome
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -31,24 +34,43 @@ internal class OutboundMessenger(
     private val ctx: RoutingContext,
     private val outboxProcessor: OutboxProcessor,
     private val webRtcLinks: LinkKeeper,
+    private val pushWakes: PushWakes,
 ) {
     suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
         audience: Audience,
-    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId), audience)
+        wakePhones: Boolean,
+    ): AccountPushReport =
+        pushToAccount(target, payload, OutboxTag.Message(payload.messageId), audience, wakePhones)
 
     /** Pushes a space offer through the same outbox path as a message, untagged: nobody waits for its outcome. */
     suspend fun sendSpaceOffer(
         target: AccountId,
         offer: SpaceOfferPayload.Offer,
-    ): AccountPushReport = pushToAccount(target, offer, tag = null, Audience.USERS)
+    ): AccountPushReport = pushToAccount(target, offer, tag = null, Audience.USERS, wakePhones = false)
+
+    /** The account's other devices that a user works on. */
+    suspend fun ownDevices(): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccount(ctx.localIdentity.getLocalAccountId(), Audience.USERS)
+            .filter { it != ctx.localDeviceId }
+
+    /**
+     * Each device gets it on its own: a failure for one is logged there and doesn't hold the others back. Untagged:
+     * nobody waits for its outcome.
+     */
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean {
+        val (targets, others) = ownDevices().partition { !linkedOnly || ctx.peerLinks.linksOf(it).isNotEmpty() }
+        targets.forEach { sendToPeer(it, state, tag = null, supplementRelays = true, wake = false) }
+        return others.isEmpty()
+    }
 
     private suspend fun pushToAccount(
         target: AccountId,
         payload: MessagePayload,
         tag: OutboxTag?,
         audience: Audience,
+        wakePhones: Boolean,
     ): AccountPushReport {
         val peers = ctx.devices.getAllPeerDevicesForAccount(target, audience)
             .filter { it != ctx.localDeviceId }   // skip originating device only
@@ -87,7 +109,13 @@ internal class OutboundMessenger(
                         payload = payload,
                         tag = tag,
                         supplementRelays = true,
-                    )
+                        wake = wakePhones,
+                    ).also {
+                        // No row to carry the wake: it is owed in memory, and the woken phone pulls the message.
+                        if (wakePhones && it is PeerSendOutcome.Deferred && tag is OutboxTag.Message) {
+                            pushWakes.messageDeferred(peer, tag.messageId)
+                        }
+                    }
                 }
             }.awaitAll()
         }
@@ -120,13 +148,15 @@ internal class OutboundMessenger(
         target: PeerId,
         payload: DagPayload,
         supplementRelays: Boolean = true,
-    ): PeerSendOutcome = sendToPeer(target, payload, OutboxTag.Message(payload.messageId), supplementRelays)
+    ): PeerSendOutcome =
+        sendToPeer(target, payload, OutboxTag.Message(payload.messageId), supplementRelays, wake = false)
 
     private suspend fun sendToPeer(
         target: PeerId,
         payload: MessagePayload,
         tag: OutboxTag?,
         supplementRelays: Boolean,
+        wake: Boolean,
     ): PeerSendOutcome {
         // Knock the WebRTC keeper even when protection below fails: a deferred message still
         // benefits from a session that is opening while its crypto session lands. The knock is
@@ -162,6 +192,7 @@ internal class OutboundMessenger(
             binaryEnvelope,
             nextRetryAt,
             relayBackup = if (supplementRelays) RelayBackup.PENDING else RelayBackup.NONE,
+            pushWake = if (wake && ctx.devices.getPushTarget(target) != null) PushWakeMark.WANTED else PushWakeMark.NONE,
             tag = tag,
         )
         AppLog.debug(

@@ -108,7 +108,11 @@ internal class FilePullProcessor(
         } else {
             now + ctx.routerConfig.value.filePullDelay
         }
-        pullAttempts.start(fileId, pullClass, firstAttemptAt)
+        val core = when (pullClass) {
+            FilePullClass.SMALL -> smallCore
+            FilePullClass.LARGE -> largeCore
+        }
+        core.start(fileId, firstAttemptAt)
         // A known file keeps its row and schedule; explicit intent (accept, stall re-open) still
         // moves that schedule to now. Automatic re-arms never do.
         if (immediate) pullAttempts.advanceToNow(listOf(fileId), now)

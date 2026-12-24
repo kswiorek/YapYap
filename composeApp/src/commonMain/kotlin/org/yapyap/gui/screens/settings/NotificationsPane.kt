@@ -4,33 +4,59 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.config.SettingGroups
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.prefs.AlertFor
 import org.yapyap.gui.prefs.BackgroundMode
+import org.yapyap.gui.prefs.MessageTextShown
+import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.backgroundModeChoice
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.settings_alert_for
+import yapyap.composeapp.generated.resources.settings_alert_for_all
+import yapyap.composeapp.generated.resources.settings_alert_for_desc
+import yapyap.composeapp.generated.resources.settings_alert_for_direct
+import yapyap.composeapp.generated.resources.settings_away_after
+import yapyap.composeapp.generated.resources.settings_away_after_desc
 import yapyap.composeapp.generated.resources.settings_background
 import yapyap.composeapp.generated.resources.settings_background_always_on
 import yapyap.composeapp.generated.resources.settings_background_desc
 import yapyap.composeapp.generated.resources.settings_background_periodic
+import yapyap.composeapp.generated.resources.settings_background_push
 import yapyap.composeapp.generated.resources.settings_badges
 import yapyap.composeapp.generated.resources.settings_badges_desc
 import yapyap.composeapp.generated.resources.settings_desktop_notif
 import yapyap.composeapp.generated.resources.settings_desktop_notif_desc
+import yapyap.composeapp.generated.resources.settings_lock_is_away
+import yapyap.composeapp.generated.resources.settings_lock_is_away_desc
+import yapyap.composeapp.generated.resources.settings_message_text
+import yapyap.composeapp.generated.resources.settings_message_text_always
+import yapyap.composeapp.generated.resources.settings_message_text_desc
+import yapyap.composeapp.generated.resources.settings_message_text_never
+import yapyap.composeapp.generated.resources.settings_message_text_unlocked
+import yapyap.composeapp.generated.resources.settings_minutes
 import yapyap.composeapp.generated.resources.settings_nav_notifications
 import yapyap.composeapp.generated.resources.settings_notify_focused
 import yapyap.composeapp.generated.resources.settings_notify_focused_desc
-import yapyap.composeapp.generated.resources.settings_push
-import yapyap.composeapp.generated.resources.settings_push_desc
+import yapyap.composeapp.generated.resources.settings_quiet_on_pc
+import yapyap.composeapp.generated.resources.settings_quiet_on_pc_desc
+import yapyap.composeapp.generated.resources.settings_ring_here
+import yapyap.composeapp.generated.resources.settings_ring_here_always
+import yapyap.composeapp.generated.resources.settings_ring_here_desc
+import yapyap.composeapp.generated.resources.settings_ring_here_unless_elsewhere
 import yapyap.composeapp.generated.resources.settings_sound
 import yapyap.composeapp.generated.resources.settings_sound_desc
 
 @Composable
-fun NotificationsPane(session: YapSession) {
+fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     val prefs by session.prefsController.prefs.collectAsState()
     val notifications = prefs.notifications
     PaneTitle(stringResource(Res.string.settings_nav_notifications))
@@ -74,6 +100,25 @@ fun NotificationsPane(session: YapSession) {
         stringResource(Res.string.settings_badges),
         stringResource(Res.string.settings_badges_desc)
     ) { SoonChip() }
+    val update: ((NotificationPrefs) -> NotificationPrefs) -> Unit = { change ->
+        session.prefsController.update { it.copy(notifications = change(it.notifications)) }
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_ring_here),
+        stringResource(Res.string.settings_ring_here_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = listOf(
+                stringResource(Res.string.settings_ring_here_always) to RingHere.ALWAYS,
+                stringResource(Res.string.settings_ring_here_unless_elsewhere) to RingHere.UNLESS_ACTIVE_ELSEWHERE,
+            ),
+            selected = notifications.ringHere,
+            onSelect = { choice -> update { it.copy(ringHere = choice) } },
+        )
+    }
+    if (session.onDesktop) DesktopRows(session, runtime, notifications, update)
+    if (LocalCapabilities.current.pushNotifications) PhoneRows(notifications, update)
     if (backgroundModeChoice()) {
         SettingsRow(
             stringResource(Res.string.settings_background),
@@ -82,8 +127,9 @@ fun NotificationsPane(session: YapSession) {
         ) {
             YapChipChoice(
                 options = listOf(
-                    stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,
+                    stringResource(Res.string.settings_background_push) to BackgroundMode.PUSH,
                     stringResource(Res.string.settings_background_periodic) to BackgroundMode.PERIODIC,
+                    stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,
                 ),
                 selected = notifications.background,
                 onSelect = { mode ->
@@ -92,5 +138,86 @@ fun NotificationsPane(session: YapSession) {
             )
         }
     }
-    SettingsRow(stringResource(Res.string.settings_push), stringResource(Res.string.settings_push_desc)) { SoonChip() }
+    if (LocalCapabilities.current.pushNotifications && notifications.background == BackgroundMode.PUSH) {
+        PushWakeRows(session, runtime)
+    }
+}
+
+/** When the user counts as away from this computer, and what it then does for their phones. */
+@Composable
+private fun DesktopRows(
+    session: YapSession,
+    runtime: OrchestratorRuntime,
+    notifications: NotificationPrefs,
+    update: ((NotificationPrefs) -> NotificationPrefs) -> Unit,
+) {
+    val settings by runtime.config.settings.collectAsState(initial = emptyList())
+    settings.filter { it.group == SettingGroups.MY_PHONE }.forEach { BackendRow(session, runtime, it) }
+    SettingsRow(
+        stringResource(Res.string.settings_away_after),
+        stringResource(Res.string.settings_away_after_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = AWAY_AFTER_MINUTES.map { stringResource(Res.string.settings_minutes, it) to it },
+            selected = notifications.awayAfterMinutes,
+            onSelect = { minutes -> update { it.copy(awayAfterMinutes = minutes) } },
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_lock_is_away),
+        stringResource(Res.string.settings_lock_is_away_desc),
+    ) {
+        YapSwitch(
+            checked = notifications.lockCountsAsAway,
+            onCheckedChange = { v -> update { it.copy(lockCountsAsAway = v) } },
+            label = stringResource(Res.string.settings_lock_is_away),
+        )
+    }
+}
+
+private val AWAY_AFTER_MINUTES = listOf(1, 2, 5, 10)
+
+/** What this phone alerts for, and what its notifications show. */
+@Composable
+private fun PhoneRows(notifications: NotificationPrefs, update: ((NotificationPrefs) -> NotificationPrefs) -> Unit) {
+    SettingsRow(
+        stringResource(Res.string.settings_quiet_on_pc),
+        stringResource(Res.string.settings_quiet_on_pc_desc),
+    ) {
+        YapSwitch(
+            checked = notifications.quietWhileActiveOnPc,
+            onCheckedChange = { v -> update { it.copy(quietWhileActiveOnPc = v) } },
+            label = stringResource(Res.string.settings_quiet_on_pc),
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_alert_for),
+        stringResource(Res.string.settings_alert_for_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = listOf(
+                stringResource(Res.string.settings_alert_for_all) to AlertFor.ALL,
+                stringResource(Res.string.settings_alert_for_direct) to AlertFor.DIRECT_AND_MENTIONS,
+            ),
+            selected = notifications.alertFor,
+            onSelect = { choice -> update { it.copy(alertFor = choice) } },
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_message_text),
+        stringResource(Res.string.settings_message_text_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = listOf(
+                stringResource(Res.string.settings_message_text_always) to MessageTextShown.ALWAYS,
+                stringResource(Res.string.settings_message_text_unlocked) to MessageTextShown.NOT_ON_LOCK_SCREEN,
+                stringResource(Res.string.settings_message_text_never) to MessageTextShown.NEVER,
+            ),
+            selected = notifications.messageText,
+            onSelect = { choice -> update { it.copy(messageText = choice) } },
+        )
+    }
 }

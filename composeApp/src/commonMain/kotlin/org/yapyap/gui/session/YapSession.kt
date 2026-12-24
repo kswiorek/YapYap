@@ -1,16 +1,24 @@
 package org.yapyap.gui.session
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,9 +28,12 @@ import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.FriendRequestNotifier
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.MissingMessagesNotifier
 import org.yapyap.gui.state.RoomsController
+import org.yapyap.gui.state.callsRingHere
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.RoomId
 import org.yapyap.wiring.OrchestratorFactory
 import yapyap.composeapp.generated.resources.Res
@@ -38,7 +49,7 @@ import kotlin.time.Clock
  * [UiPreferencesController], the [MessageNotifier] and the [CallNotifier], which run while the node
  * does, with or without a window. One per process — created in main()/Application/MainViewController, never in
  * composition. The entry point builds [orchestratorFactory] (each platform's takes its own inputs)
- * on the same [dataDirectory].
+ * on the same [dataDirectory], and passes an [InputMonitor] on a desktop only.
  */
 class YapSession(
     private val orchestratorFactory: OrchestratorFactory,
@@ -48,6 +59,7 @@ class YapSession(
     val notificationSound: NotificationSound = NotificationSound.NoOp,
     val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
     val updater: AppUpdater = AppUpdater.None,
+    inputMonitor: InputMonitor? = null,
     readPrefs: () -> String?,
     writePrefs: (String) -> Unit,
 ) {
@@ -73,15 +85,45 @@ class YapSession(
     private val lifecycle = Mutex()
 
     private val _windowFocused = MutableStateFlow(true)
+    private val wakeNews = WakeNews(_windowFocused)
 
     /**
-     * Whether the app window has focus (on Android: whether the activity is resumed); message
-     * notifications are suppressed while it does.
+     * Whether the app window has focus (on Android: whether the activity is resumed). Whether somebody is there to
+     * look at it is [watched].
      */
     val windowFocused: StateFlow<Boolean> = _windowFocused.asStateFlow()
 
     fun setWindowFocused(focused: Boolean) {
         _windowFocused.value = focused
+        if (focused) wakeNews.onSeen()
+    }
+
+    /** Whether this is a desktop, whose user can be away from it with the app open. */
+    val onDesktop: Boolean = inputMonitor != null
+
+    /** Whether the user is away from this desktop, by its input and lock; never on a phone. */
+    private val userAway: StateFlow<Boolean> =
+        inputMonitor?.let { monitor -> userAway(monitor, prefsController.prefs.map { it.notifications }) }
+            ?.stateIn(scope, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
+
+    /** Whether somebody looks at the app: its window has focus and the user is not away. Nothing notifies meanwhile. */
+    val watched: StateFlow<Boolean> = combine(windowFocused, userAway) { focused, away -> focused && !away }
+        .stateIn(scope, SharingStarted.Eagerly, windowFocused.value)
+
+    /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
+    fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {
+        val activeHere = if (onDesktop) userAway.map { !it } else windowFocused
+        return callsRingHere(
+            prefsController.prefs.map { it.notifications.ringHere }, activeHere, runtime.push.activeElsewhere,
+        )
+    }
+
+    /** Whether a push woke this phone for the node's current run and the user hasn't opened the app since. */
+    val wokenByPush: StateFlow<Boolean> get() = wakeNews.woken
+
+    /** A push woke this phone, or with false what it was for is over. Ignored while the app is on screen. */
+    fun setWokenByPush(woken: Boolean) {
+        if (woken) wakeNews.onWake() else wakeNews.onSeen()
     }
 
     private val _roomToOpen = MutableStateFlow<RoomId?>(null)
@@ -192,21 +234,17 @@ class YapSession(
      * same instance: resetApp() and [stopNode] land in Stopped, and core start() is idempotent (it
      * reopens vault.db and re-diagnoses). Call it from the main thread, so that callers racing to
      * create the orchestrator (Android's activity, node service and sync worker) create one.
+     * [wokenByPush] says that a push asked for this boot; the returned job is done once that is noted, which waits for a
+     * boot or stop in progress.
      */
-    fun start() {
+    fun start(wokenByPush: Boolean = false): Job {
         val orch = orchestrator
             ?: orchestratorFactory.create()
                 .also {
                     _orchestratorFlow.value = it
                     notifyWhileRunning(it)
                 }
-        scope.launch {
-            lifecycle.withLock {
-                if (runGuarded { orch.start() }.isFailure) {
-                    showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
-                }
-            }
-        }
+        return boot(orch, wokenByPush, onlyIfStopped = false)
     }
 
     /**
@@ -215,16 +253,25 @@ class YapSession(
      * state is read under the lifecycle lock, so a stop still running finishes first and its node
      * then boots again. Call it from the main thread, like [start].
      */
-    fun startIfStopped() {
-        val orch = orchestrator ?: return start()
+    fun startIfStopped(wokenByPush: Boolean = false): Job {
+        val orch = orchestrator ?: return start(wokenByPush)
+        return boot(orch, wokenByPush, onlyIfStopped = true)
+    }
+
+    private fun boot(orch: Orchestrator, wokenByPush: Boolean, onlyIfStopped: Boolean): Job {
+        val noted = Job(scope.coroutineContext.job)
         scope.launch {
             lifecycle.withLock {
-                if (orch.state.value != OrchestratorState.Stopped) return@withLock
+                // Under the lock, so that a stop still running has ended the run an earlier wake was for.
+                wakeNews.onBoot(wokenByPush, orch.state.value)
+                noted.complete()
+                if (onlyIfStopped && orch.state.value != OrchestratorState.Stopped) return@withLock
                 if (runGuarded { orch.start() }.isFailure) {
                     showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
                 }
             }
         }
+        return noted
     }
 
     private val beforeStop = MutableStateFlow<List<suspend () -> Unit>>(emptyList())
@@ -249,13 +296,15 @@ class YapSession(
             if (stillWanted()) {
                 runBeforeStop()
                 runGuarded { orchestrator?.stop() }
+                // The process may be frozen or killed once the node is down.
+                runGuarded { prefsController.flush() }
             }
         }
     }
 
     /**
-     * One [MessageNotifier], one [CallNotifier] and one [FriendRequestNotifier] per running node: a restart builds a new runtime, and leaving
-     * Running cancels them.
+     * The notifiers, one of each per running node, and on a desktop whether its user is active, told to the core: a
+     * restart builds a new runtime, and leaving Running cancels them.
      */
     private fun notifyWhileRunning(orch: Orchestrator) {
         scope.launch {
@@ -263,11 +312,24 @@ class YapSession(
                 if (state != OrchestratorState.Running) return@collectLatest
                 val runtime = runGuarded { orch.runtime() }.getOrNull() ?: return@collectLatest
                 coroutineScope {
+                    if (onDesktop) {
+                        // At once, so that the core takes what the notifier finds.
+                        launch(start = CoroutineStart.UNDISPATCHED) { tellActive(userAway, runtime.push) }
+                    }
                     // The notifier's own room list: the shell's lives only while a window shows it.
                     val rooms = RoomsController(this, runtime, prefsController).also { it.start() }
                     MessageNotifier(this, runtime, this@YapSession, rooms.items).start()
                     CallNotifier(this, runtime, this@YapSession, rooms.items).start()
                     FriendRequestNotifier(this, runtime, this@YapSession).start()
+                    if (!onDesktop) {
+                        val missing = MissingMessagesNotifier(
+                            this, runtime.messaging, rooms.items, prefsController, watched, runtime.push.activeElsewhere,
+                            wokenByPush, notificationSink,
+                        )
+                        missing.start()
+                        val unregister = onBeforeStop(missing::atRunEnd)
+                        coroutineContext.job.invokeOnCompletion { unregister() }
+                    }
                 }
             }
         }
@@ -284,6 +346,8 @@ class YapSession(
         runBeforeStop()
         runGuarded { prefsController.flush() }
         lifecycle.withLock { runGuarded { orchestrator?.stop() } }
+        // What changed while the node was stopping, such as how far notifications went.
+        runGuarded { prefsController.flush() }
         scope.cancel()
     }
 }

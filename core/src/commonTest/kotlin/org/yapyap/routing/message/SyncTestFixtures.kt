@@ -51,6 +51,7 @@ import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -79,6 +80,11 @@ internal class FakePendingSyncRepository(
     private val rows = linkedMapOf<SyncId, PendingSync>()
     private val mutex = Mutex()
 
+    /** What [roomsMissingNewest] answers; the fake holds no messages to tell. */
+    var missingNewest: Set<RoomId> = emptySet()
+    override val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    override suspend fun roomsMissingNewest(): Set<RoomId> = missingNewest
+
     // Test-only concurrency: multithreaded tests (Dispatchers.Default
     // background loops racing the test thread) must not CME on iteration.
     // (Mutex import kept for the withLock calls below.)
@@ -96,12 +102,6 @@ internal class FakePendingSyncRepository(
 
     override suspend fun deleteSync(syncId: SyncId) {
         mutex.withLock { rows.remove(syncId) }
-    }
-
-    override suspend fun deleteSyncsByTarget(roomId: RoomId, targetMessageId: MessageId) {
-        mutex.withLock {
-            rows.entries.removeAll { (_, row) -> row.roomId == roomId && row.targetMessageId == targetMessageId }
-        }
     }
 
     override suspend fun buildSyncRequest(syncId: SyncId): SyncPayload.Request? {
@@ -177,6 +177,7 @@ internal class RecordingSyncRouter {
     val started = mutableListOf<Pair<SyncId, Instant>>()
     val reopened = mutableListOf<Pair<SyncId, AccountId>>()
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
+    val ended = mutableListOf<SyncId>()
 
     val messages: MessageCarrier = object : NoopMessageCarrier() {
         override val incomingMessages: Flow<DagPayload> = MutableSharedFlow()
@@ -188,13 +189,22 @@ internal class RecordingSyncRouter {
             started += syncId to firstAttemptAt
         }
 
+        override suspend fun endSync(syncId: SyncId) {
+            ended += syncId
+        }
+
         override suspend fun reopenSync(syncId: SyncId, account: AccountId) {
             reopened += syncId to account
         }
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+        override suspend fun sendMessage(
+            target: AccountId,
+            payload: DagPayload,
+            audience: Audience,
+            wakePhones: Boolean,
+        ): AccountPushReport {
             sent += target to payload
-            return super.sendMessage(target, payload, audience)
+            return super.sendMessage(target, payload, audience, wakePhones)
         }
     }
 }
@@ -228,6 +238,7 @@ internal class SyncRoutingStack(
     val systemSender: SystemSender,
     val torLinkKeeper: LinkKeeper,
     val webRtcLinkKeeper: LinkKeeper,
+    val pushWakes: RecordingPushWakes,
 )
 
 internal fun buildSyncRoutingStack(
@@ -280,10 +291,12 @@ internal fun buildSyncRoutingStack(
         linkKeeper = torLinkKeeper,
         relaySelection = NoRelaySelection,
     )
+    val pushWakes = RecordingPushWakes()
     val outboundMessenger = OutboundMessenger(
         ctx,
         outboxProcessor = outboxProcessor,
         webRtcLinks = webRtcLinkKeeper,
+        pushWakes = pushWakes,
     )
     val dedup = InMemoryPacketDeduplicator()
     val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
@@ -298,5 +311,6 @@ internal fun buildSyncRoutingStack(
         systemSender = systemSender,
         torLinkKeeper = torLinkKeeper,
         webRtcLinkKeeper = webRtcLinkKeeper,
+        pushWakes = pushWakes,
     )
 }

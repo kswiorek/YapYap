@@ -4,12 +4,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.AccountId
@@ -20,7 +22,6 @@ import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.PingFrontiers
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
 
 /**
  * Records which member accounts hold the local account's messages, from two kinds of evidence:
@@ -37,6 +38,7 @@ internal class DeliveryTracker(
     private val messageRepository: MessageRepository,
     private val deliveryRepository: MessageDeliveryRepository,
     private val localIdentity: LocalIdentity,
+    private val config: StateFlow<OrchestratorConfig>,
     private val clock: Clock = Clock.System,
 ) {
     private val updateFlow = MutableSharedFlow<MessageDelivery>(extraBufferCapacity = 64)
@@ -71,17 +73,21 @@ internal class DeliveryTracker(
         val account = ping.senderAccount ?: return
         val local = localIdentity.getLocalAccountId()
         if (account == local) return
+        val limits = config.value
         for ((roomId, tips) in ping.roomFrontiers) {
-            val pending = deliveryRepository
-                .undelivered(roomId, authorAccountId = local, accountId = account, limit = MAX_PENDING_CHECKED)
-                .toMutableSet()
+            val pending = deliveryRepository.undelivered(
+                roomId,
+                authorAccountId = local,
+                accountId = account,
+                limit = limits.deliveryMaxPendingChecked,
+            ).toMutableSet()
             if (pending.isEmpty()) continue
             // Stop descending below the oldest pending message (with slack for author clock skew).
             val floor = pending.mapNotNull { messageRepository.findById(it)?.payload?.createdAt }.minOrNull()
-                ?.minus(CLOCK_SKEW_SLACK) ?: continue
+                ?.minus(limits.deliveryClockSkewSlack) ?: continue
             val visited = HashSet<MessageId>()
             val queue = ArrayDeque(tips)
-            while (queue.isNotEmpty() && pending.isNotEmpty() && visited.size < MAX_WALK) {
+            while (queue.isNotEmpty() && pending.isNotEmpty() && visited.size < limits.deliveryMaxWalk) {
                 val id = queue.removeFirst()
                 if (!visited.add(id)) continue
                 val payload = messageRepository.findById(id)?.payload ?: continue
@@ -114,15 +120,5 @@ internal class DeliveryTracker(
                 fields = mapOf("error" to e.toString()),
             )
         }
-    }
-
-    private companion object {
-        /** Newest undelivered messages checked per ping and room; older ones wait for later pings. */
-        const val MAX_PENDING_CHECKED = 200
-
-        /** Messages visited per ping and room. */
-        const val MAX_WALK = 5_000
-
-        val CLOCK_SKEW_SLACK = 10.minutes
     }
 }

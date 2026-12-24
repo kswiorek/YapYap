@@ -4,10 +4,12 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MAX_CALL_WATCHING
+import org.yapyap.protocol.MAX_DECLINED_CALLS
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import kotlin.math.roundToInt
 import kotlin.time.Instant
@@ -15,8 +17,8 @@ import kotlin.uuid.Uuid
 
 /**
  * The SYSTEM family's routing header — the whole packet: SYSTEM traffic is hop-to-hop control
- * (dispositions, pings, typing, log-off), never relayed and never end-to-end encrypted, so it has
- * no content. The hop signature authenticates it.
+ * (dispositions, pings, typing, log-off, call presence, push wakes, own-device state), never relayed and never end-to-end
+ * encrypted, so it has no content. The hop signature authenticates it.
  */
 internal sealed interface SystemPayload {
     val kind: SystemEnvelopeKind
@@ -277,6 +279,103 @@ internal sealed interface SystemPayload {
         }
     }
 
+    /**
+     * Asks a push provider to wake [targetDeviceId] (docs/mobile/push-notifications.md §1). It names the device, never
+     * a token, which the provider looks up on the chain, and doesn't say what for. The ACK means the push service
+     * accepted the push; `DECLINED` and `UNAVAILABLE` send the asker on to another provider.
+     *
+     * [sealedPayload] is future-proofing, kept on purpose: always null and read by nobody today. It is reserved for
+     * an end-to-end encrypted envelope carried inside the push, opaque to the gateway (Stage 2, undecided).
+     */
+    data class PushWake(
+        val targetDeviceId: PeerId,
+        val sealedPayload: ByteArray? = null,
+    ) : SystemPayload {
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.PUSH_WAKE
+
+        init {
+            if (sealedPayload != null) {
+                require(sealedPayload.size in 1..MAX_PUSH_SEALED_PAYLOAD_BYTES) {
+                    "sealedPayload of ${sealedPayload.size} bytes is outside 1..$MAX_PUSH_SEALED_PAYLOAD_BYTES"
+                }
+            }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + 66 + 1 + 4 + (sealedPayload?.size ?: 0))
+            writer.writeByte(kind.wireValue)
+            writer.writePeerId(targetDeviceId)
+            writer.writeNullableByteArray(sealedPayload)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean =
+            other is PushWake &&
+                    targetDeviceId == other.targetDeviceId &&
+                    sealedPayload.contentEquals(other.sealedPayload)
+
+        override fun hashCode(): Int {
+            var result = targetDeviceId.hashCode()
+            result = 31 * result + (sealedPayload?.contentHashCode() ?: 0)
+            return result
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): PushWake {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.PUSH_WAKE) {
+                    "Expected PUSH_WAKE payload kind"
+                }
+                val targetDeviceId = reader.readPeerId()
+                val sealedPayload = reader.readNullableByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES)
+                reader.requireFullyRead()
+                return PushWake(targetDeviceId, sealedPayload)
+            }
+        }
+    }
+
+    /**
+     * What a device tells the account's other devices of itself (docs/mobile/push-notifications.md §5.2), and nobody
+     * else: whether its user is [active] there and it takes care of their alerts, and the rooms whose call, still
+     * young enough to ring, its user declined or left. It is the whole state, so each one replaces the last.
+     */
+    data class OwnDeviceState(
+        val active: Boolean,
+        val declinedCalls: Set<RoomId>,
+    ) : SystemPayload {
+        init {
+            require(declinedCalls.size <= MAX_DECLINED_CALLS) { "declinedCalls exceeds $MAX_DECLINED_CALLS" }
+        }
+
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.OWN_DEVICE_STATE
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + 1 + 4 + declinedCalls.size * Uuid.SIZE_BYTES)
+            writer.writeByte(kind.wireValue)
+            writer.writeByte(if (active) 1 else 0)
+            writer.writeInt(declinedCalls.size)
+            declinedCalls.forEach { writer.writeUuid(it.value) }
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): OwnDeviceState {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.OWN_DEVICE_STATE) {
+                    "Expected OWN_DEVICE_STATE payload kind"
+                }
+                val active = when (val flag = reader.readByte().toInt()) {
+                    0 -> false
+                    1 -> true
+                    else -> throw IllegalArgumentException("Not an activity flag: $flag")
+                }
+                val declined = List(reader.readCount(MAX_DECLINED_CALLS, Uuid.SIZE_BYTES)) { RoomId(reader.readUuid()) }
+                reader.requireFullyRead()
+                return OwnDeviceState(active, declined.toSet())
+            }
+        }
+    }
+
     object LogOff : SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.LOG_OFF
         override fun encode(): ByteArray {
@@ -305,6 +404,8 @@ internal sealed interface SystemPayload {
                 SystemEnvelopeKind.PING -> Ping.decode(bytes)
                 SystemEnvelopeKind.LOG_OFF -> LogOff.decode(bytes)
                 SystemEnvelopeKind.CALL_PRESENCE -> CallPresence.decode(bytes)
+                SystemEnvelopeKind.PUSH_WAKE -> PushWake.decode(bytes)
+                SystemEnvelopeKind.OWN_DEVICE_STATE -> OwnDeviceState.decode(bytes)
             }
         }
     }
@@ -319,7 +420,9 @@ internal enum class SystemEnvelopeKind(val wireValue: Byte) {
     TYPING_INDICATOR(5),
     PING(6),
     LOG_OFF(7),
-    CALL_PRESENCE(8);
+    CALL_PRESENCE(8),
+    PUSH_WAKE(9),
+    OWN_DEVICE_STATE(10);
 
     companion object {
         fun fromWireValue(value: Byte): SystemEnvelopeKind =
@@ -364,6 +467,12 @@ public enum class PacketNackReason(public val wireValue: Byte) {
      * Sender: remove — same target will not change its mind.
      */
     DECLINED(5),
+
+    /**
+     * The receiver would do what the packet asks, but what it needs for that fails right now (a push service that
+     * doesn't answer). Sender: remove, and ask another device; this one may be asked again later.
+     */
+    UNAVAILABLE(7),
 
     // --- Sender action: KEEP the outbox row. The context may heal; the fast-attempt
     //     budget self-limits the resend cadence. ---

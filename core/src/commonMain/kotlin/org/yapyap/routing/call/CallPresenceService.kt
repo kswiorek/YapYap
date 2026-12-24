@@ -8,9 +8,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -20,11 +23,14 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.link.PeerLinkUp
 import org.yapyap.routing.outbound.SystemSender
+import org.yapyap.routing.push.PushWakes
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
@@ -34,6 +40,7 @@ import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
+import kotlin.time.Duration
 
 /**
  * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
@@ -48,16 +55,27 @@ internal class CallPresenceService(
     private val snapshots: CallPresenceSnapshotProvider,
     private val handles: CallHandles,
     private val media: CallMediaRouter,
+    private val pushWakes: PushWakes,
 ) : CallCarrier, CallPresenceInbound, RouterService {
     private val inboundMutable = MutableSharedFlow<CallInbound>(extraBufferCapacity = 64)
 
+    /** What each device last said of each call; both transports' inbound paths write it. */
+    private val lastStates = MutableStateFlow<Map<Pair<PeerId, RoomId>, CallPresenceState>>(emptyMap())
+
     override val inbound: SharedFlow<CallInbound> = inboundMutable.asSharedFlow()
 
-    override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
+    override suspend fun sendPresence(
+        targets: Collection<AccountId>,
+        presence: SystemPayload.CallPresence,
+        ringingFor: Duration?,
+    ) {
         lifecycle.requireStarted("sending call presence")
         val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
             .distinct()
+        // A device without a link is skipped below; a woken one gets the snapshot when its link comes up.
+        if (ringingFor != null) pushWakes.callRinging(devices, ringingFor)
+        if (presence.state == CallPresenceState.LEFT) pushWakes.callEnded(devices)
         coroutineScope {
             devices.map { device ->
                 async {
@@ -86,6 +104,9 @@ internal class CallPresenceService(
 
     override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) {
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
+        // Repeated every few seconds for as long as the call lasts, so only a change counts as traffic.
+        val call = source to presence.roomId
+        if (lastStates.getAndUpdate { it + (call to presence.state) }[call] != presence.state) ctx.userTraffic.mark()
         inboundMutable.emit(
             CallInbound.Presence(
                 account = account,
@@ -98,6 +119,7 @@ internal class CallPresenceService(
     }
 
     override suspend fun onLogOff(source: PeerId) {
+        lastStates.update { states -> states.filterKeys { (device, _) -> device != source } }
         val handle: CallHandle = handles.existingHandleOf(source) ?: return
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
         inboundMutable.emit(CallInbound.LoggedOff(account, handle))

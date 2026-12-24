@@ -14,11 +14,10 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /**
- * A [NetworkMonitor] that polls: every [POLL_INTERVAL] it reads the usable interface/address keys ([readKeys]; null
- * when the platform could not tell) and feeds them to a [NetworkStateTracker] with the time since the previous poll
+ * A [NetworkMonitor] that polls: every [NetworkMonitorConfig.pollInterval] it reads the usable interface/address keys
+ * ([readKeys]; null when the platform could not tell) and feeds them to a [NetworkStateTracker] with the time since the previous poll
  * on [sleepClock], in milliseconds. The poll's own delay stops counting while the device sleeps and [sleepClock]
  * does not, so a long gap on it means the process did not run.
  *
@@ -27,8 +26,9 @@ import kotlin.time.Duration.Companion.seconds
 internal class PollingNetworkMonitor(
     private val readKeys: () -> Set<String>?,
     private val sleepClock: () -> Long,
+    private val config: NetworkMonitorConfig = NetworkMonitorConfig(),
 ) : NetworkMonitor {
-    private val tracker = NetworkStateTracker(settlePolls = 2, wakeGap = WAKE_GAP)
+    private val tracker = NetworkStateTracker(settlePolls = config.settlePolls, wakeGap = config.wakeGap)
 
     private val _state = MutableStateFlow(checkNotNull(tracker.onPoll(readKeys() ?: emptySet(), null)))
     override val state: StateFlow<NetworkState> = _state.asStateFlow()
@@ -37,7 +37,7 @@ internal class PollingNetworkMonitor(
         CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("yapyap-network-monitor")).launch {
             var lastPollAt = sleepClock()
             while (true) {
-                delay(POLL_INTERVAL)
+                delay(config.pollInterval)
                 val now = sleepClock()
                 val sinceLastPoll = (now - lastPollAt).milliseconds
                 lastPollAt = now
@@ -58,12 +58,5 @@ internal class PollingNetworkMonitor(
                 )
             }
         }
-    }
-
-    private companion object {
-        val POLL_INTERVAL = 2.seconds
-
-        /** Well above [POLL_INTERVAL]: only a suspended process misses this many polls. */
-        val WAKE_GAP = 30.seconds
     }
 }

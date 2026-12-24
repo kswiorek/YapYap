@@ -195,7 +195,7 @@ row's `removal_node_id`; no row → hidden (the stranger-injection case — no
 provenance at all; content is E2EE-opaque anyway, so the hide is defense-in-depth,
 not a confidentiality boundary); room not folded yet → no rows → hidden until the
 fold's `stateChanges` re-render. The rule is enforced in SQL
-(`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq` — one recursive
+(`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq` — one recursive
 CTE over `message_parents` joined against `room_members`, shared by the window
 pages, `roomPreview`, and the single-message live-ingest check), so hidden rows
 never leave the DB: no per-message ancestry computation in Kotlin, no stored flags,
@@ -601,7 +601,7 @@ rule that replaced items 2–3 above:
   crosses into it. Identity resolution (`getAccountIdForDevice`) happens in the
   handlers, following the `TypingIndicator` precedent.
 - **Prune TODO — decided: backoff, never age-prune.** An all-NACK row wakes on
-  `computeBackoff` (exponential, 1h cap — one cheap query per interval) and is
+  `RouterConfig.candidateRetryDelay` (exponential, 1h cap — one cheap query per interval) and is
   pruned only structurally (stale target). Age-based pruning would not cause a
   rediscovery loop (there is no timer-based rediscovery — only new traffic
   referencing the id re-mints rows) but silent chase-loss: the orphan and its
@@ -798,7 +798,7 @@ comment. No extraction in prep — global first, `fold/graph/` stays deferred:
    triggers (§5); no genesis → skip commit; zero verdict/flag writes; global-ban interaction
    per the §10 decision.
 5. **Flags & GUI wiring**: the display policy lives in the render queries
-    (`selectRenderablePageDesc` / `selectIsRenderable` in `Message.sq`) — the
+    (`selectRenderablePageDesc` / `selectRenderableAmong` in `Message.sq`) — the
     earlier `messageDisplayPolicy` function is deleted; the window pages,
     `roomPreview`, and the live ingest check all read renderable rows only, and
     `RoomService`'s status read serves the member list + removal banner (never

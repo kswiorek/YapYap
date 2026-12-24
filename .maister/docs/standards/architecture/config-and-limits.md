@@ -87,9 +87,16 @@ value written by hand into `userSettings.toml` applies, and the app only shows i
 safety-net polls and pacing — are plain config fields deliberately not in the settings `FIELDS`. Never invent a value
 because it sounds right: a bound either derives from something real or is a stated protocol contract.
 
+**An invented value is not a constant.** A `const val` or a literal timeout in the code is right only when a format, an
+algorithm or an outside specification fixes the number, or when every device must agree on it. Anything else, however
+small, is a field of its layer's config with a comment saying what it does. A GUI concern goes to `UiPreferences`, and
+purely visual numbers may stay beside their screens.
+
 Sources: docs (docs/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.
 Evidence:
 
+- Owner, 2026-12-21 (docs/mobile/push-notifications.md D30): "if it is an invented value, it most likely should not be a
+  constant".
 - cleanup.md §2.8.1 (the taxonomy): "four kinds of number" — protocol constants, derived sizes, network values, local
   mechanics, each with the examples above.
 - cleanup.md §2.8.2: `SMALL_FILE_MAX_BYTES` deleted; `RouterConfig.smallFileMaxBytes` with

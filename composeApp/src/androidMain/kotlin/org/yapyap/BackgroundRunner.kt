@@ -1,48 +1,31 @@
 package org.yapyap
 
-import android.content.Context
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequest
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.yapyap.gui.prefs.BackgroundMode
+import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.session.ActiveCall
-import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.RingingCall
 import org.yapyap.orchestrator.OrchestratorState
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
-
-/** How long the node stays up after the app leaves the screen, so that a quick switch away costs no restart. */
-private val LINGER = 1.minutes
-
-/**
- * How long a periodic run keeps the node up: boot, Tor, then pulling what arrived while it was stopped (5 s on the
- * emulator with Tor's state cached), well inside the 5-minute timeout JobScheduler gave each run.
- */
-private val SYNC_WINDOW = 3.minutes
-
-private const val SYNC_WORK = "sync"
-private const val LINGER_WORK = "linger"
 
 /**
  * Runs the node in the background as the user's [BackgroundMode] says.
@@ -50,74 +33,191 @@ private const val LINGER_WORK = "linger"
  * - **Always on:** [NodeService] runs while the node does: started when the node is Running, or when the app leaves
  *   the screen while it boots, and stopped when it settles anywhere else, so a device without an account never shows
  *   it.
- * - **Periodic:** no service. The node runs while the app is on screen and for [LINGER] after it leaves, then stops;
- *   [SyncWorker] boots it, with a network, for [SYNC_WINDOW] every 15 minutes at best (JobScheduler may hold a run
- *   up to 31 minutes more to batch it, Doze longer). Android freezes a process that has nothing on screen and no
- *   running work, so the linger runs in a worker too ([LingerWorker]); the node stops when the last of these holds
- *   ends while the app is off screen. A call runs [NodeService] and holds the node until it ends; the node then
- *   lingers as after the app leaves the screen.
+ * - **Periodic:** no resident service. The node runs while the app is on screen, and off screen for as long as it is
+ *   busy: [IdleTimer] ends a run once nothing a user would miss came or went for a while. [SyncWorker] starts such a
+ *   run, with a network, every 15 minutes at best (JobScheduler may hold it up to 31 minutes more to batch it, Doze
+ *   longer). Android freezes a process that has nothing on screen and no running work, so the run that begins as the
+ *   app leaves the screen is a worker's too ([LingerWorker]). The node stops when the last run ends while the app is
+ *   off screen. A call runs [NodeService] and holds the node until it ends; the node then goes on as after the app
+ *   leaves the screen.
+ * - **Push:** as periodic, and a push wake ([onPushWake]) starts a run ([PushWakeWorker]) too.
  *
- * In either mode [NodeService] follows the call itself, recording through it.
+ * In every mode [NodeService] follows the call itself, recording through it. When the push gateway's Firebase project
+ * changed ([restartPending]), the process ends once the node has stopped with nothing else to do, since Firebase
+ * changes project only in a new process; its next start registers under the new one.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BackgroundRunner(
-    private val context: Context,
-    private val session: YapSession,
+    private val scope: CoroutineScope,
+    private val prefs: StateFlow<UiPreferences>,
+    private val windowFocused: StateFlow<Boolean>,
     private val calls: StateFlow<ActiveCall?>,
+    private val ringing: StateFlow<RingingCall?>,
+    private val node: BackgroundNode,
+    private val platform: BackgroundPlatform,
+    private val restartPending: () -> Boolean,
+    private val times: IdleTimes = IdleTimes(),
+    private val timeSource: TimeSource.WithComparableMarks = TimeSource.Monotonic,
 ) {
-    private val workManager get() = WorkManager.getInstance(context)
     private val holds = AtomicInteger()
+    private val lock = Any()
 
-    @Volatile
-    private var lingerUntil = TimeSource.Monotonic.markNow()
+    /** Counted up by a wake and by leaving the app: every run's timer starts again. Changed under [lock]. */
+    private val restarts = MutableStateFlow(0)
+
+    /** The runs whose timer still runs, by the worker that made them. */
+    private val wakeRuns = RunCount()
+    private val lingerRuns = RunCount()
+
+    /** Whether a wake in the always-on mode still counts. Under [lock]. */
+    private var alwaysOnWoken = false
+
+    /** A [PushWakeWorker] was asked for and hasn't started. Under [lock]. */
+    private var wakeAsked = false
+
+    private val mode: BackgroundMode get() = prefs.value.notifications.background
 
     fun start() {
-        session.scope.launch {
-            session.prefsController.prefs.map { it.notifications.background }.distinctUntilChanged()
+        scope.launch {
+            prefs.map { it.notifications.background }.distinctUntilChanged()
                 .collectLatest { mode ->
                     when (mode) {
                         BackgroundMode.ALWAYS_ON -> keepServiceWithNode()
-                        BackgroundMode.PERIODIC -> runWhileOnScreen()
+                        BackgroundMode.PERIODIC, BackgroundMode.PUSH -> runWhileOnScreen()
                     }
                 }
         }
     }
 
-    /** [SyncWorker]'s run: boots the node and holds it for [SYNC_WINDOW]. */
-    suspend fun syncWindow() {
+    /** [SyncWorker]'s run: boots the node and holds it until it is idle. */
+    suspend fun syncRun() {
         hold {
-            startNode()
-            delay(SYNC_WINDOW)
+            node.startIfStopped()
+            untilIdle()
         }
     }
 
     /**
-     * [LingerWorker]'s run: holds the node until [LINGER] after the app last left the screen, whatever its state, since
-     * a boot asked for just before may still be waiting for a stop to finish.
+     * A push woke this device ([YapUnifiedPushService], and the play flavor's FCM service): something waits for it to
+     * sync. An expedited [PushWakeWorker] is asked for, in place of one that hasn't started; a run that has starts its
+     * timer again instead, so that a burst of wakes costs one boot. A wake is ignored while the app is on screen with
+     * its node running; in the always-on mode it makes sure the node service runs, and what comes in until the
+     * node is idle again is news.
      */
-    suspend fun linger() {
-        hold {
-            while (lingerUntil.hasNotPassedNow()) delay(-lingerUntil.elapsedNow())
+    fun onPushWake(): PushWakeHandling {
+        if (mode == BackgroundMode.ALWAYS_ON) {
+            platform.startNodeService()
+            wakeWhileAlwaysOn()
+            return PushWakeHandling.ALWAYS_ON
+        }
+        if (windowFocused.value && node.orchestrators.value?.state?.value == OrchestratorState.Running) {
+            return PushWakeHandling.IGNORED
+        }
+        node.setWokenByPush(true)
+        synchronized(lock) {
+            restarts.value++
+            if (wakeRuns.count > 0) return PushWakeHandling.EXTENDED
+            wakeAsked = true
+            platform.scheduleWake()
+        }
+        return PushWakeHandling.SCHEDULED
+    }
+
+    /** The node runs on after this wake's run, so the wake is taken back when a run of its own would have ended. */
+    private fun wakeWhileAlwaysOn() {
+        synchronized(lock) {
+            restarts.value++
+            node.setWokenByPush(true)
+            if (alwaysOnWoken) return
+            alwaysOnWoken = true
+        }
+        scope.launch {
+            node.startIfStopped(wokenByPush = true)
+            untilIdle {
+                alwaysOnWoken = false
+                node.setWokenByPush(false)
+            }
         }
     }
 
+    /**
+     * [PushWakeWorker]'s run: boots the node and holds it until it is idle. Every run is a whole one, so one that
+     * WorkManager starts late (it waited for a network) or again (it was stopped, or the process died) still syncs.
+     */
+    suspend fun wakeRun() {
+        synchronized(lock) { wakeAsked = false }
+        countedRun(wakeRuns) {
+            // Said again: this may be a new process, or a node that stopped since the wake.
+            node.startIfStopped(wokenByPush = true)
+        }
+    }
+
+    /**
+     * [LingerWorker]'s run: holds the node until it is idle after the app left the screen or a call ended. Leaving the
+     * app again meanwhile starts its timer again.
+     */
+    suspend fun linger() = countedRun(lingerRuns) {}
+
+    /** A run that [runs] counts for as long as a restart still reaches its timer. */
+    private suspend fun countedRun(runs: RunCount, begin: suspend () -> Unit) {
+        synchronized(lock) { runs.count++ }
+        var counted = true
+        try {
+            hold {
+                begin()
+                // Under the lock, so a restart either reaches this run's timer or asks for the next run.
+                untilIdle {
+                    runs.count--
+                    counted = false
+                }
+            }
+        } finally {
+            if (counted) synchronized(lock) { runs.count-- }
+        }
+    }
+
+    /**
+     * Waits until [IdleTimer] has run out, and a call ringing here was answered or stopped ringing. [atEnd] runs under
+     * [lock], at a moment when no restart is left uncounted.
+     */
+    private suspend fun untilIdle(atEnd: () -> Unit = {}) {
+        val inputs = combine(node.activity, ringing.map { it != null }, restarts, ::IdleInputs).distinctUntilChanged()
+        while (true) {
+            val timer = IdleTimer(times, timeSource)
+            val counted = inputs.transformLatest { now ->
+                timer.update(now)
+                delay(timer.left())
+                emit(now.restarts)
+            }.first()
+            val ended = synchronized(lock) { (restarts.value == counted).also { if (it) atEnd() } }
+            if (ended) return
+        }
+    }
+
+    /** Whether [NodeService] has something to run for: the always-on mode, or a call. */
+    fun serviceWanted(): Boolean = mode == BackgroundMode.ALWAYS_ON || calls.value != null
+
+    /** Whether Android should start [NodeService] again after the process dies: only in the always-on mode. */
+    fun serviceSticky(): Boolean = mode == BackgroundMode.ALWAYS_ON
+
     private suspend fun keepServiceWithNode() {
-        workManager.cancelUniqueWork(SYNC_WORK)
-        workManager.cancelUniqueWork(LINGER_WORK)
+        platform.cancelPeriodicSync()
+        platform.cancelLinger()
         // The first value is where the app already is, not a move.
-        val appLeaves = session.windowFocused.drop(1).filter { onScreen -> !onScreen }
-        session.orchestratorFlow.filterNotNull().collectLatest { orchestrator ->
+        val appLeaves = windowFocused.drop(1).filter { onScreen -> !onScreen }
+        node.orchestrators.filterNotNull().collectLatest { orchestrator ->
             // One collector judging by the state as it runs, so a leave never undoes a later settle.
             merge(orchestrator.state.map { false }, appLeaves.map { true }).collect { appLeft ->
                 when (orchestrator.state.value) {
-                    OrchestratorState.Running -> if (!appLeft) NodeService.start(context)
+                    OrchestratorState.Running -> if (!appLeft) platform.startNodeService()
 
                     // Android 12+ refuses to start the service from the background without the battery exemption,
                     // but still allows it just after the app leaves the screen, so a boot the app leaves gets it then.
-                    OrchestratorState.Created, OrchestratorState.Starting -> if (appLeft) NodeService.start(context)
+                    OrchestratorState.Created, OrchestratorState.Starting -> if (appLeft) platform.startNodeService()
 
                     OrchestratorState.SetupRequired, is OrchestratorState.ResetRequired,
                     is OrchestratorState.Failed, OrchestratorState.Stopped,
-                        -> NodeService.stop(context)
+                        -> platform.stopNodeService()
 
                     OrchestratorState.Stopping -> Unit
                 }
@@ -126,17 +226,14 @@ class BackgroundRunner(
     }
 
     private suspend fun runWhileOnScreen(): Unit = coroutineScope {
-        NodeService.stop(context)
-        val every = PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS
-        val sync = PeriodicWorkRequestBuilder<SyncWorker>(every, TimeUnit.MILLISECONDS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        workManager.enqueueUniquePeriodicWork(SYNC_WORK, ExistingPeriodicWorkPolicy.KEEP, sync)
+        // A call may be running the service already.
+        stopServiceUnlessWanted()
+        platform.schedulePeriodicSync()
         launch { serviceThroughCalls() }
-        var wasOnScreen = session.windowFocused.value
-        session.windowFocused.collect { onScreen ->
+        var wasOnScreen = windowFocused.value
+        windowFocused.collect { onScreen ->
             if (onScreen) {
-                startNode()
+                node.startIfStopped()
             } else if (wasOnScreen) {
                 lingerFromNow()
             }
@@ -145,30 +242,35 @@ class BackgroundRunner(
     }
 
     /**
-     * The periodic mode's calls: one runs [NodeService] (started on screen, where calls are joined), which keeps the
-     * process alive for it; [nodeUnwanted] keeps the node. When it ends off screen, the node lingers.
+     * Calls off the always-on mode: one runs [NodeService] (started on screen, where calls are joined), which keeps the
+     * process alive for it; [nodeUnwanted] keeps the node. When it ends off screen, the node runs on until it is idle.
      */
     private suspend fun serviceThroughCalls() {
         var wasInCall = false
         calls.map { it != null }.distinctUntilChanged().collect { inCall ->
             if (inCall) {
-                NodeService.start(context)
+                platform.startNodeService()
             } else if (wasInCall) {
-                NodeService.stop(context)
-                if (!session.windowFocused.value) lingerFromNow()
+                stopServiceUnlessWanted()
+                if (!windowFocused.value) lingerFromNow()
             }
             wasInCall = inCall
         }
     }
 
+    private fun stopServiceUnlessWanted() {
+        if (!serviceWanted()) platform.stopNodeService()
+    }
+
     private fun lingerFromNow() {
-        lingerUntil = TimeSource.Monotonic.markNow() + LINGER
-        // A linger already queued or running waits for the new deadline.
-        workManager.enqueueUniqueWork(LINGER_WORK, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<LingerWorker>().build())
+        synchronized(lock) {
+            restarts.value++
+            if (lingerRuns.count == 0) platform.scheduleLinger()
+        }
     }
 
     /**
-     * Runs [block], then stops the node if no other hold is left, no call runs, the mode is still periodic and the app
+     * Runs [block], then stops the node if no other hold is left, no call runs, the mode is not always on and the app
      * is off screen, all judged under the session's lifecycle lock, when the stop would run.
      */
     private suspend fun hold(block: suspend () -> Unit) {
@@ -176,21 +278,22 @@ class BackgroundRunner(
         try {
             block()
         } finally {
-            if (holds.decrementAndGet() == 0) withContext(NonCancellable) { session.stopNode(::nodeUnwanted) }
+            if (holds.decrementAndGet() == 0) withContext(NonCancellable) { stopIfUnwanted() }
+        }
+    }
+
+    private suspend fun stopIfUnwanted() {
+        node.stopNode(::nodeUnwanted)
+        synchronized(lock) {
+            if (restartPending() && nodeUnwanted() && !wakeAsked) platform.endProcess()
         }
     }
 
     private fun nodeUnwanted(): Boolean =
-        holds.get() == 0 &&
-            calls.value == null &&
-            session.prefsController.prefs.value.notifications.background == BackgroundMode.PERIODIC &&
-            !session.windowFocused.value
+        holds.get() == 0 && calls.value == null && mode != BackgroundMode.ALWAYS_ON && !windowFocused.value
 
-    /**
-     * Boots the node unless it is up or on its way; a node still stopping boots again once it has stopped. On the
-     * main thread, like every other caller of [YapSession.start].
-     */
-    private suspend fun startNode() {
-        withContext(Dispatchers.Main) { session.startIfStopped() }
+    /** Read and changed under [lock]. */
+    private class RunCount {
+        var count = 0
     }
 }

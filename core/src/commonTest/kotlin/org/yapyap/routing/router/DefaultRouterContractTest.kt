@@ -3,6 +3,7 @@ package org.yapyap.routing.router
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -10,6 +11,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -20,13 +22,14 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.router.Audience
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
+import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -200,27 +203,65 @@ class DefaultRouterContractTest {
         assertEquals(remotePeer, copy.target)
         assertEquals(0, tor.stopCalls, "still waiting for the relay")
 
-        val ack = SystemPayload.PacketAck(packetId = copy.packetId, packetType = PacketType.MESSAGE)
-        tor.tryEmitIncoming(
-            TorIncomingEnvelope(
-                relayTor,
-                BinaryEnvelope(
-                    packetId = Uuid.random(),
-                    packetType = PacketType.SYSTEM,
-                    dispositionRequested = false,
-                    createdAt = epochSeconds(10_000L),
-                    expiresAt = epochSeconds(11_000L),
-                    source = remotePeer,
-                    target = localPeer,
-                    routingHeader = ack.encode(),
-                    content = ByteArray(0),
-                    signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-                ),
-            ),
-        )
+        tor.tryEmitIncoming(ackOf(copy, relayTor))
         withTimeout(5.seconds) { stop.join() }
         assertEquals(1, tor.stopCalls)
     }
+
+    @Test
+    fun stop_phoneOwedAWake_waitsForTheProviderBeforeTheTransportsStop() = runBlocking {
+        val tor = RecordingTorTransport()
+        val providerTor = TorEndpoint("provider.onion", 80)
+        val phoneTor = TorEndpoint("phone.onion", 80)
+        tor.unlinkedEndpoints += phoneTor
+        val ownAccount = AccountId("own-account")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(ownAccount to listOf(localPeer, remotePeer2), AccountId("provider-owner") to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to providerTor, remotePeer2 to phoneTor),
+            localAccount = ownAccount,
+        )
+        identity.pushTargets[remotePeer2] = PushTarget.Fcm("project", "token")
+        identity.fcmProviders["project"] = listOf(remotePeer)
+        val router = defaultRouterUnderTest(tor = tor, identity = identity)
+        router.start()
+        router.push.wakePhones(listOf(MessageId(Uuid.random())))
+
+        val stop = launch(Dispatchers.Default) { router.stop() }
+        val request = withTimeout(5.seconds) {
+            var asked: BinaryEnvelope? = null
+            while (asked == null) {
+                delay(10.milliseconds)
+                asked = tor.sends.map { it.second }.firstOrNull { it.target == remotePeer && isWakeRequest(it) }
+            }
+            asked
+        }
+        assertEquals(0, tor.stopCalls, "still waiting for the provider")
+
+        tor.tryEmitIncoming(ackOf(request, providerTor))
+        withTimeout(5.seconds) { stop.join() }
+        assertEquals(1, tor.stopCalls)
+    }
+
+    private fun isWakeRequest(envelope: BinaryEnvelope): Boolean =
+        envelope.packetType == PacketType.SYSTEM && SystemPayload.decode(envelope.routingHeader) is SystemPayload.PushWake
+
+    /** [sent]'s target, at [endpoint], confirms it. */
+    private fun ackOf(sent: BinaryEnvelope, endpoint: TorEndpoint) = TorIncomingEnvelope(
+        endpoint,
+        BinaryEnvelope(
+            packetId = Uuid.random(),
+            packetType = PacketType.SYSTEM,
+            dispositionRequested = false,
+            createdAt = epochSeconds(10_000L),
+            expiresAt = epochSeconds(11_000L),
+            source = sent.target,
+            target = localPeer,
+            routingHeader = SystemPayload.PacketAck(packetId = sent.packetId, packetType = sent.packetType).encode(),
+            content = ByteArray(0),
+            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+        ),
+    )
 
     @Test
     fun sendMessage_beforeStart_throws() = runBlocking {
@@ -306,6 +347,28 @@ class DefaultRouterContractTest {
         assertEquals(1, tor.sendsExcludingHeartbeat().size)
         assertEquals(peerTor, tor.sendsExcludingHeartbeat()[0].first)
         assertEquals(PacketType.MESSAGE, tor.sendsExcludingHeartbeat()[0].second.packetType)
+        router.stop()
+    }
+
+    @Test
+    fun activity_messageSent_isDeliveringOverAnOpenLink() = runBlocking {
+        val account = AccountId("acc-with-peer")
+        val webRtc = RecordingWebRtcTransport()
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(account to listOf(remotePeer)),
+            torByPeer = mutableMapOf(remotePeer to TorEndpoint("peer.onion", 443)),
+        )
+        val router = defaultRouterUnderTest(webRtc = webRtc, identity = identity)
+        router.start()
+        webRtc.simulateEnvelopeChannelOpen(remotePeer)
+        webRtc.setSessionState(WebRtcSessionState(remotePeer, WebRtcSessionPhase.CONNECTED))
+
+        router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
+
+        withTimeout(10.seconds) {
+            router.presence.activity.first { it.linked && it.delivering && it.lastPacketAt != null }
+        }
         router.stop()
     }
 

@@ -49,11 +49,14 @@ SELECT sync_id FROM pending_syncs WHERE room_id = ?;
 selectSyncIdsWithCandidate:
 SELECT sync_id FROM pending_sync_candidate_accounts WHERE account_id = ?;
 
+-- Rooms whose newest messages are missing: a wanted message no held message follows. A wanted parent of a held message
+-- is an older hole, which the chat shows in its place.
+selectRoomsMissingNewest:
+SELECT DISTINCT ps.room_id FROM pending_syncs ps
+WHERE NOT EXISTS (SELECT 1 FROM message_parents mp WHERE mp.parent_id = ps.target_message_id);
+
 deleteSync:
 DELETE FROM pending_syncs WHERE sync_id = ?;
-
-deleteSyncsByTarget:
-DELETE FROM pending_syncs WHERE room_id = :roomId AND target_message_id = :target;
 
 selectCandidateAccountsForSync:
 SELECT account_id FROM pending_sync_candidate_accounts WHERE sync_id = ?;

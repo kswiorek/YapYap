@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.fold.room
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -150,6 +151,12 @@ internal interface RoomEventProjector {
     val publishedJoins: Flow<PublishedJoin>
 
     /**
+     * The node by which [account] last became an `ACTIVE` member of [roomId], or null while it is none. Waits for the
+     * boot sweep, before which no room is folded.
+     */
+    suspend fun admissionOf(roomId: RoomId, account: AccountId): MessageId?
+
+    /**
      * Starts the boot sweep + collectors. [onBootProgress] reports the boot sweep
      * as (roomsDone, roomsTotal); later triggers don't report.
      */
@@ -284,6 +291,14 @@ internal class DefaultRoomEventProjector(
     /** Last committed projection per room (committed rows only — deferred rows excluded). */
     private val lastCommits = HashMap<RoomId, RoomFoldOutput>()
 
+    /** Completes when the boot sweep has folded every room, or gave up. */
+    private val bootSwept = CompletableDeferred<Unit>()
+
+    override suspend fun admissionOf(roomId: RoomId, account: AccountId): MessageId? {
+        bootSwept.await()
+        return mapMutex.withLock { lastCommits[roomId] }?.members?.get(account)?.admission?.nodeId
+    }
+
     private var collectJob: Job? = null
     private var scope: CoroutineScope? = null
 
@@ -297,11 +312,15 @@ internal class DefaultRoomEventProjector(
         // exists before the rooms it links commit. After an upgrade, nodes this device could not read are
         // judged again first (docs/spaces/spaces.md §C.10), so the re-fold reads their new verdicts.
         scope.launch {
-            dagEngine.reverifyAllUnsupported()
-            val rooms = chatRoomsControlFirst()
-            rooms.forEachIndexed { index, roomId ->
-                foldAndCommit(roomId, BOOT_TRIGGER)
-                onBootProgress(index + 1, rooms.size)
+            try {
+                dagEngine.reverifyAllUnsupported()
+                val rooms = chatRoomsControlFirst()
+                rooms.forEachIndexed { index, roomId ->
+                    foldAndCommit(roomId, BOOT_TRIGGER)
+                    onBootProgress(index + 1, rooms.size)
+                }
+            } finally {
+                bootSwept.complete(Unit)
             }
         }
         collectJob = scope.launch {

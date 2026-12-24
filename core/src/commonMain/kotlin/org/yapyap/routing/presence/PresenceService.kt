@@ -13,10 +13,11 @@ import kotlinx.coroutines.launch
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.AccountReach
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
+import org.yapyap.routing.router.NodeActivity
 import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
@@ -28,7 +29,7 @@ import kotlin.time.Instant
 
 /**
  * Presence, both directions: what other accounts look like to us ([onlineAccounts],
- * [accountReach], [localTransportStatus]) and us telling them what we look like ([announceOnline]).
+ * [accountReach], [localTransportStatus], [activity]) and us telling them what we look like ([announceOnline]).
  * The device-level registry stays internal; the orchestrator only ever sees accounts.
  */
 internal class PresenceService(
@@ -39,6 +40,9 @@ internal class PresenceService(
     /** Every transport's keeper; [announceOnline] clears their backoff. */
     private val linkKeepers: List<LinkKeeper>,
     private val pingProvider: PingProvider,
+    /** The message pull path's share, and the outbox's with the push wakes', of [activity]. */
+    private val syncing: Flow<Boolean>,
+    private val delivering: Flow<Boolean>,
 ) : Presence, RouterService {
 
     // Account-level by design: the resolver maps each online device to its account here, so
@@ -62,6 +66,9 @@ internal class PresenceService(
     private val directLinkStatusFlow = MutableStateFlow(directLinkStatus(ctx.webRtcTransport.reachability.value))
     override val directLinkStatus: StateFlow<DirectLinkStatus> = directLinkStatusFlow.asStateFlow()
 
+    private val activityFlow = MutableStateFlow(NodeActivity())
+    override val activity: StateFlow<NodeActivity> = activityFlow.asStateFlow()
+
     override fun runIn(scope: CoroutineScope): List<Job> = listOf(
         scope.launch {
             combine(
@@ -73,6 +80,10 @@ internal class PresenceService(
         },
         scope.launch {
             ctx.webRtcTransport.reachability.collect { directLinkStatusFlow.value = directLinkStatus(it) }
+        },
+        scope.launch {
+            combine(ctx.peerLinks.linked, ctx.userTraffic.lastAt, syncing, delivering, ::NodeActivity)
+                .collect { activityFlow.value = it }
         },
     )
 

@@ -5,13 +5,13 @@ This document tracks the split of `DefaultRouter` into focused collaborators.
 The public `Router` is a lifecycle (`start` / `stop` / `isRunning`) plus one service per concern, each a narrow
 interface in `routing/router` (files: `routing/file/port`):
 
-| Service            | Members                                                                                                                            |
-|--------------------|------------------------------------------------------------------------------------------------------------------------------------|
-| `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `reopenSync` |
-| `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                  |
-| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `localTorEndpoint`, `announceOnline`                 |
-| `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                              |
-| `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                      |
+| Service            | Members                                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `endSync`, `reopenSync` |
+| `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                             |
+| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `activity`, `localTorEndpoint`, `announceOnline`                |
+| `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                                         |
+| `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                                 |
 
 The message service owns both directions: push (send, typing, receipts) and pull (asking for and serving missing
 history — the former separate sync service). Its cross-layer content ports live in `routing/message/port`.
@@ -45,12 +45,14 @@ routing/
   policy/                 outbound/relay/sync policies
   candidate/              shared candidate-asking loop: CandidateStrategy (what every loop
                           plugs in, including its CandidateLedger), OutboxAttemptStrategy (the packet half, carried by the
-                          outbox executor), CandidateRequestCore (engine)
+                          outbox executor), CandidateRequestCore (engine: outbox attempts
+                          for syncs and small files, calls for large files and push wakes)
   store/                  routing-owned stores, OutboxTag (sealed, typed ids), PacketStoreMaintenance
   message/                MessageService (+ inbound face, pull processor, messenger, ports)
   bootstrap/              BootstrapService (+ sender, inbound handler)
   file/                   FileService (+ port/, seal/, transfer/, relay/, inbound/, large/)
   call/                   CallPresenceService (+ handles, inbound face, port/)
+  own/                    OwnDeviceService: activity and declined calls between the account's own devices
 ```
 
 Presence (`routing/presence`) pings every linked peer each `pingInterval`, carrying our room frontiers and our

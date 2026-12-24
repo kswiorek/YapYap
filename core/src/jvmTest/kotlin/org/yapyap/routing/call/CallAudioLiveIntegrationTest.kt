@@ -39,12 +39,11 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
-import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
@@ -79,11 +78,14 @@ import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.transport.DefaultTorTransport
@@ -211,7 +213,7 @@ class CallAudioLiveIntegrationTest {
                 pushing = frameScope.launch { pushMovingFrames(source) }
 
                 // Step 3: publishing the open camera is accepted.
-                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.CAMERA, cameraLocal))
+                assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.CAMERA, cameraLocal))
 
                 // Step 4: bob watches alice's camera; the stream arrives enabled and listed in bob's call.
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.CAMERA)
@@ -288,7 +290,7 @@ class CallAudioLiveIntegrationTest {
                 pushing = frameScope.launch { pushMovingFrames(source) }
 
                 // Step 3: publishing the open screen is accepted, and bob sees it streaming (not a camera).
-                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
+                assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
                 awaitTrue("alice's screen share listed as streaming in bob's call", 10.seconds) {
                     bobNode.participant(room, ALICE_ACCOUNT)?.streaming == true
                 }
@@ -353,7 +355,7 @@ class CallAudioLiveIntegrationTest {
                 val secondSource = CustomVideoSource()
                 val secondLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, secondSource)
                 pushing = frameScope.launch { pushMovingFrames(secondSource) }
-                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, secondLocal))
+                assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN, secondLocal))
                 awaitTrue("alice's second screen listed for bob's call", 30.seconds) {
                     bobNode.service.current.value?.peers?.any {
                         it.device == ALICE_DEVICE && it.streams[SourceKind.SCREEN] != null
@@ -396,11 +398,11 @@ class CallAudioLiveIntegrationTest {
 
                 // Step 3: the sound is refused before its screen, and published with it.
                 assertEquals(
-                    PublishResult.Refused(PublishRefusal.NO_SCREEN),
+                    Outcome.Refused(PublishRefusal.NO_SCREEN),
                     aliceNode.service.publish(SourceKind.SCREEN_AUDIO, soundLocal),
                 )
-                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
-                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN_AUDIO, soundLocal))
+                assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
+                assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN_AUDIO, soundLocal))
 
                 // Step 4: watching the screen brings its sound, with its role, switched on, and packets flow.
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
@@ -509,14 +511,14 @@ class CallAudioLiveIntegrationTest {
             bobNode.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
 
             // Step 1: alice joins, bob sees her, bob joins, and each sees the other in the call.
-            assertEquals(JoinResult.Joined, aliceNode.service.join(room))
+            assertEquals(Outcome.Published, aliceNode.service.join(room))
             val aliceMic = aliceNode.micSpy.openedMics.single()
             awaitTrue("bob to see alice in the call") {
                 bobNode.service.calls.value[room]?.participants?.any { it.account == ALICE_ACCOUNT } == true
             }
 
             val bobJoinedAt = TimeSource.Monotonic.markNow()
-            assertEquals(JoinResult.Joined, bobNode.service.join(room))
+            assertEquals(Outcome.Published, bobNode.service.join(room))
             val bobMic = bobNode.micSpy.openedMics.single()
             awaitTrue("alice to see bob in the call") {
                 aliceNode.service.calls.value[room]?.participants?.any { it.account == BOB_ACCOUNT } == true
@@ -589,6 +591,7 @@ class CallAudioLiveIntegrationTest {
         val micSpy = RecordingMicMedia(media)
         val service = DefaultCallService(
             callCarrier = router.calls,
+            ownDevices = router.ownDevices,
             media = micSpy,
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = localCall,
@@ -650,6 +653,7 @@ class CallAudioLiveIntegrationTest {
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
             spaceOffers = null,
+            readStates = null,
             callPresenceSnapshotProvider = callPresence,
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),
@@ -658,6 +662,9 @@ class CallAudioLiveIntegrationTest {
             fileTransferStore = InMemoryFileTransferStore(),
             fileIncomingStore = InMemoryFileIncomingStore(),
             filePullAttemptStore = InMemoryFilePullAttemptStore(),
+            fcm = RecordingFcmClient(),
+            webPush = RecordingWebPushClient(),
+            pushGatewayCredentials = FakePushGatewayCredentials(),
         )
     }
 

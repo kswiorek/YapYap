@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.candidate.CallOutcome
@@ -15,9 +14,11 @@ import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.SessionOutcome
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.FilePullAttemptStore
 import org.yapyap.routing.store.FilePullClass
+import kotlin.time.Duration
 
 /**
  * Large-file plug into the shared candidate core (design §9, §6.6): the same
@@ -38,10 +39,17 @@ internal class LargeFileStrategy(
 ) : CandidateStrategy<FileId> {
     override val ledger: CandidateLedger<FileId> = pullAttempts.candidateLedger(FilePullClass.LARGE)
 
-    override suspend fun candidateAccounts(id: FileId): List<AccountId> = requests.requestCandidates(id)
+    override suspend fun candidateDevices(id: FileId): List<PeerId> =
+        ctx.devices.getAllPeerDevicesForAccounts(requests.requestCandidates(id), Audience.EVERYONE)
+            .filter { it != ctx.localDeviceId }
 
-    override suspend fun idsWithCandidate(account: AccountId): List<FileId> =
-        pullAttempts.idsOf(FilePullClass.LARGE).filter { id -> account in requests.requestCandidates(id) }
+    override suspend fun idsWithCandidate(device: PeerId): List<FileId> {
+        val account = ctx.devices.getAccountIdForDevice(device) ?: return emptyList()
+        return pullAttempts.idsOf(FilePullClass.LARGE).filter { id -> account in requests.requestCandidates(id) }
+    }
+
+    override fun retryDelay(id: FileId, attempts: Int): Duration =
+        ctx.routerConfig.value.candidateRetryDelayAfter(attempts)
 
     override suspend fun isWanted(id: FileId): Boolean = requests.heldCoverage(id) != null
 

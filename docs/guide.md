@@ -75,6 +75,16 @@ lose the boundary that matters most here: who knows about devices and packets, a
   intro or recovery request is sent to a device id plus an out-of-band `TorEndpoint`.
 - Fans out per room; the router fans out per account. Whoever authors a room or global event reads the room's
   members after the fold commits, so a just-added member is included and a removed one is not.
+- Hosts services for the network (`orchestrator/hosting`): a TURN server, a push gateway. They live in `services.toml` in
+  the data directory, a file its owner may edit. `HostedServicesStore` is the one place that reads it; the app's form
+  (`runtime.hosting`) and Home Assistant's start script only write it. `DeviceServicesPublisher`, the only publisher of
+  the device's `SetDeviceServices` list, publishes what the file says, and nothing while it can't be read
+  ([`headless/plan.md`](headless/plan.md) §9.2). `runtime.push` exposes the gateways and this device's push target
+  ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
+- Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
+  there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
+- Keeps what the account has read (`orchestrator/read`, §4 there) and exchanges it with the account's other devices, so
+  that a phone woken for a message read elsewhere stays quiet.
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
 
 ### Router — "get this payload there"
@@ -83,12 +93,15 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - `Router` is only a lifecycle plus one service per concern: `messages` (`MessageCarrier`, both push and pull),
   `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
   call presence, handed up per sending device under an opaque handle, never a `PeerId` to address; and which
-  local media sources go to which handles, kept applied on the WebRTC sessions).
+  local media sources go to which handles, kept applied on the WebRTC sessions), plus `push`
+  (`Push`: waking the account's own phones, `unwakeableAccounts`, whose phones no linked push gateway can wake, and what
+  this device's own gateway forwarded) and `ownDevices` (`OwnDevices`: whether the user is active on another desktop of
+  the account, and the calls declined there).
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
-- Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per
-  account only** (`onlineAccounts`); which device carries an account stays inside the router.
+- Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per account
+  only** (`onlineAccounts`); which device carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).
@@ -101,6 +114,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
   the
   WebRTC reachability probe into `DirectLinkStatus` (`Presence.directLinkStatus`); both are public types the
   orchestrator and the GUI use as they are, and transport types stop at the router.
+- Wakes an offline device by push when the orchestrator asks (`wakePhones` on `sendMessage`, `ringingFor` on `sendPresence`;
+  the orchestrator decides which content is worth a wake). `PushWakes` files what is owed, and the candidate loop that
+  syncs and files use asks one push gateway after the other until the phone links. As a push gateway it forwards a wake
+  only between active devices, never as an open relay (`routing/push`;
+  [`mobile/push-notifications.md`](mobile/push-notifications.md) §1).
 - Beside the outbox it owns a direct channel path: large files are pulled over per-fetch WebRTC data channels (fetch
   frames straight between the transport channel and the file code, no envelopes, no outbox rows, no
   routing rows — files now, AV later). The same per-account vocabulary applies; devices and channels stay inside.
@@ -112,6 +130,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - Implement `SessionTransport<K>`: per-remote session states, idempotent open/close, send on an open session.
 - Know nothing about the database, accounts, identity, crypto sessions or retry policy. The only key a transport
   holds is its own (the onion key, kept in Tor's state directory).
+- The push senders (`transport/push`: FCM HTTP v1 and WebPush over Ktor's HTTP client) are not session transports.
+  Each call posts one wake to a push service, with the target and the gateway's credentials the caller hands in; the
+  FCM sender keeps only its OAuth2 access token, in memory. Google's JSON is read with kotlinx.serialization there
+  and nowhere on YapYap's wire. A WebPush endpoint is another member's input, so that sender follows no redirect and
+  connects only to public addresses ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2.2).
 - Details: [`transport.md`](transport.md).
 
 ### Services beside the layers
@@ -200,10 +223,12 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | Tables                                                                                                                      | Owner        | Writers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 |-----------------------------------------------------------------------------------------------------------------------------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `accounts`, `devices`, `signed_prekeys`, `device_services`                                                                  | orchestrator | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup and rotation (`LocalIdentityStore`: provisioning, pending/published/deleted prekeys)                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `device_push_targets` | orchestrator | the global fold (`IdentityWriter`): each device's push target, from its latest `SetPushTarget` ([`mobile/push-notifications.md`](mobile/push-notifications.md)) |
 | `crypto_sessions`, `crypto_session_skipped_keys`, `crypto_session_generations`, `one_time_prekeys`, `peer_one_time_prekeys` | crypto       | the session manager (`crypto_session_generations`: its initiator generation high-water mark), the one-time prekey stores and crypto maintenance (which also forgets banned peers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`                                          | orchestrator | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9); the room fold writes `messages.authorization` (pins only); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                           |
 | `message_reactions`                                                                                                         | orchestrator | the message repository's group recompute, inside each write path that can change a winner (insert, verification and ancestry changes, the room fold's authorization changes), and its rebuild after a reprojection run ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                                                                                                                                                                                                                                                 |
 | `message_deliveries`                                                                                                        | orchestrator | the delivery tracker                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `read_positions`, `read_tips` | orchestrator | the read state (`ReadPositions`): how far the account has read in each room, from this device and its others ([`mobile/push-notifications.md`](mobile/push-notifications.md) §4) |
 | `rooms`, `room_members`, `room_access_boundaries`, `room_relations`                                                         | orchestrator | the room fold, through the room projector's commit (one `RoomFoldStore` transaction for the whole fold output, each table written by its owning store): the `rooms` row (name, type, the genesis `space_id` claim, `default_bits`, `join_policy`, `archived`, `settings_cause_node_id`), every member row (status incl. `INVITED` / `BANNED`, `removal_node_id`, effective `access_bits`, `extra_bits`, `cause_node_id`), the non-`READ` boundaries and a DM's relation (`room_relations`, friends/friends.md §4.2; a block is the other account's `REMOVED` row); GLOBAL membership: the global fold (the GLOBAL room itself is seeded by the schema) |
 | `metadata_entries`, `media_refs`                                                                                            | orchestrator | the global projector (account metadata, whole replace per fold commit; `accounts.display_name` is the latest metadata event's "name", else the AddAccount name); the room projector for spaces and rooms (subjects `SPACE`, `ROOM` and `ROLE`, scoped to the control room, whole replace per (subject, scope room) on each control-room commit; `scope_room_id` is part of the primary key and of every read)                                                                                                                                                                                                                                          |
 | `pending_syncs`, `pending_sync_candidate_accounts`                                                                          | orchestrator | the sync coordinator                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -308,6 +333,23 @@ local DAG first; pings advertise DAG tips (frontiers); peers pull what they miss
 push (dispatch + ACK/NACK retry) is a latency optimization — a deferred or expired push is a latency problem,
 never a loss.
 
+A **push wake** (FCM or UnifiedPush, [`mobile/push-notifications.md`](mobile/push-notifications.md)) sits on top of
+both paths and is a latency optimization too. It carries no content and confirms nothing: it only boots a sleeping
+device, which then pulls what it missed. A wake that reaches nobody is a latency problem, never a loss: the device syncs
+at its next periodic run or start. Only content the user would be told about asks for a wake (a text message to another
+account, a call starting to ring); the orchestrator decides that, and the router never looks at the content to guess it.
+
+A wake is owed once a message could not be handed to the phone directly, unless a desktop of the same account confirms
+it (`outbox.push_wake`, so it survives a restart). It ends when the phone links. Until then the gateways that can reach
+the phone are asked in turn: one that declines, stays silent, or whose push brought no phone in time makes way for the
+next, and one whose push the service took is not asked again until something new is owed. While no gateway that reaches
+the phone is linked, the account shows in `Push.unwakeableAccounts`, and the GUI says so in its DM.
+
+A desktop that confirms a message takes responsibility for it, so nobody wakes the account's phones for it. When its
+user is away, or leaves with the message unread, the desktop has the phones woken itself, by the user's "Notify my
+phone" setting, through the same `PushWakes`. A phone woken by push alerts; one that synced by itself stays quiet while a
+desktop of the account says its user is active.
+
 - Sync is split along the same line as everything else. The orchestrator owns **what** is missing, which
   accounts may hold it, and what may be served to whom (`pending_syncs`, the serve gate). The router owns **asking**:
   which candidate device, when, and carrying the request and reply. It reads the content through
@@ -329,7 +371,7 @@ never a loss.
 - **Device roles and audiences.** The router knows each device's `DeviceRole` (`RELAY` for a headless relay,
   `USER` for the rest) and fans a send out to the devices its `Audience` includes. The orchestrator picks the
   audience per payload in one place (`audienceOf`: GLOBAL → `EVERYONE`, any room → `USERS`); typing, call presence,
-  file seals, space offers and direct links are always `USERS`. A relay is pinged with the GLOBAL frontier only and
+  file seals, space offers, read state and direct links are always `USERS`. A relay is pinged with the GLOBAL frontier only and
   served GLOBAL only, and a room node authored by a `HEADLESS` device is `REJECTED`.
 - Repair that follows from content (e.g. re-delivering a removal node to a device whose ping shows it never saw
   its removal) is decided by the orchestrator and sent through the router as an ordinary payload.
@@ -350,8 +392,9 @@ never a loss.
   routing header and content in a new envelope to each relay the reliability policy returns — no link at
   claim time, a retry, no ACK within `relayBackupAfter`, or the router stopping — once, and the copy keeps the
   original's expiry. With no relay to use it stays owed. A stop makes the copies still owed, however recent the
-  message, and waits (`closingHandOverBudget`) until each message is confirmed by its recipient or one relay. Files never use it: a seal's direct transfer deposits its remainder itself when its peer looks
-  gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
+  message, and waits (`closingHandOverBudget`) until each message is confirmed by its recipient or one relay, and the
+  wakes phones are owed are answered. Files never use it: a seal's direct transfer deposits its remainder itself when
+  its peer looks gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
   ACK at all for `chunkAckTimeout` — never one slow chunk), one round per seal, the same seal at every
   relay, and a forwarding relay never re-deposits (one relay hop, ever). See
   [`envelope-redesign.md`](envelope-redesign.md) §5.4. A device that does not relay for others
@@ -408,7 +451,12 @@ never a loss.
   target. Sends never open a connection: an entry whose peer has no open link waits for one, with two exceptions.
   Bootstrap packets with an explicit endpoint are the first: Tor dials a stream for them on demand. Large-file
   fetches are the second: the requesting device opens a WebRTC session (signaled over Tor) and pulls the bytes
-  on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads.
+  on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads. The rule
+  covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
+  takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing
+  indicator, call presence and what the account's own devices tell each other (`OWN_DEVICE_STATE`) go only over an open
+  link, or not at all. An ACK or NACK answers over the link
+  the packet came in on.
 - Unknown devices: an ACK/NACK from a device with no row is accepted only when it refers to a bootstrap packet
   in our outbox addressed to exactly that device (a recovering device can't verify its sponsor's hop signature yet;
   the unguessable packet id authenticates the reply). It is never answered. Accepted bootstrap ACKs are
@@ -432,10 +480,16 @@ never a loss.
   missing record rather than returning a partial one.
 - Private keys and the database master key live in the OS keyring, outside the data directory. Deleting the data
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
-  them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`.
+  them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`; one a
+  relay does by itself also keeps the owner's `userSettings.toml` and `services.toml`.
 - The database is encrypted with the keyring-held master key.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.
+- The secrets of a service this device hosts, such as a push gateway's Firebase service-account key, are in
+  `services.toml` in the data directory (owner decision, 2026-12-23): its owner may write it by hand, and a relay's keyring
+  is a file too. The app writes it readable by its user only. The key is never in the database, the chain or a log; the
+  chain carries only the project's four public identifiers. A push target's FCM token, or its WebPush endpoint with
+  the `auth` secret, lets anyone push to the device, so it is never printed.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
 ## 8. Feature status
@@ -498,27 +552,32 @@ Not done yet:
   calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
   iOS media is not built, so its call UI is knowingly inert until it is.
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
-  network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message
-  over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
-  session lives in the `Application`, and messages raise notifications that open
-  their room. The user picks the background mode: always on (while the node is Running a foreground service,
-  `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an update) or periodic
-  (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync
-  window). Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
-  on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system
-  back (Esc on the desktop); on a narrow tablet the rail beside one pane ([`gui/02`](gui/02-layout-and-adaptive.md)
-  §2–3). On touch a long-press opens a message's actions as a sheet, the composer has a send button and stays above
-  the soft keyboard, and the emoji picker is a sheet on a phone. Files are picked, opened and saved through the
-  system's picker, viewers and save dialog, and come in from other apps' share sheets; on touch a long-press on an
-  attachment offers Open and Save a copy, and a tap shows a playing video's controls. Voice calls work on Android,
-  with the phone's echo canceller, the output picked beside the call controls (earpiece, speaker, headset,
-  Bluetooth), a call that goes on with the screen off (the node service records as a `microphone` service), and a
-  ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
-  with a key kept out of the repository; a version tag builds an APK per ABI and a universal one and attaches them
-  to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets the release version. The
-  iOS `OrchestratorFactory` is a stub. Push wake-ups and proper process management are the next planning round (not
-  built yet). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
-  (Android first; iOS outlined).
+  network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message over
+  Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The session
+  lives in the `Application`, and messages raise notifications that open their room. The user picks the background mode:
+  push (the default for a new install: periodic, and a push wake boots the node too, in an expedited WorkManager job
+  without a notification), periodic (off screen the node runs only until it is idle: 30 seconds without traffic a user
+  would miss, by the runtime's `activity`; WorkManager boots it again every 15 to 45 minutes) or always on (while the
+  node is Running a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a
+  reboot or an update). Only the push mode registers for push. Phones don't relay for others unless their user turns it
+  on. The shell adapts to the window's width class: on a phone a top bar, bottom navigation, a drawer for the rail,
+  sheets, and the chat as a pushed screen with system back (Esc on the desktop); on a narrow tablet the rail beside one
+  pane ([`gui/02`](gui/02-layout-and-adaptive.md) §2–3). On touch a long-press opens a message's actions as a sheet, the
+  composer has a send button and stays above the soft keyboard, and the emoji picker is a sheet on a phone. Files are
+  picked, opened and saved through the system's picker, viewers and save dialog, and come in from other apps' share
+  sheets; on touch a long-press on an attachment offers Open and Save a copy, and a tap shows a playing video's
+  controls. Voice calls work on Android, with the phone's echo canceller, the output picked beside the call controls
+  (earpiece, speaker, headset, Bluetooth), a call that goes on with the screen off (the node service records as a
+  `microphone` service), and a ringing call notification while the app is off screen. The Android release build is
+  minified by R8 and signed with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush)
+  and `foss` (UnifiedPush only, no Google services). A version tag builds an APK per flavor and ABI, plus a universal
+  one per flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag
+  sets the release version. The iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types,
+  fold, senders, the router's wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No
+  wake has been delivered on a real phone yet. The redesign of December 2026 is built
+  ([`mobile/push-notifications.md`](mobile/push-notifications.md)), but for the setup flow that joins another member's
+  Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what
+  is left are in the single [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
 - Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
   account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get

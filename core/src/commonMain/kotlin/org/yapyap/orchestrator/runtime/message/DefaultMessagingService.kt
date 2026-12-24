@@ -37,6 +37,8 @@ import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.read.ReadTracker
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
@@ -80,6 +82,7 @@ internal class DefaultMessagingService(
     /** `Call` nodes this device appended; peers' arrive through the pipeline. */
     private val localCallNodes: Flow<DagPayload.Call>,
     private val roomEvents: RoomEventProjector,
+    private val readTracker: ReadTracker,
 ) : MessagingService {
 
     private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
@@ -88,12 +91,20 @@ internal class DefaultMessagingService(
     override val pinsChanged = pinsChangedFlow.asSharedFlow()
 
     private val deliveryTracker =
-        DeliveryTracker(messageCarrier, messageRepository, deliveryRepository, localIdentity)
+        DeliveryTracker(messageCarrier, messageRepository, deliveryRepository, localIdentity, orchestratorConfig)
     private var deliveryJobs: List<Job> = emptyList()
     override val deliveryUpdates: Flow<MessageDelivery> = deliveryTracker.updates
 
     override suspend fun deliveredTo(messageId: MessageId): Set<AccountId> = deliveryTracker.deliveredTo(messageId)
 
+    override val unread: StateFlow<Map<RoomId, RoomUnread>?> get() = readTracker.unread
+
+    override suspend fun markRead(roomId: RoomId) = readTracker.markRead(roomId)
+
+    override suspend fun unreadMessages(roomId: RoomId, beyond: ReadPosition): UnreadMessages =
+        readTracker.unreadMessages(roomId, beyond)
+
+    override val missingNewest: StateFlow<Set<RoomId>> get() = readTracker.missingNewest
 
     override val maxThreadNameChars: Int get() = MAX_THREAD_NAME_CHARS
 
@@ -142,6 +153,7 @@ internal class DefaultMessagingService(
         check(subscriptionJob == null) { "MessagingService already started" }
         serviceScope = scope
         deliveryJobs = deliveryTracker.start(scope)
+        readTracker.start(scope)
         subscriptionJob = scope.launch {
             pipeline.ingestResults.collect { result ->
                 // A REJECTED message is never shown: skip both the window insert and any notification.
@@ -212,6 +224,7 @@ internal class DefaultMessagingService(
     }
 
     suspend fun stop() {
+        readTracker.stop()
         deliveryJobs.forEach { it.cancel() }
         deliveryJobs = emptyList()
         subscriptionJob?.cancel()
@@ -536,7 +549,7 @@ internal class DefaultMessagingService(
         val item = checkNotNull(MessageDisplayItem.of(payload)) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
-        val reports = pushToMembers(roomId, payload)
+        val reports = pushToMembers(roomId, payload, wakeOthers = true)
         if (reports.isEmpty()) {
             return TextSend.Sent(
                 payload.messageId,
@@ -557,8 +570,16 @@ internal class DefaultMessagingService(
      * Pushes [payload] to every ACTIVE member of [roomId], in parallel. The local account's own other devices get
      * the push too (multi-device latency); the pull path converges them regardless. Reports are paired by member
      * so a caller can drop the self report.
+     *
+     * With [wakeOthers], the offline devices of every member but us are woken by push
+     * (docs/mobile/push-notifications.md): only for what those members are notified of, a text message. Reactions
+     * and our own other devices wake nobody, since a push service deprioritizes wakes that show no notification.
      */
-    private suspend fun pushToMembers(roomId: RoomId, payload: DagPayload): List<Pair<AccountId, AccountPushReport>> {
+    private suspend fun pushToMembers(
+        roomId: RoomId,
+        payload: DagPayload,
+        wakeOthers: Boolean = false,
+    ): List<Pair<AccountId, AccountPushReport>> {
         val members = roomRepository.membersOfRoom(roomId)
         if (members.isEmpty()) {
             AppLog.debug(
@@ -573,10 +594,16 @@ internal class DefaultMessagingService(
             return emptyList()
         }
 
+        val local = localIdentity.getLocalAccountId()
         val reports = coroutineScope {
             members.map { member ->
                 async {
-                    member to messageCarrier.sendMessage(member, payload, audienceOf(payload))
+                    member to messageCarrier.sendMessage(
+                        member,
+                        payload,
+                        audienceOf(payload),
+                        wakePhones = wakeOthers && member != local,
+                    )
                 }
             }.awaitAll()
         }
@@ -594,30 +621,30 @@ internal class DefaultMessagingService(
         return reports
     }
 
-    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
+    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): Outcome<SendRefusal> {
         require(key.isNotBlank()) { "reaction key must not be blank" }
-        refuseContent(roomId, AccessBit.REACT, "Reaction not sent")?.let { return MarkResult.Refused(it) }
+        refuseContent(roomId, AccessBit.REACT, "Reaction not sent")?.let { return Outcome.Refused(it) }
         if (key.encodeToByteArray().size > MAX_REACTION_KEY_BYTES) {
-            return MarkResult.Refused(SendRefusal.TooLarge)
+            return Outcome.Refused(SendRefusal.TooLarge)
         }
         val payload = try {
             dagEngine.append(roomId, MessageDraft.Reaction(target, key, markOp(add)))
         } catch (e: DagException) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Reaction", e))
+            return Outcome.Refused(historyIncomplete(roomId, "Reaction", e))
         }
         refreshMarks(roomId, listOf(target))
         pushToMembers(roomId, payload)
-        return MarkResult.Done
+        return Outcome.Published
     }
 
-    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
-        refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return MarkResult.Refused(it) }
+    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): Outcome<SendRefusal> {
+        refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return Outcome.Refused(it) }
         try {
             roomEvents.publishPin(roomId, target, markOp(add))
         } catch (e: DagException) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Pin", e))
+            return Outcome.Refused(historyIncomplete(roomId, "Pin", e))
         }
-        return MarkResult.Done
+        return Outcome.Published
     }
 
     private fun markOp(add: Boolean): MarkOp = if (add) MarkOp.ADD else MarkOp.REMOVE

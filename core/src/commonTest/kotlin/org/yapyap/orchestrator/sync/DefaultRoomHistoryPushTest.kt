@@ -36,9 +36,14 @@ import kotlin.uuid.Uuid
 private class RecordingPushCarrier : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, MessageId>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean,
+    ): AccountPushReport {
         sent += target to payload.messageId
-        return super.sendMessage(target, payload, audience)
+        return super.sendMessage(target, payload, audience, wakePhones)
     }
 }
 

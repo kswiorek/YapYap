@@ -86,14 +86,17 @@ class SettingsTest {
     }
 
     @Test
-    fun iceServerSettings_credentialTheWireWouldRefuse_isRefused() {
-        val urls = FIELDS.first { it.id == "iceServerUrls" }
-        val credential = FIELDS.first { it.id == "iceServerCredential" }
-        val withServer = assertIs<WriteResult.Ok>(urls.write(RuntimeConfig(), ConfigValue.Text("turn:relay.example:3478"))).cfg
-
-        assertIs<WriteResult.Invalid>(credential.write(withServer, ConfigValue.Text("x".repeat(300))))
-        assertIs<WriteResult.Ok>(credential.write(withServer, ConfigValue.Text("secret")))
-        assertIs<WriteResult.Invalid>(urls.write(RuntimeConfig(), ConfigValue.Text("http://relay.example")))
+    fun choiceSettings_everyOption_survivesTheFile_andNothingElseIsTaken() {
+        val fields = FIELDS.filterIsInstance<ChoiceField>()
+        assertTrue(fields.isNotEmpty())
+        for (field in fields) {
+            for (option in field.titles.keys) {
+                val overrides: Overrides = mapOf(field.id to ConfigValue.Choice(option))
+                assertEquals(overrides, ConfigStore.overridesFrom(Toml.parseToTomlTable(ConfigStore.tomlText(overrides))))
+                assertEquals(ConfigValue.Choice(option), field.read(derive(overrides, RuntimeConfig())))
+            }
+            assertIs<WriteResult.Invalid>(field.write(RuntimeConfig(), ConfigValue.Choice("sometimes")))
+        }
     }
 
     @Test

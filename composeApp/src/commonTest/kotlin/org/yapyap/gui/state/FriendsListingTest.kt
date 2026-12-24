@@ -1,5 +1,6 @@
 package org.yapyap.gui.state
 
+import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.state.RoomFixtures.account
 import org.yapyap.gui.state.RoomFixtures.me
 import org.yapyap.orchestrator.runtime.friend.Relations
@@ -17,6 +18,8 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class FriendsListingTest {
+    private val cooldown = UiPreferences().friendRequestCooldown
+
     private val alice = AccountId("alice")
     private val bob = AccountId("bob")
     private val carol = AccountId("carol")
@@ -36,7 +39,8 @@ class FriendsListingTest {
 
     @Test
     fun friendsListing_friendsByNameAndOnlineAmongThem() {
-        val listing = friendsListing(Relations.EMPTY.copy(friends = setOf(carol, bob, alice)), accounts, at(0))
+        val relations = Relations.EMPTY.copy(friends = setOf(carol, bob, alice))
+        val listing = friendsListing(relations, accounts, at(0), cooldown)
         assertEquals(listOf("alice", "bob", "carol"), ids(listing.friends))
         assertEquals(listOf("alice", "carol"), ids(listing.online))
     }
@@ -48,7 +52,7 @@ class FriendsListingTest {
             outgoing = setOf(carol),
             blocked = setOf(dave),
         )
-        val listing = friendsListing(relations, accounts, at(0))
+        val listing = friendsListing(relations, accounts, at(0), cooldown)
         assertEquals(listOf("bob", "alice"), listing.incoming.map { it.account.accountId.id })
         assertEquals(listOf("carol"), ids(listing.outgoing))
         assertEquals(listOf("dave"), ids(listing.blocked))
@@ -61,14 +65,14 @@ class FriendsListingTest {
             friends = setOf(removed, me, AccountId("stranger")),
             incoming = mapOf(removed to at(1)),
         )
-        val listing = friendsListing(relations, accounts, at(0))
+        val listing = friendsListing(relations, accounts, at(0), cooldown)
         assertEquals(FriendsListing.EMPTY, listing)
     }
 
     @Test
     fun friendsListing_rejected_carriesDeclineTimeByName() {
         val relations = Relations.EMPTY.copy(rejected = mapOf(bob to at(6000), alice to at(5000)))
-        val rejected = friendsListing(relations, accounts, at(0)).rejected
+        val rejected = friendsListing(relations, accounts, at(0), cooldown).rejected
         assertEquals(listOf("alice", "bob"), rejected.map { it.account.accountId.id })
         assertEquals(listOf(at(5000), at(6000)), rejected.map { it.declinedAt })
     }
@@ -80,7 +84,7 @@ class FriendsListingTest {
             incoming = mapOf(alice to at(2000), bob to at(2000)),
             declined = mapOf(alice to declined),
         )
-        assertEquals(setOf(bob), shownIncoming(relations, declined + FRIEND_REQUEST_COOLDOWN - 1.milliseconds).keys)
+        assertEquals(setOf(bob), shownIncoming(relations, declined + cooldown - 1.milliseconds, cooldown).keys)
     }
 
     @Test
@@ -90,7 +94,7 @@ class FriendsListingTest {
             incoming = mapOf(alice to at(2000)),
             declined = mapOf(alice to declined),
         )
-        assertEquals(setOf(alice), shownIncoming(relations, declined + FRIEND_REQUEST_COOLDOWN).keys)
+        assertEquals(setOf(alice), shownIncoming(relations, declined + cooldown, cooldown).keys)
     }
 
     @Test
@@ -99,13 +103,13 @@ class FriendsListingTest {
             incoming = mapOf(alice to at(2000)),
             declined = mapOf(alice to at(1000)),
         )
-        assertEquals(emptyList(), friendsListing(relations, accounts, at(5000)).incoming)
+        assertEquals(emptyList(), friendsListing(relations, accounts, at(5000), cooldown).incoming)
     }
 
     @Test
     fun unseenRequestCount_countsRequestsNotShownWithTheirSendTime() {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(100), bob to at(300)))
-        val listing = friendsListing(relations, accounts, at(0))
+        val listing = friendsListing(relations, accounts, at(0), cooldown)
         assertEquals(2, unseenRequestCount(listing, emptyMap()))
         assertEquals(1, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 250L)))
         assertEquals(0, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 300L)))
@@ -121,24 +125,24 @@ class FriendsListingTest {
             blocked = setOf(dave),
             rejected = mapOf(removed to at(5000)),
         )
-        assertEquals(RelationOption.RemoveFriend, relationOption(relations, alice, now))
-        assertEquals(RelationOption.Accept, relationOption(relations, bob, now))
-        assertEquals(RelationOption.Withdraw, relationOption(relations, carol, now))
-        assertNull(relationOption(relations, dave, now))
-        assertEquals(RelationOption.AddFriend, relationOption(relations, removed, now))
-        assertEquals(RelationOption.AddFriend, relationOption(relations, AccountId("other"), now))
+        assertEquals(RelationOption.RemoveFriend, relationOption(relations, alice, now, cooldown))
+        assertEquals(RelationOption.Accept, relationOption(relations, bob, now, cooldown))
+        assertEquals(RelationOption.Withdraw, relationOption(relations, carol, now, cooldown))
+        assertNull(relationOption(relations, dave, now, cooldown))
+        assertEquals(RelationOption.AddFriend, relationOption(relations, removed, now, cooldown))
+        assertEquals(RelationOption.AddFriend, relationOption(relations, AccountId("other"), now, cooldown))
     }
 
     @Test
     fun relationOption_requestHeldBackByCooldown_offersAddFriend() {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(2000)), declined = mapOf(alice to at(1000)))
-        assertEquals(RelationOption.AddFriend, relationOption(relations, alice, at(5000)))
+        assertEquals(RelationOption.AddFriend, relationOption(relations, alice, at(5000), cooldown))
     }
 
     @Test
     fun relationOption_requestAfterCooldown_offersAccept() {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(2000)), declined = mapOf(alice to at(1000)))
-        assertEquals(RelationOption.Accept, relationOption(relations, alice, at(1000) + FRIEND_REQUEST_COOLDOWN))
+        assertEquals(RelationOption.Accept, relationOption(relations, alice, at(1000) + cooldown, cooldown))
     }
 
     @Test

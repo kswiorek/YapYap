@@ -57,6 +57,7 @@ import org.yapyap.gui.media.disableGstreamerSegtrap
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.desktopPushToTalkHook
+import org.yapyap.gui.platform.input.desktopInputMonitor
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
@@ -148,6 +149,7 @@ fun main(args: Array<String>) {
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
         updater = DesktopUpdater.ofThisProcess(args.toList()) { next -> closeThen(session, next) },
+        inputMonitor = desktopInputMonitor(),
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )

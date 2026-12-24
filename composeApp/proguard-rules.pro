@@ -33,6 +33,8 @@
 # annotations and member names (notifications, portals, keyring's secret service).
 -keep class org.freedesktop.dbus.** { *; }
 -keep interface * implements org.freedesktop.dbus.interfaces.DBusInterface { *; }
+# It builds a received signal through its constructor; without this the screen lock and portals are never heard.
+-keep class * extends org.freedesktop.dbus.messages.DBusSignal { *; }
 
 # D-Bus proxies and kotlinx.serialization read runtime annotations; keep them and the generic/exception metadata.
 -keepattributes *Annotation*,AnnotationDefault,Signature,InnerClasses,EnclosingMethod,Exceptions
@@ -64,7 +66,7 @@
 # Kotlin multi-file facade class so its methods are not optimized.
 -keep class okio.Okio__OkioKt { *; }
 
-# Ktor client engines are discovered through ServiceLoader (ktor-client-java's engine, used by Coil's network
+# Ktor client engines are discovered through ServiceLoader (ktor-client-okhttp's engine, used by Coil's network
 # fetcher), and Ktor's volatile fields are updated with AtomicFU (rules from ktor's META-INF/proguard/ktor.pro).
 -keep class io.ktor.client.engine.** implements io.ktor.client.HttpClientEngineContainer { *; }
 -keepclassmembers class io.ktor.** {
@@ -80,6 +82,14 @@
 -keep class com.github.weisj.jsvg.** { *; }
 # Its compile-time OSGi/ErrorProne annotations and its MethodHandle signature calls are absent from ProGuard's view.
 -dontwarn com.github.weisj.jsvg.**
+
+# OkHttp's optional TLS providers and its GraalVM support are not on the desktop's class path; it looks for each and
+# falls back to the JDK's own TLS.
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.graalvm.nativeimage.**
+-dontwarn com.oracle.svm.core.annotate.**
 
 # kmp-process reads the PID through java.lang.management on a desktop JVM only.
 -dontwarn java.lang.management.**

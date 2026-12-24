@@ -7,6 +7,7 @@ import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.DefaultOrchestrator
 import org.yapyap.orchestrator.boot.BootConfig
+import org.yapyap.orchestrator.boot.DATA_DIR_LOCK_FILE
 import org.yapyap.orchestrator.boot.LocalStoreReset
 import org.yapyap.orchestrator.boot.NodeAssembler
 import org.yapyap.orchestrator.boot.Vault
@@ -32,7 +33,8 @@ internal class DefaultNodeAssembler(
     override suspend fun openVault(scope: CoroutineScope): Vault =
         VaultGraph.open(layout, bootConfig, platform, loopback, scope)
 
-    override fun storeReset(vault: Vault?): LocalStoreReset {
+    override fun storeReset(vault: Vault?, keepOwnerFiles: Boolean): LocalStoreReset {
+        val ownerFiles = setOf(layout.userSettingsFile.name, layout.servicesFile.name)
         val graph = vault as VaultGraph?
         return LocalStoreReset(
             dataDirectory = layout.dataDirectory,
@@ -41,6 +43,7 @@ internal class DefaultNodeAssembler(
             keyStore = graph?.keyStore ?: DefaultKeyStore(platform.keyringSessionFactory),
             closeDatabase = { graph?.close() },
             collectKeySlots = { graph?.prekeySlots().orEmpty() },
+            keepFileNames = setOf(DATA_DIR_LOCK_FILE) + if (keepOwnerFiles) ownerFiles else emptySet(),
         )
     }
 }

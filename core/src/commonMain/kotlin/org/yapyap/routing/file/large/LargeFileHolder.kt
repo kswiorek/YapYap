@@ -20,6 +20,7 @@ import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.UserTraffic
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
 import kotlin.time.Clock
@@ -40,6 +41,7 @@ internal class LargeFileHolder(
     private val gate: LargeFileAdmissionGate,
     private val channels: LargeFileChannels,
     private val io: LargeFileChannelIo,
+    private val userTraffic: UserTraffic,
     private val clock: Clock = Clock.System,
 ) {
     /**
@@ -183,7 +185,10 @@ internal class LargeFileHolder(
             LogEvent.LARGE_FILE_FAILED,
             "Failed to send a large-file DATA frame; ending the serve",
             mapOf("fileId" to fileId),
-        ) { transport.sendFileFrame(session.channel, LargeFileFrame.Data(bytes).encode()) } != null
+        ) {
+            transport.sendFileFrame(session.channel, LargeFileFrame.Data(bytes).encode())
+            userTraffic.mark()
+        } != null
 
     /**
      * Every byte is sent: the requester closes on READY, and the holder parks until then. A

@@ -1,32 +1,23 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
-import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.chat_load_newer_failed
-import yapyap.composeapp.generated.resources.chat_load_older_failed
-import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.chat_send_failed
 import yapyap.composeapp.generated.resources.threads_load_failed
 import yapyap.composeapp.generated.resources.threads_open_failed
@@ -75,9 +66,31 @@ class ThreadsController(
 ) {
     private val _state = MutableStateFlow(ThreadsUiState())
     val state: StateFlow<ThreadsUiState> = _state.asStateFlow()
-    private var window: RoomMessageWindow? = null
-    private var threadJob: Job? = null
-    private val flash = JumpFlash(scope) { id -> _state.update { s -> s.copy(open = s.open?.copy(highlighted = id)) } }
+    private val windowSession = MessageWindowSession(
+        scope = scope,
+        onError = onError,
+        openFailedMessage = Res.string.threads_open_failed,
+        onOpenFailed = { message ->
+            _state.update { s -> s.copy(open = s.open?.copy(openFailed = true)) }
+            onError(message)
+        },
+        items = { _state.value.open?.items.orEmpty() },
+        loadingOlder = { _state.value.open?.loadingOlder ?: false },
+        hasMoreOlder = { _state.value.open?.hasMoreOlder ?: false },
+        loadingNewer = { _state.value.open?.loadingNewer ?: false },
+        hasMoreNewer = { _state.value.open?.hasMoreNewer ?: false },
+        onLoaded = { items, hasMoreOlder, hasMoreNewer ->
+            _state.update { s ->
+                s.copy(open = s.open?.copy(items = items, hasMoreOlder = hasMoreOlder, hasMoreNewer = hasMoreNewer))
+            }
+        },
+        onHasMoreOlder = { more -> _state.update { s -> s.copy(open = s.open?.copy(hasMoreOlder = more)) } },
+        onHasMoreNewer = { more -> _state.update { s -> s.copy(open = s.open?.copy(hasMoreNewer = more)) } },
+        onLoadingOlder = { loading -> _state.update { s -> s.copy(open = s.open?.copy(loadingOlder = loading)) } },
+        onLoadingNewer = { loading -> _state.update { s -> s.copy(open = s.open?.copy(loadingNewer = loading)) } },
+        onScrollTarget = { id -> _state.update { s -> s.copy(open = s.open?.copy(scrollTarget = id)) } },
+        onHighlighted = { id -> _state.update { s -> s.copy(open = s.open?.copy(highlighted = id)) } },
+    )
 
     /** Reads the list now and again whenever this room receives a message. */
     fun start() {
@@ -93,114 +106,40 @@ class ThreadsController(
      * an [anchor] the thread opens around that message, which the view scrolls to and highlights.
      */
     fun openThread(rootId: MessageId, createName: String?, anchor: MessageId? = null) {
-        val previous = threadJob
         val name = createName?.take(messaging.maxThreadNameChars)
         _state.update { it.copy(open = OpenThreadState(rootId, name = name)) }
-        // The window lives exactly as long as this job: cancelling it closes the window in `finally`.
-        threadJob = scope.launch {
-            previous?.cancelAndJoin()
-            val w = runGuarded { messaging.openThread(roomId, rootId, anchor = anchor) }.getOrElse {
-                val message = getString(Res.string.threads_open_failed)
-                _state.update { s -> s.copy(open = s.open?.copy(openFailed = true)) }
-                onError(message)
-                return@launch
-            }
-            window = w
-            try {
+        windowSession.open(
+            openWindow = { messaging.openThread(roomId, rootId, anchor = anchor) },
+            reveal = anchor,
+            clearPendingJump = true,
+            onWindowOpened = { _, _ ->
                 val root = runGuarded { messaging.getMessage(rootId) }.getOrNull()
                 _state.update { s -> s.copy(open = s.open?.copy(root = root)) }
-                launch {
-                    w.displayItems.collect { items ->
-                        _state.update { s ->
-                            s.copy(
-                                open = s.open?.copy(
-                                    items = items,
-                                    hasMoreOlder = w.hasMoreOlder.value,
-                                    hasMoreNewer = w.hasMoreNewer.value,
-                                )
-                            )
-                        }
-                    }
-                }
-                launch {
-                    w.hasMoreOlder.collect { more -> _state.update { s -> s.copy(open = s.open?.copy(hasMoreOlder = more)) } }
-                }
-                launch {
-                    w.hasMoreNewer.collect { more -> _state.update { s -> s.copy(open = s.open?.copy(hasMoreNewer = more)) } }
-                }
-                anchor?.let { reveal(it) }
-                awaitCancellation()
-            } finally {
-                window = null
-                withContext(NonCancellable) { runGuarded { w.close() } }
-            }
-        }
+            },
+        )
     }
 
     /** Back to the list: the open thread's window is closed. */
     fun closeThread() {
-        threadJob?.cancel()
-        threadJob = null
+        windowSession.cancel()
         _state.update { it.copy(open = null) }
     }
 
-    fun loadOlder() {
-        val w = window ?: return
-        val open = _state.value.open ?: return
-        if (open.loadingOlder || !open.hasMoreOlder) return
-        _state.update { s -> s.copy(open = s.open?.copy(loadingOlder = true)) }
-        scope.launch {
-            runGuarded { w.loadOlder(50) }.onFailure { onError(getString(Res.string.chat_load_older_failed)) }
-            _state.update { s -> s.copy(open = s.open?.copy(loadingOlder = false)) }
-        }
-    }
+    fun loadOlder() = windowSession.loadOlder()
 
-    fun loadNewer() {
-        val w = window ?: return
-        val open = _state.value.open ?: return
-        if (open.loadingNewer || !open.hasMoreNewer) return
-        _state.update { s -> s.copy(open = s.open?.copy(loadingNewer = true)) }
-        scope.launch {
-            runGuarded { w.loadNewer(50) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
-            _state.update { s -> s.copy(open = s.open?.copy(loadingNewer = false)) }
-        }
-    }
+    fun loadNewer() = windowSession.loadNewer()
 
     /**
      * Brings the message [id] of the open thread into view: a loaded message is only scrolled to, any other
      * one reloads the window around it; a message this thread cannot show goes to [onError].
      */
-    fun jumpTo(id: MessageId) {
-        val w = window ?: return
-        scope.launch {
-            val loaded = _state.value.open?.items.orEmpty().any { it.messageId == id }
-            if (!loaded && !runGuarded { w.jumpTo(id) }.getOrDefault(false)) {
-                onError(getString(Res.string.chat_message_unavailable))
-                return@launch
-            }
-            // The view takes a target missing from the items as final, so they hold the new page first.
-            _state.update { s -> s.copy(open = s.open?.copy(items = w.displayItems.value)) }
-            reveal(id)
-        }
-    }
+    fun jumpTo(id: MessageId) = windowSession.jumpTo(id)
 
     /** Reloads the thread's latest messages when its window was opened around an older one. */
-    fun jumpToPresent() {
-        val w = window ?: return
-        scope.launch {
-            runGuarded { w.jumpTo(null) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
-        }
-    }
+    fun jumpToPresent() = windowSession.jumpToPresent()
 
     /** The view has scrolled to [OpenThreadState.scrollTarget]. */
-    fun scrolled() {
-        _state.update { s -> s.copy(open = s.open?.copy(scrollTarget = null)) }
-    }
-
-    private fun reveal(id: MessageId) {
-        _state.update { s -> s.copy(open = s.open?.copy(scrollTarget = id)) }
-        flash.show(id)
-    }
+    fun scrolled() = windowSession.scrolled()
 
     fun setName(name: String) {
         val capped = name.take(messaging.maxThreadNameChars)
@@ -244,7 +183,7 @@ class ThreadsController(
 
     /** Closes the open thread's window; the list keeps its last read. */
     fun dispose() {
-        threadJob?.cancel()
+        windowSession.cancel()
     }
 
     private suspend fun refresh() {

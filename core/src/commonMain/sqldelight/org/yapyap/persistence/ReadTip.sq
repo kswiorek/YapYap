@@ -1,0 +1,42 @@
+import kotlin.Boolean;
+import org.yapyap.protocol.MessageId;
+import org.yapyap.protocol.RoomId;
+
+-- What the account has read of each room (docs/mobile/push-notifications.md §4). Orchestrator-owned.
+-- baseline_known: whether this includes what the account had read before this device existed. Until another device that
+-- knows has said so, this device counts everything older than itself as read.
+-- The messages of read_tips, by kind (see ReadPosition): a TIP covers itself and everything before it and is what
+-- travels between the account's devices, so it may name a message this device doesn't hold yet; a PARTIAL tip covers
+-- itself and what comes before it except past a HOLE, a message that was missing when the user read.
+CREATE TABLE read_positions (
+    room_id TEXT AS RoomId NOT NULL PRIMARY KEY,
+    baseline_known INTEGER AS Boolean NOT NULL
+);
+
+CREATE TABLE read_tips (
+    room_id TEXT AS RoomId NOT NULL,
+    message_id TEXT AS MessageId NOT NULL,
+    kind TEXT NOT NULL,
+    PRIMARY KEY (room_id, message_id, kind)
+);
+
+selectReadPosition:
+SELECT baseline_known FROM read_positions WHERE room_id = ?;
+
+selectAllReadPositions:
+SELECT * FROM read_positions;
+
+upsertReadPosition:
+INSERT OR REPLACE INTO read_positions (room_id, baseline_known) VALUES (?, ?);
+
+selectReadTips:
+SELECT * FROM read_tips WHERE room_id = ?;
+
+selectAllReadTips:
+SELECT * FROM read_tips;
+
+insertReadTip:
+INSERT INTO read_tips (room_id, message_id, kind) VALUES (?, ?, ?);
+
+deleteReadTips:
+DELETE FROM read_tips WHERE room_id = ?;

@@ -3,6 +3,7 @@ package org.yapyap.gui.copy
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.InviteDefect
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
@@ -93,6 +94,17 @@ class RefusalTextTest {
             GlobalEventRefusal.TargetNotEligible,
             GlobalEventRefusal.SelfServiceRequired,
         ).forEach { assertTrue(RefusalText.global(it).isNotBlank(), "$it") }
+    }
+
+    @Test
+    fun hosting_everyRefusal_hasText() = runTest {
+        listOf(
+            HostingRefusal.FileUnreadable,
+            HostingRefusal.InvalidIceServer,
+            HostingRefusal.InvalidServiceAccountJson,
+            HostingRefusal.AccessDenied,
+            HostingRefusal.AccessNotChecked,
+        ).forEach { assertTrue(RefusalText.hosting(it).isNotBlank(), "$it") }
     }
 
     @Test

@@ -15,11 +15,12 @@ internal suspend fun probeReachability(
     engine: WebRtcEngine,
     iceServers: List<WebRtc.IceServer>,
     timeout: Duration,
+    candidateReplay: Int,
 ): WebRtcReachability {
     val pc = engine.createPeerConnection {
         this.iceServers = iceServers
         // Read from the replay once gathering ends: deep enough for every candidate of one connection.
-        iceCandidatesReplay = CANDIDATE_REPLAY
+        iceCandidatesReplay = candidateReplay
     }
     try {
         // A data channel gives the offer a section to gather candidates for.
@@ -73,5 +74,3 @@ private fun parseCandidate(line: String): Candidate? {
         base = if (raddr != null && rport != null) "$raddr:$rport" else null,
     )
 }
-
-private const val CANDIDATE_REPLAY = 256

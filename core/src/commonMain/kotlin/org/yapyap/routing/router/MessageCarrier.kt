@@ -6,6 +6,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -34,14 +35,32 @@ internal interface MessageCarrier {
      * and sync) delivers even when every count is zero. The local device is never a
      * target (own-account sends reach the account's other devices only); an
      * own-account send with no other devices is a normal, quiet outcome.
+     *
+     * With [wakePhones], a phone of [target] that the message doesn't reach soon is woken by push, unless a
+     * desktop of the account confirms the message (docs/mobile/push-notifications.md §1.2). Only for what that account's
+     * user is notified of: a push service deprioritizes high-priority wakes that lead to no notification.
      */
-    suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport
+    suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        audience: Audience,
+        wakePhones: Boolean = false,
+    ): AccountPushReport
 
     /**
      * Pushes [offer] to every device of [target] through the same outbox path as [sendMessage],
      * relay backup included. An offer is a hint: nothing about it is retried beyond the outbox's own schedule.
      */
     suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport
+
+    /** Another device of the local account that a user works on became reachable over a link; once per link. */
+    val ownDeviceLinks: Flow<Unit>
+
+    /**
+     * Sends [state] to the account's other devices through the same outbox path as [sendMessage], relay backup included:
+     * to all of them, or with [linkedOnly] to those with an open link. True when that was every one.
+     */
+    suspend fun sendReadState(state: ReadStatePayload, linkedOnly: Boolean): Boolean
 
     /**
      * Push-path ACKs, resolved to the acknowledging account: a message pushed by [sendMessage]
@@ -83,6 +102,9 @@ internal interface MessageCarrier {
      * reports the sync satisfied or gone.
      */
     suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant)
+
+    /** [syncId]'s message arrived: stops asking for it. */
+    suspend fun endSync(syncId: SyncId)
 
     /**
      * [account] asserts it can serve [syncId] after all (e.g. its ping advertises the sync's

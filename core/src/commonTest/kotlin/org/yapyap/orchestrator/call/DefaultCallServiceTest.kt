@@ -16,15 +16,14 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
-import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
@@ -47,6 +46,7 @@ import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -89,6 +89,7 @@ class DefaultCallServiceTest {
         val roomChanges: MutableSharedFlow<RoomStateChange>,
         val config: MutableStateFlow<OrchestratorConfig>,
         val service: DefaultCallService,
+        val ownDevices: FakeOwnDevices,
     ) {
         /** Moves the fake clock and the test scheduler together, one second at a time, so the tick sees both. */
         fun advanceSeconds(seconds: Int) {
@@ -152,8 +153,10 @@ class DefaultCallServiceTest {
         val log = RecordingCallLog()
         val configFlow = MutableStateFlow(config)
         val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
+        val ownDevices = FakeOwnDevices()
         val service = DefaultCallService(
             callCarrier = carrier,
+            ownDevices = ownDevices,
             media = media,
             log = log,
             localCallState = LocalCallState(rooms, clock, configFlow),
@@ -167,7 +170,7 @@ class DefaultCallServiceTest {
         )
         service.start(backgroundScope)
         runCurrent()
-        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service)
+        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service, ownDevices)
     }
 
     private fun presence(
@@ -209,16 +212,68 @@ class DefaultCallServiceTest {
         val result = h.service.join(textRoom)
         h.settle()
 
-        assertEquals(JoinResult.Joined, result)
-        assertEquals(1, h.carrier.sends.size)
-        val sent = h.carrier.sends.single()
-        assertEquals(setOf(local, peer), sent.targets)
-        assertEquals(textRoom, sent.presence.roomId)
-        assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        assertEquals(Outcome.Published, result)
+        assertEquals(setOf(local, peer), h.carrier.sends.flatMap { it.targets }.toSet())
+        h.carrier.sends.forEach { sent ->
+            assertEquals(textRoom, sent.presence.roomId)
+            assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        }
         assertEquals(
             CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), emptyList()),
             h.service.current.value
         )
+    }
+
+    @Test
+    fun join_startsCallInRingingRoom_wakesOtherMembersButNotOurOwnDevices() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(
+            listOf(setOf(peer) to h.config.value.callRingWindow, setOf(local) to null),
+            h.carrier.sends.map { it.targets to it.ringingFor },
+        )
+    }
+
+    @Test
+    fun join_callAlreadyInProgress_wakesNobody() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertTrue(h.carrier.sends.isNotEmpty())
+        assertTrue(h.carrier.sends.none { it.ringingFor != null })
+    }
+
+    @Test
+    fun join_voiceChannel_wakesNobody() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(voiceRoom)
+        h.settle()
+
+        assertEquals(listOf(setOf(local, peer)), h.carrier.sends.map { it.targets })
+        assertTrue(h.carrier.sends.none { it.ringingFor != null })
+    }
+
+    @Test
+    fun leave_andPresenceRefresh_wakeNobody() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        val afterJoin = h.carrier.sends.size
+
+        h.advanceSeconds(16)
+        h.service.leave()
+        h.settle()
+
+        val later = h.carrier.sends.drop(afterJoin)
+        assertTrue(later.any { it.presence.state == CallPresenceState.LEFT })
+        assertTrue(later.none { it.ringingFor != null })
     }
 
     @Test
@@ -229,11 +284,15 @@ class DefaultCallServiceTest {
         val result = h.service.join(directRoom)
         h.settle()
 
-        assertEquals(JoinResult.Joined, result)
-        val sent = h.carrier.sends.single()
-        assertEquals(setOf(local, peer), sent.targets)
-        assertEquals(directRoom, sent.presence.roomId)
-        assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        assertEquals(Outcome.Published, result)
+        assertEquals(
+            listOf(setOf(peer) to h.config.value.callRingWindow, setOf(local) to null),
+            h.carrier.sends.map { it.targets to it.ringingFor },
+        )
+        h.carrier.sends.forEach { sent ->
+            assertEquals(directRoom, sent.presence.roomId)
+            assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        }
         assertEquals(directRoom, h.service.current.value?.roomId)
     }
 
@@ -244,7 +303,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(peerOnlyRoom)
         h.settle()
 
-        assertEquals(JoinResult.Refused(JoinRefusal.NOT_MEMBER), result)
+        assertEquals(Outcome.Refused(JoinRefusal.NOT_MEMBER), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -256,7 +315,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(unknownRoom)
         h.settle()
 
-        assertEquals(JoinResult.Refused(JoinRefusal.ROOM_GONE), result)
+        assertEquals(Outcome.Refused(JoinRefusal.ROOM_GONE), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -269,11 +328,14 @@ class DefaultCallServiceTest {
         h.service.join(otherTextRoom)
         h.settle()
 
+        // A ringing start goes out twice: to the others with a wake, then to our own devices.
         val sequence = h.carrier.sends.map { it.presence.roomId to it.presence.state }
         assertEquals(
             listOf(
                 textRoom to CallPresenceState.JOINED,
+                textRoom to CallPresenceState.JOINED,
                 textRoom to CallPresenceState.LEFT,
+                otherTextRoom to CallPresenceState.JOINED,
                 otherTextRoom to CallPresenceState.JOINED,
             ),
             sequence,
@@ -449,6 +511,103 @@ class DefaultCallServiceTest {
 
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun decline_youngCall_isToldTheOtherDevicesUntilTheCallEnds() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.decline(textRoom)
+        h.settle()
+        assertEquals(setOf(textRoom), h.ownDevices.declined)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        assertEquals(emptySet(), h.ownDevices.declined)
+    }
+
+    @Test
+    fun stop_declinedCall_isNotTakenBackOnTheOtherDevices() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.decline(textRoom)
+        h.settle()
+
+        h.service.stop()
+
+        assertEquals(setOf(textRoom), h.ownDevices.declined)
+    }
+
+    @Test
+    fun declinedElsewhere_ringingCall_stopsRingingHere_andIsNotToldOn() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        assertTrue(h.service.ringing.value.isEmpty())
+        assertEquals(emptySet(), h.ownDevices.declined, "only the device it was declined on says so")
+    }
+
+    @Test
+    fun declinedElsewhere_callNotHeardOfYet_neverRings_andTheNextCallDoes() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(5)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+        assertTrue(h.service.ringing.value.isEmpty())
+
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun declinedElsewhere_callNeverHeardOf_isForgottenAfterTheRingWindow() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(h.config.value.callRingWindow.inWholeSeconds.toInt() + 1)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun declinedElsewhere_secondCallNeverHeardOf_staysSilentForAWindowOfItsOwn() = runTest {
+        val h = harness(standardRooms())
+        val window = h.config.value.callRingWindow.inWholeSeconds.toInt()
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+        h.advanceSeconds(window - 5)
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.settle()
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+
+        h.advanceSeconds(10)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun declinedElsewhere_callNeverHeardOfIsOver_theNextCallRings() = runTest {
+        val h = harness(standardRooms())
+        h.ownDevices.declinedElsewhere.value = setOf(textRoom)
+        h.settle()
+        h.ownDevices.declinedElsewhere.value = emptySet()
+        h.settle()
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
         assertEquals(setOf(textRoom), h.service.ringing.value)
     }
 
@@ -661,7 +820,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
 
-        assertEquals(JoinResult.Joined, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(textRoom, h.service.current.value?.roomId)
         assertEquals(emptyMap(), h.carrier.lastRoutes)
     }
@@ -1357,7 +1516,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.NOT_IN_CALL), result)
+        assertEquals(Outcome.Refused(PublishRefusal.NOT_IN_CALL), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -1371,7 +1530,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.SOURCE_CLOSED), result)
+        assertEquals(Outcome.Refused(PublishRefusal.SOURCE_CLOSED), result)
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
     }
 
@@ -1384,7 +1543,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Published, result)
+        assertEquals(Outcome.Published, result)
         val sent = h.carrier.sends.last().presence
         assertEquals(CallPresenceState.JOINED, sent.state)
         assertEquals(CallFlags(camera = true), sent.flags)
@@ -1469,7 +1628,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.NO_SCREEN), result)
+        assertEquals(Outcome.Refused(PublishRefusal.NO_SCREEN), result)
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
     }
 
@@ -1504,7 +1663,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
         h.settle()
 
-        assertEquals(PublishResult.Published, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(setOf(handleA), h.carrier.lastRoutes[audio])
         assertEquals(CallFlags(streaming = true), h.carrier.sends.last().presence.flags)
     }

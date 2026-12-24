@@ -23,6 +23,7 @@ import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Keyboard
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.Palette
+import compose.icons.fontawesomeicons.solid.Server
 import compose.icons.fontawesomeicons.solid.User
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
@@ -55,6 +56,7 @@ import yapyap.composeapp.generated.resources.settings_nav_keybinds
 import yapyap.composeapp.generated.resources.settings_nav_members
 import yapyap.composeapp.generated.resources.settings_nav_network
 import yapyap.composeapp.generated.resources.settings_nav_notifications
+import yapyap.composeapp.generated.resources.settings_nav_services
 import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_reset_title
 import yapyap.composeapp.generated.resources.settings_reset_warning
@@ -76,6 +78,7 @@ private enum class Section(val group: SectionGroup, val label: StringResource, v
     Notifications(SectionGroup.App, Res.string.settings_nav_notifications, FontAwesomeIcons.Solid.Bell),
     Keybinds(SectionGroup.App, Res.string.settings_nav_keybinds, FontAwesomeIcons.Solid.Keyboard),
     Members(SectionGroup.Network, Res.string.settings_nav_members, FontAwesomeIcons.Solid.Users),
+    Services(SectionGroup.Network, Res.string.settings_nav_services, FontAwesomeIcons.Solid.Server),
     Advanced(SectionGroup.Network, Res.string.settings_nav_advanced, FontAwesomeIcons.Solid.Cog),
 }
 
@@ -159,10 +162,18 @@ fun SettingsModal(
 @Composable
 private fun SettingsNav(selected: Section, onSelect: (Section) -> Unit, modifier: Modifier = Modifier) {
     NavColumn(modifier) {
-        val voiceAvailable = LocalCapabilities.current.voice
+        val capabilities = LocalCapabilities.current
         // Touch has no keyboard shortcuts.
         val touch = touchInput()
-        Section.entries.filter { (voiceAvailable || it != Section.Voice) && !(touch && it == Section.Keybinds) }
+        Section.entries.filter {
+            when (it) {
+                Section.Voice -> capabilities.voice
+                Section.Keybinds -> !touch
+                Section.Services -> capabilities.hostsServices
+                Section.Account, Section.Devices, Section.Appearance, Section.Chat, Section.Files,
+                Section.Notifications, Section.Members, Section.Advanced -> true
+            }
+        }
             .groupBy { it.group }
             .forEach { (group, sections) ->
                 NavGroupLabel(stringResource(group.label))
@@ -188,9 +199,10 @@ private fun SettingsPane(
             Section.Chat -> ChatPane(session)
             Section.Voice -> VoicePane(session, runtime)
             Section.Files -> FilesPane(session, runtime, onOpenMessage)
-            Section.Notifications -> NotificationsPane(session)
+            Section.Notifications -> NotificationsPane(session, runtime)
             Section.Keybinds -> KeybindsPane()
             Section.Members -> MembersPane(session, runtime)
+            Section.Services -> ServicesPane(session, runtime)
             Section.Advanced -> AdvancedPane(session, runtime, onResetRequest)
         }
     }

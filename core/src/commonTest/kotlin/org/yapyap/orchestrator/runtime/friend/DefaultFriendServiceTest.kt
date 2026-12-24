@@ -1,12 +1,11 @@
 package org.yapyap.orchestrator.runtime.friend
 
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -16,6 +15,7 @@ import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.dag.RoomIds
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.DirectRelationWrite
@@ -36,6 +36,7 @@ import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -711,6 +712,7 @@ class DefaultFriendServiceTest {
 private class NoopGlobalEventProjector(
     override val stateChanges: Flow<IdentityStateChange>,
 ) : GlobalEventProjector {
+    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
     override fun start(scope: CoroutineScope) = Unit
     override suspend fun stop() = Unit
     override suspend fun publishGenesisAccount(
@@ -737,6 +739,7 @@ private class NoopGlobalEventProjector(
         MutableStateFlow(NetworkPolicySource.Default)
     override suspend fun publishSetNetworkPolicySource(url: String) = error(UNUSED)
     override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error(UNUSED)
+    override suspend fun publishSetPushTarget(target: PushTarget?) = error(UNUSED)
     override suspend fun publishUpdateAccountMetadata(
         entries: List<MetadataEntry>,
         media: List<MediaEntry>,

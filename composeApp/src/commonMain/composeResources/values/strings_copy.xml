@@ -42,6 +42,11 @@
     <string name="refusal_global_target_not_eligible">That action doesn't apply right now.</string>
     <string name="refusal_global_self_service_required">Manage your own devices and account from Settings → Devices.</string>
     <string name="refusal_global_invalid_policy_url">The policy file address must start with https://.</string>
+    <string name="refusal_hosting_file_unreadable">services.toml in the data folder can't be read, so nothing in it was changed. Mend it or delete it; the log says what is wrong.</string>
+    <string name="refusal_hosting_invalid_ice_server">Enter stun:, turn: or turns: addresses. A turn: or turns: address also needs a username and a password.</string>
+    <string name="refusal_hosting_invalid_key">This isn't a service-account key file Google issues: it isn't JSON, a field is missing, or its private key can't be read.</string>
+    <string name="refusal_hosting_access_denied">Google doesn't let this key push for that project. For a key of another project, the project's owner first gives its account the role "Firebase Cloud Messaging API Admin" in the Google console.</string>
+    <string name="refusal_hosting_access_not_checked">Google couldn't be asked whether this key works. Check the connection and try again.</string>
 
     <string name="refusal_sponsor_not_admin">Only admins can sponsor new accounts.</string>
     <string name="refusal_sponsor_malformed_invite">That code isn't valid — ask for a fresh one.</string>
@@ -64,5 +69,7 @@
 
     <string name="notify_title">%1$s in %2$s</string>
     <string name="notify_space_room">%1$s / %2$s</string>
+    <string name="notify_new_message">New message</string>
+    <string name="notify_missing_messages">You may have new messages</string>
     <string name="notify_sent_file">sent a file</string>
 </resources>

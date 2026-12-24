@@ -34,6 +34,9 @@ internal interface Presence {
      */
     val directLinkStatus: StateFlow<DirectLinkStatus>
 
+    /** What this device is busy with, for a shell that stops the node once it is idle. Device-local. */
+    val activity: StateFlow<NodeActivity>
+
     /**
      * Our own onion endpoint, as Tor published it on [Router.start]. The orchestrator puts it in
      * invites, intros and its own AddDevice, the one place it handles an address (bootstrap).

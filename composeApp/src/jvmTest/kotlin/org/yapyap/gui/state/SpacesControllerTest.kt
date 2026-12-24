@@ -4,9 +4,9 @@ package org.yapyap.gui.state
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -37,6 +37,7 @@ import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.hosting.HostingService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -46,6 +47,7 @@ import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -68,6 +70,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.routing.router.NodeActivity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -377,7 +380,10 @@ class SpacesControllerTest {
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
+            override val push: PushService get() = error(UNUSED)
+            override val hosting: HostingService get() = error(UNUSED)
             override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
+            override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
         }
         val items = MutableStateFlow(rooms.map { it.item })
         val images = ImageDoubles()

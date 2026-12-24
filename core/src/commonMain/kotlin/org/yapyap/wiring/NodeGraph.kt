@@ -53,6 +53,11 @@ import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
+import org.yapyap.orchestrator.push.PushGatewayKeyCheck
+import org.yapyap.orchestrator.read.DefaultReadTipStore
+import org.yapyap.orchestrator.read.ReadPositions
+import org.yapyap.orchestrator.read.ReadTracker
+import org.yapyap.orchestrator.read.UnreadWalk
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
@@ -95,6 +100,10 @@ import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
+import org.yapyap.transport.push.DefaultFcmClient
+import org.yapyap.transport.push.DefaultWebPushClient
+import org.yapyap.transport.push.pushHttpClient
+import org.yapyap.transport.push.webPushHttpClient
 import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
@@ -108,6 +117,7 @@ internal class DataLayout(val dataDirectory: Path) {
     val torStateRoot = Path(dataDirectory, "tor")
     val logDirectory = Path(dataDirectory, "logs")
     val userSettingsFile = Path(dataDirectory, "userSettings.toml")
+    val servicesFile = Path(dataDirectory, "services.toml")
     val stateFile = Path(dataDirectory, "state.toml")
     val filesDirectory = Path(dataDirectory, "files")
     val fileStoreDirectory = Path(filesDirectory, "store")
@@ -175,7 +185,7 @@ internal class NodeGraph(
     private val roomRepository = DefaultRoomRepository(database)
     private val spaceRepository = DefaultSpaceRepository(database)
     private val pendingSyncRepository = DefaultPendingSyncRepository(database)
-    private val deviceRoutes = DefaultDeviceRouteStore(database, identityStore)
+    private val deviceRoutes = DefaultDeviceRouteStore(database, identityStore, config.routerConfig)
     private val fileSealStore = DefaultFileSealStore(database)
     private val fileTransferStore = DefaultFileTransferStore(database)
     private val fileIncomingStore = DefaultFileIncomingStore(database)
@@ -256,6 +266,18 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
+    // Push senders (docs/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
+    // they get a client of their own, which connects to public addresses only.
+    private val pushHttp = pushHttpClient()
+    private val webPushHttp = webPushHttpClient()
+    private val fcm = DefaultFcmClient(pushHttp, clock)
+    private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
+
+    // What this device hosts for the network (docs/headless/plan.md §9.2).
+    private val hostedServices =
+        DefaultHostedServicesStore(layout.servicesFile, platform.configFileWatcher(layout.servicesFile))
+    private val pushGatewayKeyCheck = PushGatewayKeyCheck(hostedServices, pushGatewayKeys)
+
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,
     // the device directory, transports, live links, sealing, time and rules), and the router
@@ -287,6 +309,10 @@ internal class NodeGraph(
         clock = clock,
     )
 
+    // Built before the router too, which stores the read state of the account's other devices through them.
+    private val unreadWalk = UnreadWalk(messageRepository, config.orchestratorConfig)
+    private val readPositions = ReadPositions(DefaultReadTipStore(database))
+
     private val router = DefaultRouter(
         ctx = routingContext,
         routes = deviceRoutes,
@@ -307,6 +333,7 @@ internal class NodeGraph(
             localDeviceId,
         ),
         spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
+        readStates = readPositions.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
         callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
         fileRequests = fileRequestSource,
@@ -315,6 +342,9 @@ internal class NodeGraph(
         fileTransferStore = fileTransferStore,
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = filePullAttemptStore,
+        fcm = fcm,
+        webPush = DefaultWebPushClient(webPushHttp),
+        pushGatewayCredentials = HostedPushGatewayCredentials(hostedServices),
     )
 
     // History, folds and sync
@@ -411,7 +441,7 @@ internal class NodeGraph(
     )
 
     private val deviceServicesPublisher = DeviceServicesPublisher(
-        config = config.orchestratorConfig,
+        store = hostedServices,
         projector = globalEventProjector,
         identityReader = identityStore,
     )
@@ -562,6 +592,25 @@ internal class NodeGraph(
             fileAccess = fileAccess,
             metadata = metadataRepository,
             smallFileMaxBytes = config.smallFileMaxBytes,
+            hostedServices = hostedServices,
+            pushGatewayKeys = pushGatewayKeys,
+            pushWakes = router.push,
+            ownDevices = router.ownDevices,
+            readTracker = ReadTracker(
+                positions = readPositions,
+                walk = unreadWalk,
+                messages = messageRepository,
+                rooms = roomRepository,
+                pendingSyncs = pendingSyncRepository,
+                pipeline = pipeline,
+                dagEngine = dagEngine,
+                roomEvents = roomEventProjector,
+                globalEvents = globalEventProjector,
+                syncCoordinator = syncCoordinator,
+                messageCarrier = router.messages,
+                localIdentity = localIdentity,
+                config = config.orchestratorConfig,
+            ),
         )
 
     override val onboardingState: StateFlow<OnboardingState> get() = onboardingProvider.state
@@ -591,7 +640,9 @@ internal class NodeGraph(
         // A relay fetches no files: nobody looks at them there.
         if (bootConfig.mode == NodeMode.FULL_CLIENT) filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
+        hostedServices.start(scope)
         deviceServicesPublisher.start(scope)
+        pushGatewayKeyCheck.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
         // deferred rows land on the next GLOBAL commit anyway.
         onProgress(BootProgress(BootPhase.FOLDS, 0, 0))
@@ -619,6 +670,9 @@ internal class NodeGraph(
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.
             media?.stop()
+            // After the router too, which has ended every push under way.
+            pushHttp.close()
+            webPushHttp.close()
         }
     }
 }

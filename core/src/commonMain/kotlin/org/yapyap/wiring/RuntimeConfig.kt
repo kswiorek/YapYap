@@ -19,9 +19,10 @@ internal data class RuntimeConfig(
 
 /**
  * The defaults the settings apply onto, which differ only by device type: a phone does not relay for others until
- * its user turns it on, since holding and forwarding other devices' traffic costs battery and mobile data.
+ * its user turns it on, since holding and forwarding other devices' traffic costs battery and mobile data. It forwards
+ * no UnifiedPush wakes either, for the same reason.
  */
 internal fun runtimeDefaultsFor(deviceType: DeviceType): RuntimeConfig = when (deviceType) {
-    DeviceType.ANDROID, DeviceType.APPLE -> RuntimeConfig(router = RouterConfig(relayForOthers = false))
+    DeviceType.ANDROID, DeviceType.APPLE -> RuntimeConfig(router = RouterConfig(relayForOthers = false, forwardUnifiedPush = false))
     DeviceType.DESKTOP, DeviceType.HEADLESS -> RuntimeConfig()
 }

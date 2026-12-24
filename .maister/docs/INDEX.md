@@ -26,10 +26,10 @@ end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
-The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
-current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
-1 is push notifications and proper process management (design settled 2026-12-18: FCM pushed by the sending device,
-one Firebase project per network; implementation next); then owner-led real-phone
+The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
+state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
+notifications and proper process management: built, reviewed, redesigned 2026-12-21 and rebuilt; the design,
+its phases and the owner's tests left are in `docs/mobile/push-notifications.md`; then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -39,7 +39,7 @@ build/install) is done (2026-12-18) and master's tag-driven release versioning i
 YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people) —
 every device runs the same Kotlin core, all traffic is E2EE (X3DH + Double Ratchet) over Tor with store-and-forward
 relays, and WebRTC (signaled over Tor) is the low-latency / large-file path. Covers current state (pre-release v0.0.6;
-desktop works end-to-end; the core runs on Android with an always-on or periodic background mode, notifications and
+desktop works end-to-end; the core runs on Android with a push, periodic or always-on background mode, notifications and
 a shell that fits a phone and works by touch, files through the system's picker, viewers and share sheet, voice
 calls with the desktop, and signed R8-minified APKs from a version tag; no video on mobile yet, iOS only compiles),
 owner-selected goals (finalize the file branch — remaining `[File cleanup]` TODOs and the soak matrix; wire the GUI
@@ -51,7 +51,7 @@ Where the project stands and what's next: working features (Tor/WebRTC transport
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
 version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
-build/install done; push/process redesign is the next planning round, then owner real-phone/battery/tagged-release
+build/install done; push/process redesign built, then owner real-phone/battery/tagged-release
 checks); medium priorities (E2EE backlog, docs drift fixes; desktop release ProGuard done 2026-12-18);
 technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A and B; three Tor gaps after a peer
 restarts or re-publishes, found in their soaks); future considerations (AV/media, hardening).
@@ -111,10 +111,11 @@ generated SQLDelight queries stay in their owner's package; the ownership excerp
 
 #### Data Types (`standards/architecture/data-types.md`)
 
-Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), time values are
-`Instant`/`Duration` (bare millisecond/second numbers only at the wire and storage columns), keyring entries are
-KeySlots with stable names, one entity per table named for what it is, generated SQLDelight classes never leave their
-store.
+Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), secrets and
+capabilities (private and seal keys, push tokens, WebPush endpoints) are never printed (`toString`, log fields,
+exception messages), time values are `Instant`/`Duration` (bare millisecond/second numbers only at the wire and storage
+columns), keyring entries are KeySlots with stable names, one entity per table named for what it is, generated
+SQLDelight classes never leave their store.
 
 #### Composition Root (`standards/architecture/composition-root.md`)
 
@@ -128,8 +129,8 @@ Each layer defines its own config type next to its code, size limits are chained
 transport limits, content-lifetime config invariants (content lifetime < supersededSessionRetention) are checked at
 wiring, four kinds of number (protocol constants change only with the format; derived sizes chained from transport
 limits, never configured or checked after the fact; network values as FieldSource.NETWORK fields (the network's policy overrides the user, otherwise the user's settings file; read-only in the app;
-docs/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
-defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
+docs/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value; an invented value is
+a config field, not a constant), per-device-type defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
 
 #### API Surface (`standards/architecture/api-surface.md`)
 
@@ -148,15 +149,17 @@ docs/e2ee.md. The orchestrator and routing layers must honor these rules togethe
 Effectively-once delivery rests on the pull path, sync split (orchestrator owns what, router owns asking), outbox
 outcomes reported once by tag, only push-path ACKs reported per account, relay backup is a message mechanism only,
 two-valued protection verdicts (PERMANENT/DEFER), silent DEFER (never NACK a DEFER), ACK means processed, hop signature
-before dedup, no inbound hold queue, NACK semantics as a pure function of reason, sends never open connections,
+before dedup, no inbound hold queue, NACK semantics as a pure function of reason, outbox sends never open connections
+(fire-and-forget SYSTEM packets — ping, log-off — may let Tor dial; typing, call presence and own-device state go only
+over an open link),
 hop-level dedup keyed by (source, packetId).
 
 #### Envelope (`standards/protocol/envelope.md`)
 
 One BinaryEnvelope v2 for every packet family, every hop signs (content copied verbatim, never re-signed), contentId =
 SHA-256 (content) derived off-wire, expiry is the content's and never extended, relay admission only from the origin
-(one hop, ever), ratchet Replay ACKed as a duplicate, honest observability profiles, plain pre-fleet schema/wire
-changes.
+(one hop, ever), ratchet Replay ACKed as a duplicate, honest observability profiles, a value on the wire has a
+reader that acts on it (detail nothing reacts to stays local), plain pre-fleet schema/wire changes.
 
 #### Files (`standards/protocol/files.md`)
 
@@ -228,8 +231,9 @@ before assuming a surface exists, AI assistants ground in .maister docs and run 
 #### Design Constraints (`standards/global/design-constraints.md`)
 
 Correctness, resilience and maintainability win over scale (small trusted network), no dependent servers (the same core
-runs on every device, headless relays included), relay retention and selection premises, two-tiered account/device
-identity.
+runs on every device, headless relays included), push gateways optional and run by members (a wake carries no
+content and nothing depends on it; FCM through a member's gateway vs UnifiedPush, the trade-off), relay retention and
+selection premises, two-tiered account/device identity.
 
 #### Reactive State (`standards/global/reactive-state.md`)
 
@@ -250,7 +254,8 @@ deliberate (no strings/booleans as vocabulary, no else branch on closed types).
 
 Code shrinking in the release builds (R8 on Android's `androidApp`, ProGuard on the desktop): a class a library loads
 by name gets a keep rule saying what loads it and what fails without it; a dependency reached by name is checked on a
-release build, not only a debug build.
+release build, not only a debug build; the `foss` flavor carries no Google services (Play-services dependencies are
+`playImplementation` in `:androidApp` only; `:androidApp:checkFossDependencies` in `check` and both Android workflows).
 
 ### Frontend Standards
 
@@ -262,9 +267,12 @@ boundary against :core.
 #### GUI Boundary (`standards/frontend/gui-boundary.md`)
 
 The GUI reaches the core through exactly three types (OrchestratorFactory, Orchestrator, OrchestratorRuntime — ask,
-don't bypass; GuiApiBoundaryTest enforces the allow-list), suspend service calls with sealed-value refusals, hot flows
+don't bypass; GuiApiBoundaryTest enforces the allow-list), an interface `:androidApp` implements takes plain values
+(it sees no core type), suspend service calls with sealed-value refusals, hot flows
 collected in the GUI's own scope, reuse core types (a new enum value should break the GUI's when), display strings are a
-GUI concern, GLOBAL never listed / UNKNOWN filtered / invites opaque, visible LOCAL marker for loopback, resetApp state
+GUI concern, the core exposes the state it has and the GUI decides how to show it (a setting is core config only if it
+changes what the core does), GLOBAL never listed / UNKNOWN filtered / invites opaque, visible LOCAL marker for loopback,
+resetApp state
 gates, GUI module uses default visibility.
 
 #### Components (`standards/frontend/components.md`)
@@ -283,6 +291,12 @@ exposed as StateFlow, process-level YapSession owning the app scope and Orchestr
 toasts/state — never thrown into composition; system-screen results (pickers, save dialogs) awaited through a
 process-level bridge on a cancellable continuation, never a CompletableDeferred; an unclaimed result is passed on or
 cleaned up, never dropped.
+
+#### Background Work (`standards/frontend/background-work.md`)
+
+The Android shell's work with the app off screen: a WorkManager request started from the background that needs the
+network (a sync run, a push wake's run, expedited ones too) declares `NetworkType.CONNECTED`, since Doze
+blocks the app's network for a job without one.
 
 #### Resources (`standards/frontend/resources.md`)
 
@@ -313,7 +327,8 @@ structure. Generic database guidance (models, queries, migrations) is retained f
 #### Identity (`standards/backend/identity.md`)
 
 Account signing key exists only on the first device, private keys via LocalKeys / peers' public keys via PeerKeys (throw
-on missing), keys live in the OS keyring never in the data directory.
+on missing), keys live in the OS keyring never in the data directory (a hosted service's secrets, in `services.toml`, are the
+one exception).
 
 #### Persistence (`standards/backend/persistence.md`)
 
@@ -438,7 +453,121 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-18 — desktop release build: ProGuard re-enabled (`composeApp/proguard-rules.pro`), curated
+**Last Updated**: 2026-12-24 — a stop hands messages over in one step: the router's `handOverUnconfirmedMessages`
+within `closingHandOverBudget` also waits for the wakes phones are owed (`stopSendWait` is gone).
+2026-12-24 — push simplified after a pragmatic review: one `Router.push` (`wakePhones`,
+`unwakeableAccounts`, `gatewayStats`) instead of `pushGateway` and detours through `ownDevices` and `presence`; guide §2/§6,
+gui-api, updates §3, push-notifications.
+2026-12-23 — hosted services: a device's TURN server and push gateway moved out of the settings and the
+keyring into `services.toml` (`orchestrator/hosting`, `runtime.hosting`, Settings → Services); guide §2/§7, gui-api, updates §3,
+`docs/headless/plan.md` §9.2, push-notifications §2.4, identity and design-constraints standards, architecture.
+2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the
+handover to their phones (`orchestrator/push/PhoneHandover`, `routing/own`), and `Presence.unwakeableAccounts` with its
+line in a DM. Guide, GUI API, delivery and design-constraints standards, architecture and roadmap updated.
+2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle
+(`runtime.activity`, `IdleTimer`), minSdk 31 (architecture, tech-stack, background-work, guide §8, `docs/mobile/`).
+2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
+on the candidate loop, `outbox.push_wake`, targets that name a Firebase project instead of a gateway, late gateway
+answers with the `UNAVAILABLE` NACK, WebPush to public addresses only (OkHttp on the desktop), VAPID and the import file
+gone; guide §2/§6/§7, gui-api, global events, updates §3, design-constraints, delivery, architecture, tech-stack.
+2026-12-23 — `master` (headless relays, updates, network policy) merged into `mobile`, phase 0 of the
+push redesign: one `SetDeviceServices` (kind 11, as released in v0.4.0) with `IceServer` (1) and `PushGateway` (2),
+`device_push_targets` in migration 9, `DeviceServicesPublisher` the list's only publisher
+(`docs/mobile/push-notifications.md`, `docs/global events.md`, `docs/headless/plan.md` §9.3).
+2026-12-21 — push redesigned (`docs/mobile/push-notifications.md` rewritten; design only, no code):
+wakes retried across providers on the shared candidate loop, providers interchangeable per Firebase project, VAPID and
+the import file removed, expedited jobs without a notification, read state shared between own devices, away detection
+and handover, and the rule that an invented value is not a constant. The standards change with the code. `plan.md` and
+the roadmap point to it. It holds a decision log with the owner's own words (Owner or Agreed), walkthroughs
+as acceptance cases, and phases 0–6 with their files, traps and tests. Two standards from it (owner decision): the core
+exposes the state it has and the GUI decides how to show it (`gui-boundary.md`), and a value on the wire has a reader
+that acts on it (`envelope.md`).
+2026-12-21 — push P9's docs done (`docs/mobile/push-notifications.md`, Phase P9 Status): the
+docs now match the push code. `docs/guide.md` §6 (a push wake is latency only and never a delivery path), §7 (the
+gateway's keyring slots; tokens and endpoints never printed) and §8; `docs/global events.md` (the wire shape of
+`SetDeviceServices` kind 9 with entry kind 2 reserved for `IceServer`, `SetPushTarget` kind 10, `PushWake`);
+architecture (push services as external integrations), vision, roadmap and `docs/mobile/plan.md` (Phase J shares
+its nights with P9's battery comparison; the stale "No Google Play Services" note fixed). New section in the
+`design-constraints.md` standard, as P9's plan asked: push gateways are optional and run by members, with the
+FCM/UnifiedPush trade-off; `documentation.md`'s not-done list updated. The P9 Status holds the owner's runbook (log
+lines to time each hop, no new code), the result tables, the values the numbers decide and the Stage 2 inputs. The
+real-phone matrix and the Stage 2 decision are the owner's.
+2026-12-21 — pragmatic review cleanup (whole worktree): `ChatController`/`ThreadsController` share
+`MessageWindowSession` and `MessageWindowScrollEffects`; `FcmClientConfig` is the one public Firebase config
+(`FcmGatewayPublicConfig` deleted, `FcmBridgeConfig` only at the `:androidApp` seam); `PublishResult`/`JoinResult`/
+`MarkResult` folded into `Outcome`; `PushWakeUrgency`/`PushWakeMarker` one core definition; push gateway lookup,
+gate and publish guard unified (`PushGatewayGate`); one push send-result/HTTP-status mapper; GUI controllers share
+`BusyGuard` and outcome actions; Android status derived properties, typed bootstrap import outcome, connector
+`FailedReason`, one `Base64Url` helper, shared invite actions, core `RoomDetails.rings`, `PushTarget.gatewayDeviceId`
+and a single persisted registration DTO conversion. Docs updated to match.
+2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
+desktop's Settings → Network → Push gateway (`PushGatewayPane`/`PushGatewayController`: status, Firebase setup form
+with the four identifiers from `google-services.json` and the service-account key pasted or picked, checked before
+it is sent and kept in the keyring, VAPID-only, Remove Firebase and Turn off after a confirmation), and the Android
+push rows under Notifications → Push (`PushWakeRows`, an `expect` composable: status, method in the play build,
+gateway and UnifiedPush app pickers, the battery exemption; `PushWakeSettings.of` decides what shows), gated on
+`Capabilities.pushGateway`/`pushNotifications`. A picked distributor forgets its decline, and coming back to the
+screen rechecks the distributors (`AndroidPushManager`). Architecture, roadmap, `docs/guide.md`,
+`docs/mobile/plan.md`, `docs/gui/05-settings.md`, `docs/gui/08-feature-readiness.md`. Seeing the screens is left to
+the owner.
+2026-12-20 — push P7 done (`docs/mobile/push-notifications.md`, Phase P7 Status):
+`BackgroundMode.PUSH` is a new install's default (a saved mode is kept) and the only mode that registers for push
+(`UiPreferences.activePush()`); a push wake opens a 3-minute window, held by `NodeService` or, when Android refuses
+it a background start, an expedited `PushWakeWorker` with a network; holds wait for a ringing call; `NodeService` is
+sticky only in always-on; an idle process ends itself when the push gateway's Firebase project changed.
+`BackgroundRunner` is host-tested through `BackgroundNode`/`BackgroundPlatform` ports (architecture, tech-stack,
+vision, roadmap, `docs/guide.md`, `docs/mobile/plan.md`). The device walkthrough, the fallback cadence and the wake
+window length are left to the owner.
+2026-12-20 — push P6 done (`docs/mobile/push-notifications.md`, Phase P6 Status): `:androidApp`
+has `play` (firebase-messaging 26.0.3, no Google Services plugin, `FirebaseInitProvider` removed) and `foss`
+flavors, both with the UnifiedPush connector 3.3.6; `:androidApp:checkFossDependencies` (in `check`, both Android
+workflows) fails if foss carries Google services; release APKs are `YapYap-<ver>-<flavor>-<abi>.apk`.
+`YapYapApplication` is abstract (each flavor's `FlavorApplication` supplies the FCM bridge); `AndroidPushManager`
+keeps the push target in step with the gateways and `UiPreferences.push`; wakes reach a logging hook
+(`BackgroundRunner.onPushWake`) until P7. Tech-stack, architecture, `docs/mobile/plan.md` build notes. Wake delivery
+on a phone and FCM installation IDs (registration tokens are deprecated) are open for the owner. Two standards from
+P6 (owner decision): the foss flavor carries no Google services (`release-build.md`), and an interface `:androidApp`
+implements takes plain values (`gui-boundary.md`).
+2026-12-19 — push P5 done (`docs/mobile/push-notifications.md`, Phase P5 Status, with the
+headless gateway setup flow): `OrchestratorRuntime.push` (`PushService`: `gateways`, `localTarget`,
+`localGatewayStatus`; idempotent target registration refused as `TargetNotFound`/`TargetNotEligible` for a device
+offering no gateway of that kind; FCM/VAPID-only gateway setup and disable), `orchestrator/push` (the gateway setup
+writing the keyring and publishing only the push-gateway entry of the device's services, and `PushGatewayBootstrap`
+applying `push-gateway-import.toml` at start in every node mode, then reconciling with the keyring),
+`Router.pushGateway` (stats and credential reload) and the public `PushGatewayFailure` (GUI API and boundary
+whitelists; `docs/gui-api.md`, `docs/guide.md` §2, architecture). No headless launcher exists yet.
+2026-12-19 — push P4 done (`docs/mobile/push-notifications.md`, Phase P4 Status): `routing/push`
+holds the sender's `PushWakeDispatcher` (skips a device with an open link, coalesces per device and urgency, sends a
+`PushWake` to the target's gateway or posts a gateway-less UnifiedPush endpoint) and the gateway's `PushGatewayService`
+(forwards only for active devices whose target names it, coalesces, caps sends in flight, suppresses refused targets);
+the orchestrator asks for a wake with `wakeOnOffline` on `sendMessage`/`sendPresence` (text messages to other accounts,
+a ringing call start); wiring builds the HTTP client and implements the keyring port (`docs/guide.md` §2 Router,
+architecture). The delivery standard now says its "sends never open connections" rule covers outbox entries:
+fire-and-forget SYSTEM packets (ping, log-off, push wake) take an open link or let Tor dial on demand, and typing and
+call presence go only over an open link (owner decision; `docs/guide.md` §6).
+2026-12-19 — push P3 done (`docs/mobile/push-notifications.md`, Phase P3 Status): `transport/push`
+holds the FCM HTTP v1 sender (RS256 assertion, cached access token, one retry on 401) and the WebPush sender (RFC 8291
+`aes128gcm`, VAPID ES256), with a closed `PushSendResult` that carries no token or endpoint; core gains ktor-client
+and kotlinx-serialization-json (tech-stack, architecture, `docs/guide.md` §2). The layering standard now allows
+kotlinx.serialization for Google's JSON in `transport/push`, never on YapYap's wire.
+2026-12-19 — push P2 done (`docs/mobile/push-notifications.md`, Phase P2 Status): the global fold
+folds `SetDeviceServices`/`SetPushTarget` (author device is the subject, latest valid wins, a ban clears both), the
+commit writes `device_services`/`device_push_targets` and emits `DeviceServicesChanged`/`PushTargetChanged`, and
+`DeviceDirectory`/`IdentityReader` read them (`docs/global events.md` §7); the events standard no longer lists a
+local-only `push_token`.
+2026-12-19 — push P1 done (`docs/mobile/push-notifications.md`, Phase P1 Status): global events
+`SetDeviceServices` (9) and `SetPushTarget` (10), SYSTEM `PushWake` (9), the push gateway's two `KeySlot`s and the
+`device_services`/`device_push_targets` tables (migration 8; `docs/guide.md` §4 ownership, `docs/global events.md`
+event table); on-phone JVM tests need sqlite-jdbc's glibc native (`docs/mobile/plan.md` ground rules). New
+architecture standard in `data-types.md` (owner decision): secrets and capabilities are never printed.
+2026-12-19 — the Android debug build is `org.yapyap.debug` ("YapYap Debug") and installs
+beside the release `org.yapyap`; building and debugging on the phone itself (Termux + proot, aarch64 aapt2
+override, Wireless debugging to `127.0.0.1`) recorded in `docs/mobile/plan.md` ground rules (tech-stack updated).
+2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);
+new frontend standard `background-work.md` (background-started WorkManager work that needs the network declares
+`NetworkType.CONNECTED`); the push plan's gateway event generalized to `SetDeviceServices` (push gateways now, ICE
+servers later).
+2026-12-18 — desktop release build: ProGuard re-enabled (`composeApp/proguard-rules.pro`), curated
 jlink runtime and native-resource trimming (Linux RPM ~320 MB → ~86 MB); docs and release-build standard updated.
 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.

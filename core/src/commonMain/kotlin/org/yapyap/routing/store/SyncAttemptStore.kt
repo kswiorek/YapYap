@@ -22,8 +22,8 @@ internal data class SyncAttempt(
  * pending sync store, under the same sync id.
  */
 internal interface SyncAttemptStore {
-    /** Starts tracking [syncId] (idempotent: a known sync keeps its state). */
-    suspend fun start(syncId: SyncId, firstAttemptAt: Instant)
+    /** Starts tracking [syncId]; false when it is known already and so keeps its state. */
+    suspend fun start(syncId: SyncId, firstAttemptAt: Instant): Boolean
 
     /** Stops tracking [syncId]; its declined devices go with it. */
     suspend fun drop(syncId: SyncId)
@@ -55,9 +55,8 @@ internal class DefaultSyncAttemptStore(
 
     private val queries = database.syncAttemptQueries
 
-    override suspend fun start(syncId: SyncId, firstAttemptAt: Instant) {
-        withContext(dbDispatcher) { queries.insertSyncAttempt(syncId, firstAttemptAt) }
-    }
+    override suspend fun start(syncId: SyncId, firstAttemptAt: Instant): Boolean =
+        withContext(dbDispatcher) { queries.insertSyncAttempt(syncId, firstAttemptAt).value > 0 }
 
     override suspend fun drop(syncId: SyncId) {
         withContext(dbDispatcher) { queries.deleteSyncAttempt(syncId) }
@@ -114,7 +113,7 @@ internal class DefaultSyncAttemptStore(
 private class SyncCandidateLedger(
     private val store: SyncAttemptStore,
 ) : CandidateLedger<SyncId> {
-    override suspend fun start(id: SyncId, firstAttemptAt: Instant) = store.start(id, firstAttemptAt)
+    override suspend fun start(id: SyncId, firstAttemptAt: Instant): Boolean = store.start(id, firstAttemptAt)
     override suspend fun drop(id: SyncId) = store.drop(id)
     override suspend fun earliestDueAt(): Instant? = store.earliestDueAt()
     override suspend fun findDue(now: Instant, limit: Int): List<CandidateEntry<SyncId>> =

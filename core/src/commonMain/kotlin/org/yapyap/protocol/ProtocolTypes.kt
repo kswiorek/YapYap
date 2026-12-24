@@ -193,7 +193,10 @@ public enum class MessagePayloadFamily(public val wireValue: Byte) {
     SYNC(2),
 
     /** A space offer: a hint to a prospective member where a space's history can be fetched. */
-    SPACE_OFFER(3);
+    SPACE_OFFER(3),
+
+    /** Read state: what the account has read, between its own devices. */
+    READ_STATE(4);
 
     internal companion object {
         fun fromWireValue(value: Byte): MessagePayloadFamily =

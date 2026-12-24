@@ -36,6 +36,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
@@ -389,7 +390,8 @@ class TorSessionLoopbackTest {
             ),
         )
         val a = transport(fast)
-        val b = transport(fast)
+        // B's end is transient too; were its timeout the same, either end could close first.
+        val b = transport(MutableStateFlow(fast.value.copy(transientLinkIdleTimeout = 1.minutes)))
         val c = transport(fast)
         try {
             val endpointA = a.start()

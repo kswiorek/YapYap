@@ -206,6 +206,21 @@ class ThreadsControllerTest {
     }
 
     @Test
+    fun jumpTo_beforeTheWindowIsOpen_waitsForIt() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+        val target = MessageId(Uuid.random())
+
+        controller.openThread(root, null)
+        controller.jumpTo(target)
+        runCurrent()
+
+        assertEquals(listOf<MessageId?>(target), messaging.threadWindow.jumps)
+        assertEquals(target, controller.state.value.open?.scrollTarget)
+        assertEquals(target, controller.state.value.open?.highlighted)
+    }
+
+    @Test
     fun openThread_withAnchor_opensAroundItAndTargetsIt() = runTest {
         val messaging = FakeMessagingService()
         val controller = started(messaging)
