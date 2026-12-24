@@ -1,8 +1,10 @@
 package org.yapyap.routing.presence
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterConfig
@@ -20,6 +22,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PeerAvailabilityRegistryTest {
 
     private fun peer(suffix: String) = PeerId("avail-$suffix")
@@ -69,6 +72,22 @@ class PeerAvailabilityRegistryTest {
 
         time.advanceTo(epochSeconds(1_120L))
         assertFalse(registry.isOnline(peer("a")))
+    }
+
+    @Test
+    fun markOffline_peerHeardFromLately_isOfflineUntilHeardFromAgain() = runTest {
+        val registry = registry(FakeClock(epochSeconds(1_000L)))
+        val events = mutableListOf<PeerId>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { registry.onlineEvents.collect { events += it } }
+        registry.markReachable(peer("a"), epochSeconds(1_000L))
+
+        registry.markOffline(peer("a"))
+        assertFalse(registry.isOnline(peer("a")))
+        registry.markReachable(peer("a"), epochSeconds(1_000L))
+
+        assertTrue(registry.isOnline(peer("a")))
+        assertEquals(setOf(peer("a")), registry.onlineDevices.first())
+        assertEquals(listOf(peer("a"), peer("a")), events)
     }
 
     @Test

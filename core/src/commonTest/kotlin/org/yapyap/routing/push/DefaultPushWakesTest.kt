@@ -381,6 +381,19 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun message_phoneSaidGoodbyeButItsLinkLooksOpen_wakesIt() = runTest {
+        val r = rig()
+        r.phoneArrives()
+        runCurrent()
+        r.availability.markOffline(PHONE_DEVICE)
+
+        r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
+        runCurrent()
+
+        assertEquals(listOf(PROVIDER_A), r.providersAsked)
+    }
+
+    @Test
     fun message_twoToOnePhone_areOneWake() = runTest {
         val r = rig()
 

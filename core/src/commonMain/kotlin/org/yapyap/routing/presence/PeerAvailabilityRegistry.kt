@@ -192,6 +192,7 @@ internal class PeerAvailabilityRegistry(
         store.markSeen(deviceId, at)
     }
 
+    /** [deviceId] said goodbye: it is offline until it is heard from again, however lately that was. */
     @OptIn(InternalCoroutinesApi::class)
     fun markOffline(deviceId: PeerId) {
         synchronized(lock) {
@@ -264,7 +265,7 @@ internal class PeerAvailabilityRegistry(
     }
 
     private fun isOnlineLocked(deviceId: PeerId, at: Instant): Boolean {
-        val last = lastSeen[deviceId] ?: return false
+        val last = lastSeen[deviceId]?.takeIf { deviceId in onlineDevicesFlow.value } ?: return false
         return at - last < offlineAfter()
     }
 

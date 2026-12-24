@@ -319,10 +319,14 @@ internal class DefaultPushWakes(
                 .all { it in unwakeable || ctx.devices.getPushTarget(it) == null }
         }
 
-    /** [phone]'s link is open and it was heard from lately: it is awake, whatever keeps an ACK or a session. */
+    /**
+     * [phone]'s link is open and it was heard from lately: it is awake, whatever keeps an ACK or a session. Not after its
+     * goodbye, which a link may outlast.
+     */
     private fun isAwake(phone: PeerId): Boolean {
         val heardSince = ctx.clock.now() - ctx.routerConfig.value.relayBackupAfter
-        return ctx.peerLinks.linksOf(phone).isNotEmpty() && (availability.lastSeen(phone) ?: Instant.DISTANT_PAST) > heardSince
+        return availability.isOnline(phone) && ctx.peerLinks.linksOf(phone).isNotEmpty() &&
+                (availability.lastSeen(phone) ?: Instant.DISTANT_PAST) > heardSince
     }
 
     private suspend fun onConfirmed(device: PeerId, messageId: MessageId) {
