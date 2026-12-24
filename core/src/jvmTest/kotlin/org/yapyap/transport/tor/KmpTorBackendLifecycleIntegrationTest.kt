@@ -16,6 +16,9 @@ import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.network.NetworkState
 import org.yapyap.transport.tor.backend.*
+import java.io.File
+import java.util.concurrent.CompletableFuture
+import kotlin.concurrent.thread
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -183,6 +186,39 @@ class KmpTorBackendLifecycleIntegrationTest {
             }
             recorder.cancel()
         } finally {
+            backend.stop()
+            runCatching { deleteRecursively(dir) }
+        }
+    }
+
+    /** Tor quitting once its control port is up, as seen on a desktop start: the second launch must carry the start. */
+    @Test
+    fun start_daemonQuitsWhileStarting_launchesItAgain() = runBlocking<Unit> {
+        val dir = Path(SystemTemporaryDirectory, "yapyap-tor-quit-${Uuid.random()}")
+        SystemFileSystem.createDirectories(dir)
+        val backend = KmpTorBackend(dir, config = MutableStateFlow(TorBackendConfig(startupTimeout = 60.seconds)))
+        val killed = CompletableFuture<Long>()
+        val killer = thread {
+            while (!Thread.currentThread().isInterrupted) {
+                val tor = ProcessHandle.current().children()
+                    .filter { it.info().command().orElse("").startsWith(dir.toString()) }
+                    .findFirst().orElse(null)
+                val controlPortUp = File(dir.toString(), "work").listFiles().orEmpty()
+                    .any { it.name.contains("control") && it.length() > 0 }
+                if (tor != null && controlPortUp) {
+                    tor.destroyForcibly()
+                    killed.complete(tor.pid())
+                    return@thread
+                }
+                Thread.onSpinWait()
+            }
+        }
+        try {
+            backend.start()
+            assertTrue(killed.isDone, "the first Tor process was never caught while starting")
+            assertNotNull(backend.socksPort(), "no Tor running after the second launch")
+        } finally {
+            killer.interrupt()
             backend.stop()
             runCatching { deleteRecursively(dir) }
         }

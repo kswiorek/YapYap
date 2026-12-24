@@ -199,8 +199,51 @@ internal class KmpTorBackend(
      * Starts the daemon (or starts it again after a stop) up to "onion added":
      * waits only for the SOCKS listener, never for bootstrap. Returns whether
      * the persisted onion key was reused.
+     *
+     * A daemon that quits on the way is launched again, [TorBackendConfig.startAttempts]
+     * times in all. What it said before it failed is logged: kmp-tor launches Tor
+     * without any output of its own, so this is the only trace of the reason.
      */
     private suspend fun bringUpDaemon(runtime: TorRuntime, listener: ServerSocket): Boolean {
+        val attempts = config.value.startAttempts
+        var attempt = 1
+        while (true) {
+            val transcript = TorStartTranscript(config.value.startTranscriptLines)
+            val observers = arrayOf(
+                RuntimeEvent.LOG.INFO.observer(START_OBSERVER_TAG, null) { transcript.add(it) },
+                RuntimeEvent.LOG.DEBUG.observer(START_OBSERVER_TAG, null) { transcript.add(it) },
+            )
+            // kmp-tor reports its control conversation (keys redacted) only in debug.
+            val environment = runtime.environment()
+            environment.debug = true
+            runtime.subscribe(*observers)
+            try {
+                return launchDaemon(runtime, listener)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AppLog.warn(
+                    component = LogComponent.TOR_BACKEND,
+                    event = LogEvent.TOR_DAEMON_WARNING,
+                    message = "Tor failed to come up",
+                    fields = mapOf(
+                        "attempt" to attempt,
+                        "attempts" to attempts,
+                        "error" to error.toString(),
+                        "transcript" to transcript.text(),
+                    ),
+                )
+                if (attempt++ >= attempts) throw error
+                withContext(NonCancellable) { runCatching { runtime.stopDaemonAsync() } }
+                socksPort = null
+            } finally {
+                runtime.unsubscribe(*observers)
+                environment.debug = false
+            }
+        }
+    }
+
+    private suspend fun launchDaemon(runtime: TorRuntime, listener: ServerSocket): Boolean {
         runtime.startDaemonAsync()
         waitForSocksListener(runtime)
         seedBootstrapStatus(runtime)
@@ -1361,7 +1404,7 @@ internal class KmpTorBackend(
 
                 if (socksPort != null) return@withTimeoutOrNull
 
-                if (torRuntime == null) {
+                if (torRuntime == null || runtime.state().daemon.isOff) {
                     throw TransportException.TorException.TorRuntimeError("Tor runtime exitted before ready")
                 }
                 delay(150.milliseconds)
@@ -1490,6 +1533,9 @@ internal class KmpTorBackend(
 
         /** Tag grouping our health/diagnostics control observers. */
         const val HEALTH_OBSERVER_TAG: String = "yapyap-health"
+
+        /** Tag grouping the observers that listen only while the daemon comes up. */
+        private const val START_OBSERVER_TAG: String = "yapyap-start"
 
         private const val BOOTSTRAP_PHASE_KEY: String = "status/bootstrap-phase"
 

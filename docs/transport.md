@@ -92,6 +92,9 @@ kept open in the background, and sends only use connections that are already ope
 
 ### Recovery
 
+- A daemon that quits while it comes up is launched again (`startAttempts`, 2 in all) before the start fails, and
+  the last `startTranscriptLines` messages exchanged with it are logged with "Tor failed to come up" at WARN: kmp-tor
+  launches Tor with its output discarded, so nothing else says why it quit.
 - `TorSupervisor` (inside `KmpTorBackend`) recovers a Tor that is stuck while the network is fine: no bootstrap
   progress for `bootstrapStallTimeout` (2 min; Tor can stall silently and also recovers from many stalls on its
   own), or publication DEGRADED. It escalates one `TorRecoveryStep` per incident — cycle DisableNetwork, restart

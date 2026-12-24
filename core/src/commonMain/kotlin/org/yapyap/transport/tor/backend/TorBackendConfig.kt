@@ -35,6 +35,10 @@ internal data class TorBackendConfig(
      * only fires when the daemon itself fails to come up.
      */
     val startupTimeout: Duration = 120_000L.milliseconds,
+    /** How many times a daemon that fails to come up is launched before the start fails. */
+    val startAttempts: Int = 2,
+    /** How many of the last messages exchanged with a starting daemon are logged when it fails to come up. */
+    val startTranscriptLines: Int = 80,
     val socksRetryTimeout: Duration = 150.seconds,
     val socksRetryDelay: Duration = 5.seconds,
     /**
@@ -174,6 +178,8 @@ internal data class TorBackendConfig(
 ) {
     init {
         require(startupTimeout > 0L.milliseconds) { "startupTimeoutMillis must be > 0" }
+        require(startAttempts > 0) { "startAttempts must be > 0" }
+        require(startTranscriptLines > 0) { "startTranscriptLines must be > 0" }
         require(socksRetryTimeout > 0L.milliseconds) { "socksRetryTimeoutMillis must be > 0" }
         require(socksRetryDelay > 0L.milliseconds) { "socksRetryDelayMillis must be > 0" }
         require(socksNotPublishedRetryDelay > 0L.milliseconds) { "socksNotPublishedRetryDelayMillis must be > 0" }
