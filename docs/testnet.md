@@ -91,11 +91,8 @@ Bob has a desktop and a sleeping phone, Alice a desktop, and each has a relay th
 - What was read on the desktop is not unread on the phone later, and a backlog arrives complete.
 - The same through UnifiedPush.
 
-**Open fault:** the wake is lost when Alice closes while her link to Bob's desktop still looks open, although the
-desktop
-is gone. `DefaultPushWakes` gives a linked desktop `pushDesktopAckWait` (10 s) to confirm first, and `awaitAsked` does
-not look at the messages in that wait when the router stops. The message itself is at the relays. The two
-`…senderClosesAtOnce…` tests fail when it happens, which depends on timing.
+It guards two faults, both only when Alice closes at once and depending on timing: the wake was held back for a desktop
+whose link only looked open, and it was dropped for a phone that had said goodbye while a link to it still looked open.
 
 ### Calls (`CallTests`)
 
@@ -108,8 +105,22 @@ Alice and Bob are each behind a router. Calls connect directly through ordinary 
 symmetric ones, a call goes on after one side changes networks, and messages of both sides arrive after one was
 offline. About 10 minutes.
 
+### Devices added apart (`NewDevicesTests`)
+
+Alice's desktop is off while Bob's first desktop adds a second, and that one a third. Then the first goes off, the only
+one of Bob's desktops that Alice knows, and Alice comes back and adds a second desktop. About 8 minutes, both at the same
+time:
+
+- With three relays (two of Alice's, one of Bob's) everyone knows every device although Bob's first desktop stays off,
+  and Alice's new desktop can write to Bob's third.
+- Without relays nobody who is on can introduce the two sides, so Alice's desktops don't learn of Bob's new ones. They do
+  once his first desktop is back: Alice's first within seconds, her second a minute later (2026-12-24).
+
 ### Seen on the way
 
+- **Open fault:** a message that another desktop holds for Bob can wait after he is back. When his app starts again while
+  the holder's old, dead link to him still looks open, the new link replaces it and nobody is told that he returned, so
+  what is held for him isn't sent until the next link comes up. Seen once in `BobFrozenTest`, after 90 seconds.
 - Messages of one second are shown in the order of their random ids, on every device and also the sender's: a page is
   sorted by `created_at_epoch_seconds, message_id`.
 - With echo cancellation switched off, a microphone that hears the very tone the speaker plays still arrives almost
