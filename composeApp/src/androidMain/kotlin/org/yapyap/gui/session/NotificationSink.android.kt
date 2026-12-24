@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import org.yapyap.YapYapApplication
@@ -20,12 +21,16 @@ import kotlin.uuid.Uuid
 
 private const val MESSAGES_CHANNEL = "messages"
 
+/** Of one message in a notification: far more than Android shows, and all of its messages must fit one Binder call. */
+private const val MAX_MESSAGE_CHARS = 1000
+
 actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
 
 /**
- * Android's notifications, on the messages channel: one per room and kind, which the room's next one replaces. Tapping
- * one opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
+ * Android's notifications, on the messages channel: one per room and kind. A room's messages are listed under each other
+ * with who sent them, until the notification is dismissed or cleared; any other kind's next one replaces it. Tapping one
+ * opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
  * posted.
  */
 class AndroidNotificationSink(private val context: Context) : NotificationSink {
@@ -52,7 +57,10 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(content.title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(
+                content.conversation?.let { conversationStyle(kind, roomId, it, lockedBody.takeIf { locked }) }
+                    ?: NotificationCompat.BigTextStyle().bigText(body),
+            )
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setSilent(content.silent)
             .setAutoCancel(true)
@@ -68,6 +76,37 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             )
         }
         manager.notify(roomKey(roomId), notificationId(kind), builder.build())
+    }
+
+    /**
+     * [conversation]'s messages after those the room's notification shows now. The system holds these, so they outlive
+     * this process, and are gone once the user dismisses the notification. [hiddenAs] stands in for every text.
+     */
+    private fun conversationStyle(
+        kind: NotificationKind,
+        roomId: RoomId,
+        conversation: ConversationContent,
+        hiddenAs: String?,
+    ): NotificationCompat.MessagingStyle {
+        val shown = manager.activeNotifications
+            .firstOrNull { it.tag == roomKey(roomId) && it.id == notificationId(kind) }
+            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
+            ?.messages.orEmpty()
+        // A process that ended before it noted what it showed shows that again at the next start.
+        val added = conversation.messages.filterNot { new ->
+            shown.any { it.timestamp == new.sentAt.toEpochMilliseconds() && it.person?.name?.toString() == new.sender }
+        }
+        // The style wants a name for the user, and shows it only at their own messages, which are never listed.
+        val user = Person.Builder().setName(context.applicationInfo.loadLabel(context.packageManager)).build()
+        val style = NotificationCompat.MessagingStyle(user)
+            .setConversationTitle(conversation.roomName)
+            .setGroupConversation(conversation.group || conversation.roomName != null)
+        shown.forEach { style.addMessage(hiddenAs ?: it.text, it.timestamp, it.person) }
+        added.forEach {
+            val sender = Person.Builder().setName(it.sender).build()
+            style.addMessage(hiddenAs ?: it.text.take(MAX_MESSAGE_CHARS), it.sentAt.toEpochMilliseconds(), sender)
+        }
+        return style
     }
 
     override fun clear(kind: NotificationKind, roomId: RoomId) = manager.cancel(roomKey(roomId), notificationId(kind))

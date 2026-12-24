@@ -15,6 +15,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NodeActivity
@@ -48,9 +49,14 @@ internal class PresenceService(
     // Account-level by design: the resolver maps each online device to its account here, so
     // device-level presence never leaves the router. Unknown devices (no row yet) are dropped;
     // absence asserts nothing. Intra-account device flaps re-emit the same set and are deduped.
+    // A person's devices only: an always-on relay would make its owner look online.
     override val onlineAccounts: Flow<Set<AccountId>> =
         peerAvailabilityRegistry.onlineDevices
-            .map { online -> online.mapNotNull { ctx.devices.getAccountIdForDevice(it) }.toSet() }
+            .map { online ->
+                online.filter { ctx.devices.getDeviceRole(it) == DeviceRole.USER }
+                    .mapNotNull { ctx.devices.getAccountIdForDevice(it) }
+                    .toSet()
+            }
             .distinctUntilChanged()
 
     private val localTransportStatusFlow = MutableStateFlow(
@@ -93,7 +99,7 @@ internal class PresenceService(
             .associate { it.deviceId to it.lastSeen }
         return accounts.associateWith { account ->
             AccountReach(
-                // A person's devices only: an always-on relay would make its owner look online.
+                // Without relays, as in [onlineAccounts].
                 lastSeen = ctx.devices.getAllPeerDevicesForAccount(account, Audience.USERS)
                     .mapNotNull { lastSeen[it] }
                     .maxOrNull(),

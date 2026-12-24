@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterConfig
@@ -165,16 +167,24 @@ class PeerAvailabilityRegistryTest {
     }
 
     @Test
-    fun sweep_marksPeerOfflineAfterTwoMissedIntervals() = runTest {
+    fun silentPeer_leavesOnlineDevicesAfterTwoPingIntervals_withoutASweep() = runTest {
         val time = FakeClock(epochSeconds(1_000L))
-        val registry = registry(time, pingIntervalSeconds = 60.seconds)
-        registry.markReachable(peer("a"), epochSeconds(1_000L))
-        assertTrue(registry.onlineDevices.first().contains(peer("a")))
+        val registry = registry(time, pingIntervalSeconds = 60.seconds, sweepInterval = 900.seconds)
+        registry.start(backgroundScope, peer("self"))
+        runCurrent()
+        fun passTo(seconds: Long) {
+            val passed = epochSeconds(seconds) - time.now()
+            time.advanceTo(epochSeconds(seconds))
+            advanceTimeBy(passed)
+            runCurrent()
+        }
+        passTo(1_050L)
+        registry.markReachable(peer("a"), time.now())
+        passTo(1_120L)
+        passTo(1_169L)
+        assertEquals(setOf(peer("a")), registry.onlineDevices.first())
 
-        time.advanceTo(epochSeconds(1_121L))
-        registry.sweep()
-
-        assertFalse(registry.isOnline(peer("a")))
+        passTo(1_170L)
         assertTrue(registry.onlineDevices.first().isEmpty())
     }
 

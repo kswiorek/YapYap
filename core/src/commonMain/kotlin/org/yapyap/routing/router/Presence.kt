@@ -8,7 +8,7 @@ import org.yapyap.protocol.TorEndpoint
 /** Who is reachable, and this device's own connectivity and address. */
 internal interface Presence {
     /**
-     * Live set of accounts with at least one currently-online device.
+     * Live set of accounts with at least one currently-online device; relays don't count.
      * Account-level by design: device-level presence (PeerId-keyed) stays
      * inside the router; consumers never learn which device carries an
      * account. The local account is not a member (self-presence is not peer

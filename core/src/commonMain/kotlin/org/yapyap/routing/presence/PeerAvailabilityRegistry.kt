@@ -19,7 +19,7 @@ import kotlin.time.Instant
  *
  * - Instantaneous online/offline of peers: [onlineDevices], [isOnline], driven by inbound traffic
  *   via [markReachable], with pings guaranteeing there is always *some* traffic. A peer is offline
- *   once silent for two `pingInterval`s.
+ *   once silent for two `pingInterval`s, and leaves [onlineDevices] then.
  * - Per-peer reliability: the **measured** score (advanced every [RouterConfig.sweepInterval] by the
  *   sweep, converging on the peer's availability fraction as judged from our vantage point) and the
  *   peer's **self-reported** score (carried on its pings). [reliabilityScore] blends the two with a
@@ -58,6 +58,7 @@ internal class PeerAvailabilityRegistry(
 
     private var lastSweepAt: Instant = Instant.DISTANT_PAST
     private var sweepJob: Job? = null
+    private var expiryJob: Job? = null
 
     val onlineDevices: Flow<Set<PeerId>> = onlineDevicesFlow.asStateFlow()
     val onlineEvents: Flow<PeerId> = onlineEventsFlow.asSharedFlow()
@@ -87,12 +88,17 @@ internal class PeerAvailabilityRegistry(
                     }
                 }
         }
+        expiryJob = scope.launch {
+            while (true) delay(dropSilentPeers())
+        }
     }
 
     /** Stops the sweep and persists the current self-score so a graceful shutdown bills no downtime. */
     suspend fun stop() {
         sweepJob?.cancel()
         sweepJob = null
+        expiryJob?.cancel()
+        expiryJob = null
         val local = localDeviceId ?: return
         val selfScore = this.selfScore
         val lastActive = this.lastSelfActiveAt
@@ -273,13 +279,26 @@ internal class PeerAvailabilityRegistry(
     private fun offlineAfter(): Duration =
         (routerConfig.value.pingInterval * 2).coerceAtLeast(1.seconds)
 
+    /**
+     * Takes the peers that went silent out of [onlineDevices]. Returns how long until the next one can be due: one heard
+     * from later than now stays for at least [offlineAfter].
+     */
+    @OptIn(InternalCoroutinesApi::class)
+    private fun dropSilentPeers(): Duration = synchronized(lock) {
+        val now = now()
+        onlineDevicesFlow.value = onlineDevicesFlow.value.filterTo(mutableSetOf()) { isOnlineLocked(it, now) }
+        val offlineAfter = offlineAfter()
+        onlineDevicesFlow.value.minOfOrNull { lastSeen.getValue(it) + offlineAfter - now }
+            ?.coerceAtMost(offlineAfter)
+            ?: offlineAfter
+    }
+
     @OptIn(InternalCoroutinesApi::class)
     internal suspend fun sweep() {
         val now = now()
         val config = routerConfig.value
         val window = config.sweepInterval.coerceAtLeast(1.seconds)
         val halfLife = config.reliabilityHalfLife.coerceAtLeast(1.seconds)
-        val offlineAfter = offlineAfter()
 
         selfSweep(now, halfLife)
 
@@ -314,12 +333,6 @@ internal class PeerAvailabilityRegistry(
             // same instant leave boostFraction == 0.
             if (newScore != score || (!hadScore && (sawTraffic || probedButSilent))) {
                 synchronized(lock) { reliability[peer] = newScore }
-            }
-
-            if (lastSeen != null && now - lastSeen >= offlineAfter) {
-                synchronized(lock) {
-                    if (peer in onlineDevicesFlow.value) onlineDevicesFlow.value -= peer
-                }
             }
 
             if (sawTraffic || probedButSilent) {
