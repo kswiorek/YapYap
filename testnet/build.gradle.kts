@@ -67,7 +67,7 @@ val images = listOf("tor", "node", "relay").map { target ->
 tasks.test {
     enabled = testnetEnabled
     outputs.upToDateWhen { false }
-    maxParallelForks = 3
+    maxParallelForks = 5
     if (testnetEnabled) dependsOn(images)
     systemProperty("testnet.logs", layout.buildDirectory.dir("testnet-logs").get().asFile.path)
     testLogging {

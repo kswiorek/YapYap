@@ -8,7 +8,7 @@ bad luck, so that nobody has to collect logs from other people's devices.
 ./gradlew :testnet:test -Ptestnet=true --tests '*BobClosedTest'
 ```
 
-It needs podman (rootless) and about 6 GB of memory for the three groups that run at once; all of them take about 23
+It needs podman (rootless) and about 10 GB of memory for the five groups that run at once; all of them take about 20
 minutes. Without `-Ptestnet=true` the tests are skipped, so neither a normal build nor CI runs them. The first run
 downloads base images. After that the containers have no way out of the computer: nothing touches the real Tor network,
 a
@@ -120,7 +120,8 @@ time:
 
 - **Open fault:** a message that another desktop holds for Bob can wait after he is back. When his app starts again while
   the holder's old, dead link to him still looks open, the new link replaces it and nobody is told that he returned, so
-  what is held for him isn't sent until the next link comes up. Seen once in `BobFrozenTest`, after 90 seconds.
+  what is held for him isn't sent until the next link comes up. `BobFrozenTest` fails when it happens, about every second
+  run: a message took 65 to 90 seconds, once with the relay holding it too.
 - Messages of one second are shown in the order of their random ids, on every device and also the sender's: a page is
   sorted by `created_at_epoch_seconds, message_id`.
 - With echo cancellation switched off, a microphone that hears the very tone the speaker plays still arrives almost
