@@ -270,7 +270,7 @@
     <string name="settings_preview_typing">Preview while typing</string>
     <string name="settings_preview_typing_desc">Markdown live preview</string>
     <string name="settings_desktop_notif">Desktop notifications</string>
-    <string name="settings_desktop_notif_desc">Mention and message alerts</string>
+    <string name="settings_desktop_notif_desc">Show new messages while the window is not in focus</string>
     <string name="settings_sound">Notification sound</string>
     <string name="settings_sound_desc">Bundled sound</string>
     <string name="settings_badges">Show mention badges</string>

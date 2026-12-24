@@ -63,7 +63,7 @@ notification sound player. `start()`, `awaitStop()` (the desktop's shutdown) and
 - iOS: top-level `remember` in `MainViewController`.
 
 `expect/actual` surface kept minimal: data-dir resolution, clipboard, open-folder,
-desktop notification sink (AWT tray, best-effort per platform), save-file (recovery-key `.txt`), taskbar badge.
+desktop notification sink (D-Bus on Linux, the AWT tray on Windows and macOS), save-file (recovery-key `.txt`), taskbar badge.
 
 ### Package layout (all `:composeApp`, commonMain unless noted)
 

@@ -115,13 +115,13 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Friends                               | **STUB**            | Rail/menu entry opens W24                                         | Stub page with the real 4 tabs       | `FriendsService`                |
 | Add friend / requests                 | **STUB**            | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |
 | Blocking                              | **STUB**            | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
-| Notifications (desktop)               | **READY**           | Local desktop notifications                                       | —                                    | `NotificationSink`              |
+| Notifications (desktop)               | **READY**           | New messages while the window is not in focus, or the user is away; one per room | — | `NotificationSink`, `WindowFocus` |
 | Notifications (Android)               | **READY**           | One per room on the Messages channel, listing its messages with their senders (a burst alerts once, later messages update silently); a tap opens the room | — | `AndroidNotificationSink`, `MessageNotifier` |
 | Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
 | Invite QR code / scanning (Android)   | **READY**           | Invite overlay shows the base64 invite as a 280 dp QR code (error correction M); Android's Scan button decodes an invite with the camera (paste still works when no camera/permission) | — | `InviteQr`, `QrScanner` |
 | Background mode (Android)             | **READY**           | Push (a wake runs an expedited job), periodic (WorkManager sync every 15 to 45 min) or always on (node service) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
 | Notifications (push)                  | **READY**           | Android: the push background mode and its rows (method, Firebase project, UnifiedPush app); desktop: Settings → Services | — | `runtime.push`, `AndroidPushManager` |
-| Notification sounds                   | **READY**           | Desktop: bundled chime (libnotify replaces per room and suppress-sound); Android: the channel's sound, silenced by the switch | — | `NotificationSound`, `silent` |
+| Notification sounds                   | **READY**           | Desktop: bundled chime (over D-Bus with suppress-sound); Android: the channel's sound, silenced by the switch | — | `NotificationSound`, `silent` |
 
 ### Structure
 

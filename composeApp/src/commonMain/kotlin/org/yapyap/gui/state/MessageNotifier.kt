@@ -68,8 +68,8 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * raises only its entry's count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
- * the room's notification silently (Android lists them under each other, libnotify shows the last one; the AWT tray
- * fallback has no replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on;
+ * the room's notification silently (Android lists them under each other, a Linux desktop shows the last one; the AWT
+ * tray has no replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on;
  * with it off, the notification is raised silent.
  *
  * Every message of a room that may notify also goes to [handOver], whatever this device shows itself: on a desktop the

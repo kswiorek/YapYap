@@ -163,6 +163,7 @@ class MessageNotifierTest {
         val title: String,
         val body: String,
         val silent: Boolean,
+        val update: Boolean,
         val lockedBody: String?,
         val conversation: ConversationContent?,
     )
@@ -171,7 +172,10 @@ class MessageNotifierTest {
         val shown = Channel<Shown>(Channel.UNLIMITED)
         override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
             shown.trySend(
-                Shown(roomId, content.title, content.body, content.silent, content.lockedBody, content.conversation),
+                Shown(
+                    roomId, content.title, content.body, content.silent, content.update, content.lockedBody,
+                    content.conversation,
+                ),
             )
         }
 
@@ -419,6 +423,19 @@ class MessageNotifierTest {
     }
 
     @Test
+    fun message_afterBurstWindowWithSoundOff_isSilentButNoUpdate() = runTest {
+        prefs.update { it.copy(notifications = it.notifications.copy(sound = false)) }
+        start()
+        deliver(text = "one")
+        nextNotification()
+        now += MESSAGE_BURST_WINDOW
+        deliver(text = "two")
+        val second = nextNotification()
+        assertTrue(second.silent)
+        assertFalse(second.update)
+    }
+
+    @Test
     fun message_desktopNotificationsOff_playsNoSound() = runTest {
         prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
         start()
@@ -440,11 +457,13 @@ class MessageNotifierTest {
         deliver(text = "one")
         val first = nextNotification()
         assertFalse(first.silent)
+        assertFalse(first.update)
         assertEquals(1, sound.plays)
         now += MESSAGE_BURST_WINDOW - 1.milliseconds
         deliver(text = "two")
         val second = nextNotification()
         assertTrue(second.silent)
+        assertTrue(second.update)
         assertEquals("two", second.body)
         assertEquals(1, sound.plays)
         now += 1.milliseconds

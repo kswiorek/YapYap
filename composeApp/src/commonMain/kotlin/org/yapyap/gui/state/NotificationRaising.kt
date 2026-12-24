@@ -35,5 +35,5 @@ fun raiseNotification(
     // Requested before the notification is raised, so the sound is already requested when its text is seen.
     if (alert && notifications.sound) sound.play()
     val silent = !alert || !notifications.sound
-    sink.notify(kind, room, NotificationContent(title, body, lockedBody, silent, conversation))
+    sink.notify(kind, room, NotificationContent(title, body, lockedBody, silent, update = !alert, conversation))
 }
