@@ -10,7 +10,7 @@ Keep README files current with setup steps, architecture overview, and contribut
 
 ### Clean Version Control
 
-Write clear commit messages, use feature branches, and add meaningful descriptions to pull requests.
+Write clear commit messages (see commits.md), use feature branches, and add meaningful descriptions to pull requests.
 
 ### Environment Variables
 

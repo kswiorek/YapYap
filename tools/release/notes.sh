@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prints a tag's release text: the tag's own message if it has one (git tag -a), the newest changes since the release
-# before it, what each file is for (downloads.md), and a link to all the changes. A beta follows the tag before it, a stable release the last stable one. The
-# three release workflows write the same release, so each gives it this same text. Needs the whole history and its tags.
+# before it, what each file is for (downloads.md), and a link to all the changes.
+# A beta follows the tag before it, a stable release the last stable one. The three release workflows write the same
+# release, so each gives it this same text. Needs the whole history and its tags.
 set -euo pipefail
 tag="$1"
 here="$(dirname "$0")"
@@ -16,7 +17,7 @@ if [ "$(git cat-file -t "refs/tags/$tag")" = "tag" ]; then
   echo
 fi
 
-# What no user of a release would notice is left out.
+# What no user of a release would notice is left out (.maister/docs/standards/global/commits.md lists the prefixes).
 mapfile -t changes < <(git log --no-merges --format='%s' "${previous:+$previous..}$tag" \
   | grep -vE '^(docs|tests?|testnet|ci|pages)(\([^)]*\))?:' || true)
 if [ "${#changes[@]}" -gt 0 ]; then

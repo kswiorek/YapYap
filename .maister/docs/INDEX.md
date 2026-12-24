@@ -203,6 +203,12 @@ application: fail-fast typed ids with require (), wire decode bounds as protocol
 Predictable project structure, up-to-date documentation, clean version control, environment variables, minimal
 dependencies, consistent reviews, testing standards, feature flags, changelog updates, build only what's needed.
 
+#### Commit Messages (`standards/global/commits.md`)
+
+Read before committing. A release's text lists commit subjects, so a subject is one line, `<area>: <what is different
+now>`, written for a user of the app; `docs:`, `test:`, `tests:`, `testnet:`, `ci:` and `pages:` (and merge commits) are
+left out of it and are only for work no user notices.
+
 #### Coding Style (`standards/global/coding-style.md`)
 
 Naming consistency, automatic formatting, descriptive names, focused functions, uniform indentation, no dead code, no
@@ -453,7 +459,9 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-24 — a stop hands messages over in one step: the router's `handOverUnconfirmedMessages`
+**Last Updated**: 2026-12-25 — commit messages standard (`global/commits.md`): releases list commit subjects
+(`tools/release/notes.sh`).
+2026-12-24 — a stop hands messages over in one step: the router's `handOverUnconfirmedMessages`
 within `closingHandOverBudget` also waits for the wakes phones are owed (`stopSendWait` is gone).
 2026-12-24 — push simplified after a pragmatic review: one `Router.push` (`wakePhones`,
 `unwakeableAccounts`, `gatewayStats`) instead of `pushGateway` and detours through `ownDevices` and `presence`; guide §2/§6,
