@@ -4,7 +4,7 @@ package org.yapyap.gui.embeds
 data class EmbedCandidate(val url: String, val linkIndex: Int)
 
 /**
- * Finds the links in a message's raw text that may embed (docs/gui/11-files-and-embeds.md §6.1).
+ * Finds the links in a message's raw text that may embed (docs/modules/gui/11-files-and-embeds.md §6.1).
  * Bare and masked http(s) links embed. Angle-wrapped links, links inside code, and other schemes do not.
  */
 object EmbedExtractor {

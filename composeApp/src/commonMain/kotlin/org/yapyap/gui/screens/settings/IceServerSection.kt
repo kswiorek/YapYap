@@ -36,7 +36,7 @@ import yapyap.composeapp.generated.resources.ice_server_setup_public_note
 import yapyap.composeapp.generated.resources.ice_server_setup_title
 import yapyap.composeapp.generated.resources.ice_server_setup_username
 
-/** The STUN or TURN server this device offers its network (docs/headless/plan.md §9.2), and its setup. */
+/** The STUN or TURN server this device offers its network (docs/modules/headless/plan.md §9.2), and its setup. */
 @Composable
 fun IceServerSection(configured: HostedIceServer?, busy: Boolean, editable: Boolean, controller: ServicesController) {
     BasicText(

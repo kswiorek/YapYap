@@ -7,7 +7,7 @@ public sealed interface UpdateResult {
     public data class Failure(val reason: String) : UpdateResult
 }
 
-/** The network policy this device follows (docs/updates.md §2): where it comes from and how its last fetch went. */
+/** The network policy this device follows (docs/modules/updates.md §2): where it comes from and how its last fetch went. */
 public data class NetworkPolicyStatus(
     /**
      * The policy file fetched: the `networkPolicyUrl` setting when set, otherwise the one the network's admins named,

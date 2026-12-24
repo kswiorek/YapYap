@@ -103,7 +103,7 @@ internal sealed interface RatchetInnerPlaintext {
 }
 
 /**
- * A one-time prekey the sender reserved for the receiving device (docs/e2ee.md "One-time
+ * A one-time prekey the sender reserved for the receiving device (docs/modules/e2ee.md "One-time
  * prekeys"): the receiver uses it for its next session bootstrap to the sender (4-DH). It arrives
  * inside an authenticated ratchet message, so it carries no signature; the receiver only checks
  * that [id] derives from [publicKey].

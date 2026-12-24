@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Settings Files section (docs/gui/11-files-and-embeds.md §5). -->
+<!-- The Settings Files section (docs/modules/gui/11-files-and-embeds.md §5). -->
 <resources>
     <string name="settings_nav_files">Files</string>
     <string name="files_title">Files on this device</string>

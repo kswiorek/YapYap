@@ -47,7 +47,7 @@ dialog, a member's actions, leaving a room, an incoming call, the screen picker)
 switch reads `LocalWidthClass` too: create room and add members give their list the free height on Compact, the
 profile editor drops its height cap. Height stays a local measurement: settings also fill a window under 600 dp high.
 
-Sources: owner decision (2026-12-13, mobile plan Phase 5), docs (docs/gui/02-layout-and-adaptive.md §2), code ·
+Sources: owner decision (2026-12-13, mobile plan Phase 5), docs (docs/modules/gui/02-layout-and-adaptive.md §2), code ·
 confidence 90.
 Evidence:
 
@@ -81,7 +81,7 @@ target on touch and leaves it unchanged with a pointer. A touch tablet therefore
 while a narrow pointer window keeps the desktop sizes; the desktop does not change. Never branch an input behaviour on
 the width class (a tablet is touch at Medium or Wide, a narrow desktop window is a mouse at Compact).
 
-Sources: owner decisions (2026-12-13, mobile plan Phase 6; 2026-12-16, mobile touch-target decision L5 in `docs/mobile/plan.md`), code · confidence 90.
+Sources: owner decisions (2026-12-13, mobile plan Phase 6; 2026-12-16, mobile touch-target decision L5 in `docs/modules/mobile/plan.md`), code · confidence 90.
 Evidence:
 
 - `LocalWidthClass` sizes the Compact room rows (`RoomList`), the Compact chat header (`ChatHeader`), the shell pane
@@ -92,8 +92,8 @@ Evidence:
   `MainShell` drops the keyboard before a sheet.
 - `YapIconButton`, `YapButton`, `YapSwitch`, `YapChip` and `YapTextField` apply `Modifier.yapTouchTarget()`; the
   touch target is the control's own clickable box, not a per-screen padding.
-- Checked on a phone (Compact, touch), a tablet at 1280 dp (Wide, touch) and the desktop (docs/mobile/plan.md Phase 6
-  outcome; touch-target decision L5 in `docs/mobile/plan.md`).
+- Checked on a phone (Compact, touch), a tablet at 1280 dp (Wide, touch) and the desktop (docs/modules/mobile/plan.md Phase 6
+  outcome; touch-target decision L5 in `docs/modules/mobile/plan.md`).
 
 ```kotlin
 val touch = touchInput()                                     // long-press, send button, tap-target size

@@ -10,7 +10,7 @@ import kotlin.time.Instant
 
 /**
  * What this device has of one file, for rendering an attachment or a files-page row
- * (docs/file/gui-surface.md §3.2). Read with [FileTransferService.fileState]; re-read when
+ * (docs/modules/file/gui-surface.md §3.2). Read with [FileTransferService.fileState]; re-read when
  * [FileTransferService.fileChanges] names the file.
  */
 public sealed interface FileState {

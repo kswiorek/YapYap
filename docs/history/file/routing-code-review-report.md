@@ -253,7 +253,7 @@ lateinit").**
 - `.maister/docs/project/roadmap.md:21`, where `[ ] Review & finalize the file branch` is unchecked, and :39-40
 - `.maister/docs/project/architecture.md:138-141`
 - `.maister/docs/standards/protocol/files.md:5-6`
-- `.maister/docs/standards/global/documentation.md:30-33`, which says "do not extract standards from docs/file/". This
+- `.maister/docs/standards/global/documentation.md:30-33`, which says "do not extract standards from docs/modules/file/". This
   contradicts §5.
 - Fix: mark the review done. Keep the design.md rewrite and the soak matrix as open roadmap items. Replace the caveat
   with "reviewed 2026-11-27, see docs/history/file/cleanup.md" and regenerate INDEX.
@@ -263,14 +263,14 @@ lateinit").**
 - `.maister/docs/standards/architecture/layering.md:83` says `startFileRequest, abortFileFetch`; the code has
   `startFilePull` and `abortLargeFile`.
 - `.maister/docs/standards/protocol/files.md:145,152` quote envelope-redesign with "FETCH". The source now says PULL
-  (`docs/envelope-redesign.md:159`).
+  (`docs/modules/envelope-redesign.md:159`).
 
 **W17. cleanup.md and design.md still describe the code as not yet conforming.**
 
 - `docs/history/file/cleanup.md:9-11` ("until the steps below land, the code and these docs disagree … known bug") and
-  `docs/file/design.md:24-25`.
+  `docs/modules/file/design.md:24-25`.
 - Nothing marks cleanup.md as landed.
-- `docs/file/design.md:1043` cites "cleanup.md §2.1" for the four kinds of number; it should be §2.8.
+- `docs/modules/file/design.md:1043` cites "cleanup.md §2.1" for the four kinds of number; it should be §2.8.
 - Fix: add a status line ("Landed: ff9d37f..f0494a7, 2026-11-27") and reword both passages.
 
 ## Informational
@@ -307,7 +307,7 @@ lateinit").**
     - `TransferEngine.kt:119` ("as the old shared tick did")
     - `SealRegistry.kt:121` ("still reports Failed as before")
     - `OutgoingTransferSession.kt:77-79` ("reproduces the engine's first pass")
-    - `docs/file/design.md:1070-1072` ("moved to routing as `filePullDelay`")
+    - `docs/modules/file/design.md:1070-1072` ("moved to routing as `filePullDelay`")
 9. **`TransferEngine.endWithoutSession` duplicates `OutgoingTransferSession.end`.** `TransferEngine.kt:226-237` repeats
    the status write, outbox purge, chunk delete, log and emit, and its `status` parameter is always `ENDED`. Fix: drop
    the parameter, or share one `endTransferRows(transfer, status)`.

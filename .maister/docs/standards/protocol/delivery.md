@@ -1,7 +1,7 @@
 ## Delivery
 
 The wire-and-delivery contract: ACK/NACK semantics, outbox, sync, and protection verdicts. This file derives from
-docs/guide.md §6 (the authoritative delivery contract) with mechanism detail from docs/envelope-redesign.md §3 and §5.8.
+docs/guide.md §6 (the authoritative delivery contract) with mechanism detail from docs/modules/envelope-redesign.md §3 and §5.8.
 The orchestrator and routing layers honor these rules together; the GUI only observes their outcomes (see
 frontend/gui-boundary.md).
 
@@ -205,7 +205,7 @@ only over an open link, or not at all. An ACK or NACK answers over the link the 
 picks one of these on purpose; it never queues in the outbox to wait for a link.
 
 Sources: docs (guide.md §6); code (`routing/outbound/SystemSender.kt`); push phase P4
-(docs/mobile/push-notifications.md, Phase P4 Status), owner-approved 2026-12-19 · confidence 89.
+(docs/modules/mobile/push-notifications.md, Phase P4 Status), owner-approved 2026-12-19 · confidence 89.
 Evidence:
 
 - guide.md §6: "The outbox has no processing round: each due entry is claimed … and sent on its own … Sends never open a

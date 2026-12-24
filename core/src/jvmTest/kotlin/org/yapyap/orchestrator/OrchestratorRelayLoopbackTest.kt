@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
- * A headless relay over loopback Tor (docs/headless/plan.md H4): a client founds the network, the relay sets up as
+ * A headless relay over loopback Tor (docs/modules/headless/plan.md H4): a client founds the network, the relay sets up as
  * an added device of its account from a key file, the client sponsors the relay's invite, and the relay's onboarding
  * completes without any direct path.
  *

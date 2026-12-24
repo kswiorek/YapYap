@@ -3,7 +3,7 @@ package org.yapyap.protocol.envelopes
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 
-// Push vocabulary (docs/mobile/push-notifications.md). The bounds are decode bounds, part of the format.
+// Push vocabulary (docs/modules/mobile/push-notifications.md). The bounds are decode bounds, part of the format.
 
 /** Decode bound for each [FcmClientConfig] field, in UTF-8 bytes. */
 internal const val MAX_PUSH_CONFIG_FIELD_BYTES: Int = 256

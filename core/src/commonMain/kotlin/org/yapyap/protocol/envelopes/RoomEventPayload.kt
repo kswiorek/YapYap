@@ -862,7 +862,7 @@ internal sealed interface RoomEventPayload {
 
     /**
      * Sets what the author wants of its relation with the other account of a `DIRECT` room
-     * (docs/friends/friends.md §4.1); what it does depends on the pair's state at its position, decided by the room
+     * (docs/modules/friends/friends.md §4.1); what it does depends on the pair's state at its position, decided by the room
      * fold. Ignored in every other room type. A [value] byte this version does not know decodes to
      * [RelationValue.UNSUPPORTED], and the node is judged `UNSUPPORTED` until an upgrade.
      */
@@ -985,7 +985,7 @@ internal enum class RelationValue(val wireValue: Byte) {
     /** Decline the other's request. */
     DECLINED(2),
 
-    /** Block the other account (silently, docs/friends/friends.md §4.6). */
+    /** Block the other account (silently, docs/modules/friends/friends.md §4.6). */
     BLOCKED(3),
 
     /** Local-only: a value this version does not know. Never written; its node is judged `UNSUPPORTED`. */

@@ -16,7 +16,7 @@ import kotlin.uuid.Uuid
  * The causal-history family: chat text, a room event, a global event, a reaction or a pin. Every node shares the
  * common header; [payloadType] is its own wire byte after the [FORMAT_VERSION] byte.
  *
- * Wire layout (docs/message-storage.md §2):
+ * Wire layout (docs/modules/message-storage.md §2):
  * `family | formatVersion u8 | type | header | bodyVersion u8 | bodyLength u32 | body | signature`.
  * Any other format version fails decode. New nodes are written with body version [CURRENT_BODY_VERSION];
  * each node type decodes its body per body version.
@@ -561,7 +561,7 @@ internal sealed interface DagPayload : MessagePayload {
                 "YapYapDirectRoomV1".encodeToByteArray()
 
             /**
-             * The canonical input of a `DIRECT` room's id (docs/friends/friends.md §3.1), hashed by the DAG's room-id
+             * The canonical input of a `DIRECT` room's id (docs/modules/friends/friends.md §3.1), hashed by the DAG's room-id
              * derivation: the domain, then the two account ids (u16 length + UTF-8), the lower first by their
              * unsigned bytes, so both accounts derive the same id. The domain differs from [ROOM_ID_DOMAIN], so a
              * pair-derived id never collides with a genesis-derived one.

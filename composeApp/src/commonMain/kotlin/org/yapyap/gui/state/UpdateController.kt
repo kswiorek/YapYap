@@ -35,7 +35,7 @@ sealed interface UpdateNotice {
 }
 
 /**
- * The new-version notice (docs/updates.md §4): the release [updates] names, or a restart when the package manager has
+ * The new-version notice (docs/modules/updates.md §4): the release [updates] names, or a restart when the package manager has
  * installed one under the running app, which takes precedence. [dismiss] hides a version's notice until the next start.
  */
 class UpdateController(

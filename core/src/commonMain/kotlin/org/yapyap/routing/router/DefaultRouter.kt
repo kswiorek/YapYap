@@ -108,7 +108,7 @@ internal class DefaultRouter(
     fileTransferStore: FileTransferStore,
     fileIncomingStore: FileIncomingStore,
     filePullAttemptStore: FilePullAttemptStore,
-    // Push (docs/mobile/push-notifications.md): the HTTP senders, and the gateway's secret.
+    // Push (docs/modules/mobile/push-notifications.md): the HTTP senders, and the gateway's secret.
     fcm: FcmClient,
     webPush: WebPushClient,
     pushGatewayCredentials: PushGatewayCredentialsProvider,
@@ -190,7 +190,7 @@ internal class DefaultRouter(
         targets = {
             val now = ctx.clock.now()
             val freshness = ctx.routerConfig.value.proactiveSessionFreshness
-            // Relays have no direct path (docs/headless/plan.md §4): never spend signaling on them.
+            // Relays have no direct path (docs/modules/headless/plan.md §4): never spend signaling on them.
             ctx.devices.getAllActiveDeviceIds(Audience.USERS).filter { peer ->
                 peer != ctx.localDeviceId &&
                         peerAvailabilityRegistry.isOnline(peer) &&

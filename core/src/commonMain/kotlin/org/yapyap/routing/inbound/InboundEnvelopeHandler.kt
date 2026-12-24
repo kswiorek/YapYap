@@ -37,7 +37,7 @@ internal fun logInboundProtectionFailure(
 }
 
 internal fun inboundResultForProtectionFailure(ex: ProtectionException): InboundHandleResult =
-// Content opened before (a direct copy and a relay copy, docs/envelope-redesign.md §3.3): it
+// Content opened before (a direct copy and a relay copy, docs/modules/envelope-redesign.md §3.3): it
     // was processed then, so it is answered like a processed packet — an ACK.
     if (ex is ProtectionException.Duplicate) InboundHandleResult.Success() else when (ex.disposition) {
         ProtectionDisposition.PERMANENT -> InboundHandleResult.Rejected(

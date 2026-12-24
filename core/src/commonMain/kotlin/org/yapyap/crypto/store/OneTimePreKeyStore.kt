@@ -15,7 +15,7 @@ public enum class OpkStatus {
 }
 
 /**
- * This device's one-time prekeys, one reserved per peer device (docs/e2ee.md "One-time prekeys").
+ * This device's one-time prekeys, one reserved per peer device (docs/modules/e2ee.md "One-time prekeys").
  * Reserving per device is what a prekey server gives Signal: only that peer can ever use the key.
  * Consumption is recorded by [CryptoSessionStore.save] in the same transaction as the session it
  * bootstrapped; [finishConsumed] then deletes the private halves.

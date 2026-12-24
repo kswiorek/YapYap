@@ -609,7 +609,7 @@ class DefaultDagEngineTest {
 
     @Test
     fun reverifyPendingFor_roomEvent_transitionsPendingToVerified() = runTest {
-        // Regression (docs/room events.md §9): the reverify hooks cover
+        // Regression (docs/modules/room events.md §9): the reverify hooks cover
         // RoomEvent uniformly with Text — unchanged behavior, and the room
         // projector writes no verdicts (no reverify ping-pong).
         val payload = DagPayload.RoomEvent(

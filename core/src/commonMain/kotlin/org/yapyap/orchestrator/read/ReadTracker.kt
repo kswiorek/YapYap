@@ -40,7 +40,7 @@ import kotlin.time.Instant
 
 /**
  * What the user has not read yet, kept from the read positions and the rooms' history, and the exchange of read
- * positions with the account's other devices (docs/mobile/push-notifications.md §4).
+ * positions with the account's other devices (docs/modules/mobile/push-notifications.md §4).
  *
  * A message is unread when another account sent it and the room's read position doesn't cover it. Two things count as
  * read without a stored position: what came before the account joined the room, and, until a device of the account that

@@ -9,7 +9,7 @@ import org.yapyap.protocol.RoomId
 import kotlin.uuid.Uuid
 
 /**
- * What the account has read, sent between its own devices (docs/mobile/push-notifications.md §4.2): per room the read
+ * What the account has read, sent between its own devices (docs/modules/mobile/push-notifications.md §4.2): per room the read
  * tips, meaning those messages and everything before them. The receiver adds the tips to its own, so payloads may
  * arrive in any order and more than once. It shares the MESSAGE envelope's protection and framing and is never a DAG
  * payload.

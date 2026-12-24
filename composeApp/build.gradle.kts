@@ -94,7 +94,7 @@ kotlin {
             implementation(libs.kotlinx.io.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)
-            // Images for attachments and link embeds (docs/gui/11-files-and-embeds.md §2).
+            // Images for attachments and link embeds (docs/modules/gui/11-files-and-embeds.md §2).
             implementation(libs.coil.compose)
             implementation(libs.markdown.renderer)
             implementation(libs.coil.network.ktor3)
@@ -129,7 +129,7 @@ kotlin {
                 implementation(libs.androidx.camera.view)
                 implementation(libs.zxing.core)
                 // UnifiedPush wakes in both of :androidApp's flavors (FOSS, no Play services); FCM is the play
-                // flavor's, in :androidApp alone (docs/mobile/push-notifications.md, Settled Decision 6).
+                // flavor's, in :androidApp alone (docs/modules/mobile/push-notifications.md, Settled Decision 6).
                 implementation(libs.unifiedpush.connector)
             }
             getByName("androidHostTest").dependencies {
@@ -431,7 +431,7 @@ compose.desktop {
             windows {
                 iconFile.set(project.file("icons/icon-windows.ico"))
                 packageVersion = windowsPackageVersion()
-                // Never change it: the installer finds the version it replaces by it (docs/updates.md §4.3).
+                // Never change it: the installer finds the version it replaces by it (docs/modules/updates.md §4.3).
                 upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
                 // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
                 perUserInstall = true

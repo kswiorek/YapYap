@@ -28,7 +28,7 @@ internal data class HostedPushGateway(val fcm: FcmClientConfig, val serviceAccou
 }
 
 /**
- * This device's [HostedServices] as its services file holds them (docs/headless/plan.md §9.2): the one place they are
+ * This device's [HostedServices] as its services file holds them (docs/modules/headless/plan.md §9.2): the one place they are
  * read from, whether the app wrote the file or the owner did.
  */
 internal interface HostedServicesStore {

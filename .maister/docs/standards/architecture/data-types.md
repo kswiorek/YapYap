@@ -53,7 +53,7 @@ Evidence:
 - crypto/keys/Keys.kt prints `SigningPrivateKey(redacted)` and `EncryptionPrivateKey(redacted)`; protocol/SealKey.kt
   prints `SealKey(redacted)`.
 - protocol/envelopes/PushTypes.kt: `PushTarget.Fcm` prints the token's length and `PushTarget.UnifiedPush` only its
-  gateway device. docs/mobile/push-notifications.md P3: the FCM client "never logs tokens or private keys".
+  gateway device. docs/modules/mobile/push-notifications.md P3: the FCM client "never logs tokens or private keys".
 - protocol/identity/PublicKeys.kt: public keys print a hex prefix.
 
 ```kotlin

@@ -16,7 +16,7 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.IdentityStatus
 
 /**
- * Publishes the services this device hosts (docs/headless/plan.md §9.2): when what [store] offers differs from the
+ * Publishes the services this device hosts (docs/modules/headless/plan.md §9.2): when what [store] offers differs from the
  * committed list, appends `SetDeviceServices`; the fold makes it the device's list. Checked at start, on every change
  * of the services file and on every identity change (the local device becoming confirmed, a publish that failed), and
  * only once the local device is confirmed and active: before that a publish would be refused or void.

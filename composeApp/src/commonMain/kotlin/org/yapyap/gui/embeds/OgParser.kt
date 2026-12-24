@@ -33,7 +33,7 @@ private val whitespace = Regex("""\s+""")
 private val videoKeys = listOf("og:video", "og:video:url", "og:video:secure_url")
 
 /**
- * A strict scan of a page's `<head>` for Open Graph metadata (docs/gui/11-files-and-embeds.md §6.2):
+ * A strict scan of a page's `<head>` for Open Graph metadata (docs/modules/gui/11-files-and-embeds.md §6.2):
  * no DOM, nothing executed, input assumed hostile. `og:` values win, then `twitter:` and
  * `<meta name="description">`, then `<title>`; an image falls back to schema.org's
  * `<meta itemprop="image">` (google.com has only that).

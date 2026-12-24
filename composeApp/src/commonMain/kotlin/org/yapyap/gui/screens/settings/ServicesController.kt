@@ -17,8 +17,8 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
- * The services pane's actions: the forms that set up the push gateway (docs/mobile/push-notifications.md §2) and the
- * STUN or TURN server (docs/headless/plan.md §9.2), and removing either once the user confirms. One call at a time. A
+ * The services pane's actions: the forms that set up the push gateway (docs/modules/mobile/push-notifications.md §2) and the
+ * STUN or TURN server (docs/modules/headless/plan.md §9.2), and removing either once the user confirms. One call at a time. A
  * refused form stays open with the refusal in it; every other outcome goes to [onNotice].
  */
 class ServicesController(

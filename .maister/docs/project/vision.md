@@ -18,7 +18,7 @@ large file transfers, and all communication — including group chats — is end
   built, not yet measured on a real phone), syncing periodically, or always on (a foreground service), as the user picks, with message notifications, the shell fits a phone and works by touch, and files go through the
   system's picker, viewers, save dialog and share sheet, and voice calls work with the desktop (no video on mobile
   yet); a version tag builds signed, R8-minified APKs for sideloading (GitHub releases); iOS only compiles
-  (`docs/guide.md` §8); friends, DMs and silent blocks with room placement (`docs/friends/friends.md`)
+  (`docs/guide.md` §8); friends, DMs and silent blocks with room placement (`docs/modules/friends/friends.md`)
 
 ## Purpose
 
@@ -48,6 +48,6 @@ exists).
   It reflects intent at planning time, not current state: Megolm-style group sender keys were never built (a per-device
   double-ratchet fan-out was), and routing became Tor-default rather than WebRTC-first.
 - The wire protocol was consolidated in Nov 2026 into a single signed `BinaryEnvelope` covering all 5 packet families
-  (MESSAGE/SIGNAL/FILE/SYSTEM/BOOTSTRAP) — see `docs/envelope-redesign.md`.
+  (MESSAGE/SIGNAL/FILE/SYSTEM/BOOTSTRAP) — see `docs/modules/envelope-redesign.md`.
 - **Code-review standing**: the whole core was strictly reviewed and is the exemplar to follow, both file branches
   included (November 2026). The reviews are in `docs/history/`.

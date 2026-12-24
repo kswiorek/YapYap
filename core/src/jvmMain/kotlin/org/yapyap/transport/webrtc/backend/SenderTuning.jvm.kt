@@ -33,7 +33,7 @@ internal actual fun tuneSender(
     if (preferCodecs) orderCodecs(engine, connection, native, encoding.codecs)
 }
 
-/** Orders the codecs of the transceiver that sends through [sender] (docs/av/design.md §9). */
+/** Orders the codecs of the transceiver that sends through [sender] (docs/modules/av/design.md §9). */
 private fun orderCodecs(engine: WebRtcEngine, connection: WebRtcPeerConnection, sender: RTCRtpSender, preferred: List<String>) {
     val factory = checkNotNull((engine as JvmWebRtcEngine).config.rtcFactory) {
         "Codec preferences need the engine's PeerConnectionFactory"

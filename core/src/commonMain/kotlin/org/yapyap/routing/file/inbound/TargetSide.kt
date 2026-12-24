@@ -36,7 +36,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
 
 /**
- * The final target's side of the small path (docs/envelope-redesign.md §5.5): seals and the
+ * The final target's side of the small path (docs/modules/envelope-redesign.md §5.5): seals and the
  * transfers delivering them, the orchestrator's receive engine behind.
  *
  * A seal is opened once: its row is written the moment it opens, so the same seal arriving by

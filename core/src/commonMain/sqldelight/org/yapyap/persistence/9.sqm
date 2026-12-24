@@ -1,4 +1,4 @@
--- Push (docs/mobile/push-notifications.md): each device's push target, a projection of the global fold like
+-- Push (docs/modules/mobile/push-notifications.md): each device's push target, a projection of the global fold like
 -- `devices`, and the outbox's mark for a phone that is owed a wake. The migration runs with foreign keys off inside
 -- one transaction, followed by foreign_key_check (DatabaseInitializer); the table starts empty.
 

@@ -1,7 +1,7 @@
 ## Background Work
 
 How the Android shell runs the node while the app is off screen: the WorkManager workers and the node service in
-`composeApp/src/androidMain`. This file derives from the push spike's measurements (docs/mobile/push-notifications.md,
+`composeApp/src/androidMain`. This file derives from the push spike's measurements (docs/modules/mobile/push-notifications.md,
 Spike Findings) and the shell's existing workers.
 
 ### Background-started work that needs the network declares a network constraint
@@ -14,7 +14,7 @@ boots but its connections stall. Tor bootstraps inside the distributor's brief r
 publishes its onion. Scope: every worker that boots or holds the node from the background, later ones too. The linger
 that starts as the app leaves the screen is not started from the background.
 
-Sources: docs/mobile/push-notifications.md (Spike Findings, UnifiedPush) · code.
+Sources: docs/modules/mobile/push-notifications.md (Spike Findings, UnifiedPush) · code.
 Evidence:
 
 - Push spike, emulator in deep Doze. An expedited worker without the constraint never published the onion in an 18 s

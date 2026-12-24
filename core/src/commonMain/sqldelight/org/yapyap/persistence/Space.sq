@@ -6,7 +6,7 @@ import org.yapyap.protocol.RoomId;
 import org.yapyap.protocol.RoomType;
 import org.yapyap.protocol.SpaceId;
 
--- Space tables (docs/spaces/spaces.md R14, §C.2), owned by the orchestrator. No foreign keys: a space
+-- Space tables (docs/modules/spaces/spaces.md R14, §C.2), owned by the orchestrator. No foreign keys: a space
 -- is its control room, and these rows are projections of that room's fold (catalog) or device-local
 -- inbox state (offers).
 

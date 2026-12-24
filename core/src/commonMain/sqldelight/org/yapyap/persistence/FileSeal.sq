@@ -4,7 +4,7 @@ import org.yapyap.protocol.FileId;
 import org.yapyap.protocol.PeerId;
 import org.yapyap.protocol.SealKey;
 
--- Origin side (docs/envelope-redesign.md §5.2): one file sealed for one target device. The seal
+-- Origin side (docs/modules/envelope-redesign.md §5.2): one file sealed for one target device. The seal
 -- bytes are made once and attached to every transfer of the seal; the key encrypts its chunks.
 -- Status and kind are plain strings mapped in the store. Rows go when the seal expires.
 CREATE TABLE file_seals (

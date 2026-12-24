@@ -19,7 +19,7 @@ import org.yapyap.routing.router.TransportLimits
  * payload limit bound it. The transport sizes are
  * protocol constants ([TRANSPORT_LIMITS]), so these are fixed ([FILE_LIMITS]). A transfer's chunk size is part of
  * its public shape, fixed when it is created, and receivers place chunks by byte range
- * (docs/envelope-redesign.md §5.3), so a different size in a later run reads fine; a size lowered
+ * (docs/modules/envelope-redesign.md §5.3), so a different size in a later run reads fine; a size lowered
  * under queued chunk rows would not, which is why the transport sizes stay out of the settings.
  */
 internal fun fileLimitsFor(transport: TransportLimits): FileLimits {

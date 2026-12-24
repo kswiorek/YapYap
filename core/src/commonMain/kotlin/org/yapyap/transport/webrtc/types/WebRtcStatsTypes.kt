@@ -4,7 +4,7 @@ import org.yapyap.protocol.RemoteStreamId
 import kotlin.time.Duration
 
 /**
- * One statistics snapshot of a connection, read from the engine's untyped maps (docs/webrtc-health.md §3).
+ * One statistics snapshot of a connection, read from the engine's untyped maps (docs/modules/webrtc-health.md §3).
  * Counters are cumulative since the stream started; rates come from comparing two snapshots.
  */
 internal data class WebRtcConnectionStats(

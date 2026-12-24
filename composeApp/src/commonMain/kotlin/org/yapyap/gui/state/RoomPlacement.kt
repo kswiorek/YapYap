@@ -7,7 +7,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 
-/** Which list a room belongs to (docs/friends/friends.md §5.2); every device of an account places a room alike. */
+/** Which list a room belongs to (docs/modules/friends/friends.md §5.2); every device of an account places a room alike. */
 enum class RoomPlacement {
     /** The sidebar: notifies, rings and shows typing. */
     MAIN,
@@ -63,7 +63,7 @@ fun listedIn(items: List<RoomListItem>, placement: RoomPlacement): List<RoomList
     items.filter { it.details.spaceId == null && it.placement == placement }
 
 /**
- * The rooms of [ringing] that ring, in their order: only a room on Main does (docs/friends/friends.md §5.3). A room
+ * The rooms of [ringing] that ring, in their order: only a room on Main does (docs/modules/friends/friends.md §5.3). A room
  * the list does not know rings nothing; the call stays visible inside the room.
  */
 fun ringableRooms(ringing: Collection<RoomId>, items: List<RoomListItem>): List<RoomId> {

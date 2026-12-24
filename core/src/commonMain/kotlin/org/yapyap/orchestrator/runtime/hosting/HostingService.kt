@@ -5,8 +5,8 @@ import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
- * The services this device hosts for the network: a STUN or TURN server (docs/headless/plan.md §9.2) and a push gateway
- * (docs/mobile/push-notifications.md §2). They live in `services.toml` in the data directory, which its owner may edit
+ * The services this device hosts for the network: a STUN or TURN server (docs/modules/headless/plan.md §9.2) and a push gateway
+ * (docs/modules/mobile/push-notifications.md §2). They live in `services.toml` in the data directory, which its owner may edit
  * as well; this device publishes what the file says as soon as the network has confirmed it.
  *
  * A mutator checks first and then writes the file. A refusal is a value and leaves the file as it was; infrastructure

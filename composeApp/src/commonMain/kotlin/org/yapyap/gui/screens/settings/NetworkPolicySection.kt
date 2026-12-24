@@ -34,7 +34,7 @@ import yapyap.composeapp.generated.resources.time_am
 import yapyap.composeapp.generated.resources.time_pm
 
 /**
- * The network policy this device follows (docs/updates.md §2.4): the file in use, when it last applied and why the
+ * The network policy this device follows (docs/modules/updates.md §2.4): the file in use, when it last applied and why the
  * last try did not; admins also name the network's file here.
  */
 @Composable

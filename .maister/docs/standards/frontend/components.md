@@ -84,7 +84,7 @@ Evidence:
 - `ScrimOverlay`, `Lightbox`, `InboxPopout`, `SettingsModal` (a pushed pane pops first) and `MainShell` (the stacked
   shell's back path, the stream full view) register `BackPressHandler`.
 - The dispatcher sends Esc as back only for an unconsumed Esc key-down; back and Esc were checked on a phone, a tablet
-  and a narrow desktop window (docs/mobile/plan.md Phase 5 outcome).
+  and a narrow desktop window (docs/modules/mobile/plan.md Phase 5 outcome).
 
 ```kotlin
 // After the scrim's handler, and enabled only while a pane is pushed.
@@ -104,7 +104,7 @@ Evidence:
 - `YapDialogCard`, `YapModal` (on Compact), `YapBottomSheet`, `SettingsModal`, `InboxPopout`, `Lightbox`, `VideoPlayer`
   and `MainShell`'s full-screen side panel use the idiom.
 - Found on a phone: the Compact search panel let a tap reach the pinned-messages button of the chat header beneath it
-  (fixed in `MainShell`; docs/mobile/plan.md Phase 5 outcome).
+  (fixed in `MainShell`; docs/modules/mobile/plan.md Phase 5 outcome).
 - `ScrimOverlay` swallows a tap whether or not it dismisses on it: without a dismiss (the recovery-key modal) it let
   taps through to the screen beneath (fixed in mobile plan Phase 6).
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the GitHub Pages site into the directory given: the network policy of this checkout, and from the newest
-# complete release its feed and the package repositories (docs/updates.md §2.1, §4). A deployment replaces the whole
+# complete release its feed and the package repositories (docs/modules/updates.md §2.1, §4). A deployment replaces the whole
 # site, so this always builds all of it, from the repository and the releases alone.
 # Needs gh (GH_TOKEN, GITHUB_REPOSITORY), jq, and for the repositories PACKAGE_SIGNING_KEY, gpg, rpm, createrepo_c and
 # apt-ftparchive; split-rpm.sh names what splitting the RPM needs.

@@ -11,7 +11,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Bob has a desktop and a phone, Alice a desktop, and each has a relay that pushes for the same Firebase project. The phone is a node
- * that is switched off until the push server gets a push for it (docs/testnet.md): what Android itself does with a push
+ * that is switched off until the push server gets a push for it (docs/modules/testnet.md): what Android itself does with a push
  * is not part of this.
  */
 class PushTests {

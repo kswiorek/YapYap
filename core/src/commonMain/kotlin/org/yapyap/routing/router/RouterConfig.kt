@@ -272,7 +272,7 @@ internal data class RouterConfig(
     /** Fraction of [relayStoragePledgeBytes] that relayed files may use; relayed messages get the rest. */
     val fileRelayShare: Double = 0.8,
     /**
-     * Push wakes (docs/mobile/push-notifications.md §1.2): how long a linked desktop of the account has to confirm a
+     * Push wakes (docs/modules/mobile/push-notifications.md §1.2): how long a linked desktop of the account has to confirm a
      * message before its phones are woken for it.
      */
     val pushDesktopAckWait: Duration = 10.seconds,

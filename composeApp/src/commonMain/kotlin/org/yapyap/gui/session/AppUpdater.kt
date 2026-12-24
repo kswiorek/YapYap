@@ -2,7 +2,7 @@ package org.yapyap.gui.session
 
 import org.yapyap.config.ReleaseAsset
 
-/** What a user does to get a new release on this install (docs/updates.md §4). */
+/** What a user does to get a new release on this install (docs/modules/updates.md §4). */
 enum class UpdateMethod {
     /** Nothing is shown: a development run, or a platform without releases. */
     NONE,

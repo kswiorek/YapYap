@@ -1,7 +1,7 @@
 ## E2EE
 
 The end-to-end encryption layer: X3DH, Double Ratchet, session lifecycle, prekey lifecycle. The authoritative source for this file
-is docs/e2ee.md, which documents the implemented design (session model, hardening, test coverage) — this is a deliberate
+is docs/modules/e2ee.md, which documents the implemented design (session model, hardening, test coverage) — this is a deliberate
 serverless, offline-first adaptation of the Signal design for a small trusted mesh, not a byte-for-byte Signal Protocol
 implementation.
 

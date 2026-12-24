@@ -17,7 +17,7 @@ import org.yapyap.protocol.envelopes.SettingEntry
  * A stored message's verdict, assigned by the DAG engine (rooms) or the global fold (GLOBAL).
  * PENDING (author not known yet) is re-verified when the author's device becomes known.
  * UNSUPPORTED is a node the fold may read but this version cannot (an unknown event kind, an
- * unknown body version of an event, an unknown node type; docs/spaces/spaces.md §C.10): stored,
+ * unknown body version of an event, an unknown node type; docs/modules/spaces/spaces.md §C.10): stored,
  * advertised and served, never folded and never chainable, and judged again after an upgrade.
  * REJECTED is sticky: a proven forgery, or malformed bytes of a kind and version this device knows.
  */
@@ -29,7 +29,7 @@ public enum class VerificationState {
 }
 
 /**
- * Whether this device could read a stored message's body (docs/message-storage.md §2). UNREADABLE is a
+ * Whether this device could read a stored message's body (docs/modules/message-storage.md §2). UNREADABLE is a
  * node whose body version is newer than this device knows ([DagPayload.Opaque]); it is stored and relayed
  * like any other node and becomes DECODED once an upgrade adds the decoder and the row is reprojected.
  */
@@ -39,7 +39,7 @@ public enum class DecodeState {
 }
 
 /**
- * The room fold's verdict on a PIN node (docs/spaces/spaces.md R12): whether its author was allowed to pin.
+ * The room fold's verdict on a PIN node (docs/modules/spaces/spaces.md R12): whether its author was allowed to pin.
  * Pins only; an unjudged node has no value (`null`) and a pin without a verdict does not count, so there is no
  * UNRESOLVED. An INVALID node never renders and never takes part in a reaction/pin group.
  */
@@ -66,7 +66,7 @@ internal sealed interface MessageDraft {
      */
     data class RoomEvent(val event: RoomEventPayload) : MessageDraft
 
-    /** This device's own join to or leave from the room's call (docs/av/design.md §6.1). */
+    /** This device's own join to or leave from the room's call (docs/modules/av/design.md §6.1). */
     data class Call(val change: CallChange, val boundary: Boolean) : MessageDraft
 
     /** This account's reaction [key] added to or removed from [target]. */
@@ -76,7 +76,7 @@ internal sealed interface MessageDraft {
     data class Pin(val target: MessageId, val op: MarkOp) : MessageDraft
 }
 
-/** The two accounts of a `DIRECT` room (docs/friends/friends.md §3.1), in no particular order. */
+/** The two accounts of a `DIRECT` room (docs/modules/friends/friends.md §3.1), in no particular order. */
 internal data class DirectPair(val first: AccountId, val second: AccountId) {
     init {
         require(first != second) { "a DIRECT room needs two distinct accounts" }

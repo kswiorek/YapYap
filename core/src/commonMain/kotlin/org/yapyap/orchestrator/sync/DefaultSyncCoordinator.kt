@@ -108,7 +108,7 @@ internal class DefaultSyncCoordinator(
                 ) { requestFrontierSync(join.roomId, join.parents, senderAccount = null, candidates = join.candidates) }
             }
         }
-        // Candidate freshness (docs/room events.md §6): rows freeze their candidates at mint
+        // Candidate freshness (docs/modules/room events.md §6): rows freeze their candidates at mint
         // time, so every fold commit re-appends the room's current ACTIVE members to its live
         // rows (insert-if-absent: ping-sender and author candidates survive). The global room
         // has no room-fold changes, so any identity change refreshes it.
@@ -155,13 +155,13 @@ internal class DefaultSyncCoordinator(
         }
         if (senderAccount == null) return
         // A ping about the room is the sender's assertion that its projection has us in the
-        // room, contradicting any earlier decline (docs/room events.md §6): it may be asked again.
+        // room, contradicting any earlier decline (docs/modules/room events.md §6): it may be asked again.
         pendingSyncRepository.syncIdsInRoom(roomId).forEach { messageCarrier.reopenSync(it, senderAccount) }
         rePushRemoval(roomId, senderAccount)
     }
 
     /**
-     * Ping-contradiction recovery (docs/room events.md §6): a ping advertising a room our
+     * Ping-contradiction recovery (docs/modules/room events.md §6): a ping advertising a room our
      * fold says the sender's account is out of (removed, banned, or invited after membership — any
      * non-ACTIVE row carrying a removal node) proves that device never saw its
      * removal — re-deliver the removal node so its orphan machinery mints sync rows and the
@@ -230,7 +230,7 @@ internal class DefaultSyncCoordinator(
      *
      * The orphan's author is appended to the rows' candidates (insert-if-absent):
      * they appended on their chainable frontier, so they hold the full ancestry
-     * (docs/room events.md §6) — the one identity guaranteed to hold what the
+     * (docs/modules/room events.md §6) — the one identity guaranteed to hold what the
      * rows chase. Verdict-blind, like the rest of serving: a forger as candidate
      * costs one NACK and nothing more.
      */
@@ -300,7 +300,7 @@ internal class DefaultSyncCoordinator(
             // Unknown room, unresolvable sender: a row could never be sent
             // (pickNextDevice over an empty candidate set is always null), so
             // minting it would only grow unbounded state. Skip and log — a
-            // later ping re-triggers once identity lands (docs/room events.md §6).
+            // later ping re-triggers once identity lands (docs/modules/room events.md §6).
             AppLog.info(
                 component = LogComponent.ORCHESTRATOR,
                 event = LogEvent.SYNC_SKIPPED,

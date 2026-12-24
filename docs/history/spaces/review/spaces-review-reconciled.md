@@ -51,7 +51,7 @@ The remaining problems cluster into a few root causes:
 - `DefaultDagEngine.kt:308-390` — `store` builds orphan holds/`BecameOrphan` but emits nothing itself.
 - `core/.../orchestrator/fold/room/RoomEventProjector.kt:387-414` — `appendJoin` folds and broadcasts only; removed `requestJoinSync` / `requestFrontierSync` calls.
 - `core/.../orchestrator/sync/DefaultSyncCoordinator.kt:74-81, 133-154, 228-244, 266-317` — pending sync rows only minted from `pipeline.ingestResults` / ping frontiers. `firstAttemptAt` exists for "at once" but every caller passes `now + syncGracePeriod`; no immediate caller remains.
-- Contradictory comments/docs: `RoomEventProjector.kt:178-190` ("missing parents are asked of candidates at once"), `docs/spaces/spaces.md` §C.8 ("joins are orphans whose gap rows take the offer's candidates"), `DefaultSyncCoordinator.kt:266-274`.
+- Contradictory comments/docs: `RoomEventProjector.kt:178-190` ("missing parents are asked of candidates at once"), `docs/modules/spaces/spaces.md` §C.8 ("joins are orphans whose gap rows take the offer's candidates"), `DefaultSyncCoordinator.kt:266-274`.
 
 **Description:** The joiner's local `MemberJoin` has `prevIds = offer parents` not held locally, but `appendJoin` bypasses `DefaultInboundMessagePipeline`, so `DefaultSyncCoordinator.processBecameOrphan` never creates pending sync rows for the missing parents. `RoomHistoryPush` only pushes if an authorizing account's device folds the joiner `ACTIVE`. If that inviter/owner is offline, the push is lost, the room history exceeds `historyPushMax`, or the join node never reaches a candidate, the joiner is permanently stuck on an orphan join with no backup pull path. This contradicts the explicit design/KDoc backup promise.
 
@@ -125,13 +125,13 @@ The remaining problems cluster into a few root causes:
   - `ShellSelection.kt:14-26` + `SpacePane.kt` — consume merged `SpaceRoomItem`.
 - Dead field: `SpaceRoomView.defaultRoleBits` populated at `DefaultSpaceService.kt:142` but only asserted in test (`DefaultSpaceServiceTest.kt:1259`).
 - Doc/code drift: `SpaceRoomView.archived` KDoc says own or space archive (`SpaceServiceTypes.kt:62-63`), core sets only room setting; GUI repairs with `|| details.archived`.
-- Root design choice: `docs/gui-api.md` I17 ("`RoomService.rooms` keeps standalone rooms only; a space room is listed only where member is ACTIVE in it") forces every consumer to know the merge rule.
+- Root design choice: `docs/modules/gui-api.md` I17 ("`RoomService.rooms` keeps standalone rooms only; a space room is listed only where member is ACTIVE in it") forces every consumer to know the merge rule.
 
 **General fix:**
 - Expose one room view/catalog at core→GUI boundary: extend `RoomDetails`/`RoomService.rooms` with `spaceId`, effective `archived`, `spaceName`/projection, or provide one `RoomCatalog`/`RoomSummary` query for standalone+linked rooms with scope. `SpaceService` returns only space policy/members/roles and room ids/metadata.
 - Alternatively, expose one derived `RoomListItem` stream/controller in GUI and have `MainShell`, `MessageNotifier`, `TaskbarBadgeController`, `ShellSelection` consume that single stream.
 - Compute effective `archived` in core; delete dead `defaultRoleBits`.
-- Update `docs/gui-api.md` I17 decision if API shape changes.
+- Update `docs/modules/gui-api.md` I17 decision if API shape changes.
 - Notifications should consult the unified catalog (never notify for unlisted/broken-link/control rooms with empty titles).
 
 ### H4. Room capabilities and action permissions are scattered special cases; control-room typing still passes and membership mutators bypass space policy
@@ -208,7 +208,7 @@ The remaining problems cluster into a few root causes:
 - GUI `RoomAccess` re-masks again (`composeApp/.../gui/state/RoomAccess.kt:20-24`).
 - `SpacesController.kt:176` passes `archived = view.archived || details.archived`; `SpaceRoomView.archived` KDoc says own or space archive (`SpaceServiceTypes.kt:62-63`), core sets only own setting (`DefaultSpaceService.kt:143`).
 - `DefaultMessagingService` send/react/pin inspect only `own.accessBits` (`DefaultMessagingService.kt:357,672`); space archive reaches room settings only after reconciler pass.
-- GUI archived-space gate: `SpacesController.kt:70-72` (`canInvite` includes `!details.archived`); `ShellOverlays.kt:170-189`, `SpaceProfileModal.kt:154-161`, `SpacePane.kt:200-219` hide manage when archived; contrast `docs/spaces/spaces.md:542-546` ("Structural management stays live ... admins can still invite readers, kick, ban and edit, owner can still hand over") and `docs/gui/04-screens.md:270-274`.
+- GUI archived-space gate: `SpacesController.kt:70-72` (`canInvite` includes `!details.archived`); `ShellOverlays.kt:170-189`, `SpaceProfileModal.kt:154-161`, `SpacePane.kt:200-219` hide manage when archived; contrast `docs/modules/spaces/spaces.md:542-546` ("Structural management stays live ... admins can still invite readers, kick, ban and edit, owner can still hand over") and `docs/modules/gui/04-screens.md:270-274`.
 
 **General fix:** Choose one owner of effective archive: either expose effective bits/access from core that include space archive from control view, or make `SpaceRoomView.archived` effective in core and have GUI compute `RoomAccess.from(bits, archived)` once (remove double masking and compensating OR). Decide archived-space management rule and align GUI, GUI docs, service, and `spaces.md` C.6 (order/masking policy should not be duplicated). Consider making space archive take effect synchronously enough for core checks, or explicitly document the reconciler window.
 
@@ -224,7 +224,7 @@ The remaining problems cluster into a few root causes:
   - `CreateSpaceRoomDialog.kt:66-67` (hard-coded removal of `REACT`/`PIN` for voice rooms)
 - See gate only in GUI: `SpaceDraft.kt:21-25,78-92` clears `WRITE/REACT/PIN` when `READ` off; `SpaceDesiredState.desiredRoom` (`SpaceDesiredState.kt:45-91`) just unions role bits; `RoomFold` accepts arbitrary `SetAccess`/`SpaceRoomAccessSet`; docs `spaces.md` C.7/C2 as-built only says union, no deny/ordering/See-gate.
 - Create dialog inconsistency: `CreateSpaceRoomDialog.kt:66-71,111-124` turning `READ` off leaves `WRITE`/`REACT`/`PIN` checked; creates room whose default role holds bits while not seeing it (voice rooms `bits - REACT - PIN` can still leave `WRITE` without `READ`). Role editor clears dependent bits (`SpaceDraft.clearedWhereUnseen`); access matrix disables them.
-- Codec: `AccessBits.kt:44-46` `of(bits)` returns one byte only (`maskOf(bits).toByte()`); `ProtocolTypes.kt:54-66` `mask` is `Int` (`1 shl index`); `ByteReaderWriter.kt:281` `MAX_ACCESS_BIT_BYTES = 32`; `docs/spaces/spaces.md` R15 says new bit added by next index and unknown bits kept; storage uses `Int` masks (`RoomRepository.kt:272,286,287`, `SpaceRepository.kt:105`); `RoomRepository.accessBitOf` (`RoomRepository.kt:346`) throws on any unknown bit row.
+- Codec: `AccessBits.kt:44-46` `of(bits)` returns one byte only (`maskOf(bits).toByte()`); `ProtocolTypes.kt:54-66` `mask` is `Int` (`1 shl index`); `ByteReaderWriter.kt:281` `MAX_ACCESS_BIT_BYTES = 32`; `docs/modules/spaces/spaces.md` R15 says new bit added by next index and unknown bits kept; storage uses `Int` masks (`RoomRepository.kt:272,286,287`, `SpaceRepository.kt:105`); `RoomRepository.accessBitOf` (`RoomRepository.kt:346`) throws on any unknown bit row.
 
 **Description:** A modified client/API can create roles/default roles with bits without `READ`, and core grants them to anyone who reads via another role; GUI hides this. The GUI rule is sensible but undocumented/unenforced in core and duplicates bit dependency knowledge. Separately, encoder can never write bit beyond index 7 (`maskOf({index 8}) = 256 -> toByte() = 0`); multi-byte/unknown bits collapse; adding next R15 bit silently loses it on encode, storage `Int` masks break >31; throwing on unknown bit rows conflicts with "unknown bits kept".
 
@@ -289,7 +289,7 @@ The remaining problems cluster into a few root causes:
 **Locations:**
 - `DefaultDagEngine.kt:274-291` `appendJoin` stores verified `MemberJoin` without structural/derivation checks or rejecting `RoomId.GLOBAL`.
 - `DefaultSpaceService.kt:470-487`; `DefaultSpaceOfferInbox.kt:67-89` offer intake filters only already-ACTIVE spaces/rooms; on acceptance `publishControlJoin` writes the join and broadcasts to attacker-chosen candidates (at GLOBAL `broadcast` fans out to all active GLOBAL members if local GLOBAL row not ACTIVE).
-- `DefaultSpaceReconciler.kt:188-208` `requestCause` files pending sync row for unauthenticated `cause` from any room admin; each forged random id creates pending row + unretryable schedule (no pruning; TODO in docs/room events §6); rogue room admin can grow `pending_syncs`/`sync_attempts` and retry traffic. §C.9 treats DoS out of scope => robustness.
+- `DefaultSpaceReconciler.kt:188-208` `requestCause` files pending sync row for unauthenticated `cause` from any room admin; each forged random id creates pending row + unretryable schedule (no pruning; TODO in docs/modules/room events §6); rogue room admin can grow `pending_syncs`/`sync_attempts` and retry traffic. §C.9 treats DoS out of scope => robustness.
 - Fold ignores/rejects crafted events later, but node/causal holds/outbound traffic already created.
 
 **General fix:**
@@ -340,11 +340,11 @@ The remaining problems cluster into a few root causes:
 **Sources:** Code Review I5 + I10; Pragmatic L1 (stale comments).
 
 **Locations:**
-- `docs/room events.md:428-431` says null genesis `spaceId` preserves local value; `Room.sq:123-132` `updateRoomFromFold` always sets `space_id = :spaceId`; `RoomRepository.kt:268-277`; `RoomEventProjector.kt:688`. Today no local writer sets it (migration 4 sets NULL), so harmless but docs/code disagree.
-- Stale comments/docs: `RoomEventProjector.kt:180-181` says nobody pushes history / parents asked at once; `DefaultSyncCoordinator.kt:266-274` "at once" but callers pass grace; `DefaultSpaceService.kt:57-58` says only genesis/access/link written but createLinkedRoom also writes MemberAdds/Bans; `docs/spaces/spaces.md:606-610` join gap backup (see C1); `SpaceRoomView.archived` KDoc (see M1/H3).
-- `docs/spaces/spaces.md:975` says authorized narrowing-intent event recorded even when no-op; `RoomFold.kt:269` (`onMemberRemove`) and `:363` (`onMemberBan`) do this for self-leaves of never-members and bans of non-members, letting self-leave void a concurrent admin add/invite (bounded by admin retry). Document accepted consequence or restrict recording to applied changes.
+- `docs/modules/room events.md:428-431` says null genesis `spaceId` preserves local value; `Room.sq:123-132` `updateRoomFromFold` always sets `space_id = :spaceId`; `RoomRepository.kt:268-277`; `RoomEventProjector.kt:688`. Today no local writer sets it (migration 4 sets NULL), so harmless but docs/code disagree.
+- Stale comments/docs: `RoomEventProjector.kt:180-181` says nobody pushes history / parents asked at once; `DefaultSyncCoordinator.kt:266-274` "at once" but callers pass grace; `DefaultSpaceService.kt:57-58` says only genesis/access/link written but createLinkedRoom also writes MemberAdds/Bans; `docs/modules/spaces/spaces.md:606-610` join gap backup (see C1); `SpaceRoomView.archived` KDoc (see M1/H3).
+- `docs/modules/spaces/spaces.md:975` says authorized narrowing-intent event recorded even when no-op; `RoomFold.kt:269` (`onMemberRemove`) and `:363` (`onMemberBan`) do this for self-leaves of never-members and bans of non-members, letting self-leave void a concurrent admin add/invite (bounded by admin retry). Document accepted consequence or restrict recording to applied changes.
 - `RoomEventPayload.kt:506,649` (`SettingSet`/`SpaceRoomSettingSet`) reads `value` with unbounded `readNullableString()` while key is bounded; frame budget bounds it, but codec decode bounds inconsistent with other payloads.
-- `SpaceService` exposes archive, join-policy, kick/ban/unban, withdraw-invite, admin grant/revoke, leave-with-successor not wired into GUI yet (C3 scope, `docs/gui/04-screens.md`/plan C3). Not strictly dead code, but public surface wider than shipped GUI; keep C3 pointer/documentation close.
+- `SpaceService` exposes archive, join-policy, kick/ban/unban, withdraw-invite, admin grant/revoke, leave-with-successor not wired into GUI yet (C3 scope, `docs/modules/gui/04-screens.md`/plan C3). Not strictly dead code, but public surface wider than shipped GUI; keep C3 pointer/documentation close.
 
 **General fix:** Implement `space_id = COALESCE(:spaceId, space_id)` if local value ever meaningful, or fix doc to say genesis is sole source written verbatim. Update stale comments/docs in same change as code fixes (prefer one comment near unified path). Decide/document no-op narrowing behavior or restrict. Bound setting `value` decode consistently with key/frame limits. Keep C3-gap documented or trim public surface until wired.
 
@@ -390,7 +390,7 @@ The remaining problems cluster into a few root causes:
 - Code-only new findings retained: W1 security scope (expanded), W3 stale outstanding join (H2), I1 forged causes + I3 GLOBAL/offer validation (M6), I2 permanent former-owner (M7), I7 hot media (H1), I5 space_id drift (M10), I4 archived GUI (M1), I9 temp files (M8).
 - Prior-report fixes confirmed in the current tree by the independent review: synchronous offer intake, bounded stale-cause wait, partial-catalog offer dismissal, per-boundary-node render CTE, ACTIVE+WRITE send gate, link-rule reads in leave/list/call gating, offer inbox caps, genesis ban bound, tracked wakeup job, single-transaction fold commit, conflated refresh worker, control-room content refusal.
 
-**Source reports retained (all in `docs/spaces/review/`):**
+**Source reports retained (all in `docs/history/spaces/review/`):**
 - [reconciled review](spaces-review-reconciled.md) — this document, the first thing to read
 - [pragmatic review](pragmatic-review.md) — full pragmatic analysis (duplication, wrappers, special cases)
 - [code review report](code-review-report.md) — full independent code review (quality, security, performance, structured result)

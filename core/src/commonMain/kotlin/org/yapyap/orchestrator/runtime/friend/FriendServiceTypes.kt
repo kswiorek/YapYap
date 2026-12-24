@@ -4,7 +4,7 @@ import org.yapyap.protocol.AccountId
 import kotlin.time.Instant
 
 /**
- * The local account's relations with the other `ACTIVE` accounts of the network (docs/friends/friends.md §4, §6.1).
+ * The local account's relations with the other `ACTIVE` accounts of the network (docs/modules/friends/friends.md §4, §6.1).
  * An account removed from the network appears nowhere.
  *
  * @property incoming pending requests to the local account, by when each was sent; none from an account it blocks.

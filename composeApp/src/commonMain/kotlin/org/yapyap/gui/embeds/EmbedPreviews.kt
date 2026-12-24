@@ -23,7 +23,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
-/** What a link shows under a message (docs/gui/11-files-and-embeds.md §6). */
+/** What a link shows under a message (docs/modules/gui/11-files-and-embeds.md §6). */
 @Serializable
 sealed interface EmbedPreview {
     /** The link is an image; Coil loads and caches the bytes itself. */
@@ -53,7 +53,7 @@ private val json = Json { ignoreUnknownKeys = true }
 
 /**
  * Turns a link into an [EmbedPreview], reading the network once per URL: the result, a failure
- * included, is kept in a sidecar file under [cacheRoot]`/embed-meta` (docs/gui/11-files-and-embeds.md
+ * included, is kept in a sidecar file under [cacheRoot]`/embed-meta` (docs/modules/gui/11-files-and-embeds.md
  * §2 keeps it apart from Coil's own folder). A failure is retried after one hour.
  */
 class EmbedPreviews(

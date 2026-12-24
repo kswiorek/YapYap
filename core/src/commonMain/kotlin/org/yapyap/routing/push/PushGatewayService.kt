@@ -6,7 +6,7 @@ import org.yapyap.routing.router.PushGatewayStats
 import kotlin.time.Instant
 
 /**
- * This device as a push provider (docs/mobile/push-notifications.md §1.4): pushes to a phone through FCM or its
+ * This device as a push provider (docs/modules/mobile/push-notifications.md §1.4): pushes to a phone through FCM or its
  * UnifiedPush endpoint. Where a phone is pushed to comes from the chain and never from who asks, so members can only
  * wake phones that want to be woken.
  */

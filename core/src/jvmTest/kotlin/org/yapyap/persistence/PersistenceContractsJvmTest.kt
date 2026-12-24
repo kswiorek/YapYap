@@ -107,7 +107,7 @@ class PersistenceContractsJvmTest {
 
         repo.removeMember(RoomId.GLOBAL, FixtureAccountId)
         assertEquals(emptyList<RoomId>(), repo.roomsOfPeer(FixtureDevicePeerId))
-        // Access cut: the access read is ACTIVE-only (docs/room events.md §5).
+        // Access cut: the access read is ACTIVE-only (docs/modules/room events.md §5).
         assertEquals(emptyList<AccountId>(), repo.membersOfRoom(RoomId.GLOBAL))
         // Row retained (removal-boundary source) with its REMOVED status.
         val statuses = repo.memberStatusesOfRoom(RoomId.GLOBAL)

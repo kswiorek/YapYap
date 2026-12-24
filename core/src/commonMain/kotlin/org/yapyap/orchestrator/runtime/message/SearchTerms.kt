@@ -6,7 +6,7 @@ import org.yapyap.orchestrator.store.MessageSearchQuery.isTermChar
 
 /**
  * The words of a search query, for finding where a hit matched in the text the GUI shows. It applies the
- * search's own rule (docs/message-storage.md §5): each word matches as a word prefix, ignoring case and
+ * search's own rule (docs/modules/message-storage.md §5): each word matches as a word prefix, ignoring case and
  * accents (`zol` finds `Żółw`), so the GUI never re-implements matching; which text is shown and how a
  * match looks stay with the GUI.
  */

@@ -36,7 +36,7 @@ class AndroidBackgroundPlatform(private val context: Context, private val before
     /**
      * Every 15 minutes at best: JobScheduler may hold a run up to 31 minutes more to batch it, Doze longer. The push
      * mode keeps the same cadence as its fallback; what a longer one would save is to be measured on real phones
-     * (docs/mobile/push-notifications.md, Real-phone matrix).
+     * (docs/modules/mobile/push-notifications.md, Real-phone matrix).
      */
     override fun schedulePeriodicSync() {
         val every = PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS

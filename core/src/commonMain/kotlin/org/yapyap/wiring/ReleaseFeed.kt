@@ -9,7 +9,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The release feed (docs/updates.md §4.1). A build constant, never a setting or a network value: on Windows the app
+ * The release feed (docs/modules/updates.md §4.1). A build constant, never a setting or a network value: on Windows the app
  * runs the installer the feed names. A network that ships its own builds changes it in its own build.
  */
 internal const val RELEASE_FEED_URL: String = "https://kswiorek.github.io/YapYap/release.json"

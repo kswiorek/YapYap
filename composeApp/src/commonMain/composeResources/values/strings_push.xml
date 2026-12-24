@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Settings → Services (desktop), the push gateway: docs/mobile/push-notifications.md §2. -->
+    <!-- Settings → Services (desktop), the push gateway: docs/modules/mobile/push-notifications.md §2. -->
     <string name="push_gateway_intro">Phones in your network sleep between their syncs. A device that stays on, such as this one, wakes them when a message or a call comes. For phones with Google Play services that takes a Firebase project, set up here. Phones that use a UnifiedPush app need no setup; a switch under Settings → Advanced turns that off.</string>
     <string name="push_gateway_status">Status</string>
     <string name="push_gateway_status_off">Off: this device wakes no phones through Google.</string>
@@ -48,7 +48,7 @@
     <string name="push_gateway_setup_key_of">A key of the project %1$s</string>
     <string name="push_gateway_setup_key_note">Stored only on this device, in services.toml in its data folder, and never shared with the network.</string>
     <string name="push_gateway_setup_confirm">Save</string>
-    <!-- Settings → Notifications, the push background mode (Android): docs/mobile/push-notifications.md §2. -->
+    <!-- Settings → Notifications, the push background mode (Android): docs/modules/mobile/push-notifications.md §2. -->
     <string name="push_wake_status">Push wakes</string>
     <string name="push_wake_not_running">This phone registers once YapYap is connected.</string>
     <string name="push_wake_off">Off: this phone is woken only by its own sync, every 15 to 45 minutes.</string>

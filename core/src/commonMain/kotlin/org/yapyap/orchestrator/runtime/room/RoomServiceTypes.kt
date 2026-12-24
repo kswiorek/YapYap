@@ -19,7 +19,7 @@ import org.yapyap.protocol.SpaceId
  * else the genesis one. The backend never invents one. A DM ([type] `DIRECT`) is always unnamed: the GUI shows
  * [directAccount].
  *
- * The content flags are what the GUI places a room by (docs/friends/friends.md §5): a `Text` or `Call` by the local
+ * The content flags are what the GUI places a room by (docs/modules/friends/friends.md §5): a `Text` or `Call` by the local
  * account ([ownContent]) or by another ([othersContent]), and for any room but a DM whether the local account created
  * it ([ownStart]). Reactions, pins and room events do not count.
  */
@@ -93,6 +93,6 @@ public sealed interface RoomEventRefusal {
     /** Room frontier unchainable, or this device not yet confirmed by the global chain — still syncing. */
     public data object NotReady : RoomEventRefusal
 
-    /** The room is a DM: its two members are fixed and it cannot be left (docs/friends/friends.md §3.4). */
+    /** The room is a DM: its two members are fixed and it cannot be left (docs/modules/friends/friends.md §3.4). */
     public data object DirectRoom : RoomEventRefusal
 }

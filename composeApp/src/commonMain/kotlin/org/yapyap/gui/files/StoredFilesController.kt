@@ -16,7 +16,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * The files page's list (docs/gui/11-files-and-embeds.md §5.2). Reads everything this device stores
+ * The files page's list (docs/modules/gui/11-files-and-embeds.md §5.2). Reads everything this device stores
  * once when [start]ed, then again once a burst of `fileChanges` has been quiet for [debounce]. A
  * change that lands during a read is taken by the next read, never lost.
  */

@@ -23,7 +23,7 @@ Located in `.maister/docs/project/`
 These four documents describe YapYap as it is; read the ones relevant to your task. How each module works, and what is
 left to build, is in `docs/`: start at `docs/README.md`.
 
-- **Module docs** (`docs/guide.md` and the docs it links): the design, how it was built, known issues.
+- **Module docs** (`docs/guide.md` and `docs/modules/`): the design, how it was built, known issues.
 - **`docs/greenfield/`**: features that need an approved design before any code. Don't implement one that has none.
 - **`docs/brownfield/`**: work that fits what exists; a table row is enough to start.
 - **`docs/parked/`**: ideas not planned, with the reason.
@@ -111,7 +111,7 @@ Each layer defines its own config type next to its code, size limits are chained
 transport limits, content-lifetime config invariants (content lifetime < supersededSessionRetention) are checked at
 wiring, four kinds of number (protocol constants change only with the format; derived sizes chained from transport
 limits, never configured or checked after the fact; network values as FieldSource.NETWORK fields (the network's policy overrides the user, otherwise the user's settings file; read-only in the app;
-docs/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value; an invented value is
+docs/modules/updates.md), receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value; an invented value is
 a config field, not a constant), per-device-type defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
 
 #### API Surface (`standards/architecture/api-surface.md`)
@@ -123,8 +123,8 @@ shared-internal vocabulary); internal by default, unlisted public types fail the
 
 Located in `.maister/docs/standards/protocol/`
 
-The wire-and-delivery contract from docs/guide.md §6, docs/envelope-redesign.md (design of record, 2026-11-24) and
-docs/e2ee.md. The orchestrator and routing layers must honor these rules together.
+The wire-and-delivery contract from docs/guide.md §6, docs/modules/envelope-redesign.md (design of record, 2026-11-24) and
+docs/modules/e2ee.md. The orchestrator and routing layers must honor these rules together.
 
 #### Delivery (`standards/protocol/delivery.md`)
 
@@ -327,7 +327,7 @@ one query per row; intra-layer).
 
 #### Events (`standards/backend/events.md`)
 
-The event-chain rules from docs/global events.md and docs/room events.md: GLOBAL room as the source of truth for
+The event-chain rules from docs/modules/global events.md and docs/modules/room events.md: GLOBAL room as the source of truth for
 identity/RBAC, canonical-order folds, authenticity-only verdicts, verificationPolicy tiers, engine as sole verdict
 writer, revocation seals the frontier, validity-paradox doctrine, self-certifying ids, removal as status flip,
 store-don't-drop, no positional checks, merge commits, render-time membership visibility in SQL, read direction, sync
@@ -397,7 +397,7 @@ Codec round-trip tests for every new wire type, negative-test discipline for ver
 tests), the E2EE required-test matrix (one-lane session manager, generations, maintenance, store, AEAD; key-lifecycle
 tests extend it), paired fold fuzzers re-run on any seal fix, live integration tests opt-in via
 -PintegrationTests (WebRTC natives can be flaky). Several-device scenarios
-run in the podman sandbox (`:testnet`, docs/testnet.md; opt-in via -Ptestnet). Layer and GUI-boundary governance live in architecture/dependencies.md
+run in the podman sandbox (`:testnet`, docs/modules/testnet.md; opt-in via -Ptestnet). Layer and GUI-boundary governance live in architecture/dependencies.md
 and frontend/gui-boundary.md.
 
 ---

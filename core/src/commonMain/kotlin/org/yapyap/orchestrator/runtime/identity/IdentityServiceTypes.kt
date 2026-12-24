@@ -35,7 +35,7 @@ public data class DeviceView(
     val isLocal: Boolean,
     /** True until the global fold carries the device's Add event. */
     val provisional: Boolean,
-    /** The STUN/TURN urls the device offers the network (docs/headless/plan.md §9.2); empty when it offers none. */
+    /** The STUN/TURN urls the device offers the network (docs/modules/headless/plan.md §9.2); empty when it offers none. */
     val offeredIceServerUrls: List<String>,
 )
 

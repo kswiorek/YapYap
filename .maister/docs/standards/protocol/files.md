@@ -1,11 +1,11 @@
 ## Files
 
-The file-transfer protocol: seals, transfers, chunks. The designs of record are docs/envelope-redesign.md §5
-(the seal/hop model) and docs/file/design.md (the whole of file transfer); they agree.
+The file-transfer protocol: seals, transfers, chunks. The designs of record are docs/modules/envelope-redesign.md §5
+(the seal/hop model) and docs/modules/file/design.md (the whole of file transfer); they agree.
 The routing side (routing/file/, the routing file stores) was reviewed and cleaned up in November 2026, and the
 orchestrator side (orchestrator/file/, runtime/file and the file-send path) was reviewed afterwards: docs/history/file/cleanup.md
 records the first review and its decisions, docs/history/file/orchestrator-cleanup.md the second, and its follow-up
-review is docs/history/file/code-review-report.md. docs/file/design.md describes the resulting steady state. The file
+review is docs/history/file/code-review-report.md. docs/modules/file/design.md describes the resulting steady state. The file
 code is part of the reviewed exemplar.
 
 ### File grains: fileId (orchestrator), sealId (routing), transferId (routing)

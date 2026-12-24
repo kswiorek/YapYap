@@ -171,7 +171,7 @@ internal class DefaultMessagingService(
                 // Single displayability gate: payloads with no display item
                 // (control-plane events) stop here.
                 val item = MessageDisplayItem.of(result.payload) ?: return@collect
-                // Removal-boundary display policy (docs/room events.md §3), enforced
+                // Removal-boundary display policy (docs/modules/room events.md §3), enforced
                 // in SQL: hidden rows never reach the window or the notification event.
                 if (!messageRepository.isRenderable(result.payload.roomId, result.payload.messageId)) return@collect
                 notifyWindowsNewItem(result, item)
@@ -572,7 +572,7 @@ internal class DefaultMessagingService(
      * so a caller can drop the self report.
      *
      * With [wakeOthers], the offline devices of every member but us are woken by push
-     * (docs/mobile/push-notifications.md): only for what those members are notified of, a text message. Reactions
+     * (docs/modules/mobile/push-notifications.md): only for what those members are notified of, a text message. Reactions
      * and our own other devices wake nobody, since a push service deprioritizes wakes that show no notification.
      */
     private suspend fun pushToMembers(
@@ -664,7 +664,7 @@ internal class DefaultMessagingService(
 
     /**
      * [contentRefusal] for the local account, logging the refusal as "[what] — ...". A DM's first write mints its
-     * genesis first (docs/friends/friends.md §3.3), so the check reads a folded room.
+     * genesis first (docs/modules/friends/friends.md §3.3), so the check reads a folded room.
      */
     private suspend fun refuseContent(roomId: RoomId, bit: AccessBit, what: String): SendRefusal? {
         try {
@@ -858,7 +858,7 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun roomPreview(roomId: RoomId, scanLimit: Int): RoomPreview? {
-        // Renderable-first page (docs/room events.md §3): the query skips
+        // Renderable-first page (docs/modules/room events.md §3): the query skips
         // REJECTED-verdict and hidden-author rows alike, so the first displayable
         // row is the latest visible message. A re-fold converges the result on
         // re-pull — no re-evaluation is needed here.
@@ -1050,7 +1050,7 @@ internal class DefaultMessagingService(
 
         /**
          * The page strictly below [cursor] (or the latest page), newest first. The page is renderable-first
-         * (docs/room events.md §3): hidden rows never leave the DB, so the cursor always sits on a rendered row.
+         * (docs/modules/room events.md §3): hidden rows never leave the DB, so the cursor always sits on a rendered row.
          */
         private suspend fun loadOlderPage(limit: Int, cursor: MessageCursor?): List<StoredMessage> {
             val rows = if (key.threadRoot == null) {

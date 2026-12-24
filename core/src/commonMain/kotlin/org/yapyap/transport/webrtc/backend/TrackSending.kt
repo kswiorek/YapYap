@@ -3,7 +3,7 @@ package org.yapyap.transport.webrtc.backend
 import io.ktor.client.webrtc.*
 
 /**
- * Adds [track] to [connection] on a transceiver of its own (docs/av/design.md §7.3, §13.1), returning the sender.
+ * Adds [track] to [connection] on a transceiver of its own (docs/modules/av/design.md §7.3, §13.1), returning the sender.
  * Its role survives in the SDP as the section's `a=msid` track id: a fresh transceiver's sender takes the track's
  * id. `addTrack` cannot be used for this: libwebrtc reuses a transceiver it created while answering the remote
  * peer's offer, and that transceiver's sender keeps the random id it got then, so the peer's `senderTrackId` reads a

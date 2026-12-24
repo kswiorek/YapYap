@@ -27,8 +27,8 @@ import java.nio.file.Path as NioPath
 
 /**
  * The desktop's factory for [dataDirectory]: [mode] makes a full client or a headless relay; [loopback] and
- * [keyringNamespace] are the local dev profile (docs/gui-api.md). [keyFile] keeps the keys in that file instead of
- * the OS keyring, as a headless relay does (docs/headless/plan.md §6); it must be outside [dataDirectory]. [debugLog]
+ * [keyringNamespace] are the local dev profile (docs/modules/gui-api.md). [keyFile] keeps the keys in that file instead of
+ * the OS keyring, as a headless relay does (docs/modules/headless/plan.md §6); it must be outside [dataDirectory]. [debugLog]
  * logs at DEBUG instead of INFO (on by default in the dev profile). A relay logs to the console only (journald keeps
  * it); a client to its file and the console.
  */

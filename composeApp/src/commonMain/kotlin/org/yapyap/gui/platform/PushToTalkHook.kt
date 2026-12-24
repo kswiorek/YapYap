@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The push-to-talk key wherever focus is, so it works while a game or another app is in front
- * (docs/av/design.md §12.4.5): the desktop's global shortcuts where it offers them (Wayland's portal), a global
+ * (docs/modules/av/design.md §12.4.5): the desktop's global shortcuts where it offers them (Wayland's portal), a global
  * keyboard hook elsewhere. Without one, the window's own key events are the only way.
  */
 interface PushToTalkHook {

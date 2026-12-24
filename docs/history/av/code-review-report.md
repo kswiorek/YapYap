@@ -6,7 +6,7 @@
 WebRTC backend, DefaultMedia, Compose call views **Status**: ⚠️ Issues Found (one critical native-lifetime defect class)
 
 Grounded in `.maister/docs/INDEX.md`, `standards/backend/concurrency.md` (native teardown rule),
-`standards/frontend/gui-boundary.md`, `standards/frontend/state.md`, `standards/architecture/*`, `docs/av/design.md`.
+`standards/frontend/gui-boundary.md`, `standards/frontend/state.md`, `standards/architecture/*`, `docs/modules/av/design.md`.
 webrtc-java 0.16.0 and ktor-client-webrtc 3.6.2 sources were checked where a finding depends on library behaviour.
 
 ## Summary

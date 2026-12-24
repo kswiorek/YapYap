@@ -65,7 +65,7 @@ internal interface TorBackend {
     suspend fun refreshOnionLookups(): Boolean
 
     /**
-     * The local port of Tor's SOCKS listener, for a clearnet fetch through Tor (the network policy, docs/updates.md
+     * The local port of Tor's SOCKS listener, for a clearnet fetch through Tor (the network policy, docs/modules/updates.md
      * §2.3); null while Tor has none open (stopped, network disabled) or never will (loopback). Read it per fetch:
      * Tor moves the listener when it re-enables the network.
      */

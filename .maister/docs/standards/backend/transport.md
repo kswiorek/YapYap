@@ -1,7 +1,7 @@
 ## Transport
 
-The Tor and WebRTC transports. This file derives from docs/transport.md (the authoritative transport design document)
-and docs/router.md.
+The Tor and WebRTC transports. This file derives from docs/modules/transport.md (the authoritative transport design document)
+and docs/modules/router.md.
 
 ### One SessionTransport contract; sends use only open sessions
 
@@ -86,7 +86,7 @@ Evidence:
 - `SenderTrackId.android.kt` (`receiverMid`) and `SenderTuning.android.kt` (codec order) read through
   `withTransceivers`; before, the first received track disposed the held microphone sender.
 - `AndroidTransceiversTest` (core `androidDeviceTest`): the sender stays usable after `receiverMid`.
-- docs/av/design.md §13 (Android's transceiver list).
+- docs/modules/av/design.md §13 (Android's transceiver list).
 
 ```kotlin
 withTransceivers(connection.getNative()) { transceivers ->

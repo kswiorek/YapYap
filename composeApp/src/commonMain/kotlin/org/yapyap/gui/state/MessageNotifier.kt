@@ -65,7 +65,7 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
  * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms]
  * (control rooms, unlisted rooms and rooms with a broken space link never are), not on the Main list (a message request
- * raises only its entry's count; docs/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
+ * raises only its entry's count; docs/modules/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
  * the room's notification silently (Android lists them under each other, a Linux desktop shows the last one; the AWT

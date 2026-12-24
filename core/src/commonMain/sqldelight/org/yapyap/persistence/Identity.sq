@@ -46,7 +46,7 @@ CREATE TABLE devices (
 
 -- A device's signed prekeys. Peers' rows are only ever ACTIVE (replaced when the fold moves the
 -- peer to a new SPK); this device's own rows go PENDING -> ACTIVE -> RETIRED -> deleted
--- (docs/e2ee.md "SPK rotation"). Private halves live in the keyring.
+-- (docs/modules/e2ee.md "SPK rotation"). Private halves live in the keyring.
 CREATE TABLE signed_prekeys (
     spk_id TEXT AS SignedPreKeyId NOT NULL PRIMARY KEY,
     device_id TEXT AS PeerId NOT NULL,
@@ -262,7 +262,7 @@ SELECT device_id
 FROM devices
 WHERE status != 'BANNED' AND device_type IN :types;
 
--- Services a device offers the network (docs/headless/plan.md §9): the services of its last valid
+-- Services a device offers the network (docs/modules/headless/plan.md §9): the services of its last valid
 -- SetDeviceServices, one row per service kind; body is the protocol codec's encoding of that kind.
 -- Written only by the global fold's commit; removing or banning the device deletes its rows.
 CREATE TABLE device_services (

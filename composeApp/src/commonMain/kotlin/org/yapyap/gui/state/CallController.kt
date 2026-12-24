@@ -77,7 +77,7 @@ data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
  * into composition.
  *
  * The voice settings are saved in [prefs]; [start] hands them to the core now and on every change
- * (docs/av/design.md §12.4.6). Who is speaking comes from the core's levels (§12.4.5): peers through one
+ * (docs/modules/av/design.md §12.4.6). Who is speaking comes from the core's levels (§12.4.5): peers through one
  * [SpeakingDetector], and this device through the platform's native detector where it has one, or the same
  * detector over the microphone level where it has none.
  */
@@ -310,7 +310,7 @@ class CallController(
 
     /**
      * Watches the cameras of exactly [accounts] in the current call, and stops watching the rest: the call view
-     * calls it with the cameras it shows, and with none when it goes away (docs/av/design.md §12.4.4).
+     * calls it with the cameras it shows, and with none when it goes away (docs/modules/av/design.md §12.4.4).
      */
     fun showCameras(accounts: Set<AccountId>) {
         shownCameras.value = accounts

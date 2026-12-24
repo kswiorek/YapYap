@@ -16,7 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** SQL contract of `selectRoomContentFlags` (docs/friends/friends.md §5.1) through `MessageRepository.contentFlags`. */
+/** SQL contract of `selectRoomContentFlags` (docs/modules/friends/friends.md §5.1) through `MessageRepository.contentFlags`. */
 class MessageContentFlagsJvmTest {
 
     private var connection: DatabaseConnection? = null

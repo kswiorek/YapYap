@@ -9,7 +9,7 @@ import kotlin.uuid.Uuid
  * the sender's session ([sourceSession]) and the receiver's session it is meant for ([targetSession]); the
  * latter is null while the sender's session has not heard from the receiver (its first offer and the
  * candidates sent with it). The receiver drops or refuses a signal meant for a session it doesn't have
- * (docs/webrtc-health.md §1).
+ * (docs/modules/webrtc-health.md §1).
  */
 internal data class WebRtcSignal(
     val kind: WebRtcSignalKind,

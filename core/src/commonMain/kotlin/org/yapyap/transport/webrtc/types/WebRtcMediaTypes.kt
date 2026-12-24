@@ -6,7 +6,7 @@ import org.yapyap.protocol.RemoteStreamId
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
 
 /**
- * How a local video track is sent (docs/av/design.md §9), set by the media service per source and applied by the
+ * How a local video track is sent (docs/modules/av/design.md §9), set by the media service per source and applied by the
  * backend to every sender of it.
  */
 internal data class SenderEncoding(
@@ -27,14 +27,14 @@ internal data class SenderEncoding(
 
 internal enum class SenderDegradation { FRAME_RATE, RESOLUTION }
 
-/** A stream a peer device sends us, started or ended (docs/av/design.md §8.6). */
+/** A stream a peer device sends us, started or ended (docs/modules/av/design.md §8.6). */
 internal sealed interface WebRtcRemoteStreamEvent {
     val peer: PeerId
     val stream: RemoteStreamId
 
     /**
      * [peer] started sending a stream, now registered with the media service as [stream]. [trackId] is the
-     * sender's own id for the track (its source's role), read from the remote description (docs/av/design.md
+     * sender's own id for the track (its source's role), read from the remote description (docs/modules/av/design.md
      * §13.1); the received track's own id where the platform cannot tell.
      */
     data class Added(

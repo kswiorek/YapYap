@@ -45,7 +45,7 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 
 /**
  * The desktop media stack: Ktor's JVM engine on a webrtc-java [factory] this object owns, built around
- * [audioModule], and the devices webrtc-java lists. Local tracks are built on [factory] (docs/av/design.md §8.1).
+ * [audioModule], and the devices webrtc-java lists. Local tracks are built on [factory] (docs/modules/av/design.md §8.1).
  * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
  * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
  * Cameras, screens and windows are opened per track, each on its own source; screens run a [GlibMainLoop] for the
@@ -55,7 +55,7 @@ internal class JvmMediaNative(
     private val audioModule: AudioDeviceModuleBase,
     private val config: MediaConfig,
 ) : MediaNative {
-    // Hardware encoders where the GPU has them, software where it does not (docs/av/design.md §9).
+    // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9).
     private val videoEncoders = HardwareVideoEncoderFactory()
 
     // Audio processing keeps running while every microphone sender is muted (libwebrtc skips it otherwise): the voice

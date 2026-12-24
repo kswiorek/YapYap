@@ -28,7 +28,7 @@ import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 
 /**
  * Derives every layer's config from [defaults] (the device type's, `runtimeDefaultsFor`), the user's overrides in
- * [userSettingsFile] and the network's on top of them (the network wins on every field it sets, docs/updates.md §1.5).
+ * [userSettingsFile] and the network's on top of them (the network wins on every field it sets, docs/modules/updates.md §1.5).
  * [stateFile] caches the network's overrides, so a start begins with the last policy before any fetch.
  */
 internal class ConfigStore(

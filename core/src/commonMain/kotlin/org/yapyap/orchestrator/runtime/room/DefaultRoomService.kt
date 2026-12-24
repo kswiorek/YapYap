@@ -169,7 +169,7 @@ internal class DefaultRoomService(
     }
 
     /**
-     * The local account's DM [roomId] before anything of it is stored here (docs/friends/friends.md §6.2): the pair
+     * The local account's DM [roomId] before anything of it is stored here (docs/modules/friends/friends.md §6.2): the pair
      * `ACTIVE` with every bit, as its genesis will seat them. Null for any other unknown room.
      */
     private suspend fun unwrittenDirectRoom(roomId: RoomId, local: AccountId): RoomDetails? {

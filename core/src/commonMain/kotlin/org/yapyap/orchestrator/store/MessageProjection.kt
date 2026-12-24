@@ -10,13 +10,13 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 /**
  * The version of [MessageProjection]. Bump it whenever the projection changes (a new projected column, a
  * decoder fix, a body decoder that can read rows previously unreadable): [MessageReprojector] then rewrites
- * every row projected below it (docs/message-storage.md §4). The reprojection also rewrites `payload_type`, so a
+ * every row projected below it (docs/modules/message-storage.md §4). The reprojection also rewrites `payload_type`, so a
  * node stored with the local-only UNSUPPORTED type gets its real type once this version can read it.
  */
 internal const val CURRENT_PROJECTION_VERSION: Int = 3
 
 /**
- * The text of one `message_fts` row (docs/message-storage.md §5), already [MessageSearchQuery.fold]ed;
+ * The text of one `message_fts` row (docs/modules/message-storage.md §5), already [MessageSearchQuery.fold]ed;
  * [fileNames] are the attachments' names joined by spaces.
  */
 internal data class SearchDocument(

@@ -10,7 +10,7 @@ const val SPEAKING_THRESHOLD = 0.015f
 val SPEAKING_HOLD: Duration = 500.milliseconds
 
 /**
- * What counts as speaking (docs/av/design.md §12.4.5), a GUI decision over the core's raw levels: a key is
+ * What counts as speaking (docs/modules/av/design.md §12.4.5), a GUI decision over the core's raw levels: a key is
  * speaking from a level at or above [threshold] until [hold] after its last such level.
  */
 class SpeakingDetector<K>(

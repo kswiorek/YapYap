@@ -5,7 +5,7 @@ import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.protocol.FileId
 
 /**
- * GUI-facing file surface (design §12, docs/file/gui-surface.md): the runtime stays the GUI's
+ * GUI-facing file surface (design §12, docs/modules/file/gui-surface.md): the runtime stays the GUI's
  * whole API. Sending goes through [MessagingService.sendMessage] with picked files, and a
  * message's attachments come with its display item; this facade says what this device has of
  * each file, lists what it stores, and carries the user's download, cancel and delete.

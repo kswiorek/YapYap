@@ -218,7 +218,7 @@ class DefaultSyncCoordinatorTest {
 
     @Test
     fun requestFrontierSync_removedMember_isNotACandidate() = runTest {
-        // Access read: REMOVED rows never resolve sync (docs/room events.md §5).
+        // Access read: REMOVED rows never resolve sync (docs/modules/room events.md §5).
         // The row is retained (removal-boundary source) — only candidacy is cut.
         val coordinator = buildCoordinator()
         roomRepo.removeMember(roomId, remoteAccount)
@@ -383,7 +383,7 @@ class DefaultSyncCoordinatorTest {
     }
 
     // ------------------------------------------------------------------
-    // Ping threading: sender candidates (docs/room events.md §6)
+    // Ping threading: sender candidates (docs/modules/room events.md §6)
     // ------------------------------------------------------------------
 
     @Test
@@ -457,7 +457,7 @@ class DefaultSyncCoordinatorTest {
     }
 
     // ------------------------------------------------------------------
-    // Message path: author candidates (docs/room events.md §6)
+    // Message path: author candidates (docs/modules/room events.md §6)
     // ------------------------------------------------------------------
 
     @Test
@@ -514,7 +514,7 @@ class DefaultSyncCoordinatorTest {
     }
 
     // ------------------------------------------------------------------
-    // Membership refresh (docs/room events.md §6)
+    // Membership refresh (docs/modules/room events.md §6)
     // ------------------------------------------------------------------
 
     @Test

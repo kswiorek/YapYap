@@ -1533,7 +1533,7 @@ class DefaultMessagingServiceTest {
     }
 
     // ------------------------------------------------------------------
-    // roomPreview (docs/room events.md §3: latest *visible* message)
+    // roomPreview (docs/modules/room events.md §3: latest *visible* message)
     // ------------------------------------------------------------------
 
     private suspend fun seedText(
@@ -2048,7 +2048,7 @@ class DefaultMessagingServiceTest {
         assertTrue(service.typingState.value[roomId].isNullOrEmpty())
     }
 
-    // --- access bits (docs/spaces/spaces.md §C.2, I15) ---------------------------------------------------
+    // --- access bits (docs/modules/spaces/spaces.md §C.2, I15) ---------------------------------------------------
 
     /** Commits [account]'s row of the test room with exactly [bits], as the fold would after a bit change. */
     private suspend fun commitBits(account: AccountId, bits: Set<AccessBit>) {
@@ -2288,7 +2288,7 @@ class DefaultMessagingServiceTest {
         assertEquals(setOf(remoteAccount), service.typingState.value[roomId])
     }
 
-    // --- call log lines (docs/av/design.md §6.2) ---------------------------------------------------------
+    // --- call log lines (docs/modules/av/design.md §6.2) ---------------------------------------------------------
 
     private fun remoteCall(
         change: CallChange,

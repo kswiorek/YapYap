@@ -1,6 +1,6 @@
 # Plan — friends, DMs and room placement
 
-Design: [`friends.md`](../../friends/friends.md) (§ numbers below are its sections). Prerequisite §3.7 (no writes before the local
+Design: [`friends.md`](../../modules/friends/friends.md) (§ numbers below are its sections). Prerequisite §3.7 (no writes before the local
 device is confirmed) has landed.
 
 Phases run in order: each leaves the build green with its tests. F5 and F6 both need only F4's API and can run side by
@@ -172,7 +172,7 @@ cooldown moved to the GUI (friends.md §4.4); the phase notes below describe wha
 **API**
 
 - `PublicApiSurfaceTest`: `FriendService`, `Relations`, `FriendRefusal`, the new `RoomDetails` members and refusal.
-- `docs/gui-api.md`: the friends section.
+- `docs/modules/gui-api.md`: the friends section.
 
 **Tests**
 
@@ -233,7 +233,7 @@ fake nodes: no such harness exists.
 ## F7 — Docs and close-out
 
 - `docs/guide.md`: §4 row (if not done in F3), §8 friends moves to Working.
-- `docs/room events.md` §2–§3 (and §5, §6 for the DM serve scope and the skipped re-push): the `DIRECT` exceptions.
-- `docs/gui-api.md` (if not done in F4); `docs/friends/friends.md` status → implemented.
+- `docs/modules/room events.md` §2–§3 (and §5, §6 for the DM serve scope and the skipped re-push): the `DIRECT` exceptions.
+- `docs/modules/gui-api.md` (if not done in F4); `docs/modules/friends/friends.md` status → implemented.
 - `.maister/docs/project/roadmap.md` and `vision.md` summaries; `INDEX.md` last-updated line.
 - Two-node manual check on the desktop: request, accept, message, reject with cooldown, block and unblock.

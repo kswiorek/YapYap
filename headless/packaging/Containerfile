@@ -1,4 +1,4 @@
-# The headless relay as a container image (docs/headless/plan.md §11, H6), for aarch64 and x86_64 alike.
+# The headless relay as a container image (docs/modules/headless/plan.md §11, H6), for aarch64 and x86_64 alike.
 # Context: the relay's distribution, `./gradlew :headless:installDist` → headless/build/install/yapyap-relay.
 #   podman build -f headless/packaging/Containerfile -t yapyap-relay headless/build/install/yapyap-relay
 #   (add --platform linux/arm64 for a Raspberry Pi; the jars are the same, the base images are multi-arch)

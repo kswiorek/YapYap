@@ -1,7 +1,7 @@
 ## Reactive State
 
 How observable state is exposed. This file derives from the code's own patterns (62 of 224 sampled core files expose
-StateFlow/Flow), corroborated by docs/gui-api.md ("Flows are hot") and the ConfigStore distribution pattern.
+StateFlow/Flow), corroborated by docs/modules/gui-api.md ("Flows are hot") and the ConfigStore distribution pattern.
 
 ### StateFlow/Flow as the observable surface
 

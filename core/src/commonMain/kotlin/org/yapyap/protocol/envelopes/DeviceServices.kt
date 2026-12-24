@@ -5,7 +5,7 @@ import org.yapyap.protocol.ByteWriter
 
 /**
  * A service a device offers the network, published with [GlobalEventPayload.SetDeviceServices]
- * (docs/headless/plan.md §9). A closed vocabulary on the wire: each service is a kind byte and a
+ * (docs/modules/headless/plan.md §9). A closed vocabulary on the wire: each service is a kind byte and a
  * length-prefixed body, so a kind this version does not know is kept as [Unknown] and encodes back
  * unchanged.
  */

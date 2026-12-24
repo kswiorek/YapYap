@@ -3,7 +3,7 @@
 This document records the review of the orchestrator half of the file branch (`orchestrator/file`, the
 `[File cleanup]` TODOs, `runtime/file` and the file-send path of `DefaultMessagingService`) and the cleanup
 that review ordered. It is the sibling of [`cleanup.md`](cleanup.md), which did the same for `routing/file`,
-and it follows the same workflow: every point was discussed until the owner agreed to it. [`design.md`](../../file/design.md)
+and it follows the same workflow: every point was discussed until the owner agreed to it. [`design.md`](../../modules/file/design.md)
 describes the steady state; this file records the agreed decisions and how the code gets there.
 Where this file changes a mechanism (admission, retention, deletion), `design.md` is updated in the same
 change.
@@ -130,7 +130,7 @@ decides from state alone:
 - `deleteFile(fileId)`: 2.1.6.
 
 DECLINED narrows to a decision that was actually made: the user cancelled a download, or there was no space (later
-split: no space is its own `NO_SPACE` status, [`gui-surface.md`](../../file/gui-surface.md) §3.6).
+split: no space is its own `NO_SPACE` status, [`gui-surface.md`](../../modules/file/gui-surface.md) §3.6).
 It stays a stored row because, without it, a cancelled file below the limit could be re-admitted by a late
 copy once a pull row reappears.
 
@@ -553,7 +553,7 @@ Added: `FileDescriptorStatus.DELETED`, `FileStore.delete`/`markDeleted`/`adoptRe
 - Schema: all changes amend `6.sqm` (no new migration while the branch is unmerged); `FileMigrationJvmTest`
   follows.
 - Docs: this file; [`cleanup.md`](cleanup.md) §6 (the orchestrator naming is no longer deferred: points
-  here); [`design.md`](../../file/design.md) §8 (admission by pull row replaces the unreferenced paragraph), §9 (the
+  here); [`design.md`](../../modules/file/design.md) §8 (admission by pull row replaces the unreferenced paragraph), §9 (the
   sync mapping; no DECLINED rows from attachments; download/cancel; pull naming), §10 (no quota, the
   deleted-file marker, the delete verb, manual removal), §12–§13 (schema), §14 (states: no EVICTED or
   CANCELLED; DELETED on the descriptor), §15 (config), §16 (invariant 25 rewritten), §19 (test matrix);

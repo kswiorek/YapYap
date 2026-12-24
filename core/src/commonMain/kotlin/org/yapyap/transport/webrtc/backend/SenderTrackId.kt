@@ -4,7 +4,7 @@ import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.WebRtcPeerConnection
 
 /**
- * The sender's own id for [track], which [connection] receives (docs/av/design.md §13.1): the track's transceiver
+ * The sender's own id for [track], which [connection] receives (docs/modules/av/design.md §13.1): the track's transceiver
  * mid, looked up in [remoteSdp]'s `a=msid`, the remote description as text (never the connection's own, which is
  * unsafe to read off its signalling lock). The received track's own id is not it when this side's transceiver
  * took the remote m-line. Null where the platform cannot see transceivers, or the description names no track for

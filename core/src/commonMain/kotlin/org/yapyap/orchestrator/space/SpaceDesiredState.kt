@@ -9,7 +9,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 
 /**
- * The space's policy compiled into room state (docs/spaces/spaces.md §C.1 link rule, §C.4): pure
+ * The space's policy compiled into room state (docs/modules/spaces/spaces.md §C.1 link rule, §C.4): pure
  * functions of committed fold states. Honest devices holding the same control state compute the
  * same desired state, which is what makes the reconcilers converge (§C.5).
  */

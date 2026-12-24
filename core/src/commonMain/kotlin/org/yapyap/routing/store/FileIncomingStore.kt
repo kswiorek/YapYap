@@ -15,7 +15,7 @@ import org.yapyap.protocol.envelopes.TransferShape
 import kotlin.time.Instant
 
 /**
- * Routing-owned receiving side (docs/envelope-redesign.md §5.4–§5.5): the seals opened here, every
+ * Routing-owned receiving side (docs/modules/envelope-redesign.md §5.4–§5.5): the seals opened here, every
  * hop delivering chunks to us, and the ciphertext of the hops we relay. Written by the target side
  * and the relay; a relay hop's rows go with it.
  */

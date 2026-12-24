@@ -8,7 +8,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 
 /**
- * Sole writer of message rows (docs/room events.md §3: the engine is the sole
+ * Sole writer of message rows (docs/modules/room events.md §3: the engine is the sole
  * verdict writer — and exposes no reads at all). All message lookups go through
  * the persistence repositories (`MessageRepository` for messages,
  * `CausalHoldRepository` for gaps, `RoomRepository` for membership); state
@@ -38,7 +38,7 @@ internal interface DagEngine {
     suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent
 
     /**
-     * The `DIRECT` genesis path (docs/friends/friends.md §3.3): when this device holds no `VERIFIED` genesis of the
+     * The `DIRECT` genesis path (docs/modules/friends/friends.md §3.3): when this device holds no `VERIFIED` genesis of the
      * local account's DM with [other], mints one (the pair as members, no name, settings or owner), stores it
      * VERIFIED + ancestry-complete and returns it; otherwise returns null. A DM may get several geneses, one per device
      * that wrote first, and the next node merges them. The caller folds and sends a minted genesis with its write.
@@ -89,7 +89,7 @@ internal interface DagEngine {
 
     /**
      * Judges every UNSUPPORTED room message again with this version's decoders (boot sweep after an
-     * upgrade, docs/spaces/spaces.md §C.10): one this version now reads becomes VERIFIED, PENDING or
+     * upgrade, docs/modules/spaces/spaces.md §C.10): one this version now reads becomes VERIFIED, PENDING or
      * REJECTED, and what was built on it may become chainable. GLOBAL is left to the global fold,
      * which re-reads every node. Returns and emits each change like [reverifyAllPending].
      */

@@ -90,7 +90,7 @@ internal sealed interface IdentityStateChange {
     data class PushTargetChanged(val deviceId: PeerId) : IdentityStateChange
 }
 
-/** The network's policy file as the chain names it (docs/updates.md §2.2). */
+/** The network's policy file as the chain names it (docs/modules/updates.md §2.2). */
 internal sealed interface NetworkPolicySource {
     /** The global room has not been folded since this start: what the chain names is not known yet. */
     data object Unfolded : NetworkPolicySource
@@ -220,7 +220,7 @@ internal interface GlobalEventProjector {
     /**
      * Still-active devices whose branch-1 `AddDevice` was authored by [authorDeviceId], per the
      * last committed fold — the cascade-ban source set for the ban UI (ban-first-then-query:
-     * the set is frozen once the ban lands, docs/global events.md §3). Empty until the first
+     * the set is frozen once the ban lands, docs/modules/global events.md §3). Empty until the first
      * fold completes.
      */
     suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId>
@@ -278,7 +278,7 @@ internal class DefaultGlobalEventProjector(
     override fun start(scope: CoroutineScope) {
         this.scope = scope
         // Boot fold: commits whatever global history is already stored (idempotent full re-fold).
-        // The GLOBAL room itself is seeded by the schema (docs/global events.md §9).
+        // The GLOBAL room itself is seeded by the schema (docs/modules/global events.md §9).
         scope.launch {
             try {
                 foldAndCommit("boot")
@@ -288,7 +288,7 @@ internal class DefaultGlobalEventProjector(
         }
         if (collectJob?.isActive == true) return
         // Chat messages wait PENDING on authors we can't resolve yet: a newly committed device
-        // may resolve them (docs/room events.md §10), and the boot sweep re-checks them all.
+        // may resolve them (docs/modules/room events.md §10), and the boot sweep re-checks them all.
         reverifyJob = scope.launch {
             stateChanges.collect { change ->
                 if (change is IdentityStateChange.DeviceAdded) dagEngine.reverifyPendingFor(change.deviceId)

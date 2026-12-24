@@ -18,7 +18,7 @@ private const val COMMAND_PORT = 8080
 private val SHUTDOWN_TIMEOUT = 20.seconds
 
 /**
- * A desktop device without its GUI (docs/testnet.md): the core as the desktop app builds it, driven by HTTP commands.
+ * A desktop device without its GUI (docs/modules/testnet.md): the core as the desktop app builds it, driven by HTTP commands.
  * SIGTERM closes it as closing the app's window does.
  */
 fun main() {

@@ -1,4 +1,4 @@
--- Space custom roles (docs/spaces/plan-C.md C2.1). The migration runs with foreign keys off inside one
+-- Space custom roles (docs/history/spaces/plan-C.md C2.1). The migration runs with foreign keys off inside one
 -- transaction, followed by foreign_key_check (DatabaseInitializer). Both tables are projections of the control
 -- room's fold, replaced per space with the rest of the catalog; roles hold live roles only (a deleted role is
 -- recomputed from history on every fold run).

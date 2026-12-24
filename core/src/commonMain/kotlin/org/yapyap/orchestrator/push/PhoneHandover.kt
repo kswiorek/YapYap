@@ -24,7 +24,7 @@ import org.yapyap.routing.router.Push
 
 /**
  * Hands messages this desktop received over to the user's phones when the user is not here to see them
- * (docs/mobile/push-notifications.md §5.3).
+ * (docs/modules/mobile/push-notifications.md §5.3).
  *
  * A desktop that confirmed a message has taken responsibility for it, so its sender wakes no phone. The app says which
  * messages deserve an alert and whether the user is active; this decides by the `notifyMyPhone` setting, the account's

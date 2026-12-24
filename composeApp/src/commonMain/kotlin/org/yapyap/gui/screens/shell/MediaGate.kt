@@ -22,7 +22,7 @@ import yapyap.composeapp.generated.resources.chat_load_media
 
 /**
  * True where attachments and link previews of strangers load only on a click: the rooms of the message requests and of
- * the blocked list (docs/friends/friends.md §5.3). Once a room is on Main they load as always.
+ * the blocked list (docs/modules/friends/friends.md §5.3). Once a room is on Main they load as always.
  */
 val LocalLoadMediaOnClick = compositionLocalOf { false }
 

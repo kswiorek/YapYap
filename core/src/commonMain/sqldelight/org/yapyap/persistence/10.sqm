@@ -1,4 +1,4 @@
--- Read state (docs/mobile/push-notifications.md §4): what the account has read of each room. Everything held at the
+-- Read state (docs/modules/mobile/push-notifications.md §4): what the account has read of each room. Everything held at the
 -- upgrade counts as read, and what is missing then does not: the tips are each room's frontier, the partial tips the
 -- other messages nothing held follows, and the holes the parents that are not held.
 

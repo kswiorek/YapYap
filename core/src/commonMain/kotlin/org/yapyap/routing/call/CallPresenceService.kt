@@ -43,7 +43,7 @@ import org.yapyap.routing.router.RoutingContext
 import kotlin.time.Duration
 
 /**
- * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
+ * The router's call service (docs/modules/av/design.md §4.2–§4.3). Today it carries call presence: fanned
  * out per account to every device with an open link, received per sending device under an opaque
  * [CallHandle], and re-sent to a device when its link comes up so a late arrival sees the call at
  * once. Media goes through [media], which resolves each handle to its device.

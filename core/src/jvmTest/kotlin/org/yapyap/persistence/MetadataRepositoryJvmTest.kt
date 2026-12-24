@@ -19,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.uuid.Uuid
 
 /**
- * SQL contract for the metadata tables (docs/spaces/plan-A.md A3): a replace swaps one subject's rows
+ * SQL contract for the metadata tables (docs/history/spaces/plan-A.md A3): a replace swaps one subject's rows
  * atomically, media is found by file and by key across subjects, and a pixel size round-trips whole
  * or not at all.
  */

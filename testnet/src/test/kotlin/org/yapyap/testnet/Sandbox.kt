@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 internal class Home(val network: String)
 
 /**
- * One private network (docs/testnet.md): a Tor network of its own and the devices added to it, on a podman network
+ * One private network (docs/modules/testnet.md): a Tor network of its own and the devices added to it, on a podman network
  * without a way out. [close] saves every device's log and removes all of it.
  */
 internal class Sandbox(label: String) : AutoCloseable {

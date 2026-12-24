@@ -1,13 +1,13 @@
 # Discord capture harness
 
-Read-only tooling used to produce the reference data in [`docs/gui`](../../docs/gui).
+Read-only tooling used to produce the reference data in [`docs/modules/gui`](../../docs/modules/gui).
 It runs against the **live Discord web client** in the in-app browser; it never clicks, types,
 sends or mutates anything.
 
 Nothing here is part of the build. `composeApp` must not depend on this folder.
 
 > Discord's UI, icon art and fonts are their IP. Use these captures to check **measurements and
-> behaviour**, and ship your own assets. See `docs/gui/README.md` §Legal.
+> behaviour**, and ship your own assets. See `docs/modules/gui/README.md` §Legal.
 
 ---
 
@@ -17,7 +17,7 @@ Nothing here is part of the build. `composeApp` must not depend on this folder.
 |--------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `collector.js`           | Injected into the page. Exposes `window.__YAP` with `tokens()`, `spec()`, `spec2()`, `specAll()`, `tree()`, `icons()`, `hexOf()`, `normalize()`, `typeScale()`. |
 | `resolve_tokens.py`      | Turns the raw CSS-variable dump into flat sRGB (`#rrggbb` + alpha).                                                                                             |
-| `emit_compose_tokens.py` | Generates `docs/gui/reference/YapTheme.kt` from the resolved tokens.                                                                                            |
+| `emit_compose_tokens.py` | Generates `docs/modules/gui/reference/YapTheme.kt` from the resolved tokens.                                                                                            |
 | `cssq.py`                | Queries a dumped stylesheet bundle for the rules of a given class (base/hover/active/media).                                                                    |
 | `.cache/`                | Scratch space for the raw CSS dump. Git-ignored; regenerate on demand.                                                                                          |
 
@@ -94,5 +94,5 @@ Values were normalised to sRGB with a 1×1 canvas, because Chrome serialises mod
   `isTrusted`), so hover/context-menu states are recovered from the authored CSS rather
   than by interaction.
 - Screens behind authentication require a logged-in session; do not capture anyone else's account.
-- Class-name hashes change between Discord builds. Everything under `docs/gui` records the values,
+- Class-name hashes change between Discord builds. Everything under `docs/modules/gui` records the values,
   not the selectors, so a rebuild only invalidates the *queries*, not the design data.

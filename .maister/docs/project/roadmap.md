@@ -2,7 +2,7 @@
 
 What is next is kept in two lists, so that nothing is tracked twice:
 
-- **`docs/greenfield/README.md`**: features that need a design first, in order. Edit and delete is next.
+- **`docs/greenfield/README.md`**: features that need a design first, as stubs. Edit and delete comes next, after 0.4.1.
 - **`docs/brownfield/README.md`**: work that fits what exists: reliability, mobile, desktop, interface, and the checks that
   wait for a real device or the owner.
 

@@ -12,7 +12,7 @@ import org.yapyap.routing.store.IncomingTransfer
 import org.yapyap.routing.store.OutgoingSeal
 
 /**
- * Where an outgoing transfer's OFFER and chunk ciphertext come from (docs/envelope-redesign.md
+ * Where an outgoing transfer's OFFER and chunk ciphertext come from (docs/modules/envelope-redesign.md
  * §5.1). The transfer machinery only moves what the source hands it: the origin encrypts
  * plaintext ([SealChunkSource]), a relay reads what it stored ([RelayChunkSource]).
  */

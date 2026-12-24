@@ -29,7 +29,7 @@ import kotlin.time.Duration.Companion.milliseconds
 val LocalFilesController = staticCompositionLocalOf<FilesController> { error("No files controller provided") }
 
 /**
- * The [FileState] of every file on screen (docs/gui/11-files-and-embeds.md §3.1). Composables
+ * The [FileState] of every file on screen (docs/modules/gui/11-files-and-embeds.md §3.1). Composables
  * [watch] a file while shown; the controller re-reads a watched file when `fileChanges` names it,
  * conflated to one read per file per [refreshInterval], since progress fires on every block.
  * User actions run on [scope] and report failures through [onError].

@@ -35,7 +35,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 - **Location**: `composeApp/src/commonMain/kotlin/org/yapyap/gui/`
 - **Purpose**: Compose Multiplatform app — screens (shell, setup, settings, createroom, quickswitcher, reset),
-  session/CLI-args/data-dir handling, markdown + mentions rendering, theme from `docs/gui/` design tokens
+  session/CLI-args/data-dir handling, markdown + mentions rendering, theme from `docs/modules/gui/` design tokens
 - **Platform entry points**: the desktop `main.kt` and iOS `MainViewController` live in `composeApp`; the Android app
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
@@ -48,7 +48,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   through `AndroidBackgroundPlatform`; `YapUnifiedPushService`, a UnifiedPush distributor's wakes and endpoints).
   Off screen a run lasts until `IdleTimer` finds the node idle, from the runtime's `NodeActivity`.
   `BackgroundRunner` is host-tested through two ports, `BackgroundNode` (the session) and
-  `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/mobile/push-notifications.md`)
+  `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/modules/mobile/push-notifications.md`)
   keeps this device's push target in step with `OrchestratorRuntime.push.gateways`, the push prefs and what FCM and
   the distributor gave the app. Its settings (P8) are the Notifications pane's `PushWakeRows`, an `expect`
   composable whose Android actual reads the manager (the desktop and iOS draw nothing); what a desktop
@@ -63,7 +63,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 ### Headless relay (`headless/`, `org.yapyap.headless`)
 
 - **Location**: `headless/src/main/kotlin/org/yapyap/headless/` (a plain Kotlin/JVM `application` module)
-- **Purpose**: runs the core in `NodeMode.HEADLESS_RELAY` without a GUI (docs/headless/plan.md): `run` boots the node,
+- **Purpose**: runs the core in `NodeMode.HEADLESS_RELAY` without a GUI (docs/modules/headless/plan.md): `run` boots the node,
   sets it up as an added device of its owner's account and prints the invite as text and a half-block terminal QR;
   `invite`, `status`, `stop` and `reset --yes` go to the running node over a Unix control socket in the data
   directory. Keys live in a key file outside the data directory (`FileKeyringSessionFactory`); the WebRTC, keyring
@@ -73,7 +73,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 ### Sandbox (`testnet/`, `org.yapyap.testnet`)
 
-- **Purpose**: full integration tests (docs/testnet.md): real desktop nodes without the GUI and the released relay image
+- **Purpose**: full integration tests (docs/modules/testnet.md): real desktop nodes without the GUI and the released relay image
   in podman containers on a private Tor network. Tests only, nothing of it ships; run with
   `./gradlew :testnet:test -Ptestnet=true`, skipped otherwise and in CI
 
@@ -116,7 +116,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Purpose**: one signed `BinaryEnvelope` for all 5 packet families (MESSAGE/SIGNAL/FILE/SYSTEM/BOOTSTRAP): signed hop
   header + public routing header + opaque E2EE content. Hand-written binary codecs (`ByteReaderWriter`, explicit wire
   values, round-trip tests) — not a serialization framework
-- **Design of record**: `docs/envelope-redesign.md` (2026-11-24)
+- **Design of record**: `docs/modules/envelope-redesign.md` (2026-11-24)
 
 ### Crypto (`org.yapyap.crypto.*`)
 
@@ -169,7 +169,7 @@ no content and only boots a sleeping phone to pull, so a lost wake is made up by
   DB master key and key store
 - **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
   encrypted at-rest storage
-- **Push services** (optional, `docs/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push
+- **Push services** (optional, `docs/modules/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push
   gateway with a Firebase project, and WebPush endpoints of UnifiedPush distributors (ntfy, Sunup and others), posted
   by any linked desktop or relay. Both carry only a wake marker; nothing depends on
   them (`.maister/docs/standards/global/design-constraints.md`)
@@ -195,14 +195,14 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   in `/usr/share/applications` instead of registering it in `%post`)
 - Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability, as `.deb`/`.rpm` packages that
   update themselves from the project's repositories, or as a container image
-- Updates (`docs/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
+- Updates (`docs/modules/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
   `OrchestratorRuntime.updates`; dnf updates the Fedora desktop from a repository that splits the release's RPM into
   three packages (`tools/pages/split-rpm.sh`), so an update downloads only what changed; the app itself runs the Windows
   MSI, and macOS and
   Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
-  behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)
+  behaviors incomplete (`docs/guide.md` §8; plan in `docs/modules/mobile/plan.md`)
 
 ---
 **Quality note (owner)**: the whole core, file code included, was reviewed and cleaned up by November 2026 and is the

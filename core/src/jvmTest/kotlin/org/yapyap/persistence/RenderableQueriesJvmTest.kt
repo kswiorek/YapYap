@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
- * SQL contract for the removal-boundary display policy (docs/room events.md §3):
+ * SQL contract for the removal-boundary display policy (docs/modules/room events.md §3):
  * the renderable page query and the single-message render check share one
  * recursive CTE over `message_parents` joined against `room_members` — ACTIVE
  * authors render, REMOVED authors render only inside their removal node's

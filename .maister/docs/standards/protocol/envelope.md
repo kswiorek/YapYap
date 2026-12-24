@@ -1,7 +1,7 @@
 ## Envelope
 
 The wire envelope: one type for every packet family, hop signatures, relay admission. This file derives from
-docs/envelope-redesign.md §2, §3 and §6 (the design of record for the envelope layering, agreed 2026-11-24) and
+docs/modules/envelope-redesign.md §2, §3 and §6 (the design of record for the envelope layering, agreed 2026-11-24) and
 docs/guide.md §2 (protocol service). The old per-family envelope classes and the SIGNED / PLAINTEXT_TEST_ONLY schemes
 are gone.
 
@@ -125,7 +125,7 @@ it, or treats it exactly like a value that already exists and means the same, do
 a failure stays on the device where it happened, in its log or status screen. Test the difference a new value makes.
 A field reserved for later needs the owner's decision and a KDoc that marks it as future-proofing.
 
-Sources: owner decision, 2026-12-21 (`docs/mobile/push-notifications.md` D34).
+Sources: owner decision, 2026-12-21 (`docs/modules/mobile/push-notifications.md` D34).
 Evidence:
 
 - `UNAVAILABLE` (planned) makes the sender try another push provider and allows asking this one again; `DECLINED` rules
@@ -141,7 +141,7 @@ payload type NACK `DECODE_FAILED` without storing — acceptable pre-fleet; bump
 
 **Exception: DAG nodes.** Signed history is permanent, so every DAG node layout shipped from format version 1
 on stays decodable (a layout change is a new body version with its decoder kept). Only
-transient rows (outbox, dedup, file transfers) may be reset by a breaking change. See `docs/message-storage.md` §2.
+transient rows (outbox, dedup, file transfers) may be reset by a breaking change. See `docs/modules/message-storage.md` §2.
 
 Sources: docs (envelope-redesign.md intro; room events.md §2) · confidence 84.
 Evidence:

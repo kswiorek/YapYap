@@ -125,14 +125,14 @@ internal sealed interface RoomStateChange {
         override val roomId: RoomId get() = spaceId.roomId
     }
 
-    /** A `DIRECT` room's relation changed against the last commit (docs/friends/friends.md §4.2). */
+    /** A `DIRECT` room's relation changed against the last commit (docs/modules/friends/friends.md §4.2). */
     data class RelationChanged(override val roomId: RoomId) : RoomStateChange
 }
 
 /**
  * Sole writer of chain-derived room state: the `rooms` row and its settings, `room_members` with their access
  * bits, the access boundaries, and for control rooms the space catalog and the space and room metadata. Folds each
- * room over the engine-filtered order (`VERIFIED` ∧ stored flag — docs/room events.md §4) on ingest, reverify,
+ * room over the engine-filtered order (`VERIFIED` ∧ stored flag — docs/modules/room events.md §4) on ingest, reverify,
  * GLOBAL-commit and boot triggers.
  *
  * Writes zero verdicts and zero flags: the engine owns both columns in rooms (single
@@ -247,14 +247,14 @@ internal interface RoomEventProjector {
     suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId
 
     /**
-     * Writes the local account's [value] in the DM [roomId] (docs/friends/friends.md §4.2), after [ensureDirectRoom].
+     * Writes the local account's [value] in the DM [roomId] (docs/modules/friends/friends.md §4.2), after [ensureDirectRoom].
      * The broadcast reads the folded `ACTIVE` members, so a block reaches only the author's own devices: the blocked
      * account never learns of it.
      */
     suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId
 
     /**
-     * Readies the DM [roomId] for a write by the local account (docs/friends/friends.md §3.3): when this device holds
+     * Readies the DM [roomId] for a write by the local account (docs/modules/friends/friends.md §3.3): when this device holds
      * no `DIRECT` genesis for it, mints one, folds it and sends it to both accounts, so the write that follows lands
      * on a folded room and reaches the other account. Nothing for a room that is not a DM of the local account.
      * Throws `DagException.LocalDeviceUnconfirmed` while this device is provisional.
@@ -310,7 +310,7 @@ internal class DefaultRoomEventProjector(
         if (collectJob?.isActive == true) return
         // Boot fold: sweep all chat rooms (idempotent full re-fold per room), control rooms first so a catalog
         // exists before the rooms it links commit. After an upgrade, nodes this device could not read are
-        // judged again first (docs/spaces/spaces.md §C.10), so the re-fold reads their new verdicts.
+        // judged again first (docs/modules/spaces/spaces.md §C.10), so the re-fold reads their new verdicts.
         scope.launch {
             try {
                 dagEngine.reverifyAllUnsupported()
@@ -395,7 +395,7 @@ internal class DefaultRoomEventProjector(
         cause: MessageId?,
     ): MessageId =
     // The fold just excluded the target from the ACTIVE fan-out — push the removal node to them directly
-        // so their client can flip its own row instead of going silently stale (docs/room events.md §6).
+        // so their client can flip its own row instead of going silently stale (docs/modules/room events.md §6).
         publishEvent(
             roomId,
             RoomEventPayload.MemberRemove(targetAccountId, successorAccountId, cause),
@@ -679,7 +679,7 @@ internal class DefaultRoomEventProjector(
      * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` node. Self-certifying
      * `roomId`s admit exactly one per room (the engine REJECTs forged shapes), so this
      * is a lookup, not a competition — first in canonical order wins defensively. A DM may
-     * hold several (each account can mint one, docs/friends/friends.md §3.3); they differ
+     * hold several (each account can mint one, docs/modules/friends/friends.md §3.3); they differ
      * in their author and id, which leave the members and the relation alike.
      */
     private fun resolveGenesis(order: List<MessageId>, byId: Map<MessageId, StoredMessage>): RoomGenesisInfo? {
@@ -859,7 +859,7 @@ internal class DefaultRoomEventProjector(
 
     /**
      * One subject's committed metadata: the name always, the other entries under the network's text budget
-     * (docs/spaces/spaces.md A2), and every media ref.
+     * (docs/modules/spaces/spaces.md A2), and every media ref.
      */
     private fun metadataReplacement(
         subject: MetadataSubject,

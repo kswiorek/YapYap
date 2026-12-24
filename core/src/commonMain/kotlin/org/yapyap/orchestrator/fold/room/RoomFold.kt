@@ -25,7 +25,7 @@ import org.yapyap.protocol.envelopes.hasEntryShapeProblems
 import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 
 /*
- * Pure fold core of a room's DAG (docs/room events.md, docs/spaces/spaces.md §C.2–§C.3).
+ * Pure fold core of a room's DAG (docs/modules/room events.md, docs/modules/spaces/spaces.md §C.2–§C.3).
  * No crypto oracles, no verdict output; the engine precomputes authenticity and the
  * adapter feeds the filtered order only. Same stored set folds identically everywhere.
  */
@@ -92,7 +92,7 @@ internal fun roomFoldToFixpoint(
  *
  * Contract on [order]: the adapter-filtered fold set — `VERIFIED` ∧ stored-flag rows
  * (all payload types). The set is ancestor-closed because the flag requires every
- * ancestor `VERIFIED` (docs/room events.md §4, §11) — so every id the walk queries
+ * ancestor `VERIFIED` (docs/modules/room events.md §4, §11) — so every id the walk queries
  * from [ancestors] is in [order].
  */
 internal fun replayRoomFold(
@@ -168,7 +168,7 @@ private class RoomFoldWalk(
                 continue
             }
             val event = node.event ?: continue
-            // A DM is frozen (docs/friends/friends.md §3.4): only its relation events change it.
+            // A DM is frozen (docs/modules/friends/friends.md §3.4): only its relation events change it.
             if (isDirect && event !is RoomEventPayload.RelationSet) continue
             when (event) {
                 is RoomEventPayload.RoomCreated -> Unit
@@ -659,7 +659,7 @@ private class RoomFoldWalk(
     }
 
     // ------------------------------------------------------------------
-    // DM relations (docs/friends/friends.md §4.2, §4.6)
+    // DM relations (docs/modules/friends/friends.md §4.2, §4.6)
     // ------------------------------------------------------------------
 
     /**

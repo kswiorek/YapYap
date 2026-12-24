@@ -11,7 +11,7 @@ import org.yapyap.orchestrator.SetupIntent
 import kotlin.io.encoding.Base64
 
 /**
- * The relay's lifecycle around its [orchestrator] (docs/headless/plan.md §10): it starts the node and, while it has
+ * The relay's lifecycle around its [orchestrator] (docs/modules/headless/plan.md §10): it starts the node and, while it has
  * no account, sets it up at once as a device to be added to its owner's account, [announce]-ing the invite; it answers
  * the control socket's verbs; and it resets itself when the node can only go on from scratch (an invite that expired,
  * a relay removed from its account), which keeps the settings and services its owner wrote. [onReset] runs after a reset wiped the data directory; [onStop] when a client

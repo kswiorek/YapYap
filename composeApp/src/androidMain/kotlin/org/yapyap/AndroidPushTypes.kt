@@ -5,7 +5,7 @@ import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The Android push vocabulary (docs/mobile/push-notifications.md §2).
+// The Android push vocabulary (docs/modules/mobile/push-notifications.md §2).
 
 /** What [BackgroundRunner.onPushWake] did with a wake, for the delivering service's log. */
 enum class PushWakeHandling {

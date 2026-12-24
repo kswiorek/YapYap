@@ -2,7 +2,7 @@ import org.yapyap.orchestrator.metadata.MetadataSubjectKind;
 import org.yapyap.protocol.FileId;
 import org.yapyap.protocol.RoomId;
 
--- Account and space metadata (docs/spaces/spaces.md module A): free-text entries and the media
+-- Account and space metadata (docs/modules/spaces/spaces.md module A): free-text entries and the media
 -- they point at, owned by the orchestrator. Rows are written as a whole replace per (subject, scope room); the
 -- scope room (GLOBAL, a standalone room, or a space's control room) is part of the identity, so one scope's
 -- writers can never overwrite another's rows for the same subject id.

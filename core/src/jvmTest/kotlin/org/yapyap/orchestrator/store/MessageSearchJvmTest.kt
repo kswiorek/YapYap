@@ -32,7 +32,7 @@ import kotlin.test.assertFailsWith
 import kotlin.uuid.Uuid
 
 /**
- * Full-text search against a real SQLite with FTS5 (docs/message-storage.md §5): what gets indexed, how
+ * Full-text search against a real SQLite with FTS5 (docs/modules/message-storage.md §5): what gets indexed, how
  * input is matched, the render policy, and that projection rewrites keep the index in step.
  */
 class MessageSearchJvmTest {

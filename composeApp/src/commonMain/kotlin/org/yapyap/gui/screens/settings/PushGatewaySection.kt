@@ -92,7 +92,7 @@ import yapyap.composeapp.generated.resources.time_pm
 import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
- * Whether this device pushes through Firebase for the network's phones (docs/mobile/push-notifications.md §2), what it
+ * Whether this device pushes through Firebase for the network's phones (docs/modules/mobile/push-notifications.md §2), what it
  * forwarded, and its setup: [configured], the project's four identifiers, and a service account's key file, which stays
  * on this device. Forwarding UnifiedPush needs no setup; its toggle is one of the core's settings.
  */

@@ -4,7 +4,7 @@ import org.yapyap.orchestrator.runtime.hosting.HostedIceServer
 import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The services pane's vocabulary (docs/headless/plan.md §9, docs/mobile/push-notifications.md §2).
+// The services pane's vocabulary (docs/modules/headless/plan.md §9, docs/modules/mobile/push-notifications.md §2).
 
 /** What this device can host for its network. */
 enum class HostedService { PushGateway, IceServer }

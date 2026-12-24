@@ -2,7 +2,7 @@ name: Relay packages
 
 # The headless relay's .deb and .rpm for x86_64 and aarch64 (headless/packaging/linux), each built on a runner of its
 # own processor: jlink makes a runtime for the machine it runs on. The Pages workflow lists them in the repositories a
-# relay updates itself from (docs/updates.md §4.4).
+# relay updates itself from (docs/modules/updates.md §4.4).
 on:
   workflow_dispatch:
   push:

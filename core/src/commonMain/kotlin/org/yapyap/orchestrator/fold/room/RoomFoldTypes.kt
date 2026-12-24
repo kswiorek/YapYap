@@ -68,7 +68,7 @@ internal data class FoldRoomMember(
 internal data class MemberAdmission(val nodeId: MessageId, val authorisers: Set<AccountId>)
 
 /**
- * A control room's keyed state (docs/spaces/spaces.md §C.3), per key last-writer-wins in canonical
+ * A control room's keyed state (docs/modules/spaces/spaces.md §C.3), per key last-writer-wins in canonical
  * order. Metadata is fold-opaque: the fold merges the diffs and never reads the values.
  */
 internal data class SpaceState(
@@ -107,12 +107,12 @@ internal data class RoomFoldOutput(
     val boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
     /** Non-null only for `SPACE_CONTROL` rooms. */
     val space: SpaceState?,
-    /** Non-null only for `DIRECT` rooms: the pair's base relation (docs/friends/friends.md §4.2). */
+    /** Non-null only for `DIRECT` rooms: the pair's base relation (docs/modules/friends/friends.md §4.2). */
     val relation: PairRelation?,
 )
 
 /**
- * One key of the concurrency rule (docs/spaces/spaces.md §C.2, R3): a narrowing applied on a key
+ * One key of the concurrency rule (docs/modules/spaces/spaces.md §C.2, R3): a narrowing applied on a key
  * voids every widening on the same key concurrent with it. Each key holds one grant, true when it
  * gives access ([initialGrant] before anything wrote it).
  */
@@ -163,7 +163,7 @@ internal sealed interface AccessKey {
     }
 
     /**
-     * A `DIRECT` room's base relation (docs/friends/friends.md §4.2). `FRIEND` is its only widening; every other
+     * A `DIRECT` room's base relation (docs/modules/friends/friends.md §4.2). `FRIEND` is its only widening; every other
      * relation event that changes it narrows, so a request or accept concurrent with a withdraw, decline, removal or
      * block is void. Fixed direction, no grant history.
      */

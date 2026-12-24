@@ -12,7 +12,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
 
 /**
- * Calls as the GUI sees them (docs/av/design.md §12.2): every live call this device can see, the one it is
+ * Calls as the GUI sees them (docs/modules/av/design.md §12.2): every live call this device can see, the one it is
  * in, and the ones ringing here. A room has at most one call, which is just the set of its participants;
  * calling someone is joining the room's call. Joining sends this device's microphone to the other devices in the
  * call and plays theirs.
@@ -61,7 +61,7 @@ public interface CallService {
     /**
      * Hands [source], opened through `Media.open` (or `Media.openDesktopAudio` for SCREEN_AUDIO), to the call as its
      * [kind] (the microphone opens with [join]): presence shows it, and it goes to the devices of the accounts that
-     * watch it, a screen's sound to those watching the screen (docs/av/design.md §7.3). From then on the call owns
+     * watch it, a screen's sound to those watching the screen (docs/modules/av/design.md §7.3). From then on the call owns
      * it and closes it on [unpublish], on leaving and on switching calls; a source published before as [kind] is
      * closed, and a new screen closes the old one's sound. Refused, the source staying the caller's, when not in a
      * call, when [source] is closed, or for SCREEN_AUDIO while no screen is published.
@@ -83,7 +83,7 @@ public interface CallService {
     /**
      * Mutes [account]'s audio on this device only, or one of its devices when [device] is given; a device's
      * setting wins over its account's. Held while the node runs and applied whenever that audio arrives; the
-     * GUI saves it and hands it over again after a restart (docs/av/design.md §12.4.6).
+     * GUI saves it and hands it over again after a restart (docs/modules/av/design.md §12.4.6).
      */
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
 

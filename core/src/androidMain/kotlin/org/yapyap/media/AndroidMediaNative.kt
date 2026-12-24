@@ -28,7 +28,7 @@ import org.yapyap.protocol.envelopes.SourceKind
 import kotlin.time.Duration
 
 /**
- * Android's media stack, voice only (docs/av/design.md §8.3): Ktor's Android engine on a PeerConnectionFactory this
+ * Android's media stack, voice only (docs/modules/av/design.md §8.3): Ktor's Android engine on a PeerConnectionFactory this
  * object owns, built around a [JavaAudioDeviceModule] that records and plays out for every connection, with the
  * phone's own echo canceller and noise suppressor where it has them. libwebrtc starts recording and playout when the
  * first stream needs them.

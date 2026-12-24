@@ -8,7 +8,7 @@ import org.yapyap.protocol.SpaceId
 import org.yapyap.routing.message.port.SpaceOfferIntake
 
 /**
- * The device-local inbox of space invitations (docs/spaces/spaces.md decisions I12, I13). An offer is a hint
+ * The device-local inbox of space invitations (docs/modules/spaces/spaces.md decisions I12, I13). An offer is a hint
  * from an account the network knows: it is stored, shown, and acted on only by the user, and what it names is
  * fetched and verified through the ordinary sync path. One offer per (space, inviter); a newer offer from the
  * same inviter replaces the older one.

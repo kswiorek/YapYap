@@ -25,7 +25,7 @@ internal fun interface NetworkPolicySink {
 }
 
 /**
- * Keeps this device on its network's policy file (docs/updates.md §2.3): fetches it through Tor once Tor is online,
+ * Keeps this device on its network's policy file (docs/modules/updates.md §2.3): fetches it through Tor once Tor is online,
  * then every [NetworkPolicyConfig.refreshInterval], at once when the url changes, and after
  * [NetworkPolicyConfig.retryDelay] when a try lands nothing. A failure never touches the policy in force.
  *

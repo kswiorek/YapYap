@@ -5,11 +5,11 @@
 **Scope**: all (quality, security, performance, best practices)
 **Status**: ⚠️ Issues Found
 
-Reviewed against `docs/spaces/spaces.md`, `docs/spaces/plan-C.md`, `docs/guide.md`, `docs/room events.md`, `docs/gui/04-screens.md` and `.maister/docs/standards`.
+Reviewed against `docs/modules/spaces/spaces.md`, `docs/history/spaces/plan-C.md`, `docs/guide.md`, `docs/modules/room events.md`, `docs/modules/gui/04-screens.md` and `.maister/docs/standards`.
 
 Files read in depth (current tree): `spaces.md`, `RoomFold.kt`, `RoomFoldTypes.kt`, `RoomEventProjector.kt`, `DefaultDagEngine.kt`, `SpaceDesiredState.kt`, `DefaultSpaceReconciler.kt`, `DefaultSpaceService.kt`, `SpaceService.kt`/`SpaceServiceTypes.kt`, `DefaultSpaceOfferInbox.kt`, `SpaceRepository.kt`, `OutstandingJoin.kt`, `SpaceViewReader.kt`, `MetadataRepository.kt`, `MetadataTypes.kt`, `MetadataBudget.kt`, `Metadata.sq`, `Space.sq`, `Room.sq`, `Message.sq`, `4.sqm`/`5.sqm`, `DatabaseInitializer.kt`, `DatabaseFactory.kt`, `AccessBits.kt`, `ProtocolTypes.kt`, `RoomEventPayload.kt`, `SpaceOfferPayload.kt`, `MetadataEntries.kt`, `GlobalEventPayload.kt`, `DagPayload.kt`, `GlobalFold.kt`, `GlobalEventProjector.kt`, `DefaultMessagingService.kt`, `DefaultRoomService.kt`, `DefaultCallService.kt`, `DefaultRoomHistoryPush.kt`, `DefaultSyncCoordinator.kt`, `DefaultSyncPayloadProvider.kt`, `RoomVisibility.kt`, `DefaultFileRequestSource.kt`, `FilePullCoordinator.kt`, `MediaPush.kt`, `NodeGraph.kt`, `OrchestratorRuntime.kt`, `DefaultAccountService.kt`, `DefaultIdentityService.kt`, `AccountRecoveryKeyCodec.kt`, `DefaultIdentityProvisioning.kt`, routing offer path (`MessageInboundHandler`, `MessageService`, `OutboundMessenger`, `SpaceOfferIntake`), and GUI `SpacesController`, `SpaceDraft`, `SpaceDraftTypes`, `SpaceRoles`, `RoleOrder`, `RoomAccess`, `MainShell`, `SpacePane`, `SpaceRailColumn`, `SpaceInviteDialog`, `SpaceProfileModal`, `SpaceMembersPanel`, `InboxPopout`, `ManageSpaceDialog`, `ManageSpaceNav`, `RolePane`, `RoleAccessMatrix`, `RoleMembers`, `MemberPicker`, `CreateSpaceDialog`, `CreateSpaceRoomDialog`, `MarkController`, `PinnedController`, `ProfileCache`, `ProfileEditorController`, `ProfileImagePreparation`, `DatabaseInitializer`, `DefaultRoomEventProjector`.
 
-Most of the earlier review's findings in `docs/spaces/code-review-report.md` are fixed in the current tree: synchronous offer intake (W1), bounded stale-cause wait (W2), partial-catalog offer dismissal (W3), per-boundary-node render CTE (W4), ACTIVE+WRITE send gate (W5), link-rule reads in leave/list/call gating (W6), offer inbox caps (W7), genesis ban bound (W8), tracked wakeup job (W9), single-transaction fold commit (I4), conflated refresh worker (I10), and control-room content refusal (I12).
+Most of the earlier review's findings in `docs/modules/spaces/code-review-report.md` are fixed in the current tree: synchronous offer intake (W1), bounded stale-cause wait (W2), partial-catalog offer dismissal (W3), per-boundary-node render CTE (W4), ACTIVE+WRITE send gate (W5), link-rule reads in leave/list/call gating (W6), offer inbox caps (W7), genesis ban bound (W8), tracked wakeup job (W9), single-transaction fold commit (I4), conflated refresh worker (I10), and control-room content refusal (I12).
 
 ## Summary
 
@@ -47,7 +47,7 @@ None.
   - `core/src/commonMain/kotlin/org/yapyap/orchestrator/dag/DefaultDagEngine.kt:274-291` (`appendJoin` stores the join as an orphan with causal holds but emits no `IngestResult`)
   - `core/src/commonMain/kotlin/org/yapyap/orchestrator/fold/room/RoomEventProjector.kt:387-414` (`appendJoin` folds and broadcasts the node only)
   - `core/src/commonMain/kotlin/org/yapyap/orchestrator/sync/DefaultSyncCoordinator.kt:74-81, 228-244, 270-317` (pending sync rows are minted only from `pipeline.ingestResults` / ping frontiers)
-  - `core/src/commonMain/kotlin/org/yapyap/orchestrator/fold/room/RoomEventProjector.kt:178-190` (KDoc: "the missing parents are asked of [candidates] at once"); `docs/spaces/spaces.md` §C.8 ("The joins are orphans whose gap rows take the offer's candidates")
+  - `core/src/commonMain/kotlin/org/yapyap/orchestrator/fold/room/RoomEventProjector.kt:178-190` (KDoc: "the missing parents are asked of [candidates] at once"); `docs/modules/spaces/spaces.md` §C.8 ("The joins are orphans whose gap rows take the offer's candidates")
 - **Description**: A joiner's own `MemberJoin` is written locally by `appendJoin` with `prevIds = offer parents` that this device does not hold. `appendJoin` inserts causal holds but never passes an `IngestResult.BecameOrphan` through the pipeline, and `DefaultSyncCoordinator` only calls `processBecameOrphan` (which would mint pending sync rows for the missing parent IDs) for pipeline results. Nothing calls `requestFrontierSync` for the join's missing parents, and `RoomEventProjector.publishMemberJoin`/`publishControlJoin` only broadcast the join node. The primary path works when a candidate receives the join and `RoomHistoryPush` pushes history, but if that push is lost/expired, the room history exceeds `historyPushMax` and the pushed prefix is lost, or the join node itself does not reach any candidate, the joiner has no pending sync row to pull its parents with. This contradicts the explicit design/KDoc backup mechanism and "asked of candidates at once".
 - **Why it matters**: Joining a space or a room is a one-shot user action; a dropped invite/history push can leave the account permanently stuck on an orphan join with no retry trigger (especially for a joiner whose local fold has no genesis/frontier to ping about).
 - **Recommendation**: After `dagEngine.appendJoin` stores the node (or inside `appendJoin`), expose the missing parent IDs to `SyncCoordinator` (e.g., have `DagEngine.appendJoin` return the ingest result or call `syncCoordinator.requestFrontierSync(roomId, missingParents, candidates = offer candidates, grace zero)` as a port) so gap rows are created immediately with the offer's candidates as the documented backup. Add an integration/unit test asserting a local join with unheld parents creates sync rows for those parents.
@@ -70,7 +70,7 @@ None.
 ### I1. Forged `cause` values mint permanent pending sync rows
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/space/DefaultSpaceReconciler.kt:188-208`; `core/src/commonMain/kotlin/org/yapyap/orchestrator/sync/DefaultSyncCoordinator.kt:133-154, 270-317`
-- **Description**: The stale-view fix bounds how long a missing `cause` blocks a correction (`staleCauseWait`), but `requestCause` still files a pending sync row for an unauthenticated `cause` from any room admin. Each forged random `cause` produces a `pending_syncs` row and a pull attempt schedule that can never resolve (no pruning exists; see the `TODO` in docs/room events §6). A rogue room admin can grow `pending_syncs`/`sync_attempts` and generate retry traffic by citing fresh random ids on repeated events. §C.9 treats DoS as out of scope, so classify as robustness rather than a security boundary failure.
+- **Description**: The stale-view fix bounds how long a missing `cause` blocks a correction (`staleCauseWait`), but `requestCause` still files a pending sync row for an unauthenticated `cause` from any room admin. Each forged random `cause` produces a `pending_syncs` row and a pull attempt schedule that can never resolve (no pruning exists; see the `TODO` in docs/modules/room events §6). A rogue room admin can grow `pending_syncs`/`sync_attempts` and generate retry traffic by citing fresh random ids on repeated events. §C.9 treats DoS as out of scope, so classify as robustness rather than a security boundary failure.
 - **Recommendation**: Skip filing a sync row for a cause that cannot be a node of the control room's DAG (e.g. only file if another control-room member/frontier references it or cap pending sync rows / attempts for causes), or prune unresolved pending syncs after a bounded number of attempts.
 
 ### I2. `space_former_owners` exemption is permanent, not "pending handover"
@@ -87,15 +87,15 @@ None.
 
 ### I4. Archived spaces hide invite/manage in the GUI although the design keeps structural management live
 
-- **Location**: `composeApp/src/commonMain/kotlin/org/yapyap/gui/state/SpacesController.kt:70-72` (`canInvite` includes `!details.archived`); `composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/ShellOverlays.kt:170-189`; `SpaceProfileModal.kt:154-161`; `SpacePane.kt:200-219`; contrast `docs/spaces/spaces.md:542-546` ("Structural management stays live ... admins can still invite readers, kick, ban and edit, the owner can still hand over") and `docs/gui/04-screens.md:270-274`
+- **Location**: `composeApp/src/commonMain/kotlin/org/yapyap/gui/state/SpacesController.kt:70-72` (`canInvite` includes `!details.archived`); `composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/ShellOverlays.kt:170-189`; `SpaceProfileModal.kt:154-161`; `SpacePane.kt:200-219`; contrast `docs/modules/spaces/spaces.md:542-546` ("Structural management stays live ... admins can still invite readers, kick, ban and edit, the owner can still hand over") and `docs/modules/gui/04-screens.md:270-274`
 - **Description**: The service (`DefaultSpaceService.invite`, role/metadata setters) allows inviting and editing while a space is archived, and the design says archive masks only content bits. The GUI sets `canInvite = !details.archived && ...` and hides the manage button when archived, so an admin cannot invite a reader or edit roles/metadata in an archived space from the app. The C1 GUI docs themselves mention "space not archived" for Manage, so this is also a documentation/behavior divergence rather than only a code bug.
 - **Recommendation**: Decide the intended rule and align GUI, docs and service. If §C.6 is authoritative, drop `!details.archived` from the invite gate and allow opening the manage dialog while archived (content remains read-only through the room bits); otherwise update §C.6 to say the GUI defers these actions to C3/archive state.
 
 ### I5. Documentation drift: `space_id` is overwritten unconditionally on fold commit
 
-- **Location**: `docs/room%20events.md:428-431` ("a null one preserves any local value"); `core/src/commonMain/sqldelight/org/yapyap/persistence/Room.sq:123-132` (`updateRoomFromFold` always sets `space_id = :spaceId`); `core/src/commonMain/kotlin/org/yapyap/orchestrator/store/RoomRepository.kt:268-277`; `RoomEventProjector.kt:688`
+- **Location**: `docs/modules/room%20events.md:428-431` ("a null one preserves any local value"); `core/src/commonMain/sqldelight/org/yapyap/persistence/Room.sq:123-132` (`updateRoomFromFold` always sets `space_id = :spaceId`); `core/src/commonMain/kotlin/org/yapyap/orchestrator/store/RoomRepository.kt:268-277`; `RoomEventProjector.kt:688`
 - **Description**: The doc says a null genesis `spaceId` preserves a local value, but the projector passes `created.spaceId` directly and `updateRoomFromFold` always overwrites the column. Today no local writer sets it (migration 4 sets NULL), so behavior is harmless, but the doc and code disagree (same-change rule).
-- **Recommendation**: Either implement the documented preservation (`space_id = COALESCE(:spaceId, space_id)`) if a local value is ever meaningful, or fix `docs/room events.md` to state that genesis is the sole source and is written verbatim.
+- **Recommendation**: Either implement the documented preservation (`space_id = COALESCE(:spaceId, space_id)`) if a local value is ever meaningful, or fix `docs/modules/room events.md` to state that genesis is the sole source and is written verbatim.
 
 ### I6. Remaining N+1 reads in space list refresh, room link checks and history push
 
@@ -129,9 +129,9 @@ None.
 ### I10. Standards/documentation nits in the new surfaces
 
 - **Location**:
-  - `docs/spaces/spaces.md:975` says an authorized narrowing-intent event is recorded even when it changes nothing; `RoomFold.kt:269` (`onMemberRemove`) and `:363` (`onMemberBan`) do this for self-leaves of never-members and bans of non-members. This lets a self-issued leave of a never-member void a concurrent admin add/invite of that account (bounded by the admin retrying). Worth documenting as an accepted consequence or restricting recording to applied changes.
+  - `docs/modules/spaces/spaces.md:975` says an authorized narrowing-intent event is recorded even when it changes nothing; `RoomFold.kt:269` (`onMemberRemove`) and `:363` (`onMemberBan`) do this for self-leaves of never-members and bans of non-members. This lets a self-issued leave of a never-member void a concurrent admin add/invite of that account (bounded by the admin retrying). Worth documenting as an accepted consequence or restricting recording to applied changes.
   - `RoomEventPayload.kt:506,649` (`SettingSet`/`SpaceRoomSettingSet` read `value` with unbounded `readNullableString()` while key is bounded; frame budget bounds it, but the codec's decode bounds are inconsistent with the rest of the payloads).
-  - `SpaceService` exposes archive, join-policy, kick/ban/unban, withdraw-invite, admin grant/revoke and leave-with-successor that are not wired into the GUI yet (C3 scope: `docs/gui/04-screens.md`/plan C3). No dead code is strictly implied, but the public surface is wider than the shipped GUI; keep the C3 doc pointer close if that is intentional.
+  - `SpaceService` exposes archive, join-policy, kick/ban/unban, withdraw-invite, admin grant/revoke and leave-with-successor that are not wired into the GUI yet (C3 scope: `docs/modules/gui/04-screens.md`/plan C3). No dead code is strictly implied, but the public surface is wider than the shipped GUI; keep the C3 doc pointer close if that is intentional.
 
 ## Metrics
 
@@ -207,14 +207,14 @@ issues:
     severity: info
     category: best_practices
     description: "GUI blocks invite/manage for archived spaces while design keeps structural management live"
-    location: "gui/state/SpacesController.kt:70-72; gui/screens/shell/ShellOverlays.kt:170-189; SpaceProfileModal.kt:154-161; docs/spaces/spaces.md:542-546"
+    location: "gui/state/SpacesController.kt:70-72; gui/screens/shell/ShellOverlays.kt:170-189; SpaceProfileModal.kt:154-161; docs/modules/spaces/spaces.md:542-546"
     fixable: true
     suggestion: "Align GUI gate and docs with the intended archived-space rule"
   - source: code_review
     severity: info
     category: best_practices
     description: "Docs say null genesis spaceId preserves local value, but updateRoomFromFold always overwrites space_id"
-    location: "docs/room events.md:428-431; sqldelight/.../Room.sq:123-132; orchestrator/store/RoomRepository.kt:268-277"
+    location: "docs/modules/room events.md:428-431; sqldelight/.../Room.sq:123-132; orchestrator/store/RoomRepository.kt:268-277"
     fixable: true
     suggestion: "Implement COALESCE or fix the doc"
   - source: code_review
@@ -249,7 +249,7 @@ issues:
     severity: info
     category: best_practices
     description: "Doc/standards nits: no-op narrowings documented as applied, unbounded SettingSet value decode, SpaceService surface ahead of C3 GUI"
-    location: "docs/spaces/spaces.md:975; fold/room/RoomFold.kt:269,363; protocol/envelopes/RoomEventPayload.kt:506,649; runtime/space/SpaceService.kt:76-111"
+    location: "docs/modules/spaces/spaces.md:975; fold/room/RoomFold.kt:269,363; protocol/envelopes/RoomEventPayload.kt:506,649; runtime/space/SpaceService.kt:76-111"
     fixable: true
     suggestion: "Document/limit no-op narrowings, bound setting values, keep C3 gap documented"
 issue_counts:

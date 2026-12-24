@@ -3,7 +3,7 @@
 Executable tests that gate the build beyond unit behavior. Two governance standards live elsewhere with their full
 detail: layer dependency and data-ownership enforcement by ArchitectureTest (see architecture/dependencies.md), and the
 GUI import allow-list contract (see frontend/gui-boundary.md). This file covers the remaining project-specific testing
-rules, deriving from docs/guide.md §9, docs/e2ee.md (Test coverage), docs/room events.md and docs/transport.md.
+rules, deriving from docs/guide.md §9, docs/modules/e2ee.md (Test coverage), docs/modules/room events.md and docs/modules/transport.md.
 
 ### New wire types need codec round-trip tests
 
@@ -42,7 +42,7 @@ Evidence:
 
 ### E2EE required-test matrix (tamper, reorder, race, key lifecycle)
 
-The E2EE layer's documented test coverage is normative (the unit and integration tables in docs/e2ee.md): X3DH
+The E2EE layer's documented test coverage is normative (the unit and integration tables in docs/modules/e2ee.md): X3DH
 3-DH/4-DH agreement and SPK/OPK id mismatch rejection; ratchet round-trip, out-of-order, snapshot restore, header/body
 tamper rejection; session-manager bootstrap, `FOUR_DH` rejection without a reserved OPK, simultaneous init, handshake
 re-attach, generation reset, idle supersede, superseded late decrypt and per-generation retention prune; crypto
@@ -91,7 +91,7 @@ flakes accordingly. Existing router tests (`DefaultRouterContractTest`, `Default
 classes where practical (recording transports, a fake dispatcher).
 
 A fault that needs several devices, closing and restarting them, or a relay belongs in the sandbox (`:testnet`,
-docs/testnet.md), which is opt-in with `-Ptestnet=true`.
+docs/modules/testnet.md), which is opt-in with `-Ptestnet=true`.
 
 Sources: docs (transport.md; router.md), config, CI config · confidence 84.
 Evidence:

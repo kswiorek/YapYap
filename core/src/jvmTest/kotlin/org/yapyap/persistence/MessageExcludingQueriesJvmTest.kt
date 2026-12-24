@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** SQL contract of `selectRoomFrontier` with an exclusion and `selectDescendantsOrSelf` (docs/friends/friends.md §4.6). */
+/** SQL contract of `selectRoomFrontier` with an exclusion and `selectDescendantsOrSelf` (docs/modules/friends/friends.md §4.6). */
 class MessageExcludingQueriesJvmTest {
 
     private var connection: DatabaseConnection? = null

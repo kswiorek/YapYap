@@ -4,15 +4,15 @@ This guide explains what YapYap is, how the core is layered, and the rules new c
 the design, not the current state of any one class: when the code and this guide disagree, treat that as a bug
 in one of them and raise it, don't silently follow the code.
 
-All docs, and where unfinished work is listed: [`README.md`](README.md). Deeper references: [`transport.md`](transport.md) (Tor/WebRTC links), [`router.md`](router.md) (router
-internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md`](envelope-redesign.md)
-(the one envelope every family shares, and the small-file path on seals and hops), [`file/design.md`](file/design.md)
-(file transfer design), [`webrtc-health.md`](webrtc-health.md) (WebRTC session repair and reachability),
-[`global events.md`](global%20events.md)
+All docs, and where unfinished work is listed: [`README.md`](README.md). Deeper references: [`transport.md`](modules/transport.md) (Tor/WebRTC links), [`router.md`](modules/router.md) (router
+internals), [`e2ee.md`](modules/e2ee.md) (sessions and ratchets), [`envelope-redesign.md`](modules/envelope-redesign.md)
+(the one envelope every family shares, and the small-file path on seals and hops), [`file/design.md`](modules/file/design.md)
+(file transfer design), [`webrtc-health.md`](modules/webrtc-health.md) (WebRTC session repair and reachability),
+[`global events.md`](modules/global%20events.md)
 (accounts,
-devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [
-`friends/friends.md`](friends/friends.md)
-(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use), [`updates.md`](updates.md)
+devices, admin chain), [`room events.md`](modules/room%20events.md) (rooms and membership), [
+`friends/friends.md`](modules/friends/friends.md)
+(friends, DMs and room placement), [`gui-api.md`](modules/gui-api.md) (what the GUI may use), [`updates.md`](modules/updates.md)
 (network settings from a policy file, release updates).
 
 
@@ -49,7 +49,7 @@ bottom, and a few services sit beside them.
   Built by:     the composition root (wiring)
 ```
 
-The GUI (`:composeApp`) is one front end; the headless relay (`:headless`, docs/headless/plan.md) is the other: a
+The GUI (`:composeApp`) is one front end; the headless relay (`:headless`, docs/modules/headless/plan.md) is the other: a
 small CLI that runs the same core in `HEADLESS_RELAY` mode and reaches it only through the same public entry types
 (`OrchestratorFactory`, `Orchestrator`).
 
@@ -79,8 +79,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   the data directory, a file its owner may edit. `HostedServicesStore` is the one place that reads it; the app's form
   (`runtime.hosting`) and Home Assistant's start script only write it. `DeviceServicesPublisher`, the only publisher of
   the device's `SetDeviceServices` list, publishes what the file says, and nothing while it can't be read
-  ([`headless/plan.md`](headless/plan.md) §9.2). `runtime.push` exposes the gateways and this device's push target
-  ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2).
+  ([`headless/plan.md`](modules/headless/plan.md) §9.2). `runtime.push` exposes the gateways and this device's push target
+  ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md) §2).
 - Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
   there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
 - Keeps what the account has read (`orchestrator/read`, §4 there) and exchanges it with the account's other devices, so
@@ -118,7 +118,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
   the orchestrator decides which content is worth a wake). `PushWakes` files what is owed, and the candidate loop that
   syncs and files use asks one push gateway after the other until the phone links. As a push gateway it forwards a wake
   only between active devices, never as an open relay (`routing/push`;
-  [`mobile/push-notifications.md`](mobile/push-notifications.md) §1).
+  [`mobile/push-notifications.md`](modules/mobile/push-notifications.md) §1).
 - Beside the outbox it owns a direct channel path: large files are pulled over per-fetch WebRTC data channels (fetch
   frames straight between the transport channel and the file code, no envelopes, no outbox rows, no
   routing rows — files now, AV later). The same per-account vocabulary applies; devices and channels stay inside.
@@ -134,8 +134,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   Each call posts one wake to a push service, with the target and the gateway's credentials the caller hands in; the
   FCM sender keeps only its OAuth2 access token, in memory. Google's JSON is read with kotlinx.serialization there
   and nowhere on YapYap's wire. A WebPush endpoint is another member's input, so that sender follows no redirect and
-  connects only to public addresses ([`mobile/push-notifications.md`](mobile/push-notifications.md) §2.2).
-- Details: [`transport.md`](transport.md).
+  connects only to public addresses ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md) §2.2).
+- Details: [`transport.md`](modules/transport.md).
 
 ### Services beside the layers
 
@@ -169,14 +169,14 @@ lose the boundary that matters most here: who knows about devices and packets, a
   config live in the composition root. So do the defaults the settings apply onto: where a default differs by device
   type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value. The
   network's values come from its policy file over HTTPS through Tor: `wiring/NetworkPolicyLoader` fetches it, and
-  `ConfigStore.applyNetwork` takes it whole or not at all and caches it in `state.toml` ([updates.md](updates.md) §2).
+  `ConfigStore.applyNetwork` takes it whole or not at all and caches it in `state.toml` ([updates.md](modules/updates.md) §2).
 - **Size limits** — each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
   `CryptoLimits.forSessionWireFrameBudget`); the composition root chains them from the transport limits
   (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
   `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size and message frame
   budget.
 - **logging** — `AppLog` and the `guarded` catch-and-log helper, usable everywhere.
-- **media** — the media service ([`av/design.md`](av/design.md) §8.1), between the transport and the orchestrator: the
+- **media** — the media service ([`av/design.md`](modules/av/design.md) §8.1), between the transport and the orchestrator: the
   platform's native media stack (`MediaNative`:
   the WebRTC engine the transport borrows, and the devices) and the common `Media` the GUI reads
   through `OrchestratorRuntime.media`. It holds every native track, by `LocalSourceId` and `RemoteStreamId`,
@@ -223,12 +223,12 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | Tables                                                                                                                      | Owner        | Writers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 |-----------------------------------------------------------------------------------------------------------------------------|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `accounts`, `devices`, `signed_prekeys`, `device_services`                                                                  | orchestrator | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup and rotation (`LocalIdentityStore`: provisioning, pending/published/deleted prekeys)                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `device_push_targets` | orchestrator | the global fold (`IdentityWriter`): each device's push target, from its latest `SetPushTarget` ([`mobile/push-notifications.md`](mobile/push-notifications.md)) |
+| `device_push_targets` | orchestrator | the global fold (`IdentityWriter`): each device's push target, from its latest `SetPushTarget` ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md)) |
 | `crypto_sessions`, `crypto_session_skipped_keys`, `crypto_session_generations`, `one_time_prekeys`, `peer_one_time_prekeys` | crypto       | the session manager (`crypto_session_generations`: its initiator generation high-water mark), the one-time prekey stores and crypto maintenance (which also forgets banned peers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`                                          | orchestrator | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9); the room fold writes `messages.authorization` (pins only); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                           |
-| `message_reactions`                                                                                                         | orchestrator | the message repository's group recompute, inside each write path that can change a winner (insert, verification and ancestry changes, the room fold's authorization changes), and its rebuild after a reprojection run ([`message-storage.md`](message-storage.md) §4)                                                                                                                                                                                                                                                                                                                                                                                 |
+| `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`                                          | orchestrator | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](modules/file/design.md) §9); the room fold writes `messages.authorization` (pins only); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](modules/message-storage.md) §4)                                                                                                                                                           |
+| `message_reactions`                                                                                                         | orchestrator | the message repository's group recompute, inside each write path that can change a winner (insert, verification and ancestry changes, the room fold's authorization changes), and its rebuild after a reprojection run ([`message-storage.md`](modules/message-storage.md) §4)                                                                                                                                                                                                                                                                                                                                                                                 |
 | `message_deliveries`                                                                                                        | orchestrator | the delivery tracker                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `read_positions`, `read_tips` | orchestrator | the read state (`ReadPositions`): how far the account has read in each room, from this device and its others ([`mobile/push-notifications.md`](mobile/push-notifications.md) §4) |
+| `read_positions`, `read_tips` | orchestrator | the read state (`ReadPositions`): how far the account has read in each room, from this device and its others ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md) §4) |
 | `rooms`, `room_members`, `room_access_boundaries`, `room_relations`                                                         | orchestrator | the room fold, through the room projector's commit (one `RoomFoldStore` transaction for the whole fold output, each table written by its owning store): the `rooms` row (name, type, the genesis `space_id` claim, `default_bits`, `join_policy`, `archived`, `settings_cause_node_id`), every member row (status incl. `INVITED` / `BANNED`, `removal_node_id`, effective `access_bits`, `extra_bits`, `cause_node_id`), the non-`READ` boundaries and a DM's relation (`room_relations`, friends/friends.md §4.2; a block is the other account's `REMOVED` row); GLOBAL membership: the global fold (the GLOBAL room itself is seeded by the schema) |
 | `metadata_entries`, `media_refs`                                                                                            | orchestrator | the global projector (account metadata, whole replace per fold commit; `accounts.display_name` is the latest metadata event's "name", else the AddAccount name); the room projector for spaces and rooms (subjects `SPACE`, `ROOM` and `ROLE`, scoped to the control room, whole replace per (subject, scope room) on each control-room commit; `scope_room_id` is part of the primary key and of every read)                                                                                                                                                                                                                                          |
 | `pending_syncs`, `pending_sync_candidate_accounts`                                                                          | orchestrator | the sync coordinator                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -238,11 +238,11 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | `file_descriptors`                                                                                                          | orchestrator | the file store (`FileStore`): imports, finished receives (`adoptReceived`), deletes (`delete`, `markDeleted`), lost sources                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `file_receives`, `file_receive_chunks`                                                                                      | orchestrator | the receive engine; others change a receive only through its verbs (`FileReceiveControl`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `pending_file_pulls`                                                                                                        | orchestrator | the file pull coordinator, including the user's download, cancel and delete (`FileUserControl`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `file_seals`                                                                                                                | routing      | the seal registry: our seals, their deposit round and delivery state ([`envelope-redesign.md`](envelope-redesign.md) §5.2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `file_seals`                                                                                                                | routing      | the seal registry: our seals, their deposit round and delivery state ([`envelope-redesign.md`](modules/envelope-redesign.md) §5.2)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `file_transfers_out`, `file_transfer_chunks`                                                                                | routing      | the transfer engine: every transfer this device sends, ours and relay forwards (§5.3 there)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `file_incoming_seals`, `file_incoming_transfers`                                                                            | routing      | the target side and the relay: seals opened here (written the moment they open) and every hop delivering to us, its `final_target` saying whose sink receives it (§5.4–§5.5 there)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `file_relay_seals`, `file_relay_chunks`                                                                                     | routing      | the relay door (seal bytes and chunk ciphertext of the hops it relays) and the relay forwards (forgetting a hop when its forward ends) (§5.4 there)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `file_pull_attempts`, `file_pull_declined_devices`                                                                          | routing      | the file pull processor: file-grain state per [`file/design.md`](file/design.md) §9                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `file_pull_attempts`, `file_pull_declined_devices`                                                                          | routing      | the file pull processor: file-grain state per [`file/design.md`](modules/file/design.md) §9                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `space_rooms`, `space_room_access`, `space_former_owners`, `space_roles`, `role_assignments`                                | orchestrator | the room projector, replaced per space in each control-room commit (`DefaultSpaceRepository.replaceCatalogNow`, inside the fold's single `RoomFoldStore` transaction): the catalog's room links with archive intent, each role's bits per room, the live custom roles (`space_roles`, creation order) with who holds them (`role_assignments`), and the owners who handed the space over                                                                                                                                                                                                                                                               |
 | `space_offers`                                                                                                              | orchestrator | the space offer inbox: stores received offers (device-local, one per space and inviter), drops them on dismissal, when the reconciler has written every join, or after `spaceOfferLifetime`                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
@@ -255,7 +255,7 @@ Rules:
   never per device. The endpoint a device declared on the chain is identity data and stays with the orchestrator.
 - A room's `space_id` is the claim its genesis made, not a reference: there is no foreign key and no `spaces` table.
   Whether a room belongs to a space is the link rule, checked at read from the control room's catalog
-  (`orchestrator/space`, [`spaces/spaces.md`](spaces/spaces.md) §C.1).
+  (`orchestrator/space`, [`spaces/spaces.md`](modules/spaces/spaces.md) §C.1).
 - The full identity store (`IdentityStore`) is held only by the composition root. Everyone else gets the view
   they need: `IdentityReader`, `IdentityWriter`, `ProvisionalIdentitySeeder`, `LocalIdentityStore`,
   `PeerKeyDirectory`, `DeviceDirectory`.
@@ -333,7 +333,7 @@ local DAG first; pings advertise DAG tips (frontiers); peers pull what they miss
 push (dispatch + ACK/NACK retry) is a latency optimization — a deferred or expired push is a latency problem,
 never a loss.
 
-A **push wake** (FCM or UnifiedPush, [`mobile/push-notifications.md`](mobile/push-notifications.md)) sits on top of
+A **push wake** (FCM or UnifiedPush, [`mobile/push-notifications.md`](modules/mobile/push-notifications.md)) sits on top of
 both paths and is a latency optimization too. It carries no content and confirms nothing: it only boots a sleeping
 device, which then pulls what it missed. A wake that reaches nobody is a latency problem, never a loss: the device syncs
 at its next periodic run or start. Only content the user would be told about asks for a wake (a text message to another
@@ -398,7 +398,7 @@ desktop of the account says its user is active.
   its peer looks gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
   ACK at all for `chunkAckTimeout` — never one slow chunk), one round per seal, the same seal at every
   relay, and a forwarding relay never re-deposits (one relay hop, ever). See
-  [`envelope-redesign.md`](envelope-redesign.md) §5.4. A device that does not relay for others
+  [`envelope-redesign.md`](modules/envelope-redesign.md) §5.4. A device that does not relay for others
   (`relayForOthers`, a user setting, off by default on phones) reports an availability of 0 on its pings, which the
   policy reads as opted out.
 - Upward, the router reports only push-path ACKs, per account (`MessageCarrier.deliveries` for messages,
@@ -433,8 +433,8 @@ desktop of the account says its user is active.
   or body version, unknown node type; relevance is per DAG, and a forgery among them is still `REJECTED`). Such a node
   is stored, advertised and served, never folded, never chainable, and
   re-judged after an upgrade. Content the fold never reads stays `VERIFIED` and chainable as `UNREADABLE`
-  (`docs/spaces/spaces.md` §C.10).
-- A DAG node's bytes are fixed by its author (see `docs/message-storage.md` §1): a decoded `DagPayload`
+  (`docs/modules/spaces/spaces.md` §C.10).
+- A DAG node's bytes are fixed by its author (see `docs/modules/message-storage.md` §1): a decoded `DagPayload`
   remembers its received bytes, `encode()` returns them verbatim (storage, sync and relaying never re-encode),
   and author signatures are verified over `signedBytes()`, the received bytes before the signature field.
 - The sender owns a message until it decrypts on the receiver: there is no inbound hold queue; the sender's
@@ -491,7 +491,7 @@ desktop of the account says its user is active.
   is a file too. The app writes it readable by its user only. The key is never in the database, the chain or a log; the
   chain carries only the project's four public identifiers. A push target's FCM token, or its WebPush endpoint with
   the `auth` secret, lets anyone push to the device, so it is never printed.
-- E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
+- E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](modules/e2ee.md).
 
 ## 8. Feature status
 
@@ -508,12 +508,12 @@ Working:
   message windows. The desktop GUI shows reaction chips and a pinned panel, debouncing toggles to their net change.
 - Room access in every room: statuses `INVITED` and `BANNED`, the access bits `READ` / `WRITE` / `REACT` / `PIN` with
   per-room defaults, per-member extra bits and the `archived` setting, a concurrency rule in which a narrowing beats a
-  concurrent widening, and a per-bit render predicate in SQL ([`room events.md`](room%20events.md) §12,
-  [`message-storage.md`](message-storage.md) §4).
+  concurrent widening, and a per-bit render predicate in SQL ([`room events.md`](modules/room%20events.md) §12,
+  [`message-storage.md`](modules/message-storage.md) §4).
 - Spaces: a control room per space, a catalog of linked rooms, a pure desired-state function and
   a reconciler that writes the room events, invitation offers pushed point to point, and `runtime.spaces`
   (`SpaceService`); `MessagingService`, `RoomService` and `CallService` follow the effective bits ([
-  `spaces/spaces.md`](spaces/spaces.md) Module C). Custom roles with per-room bits, member management, join policy,
+  `spaces/spaces.md`](modules/spaces/spaces.md) Module C). Custom roles with per-room bits, member management, join policy,
   archive, categories, space pictures and leaving with a successor work in the GUI. An owner who loses every device
   without a recovery code leaves the space unarchivable.
 - Onboarding by invite, adding devices, recovery.
@@ -525,7 +525,7 @@ Working:
   the REQUEST/serve pull path, the receiver gap trigger and the receive engine with the file store; large files
   pull-only over WebRTC data channels
   (fetch protocol, no envelopes, no keys — DTLS plus the block list — and the receive engine shared with small files).
-- Friends and DMs ([`friends/friends.md`](friends/friends.md)): one frozen `DIRECT` room per account pair with a
+- Friends and DMs ([`friends/friends.md`](modules/friends/friends.md)): one frozen `DIRECT` room per account pair with a
   pair-derived id, minted by the first write of either side; one relation state per pair folded inside it
   (`room_relations`), served by `runtime.friends`; silent blocks on the removal machinery; the GUI places rooms into
   Main / Message requests / Blocked from the room details' content flags and the relations. The self room (§10 there)
@@ -537,16 +537,16 @@ Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.
 
 - Editing and deleting messages: the menu entries only say that they are coming.
 - GUI file actions on iOS (open, save, pick): the desktop and Android have them ([
-  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md) §3.6); iOS's throw (mobile plan Phase 12). No mobile
+  `gui/11-files-and-embeds.md`](modules/gui/11-files-and-embeds.md) §3.6); iOS's throw (mobile plan Phase 12). No mobile
   device has a drop target.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
-- Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
+- Audio/video media: designed in [`av/design.md`](modules/av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
   `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
   indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
   `screenShare` capabilities (on). On webrtc-java 1.0.2 they also have per-user and stream volume, a stream
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
-  activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
+  activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
   calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
   iOS media is not built, so its call UI is knowingly inert until it is.
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
@@ -560,7 +560,7 @@ Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.
   reboot or an update). Only the push mode registers for push. Phones don't relay for others unless their user turns it
   on. The shell adapts to the window's width class: on a phone a top bar, bottom navigation, a drawer for the rail,
   sheets, and the chat as a pushed screen with system back (Esc on the desktop); on a narrow tablet the rail beside one
-  pane ([`gui/02`](gui/02-layout-and-adaptive.md) §2–3). On touch a long-press opens a message's actions as a sheet, the
+  pane ([`gui/02`](modules/gui/02-layout-and-adaptive.md) §2–3). On touch a long-press opens a message's actions as a sheet, the
   composer has a send button and stays above the soft keyboard, and the emoji picker is a sheet on a phone. Files are
   picked, opened and saved through the system's picker, viewers and save dialog, and come in from other apps' share
   sheets; on touch a long-press on an attachment offers Open and Save a copy, and a tap shows a playing video's
@@ -573,10 +573,10 @@ Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.
   sets the release version. The iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types,
   fold, senders, the router's wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No
   wake has been delivered on a real phone yet. The redesign of December 2026 is built
-  ([`mobile/push-notifications.md`](mobile/push-notifications.md)), but for the setup flow that joins another member's
+  ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md)), but for the setup flow that joins another member's
   Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what
-  is left are in the single [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
-- Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
+  is left are in the single [`mobile/plan.md`](modules/mobile/plan.md) (Android first; iOS outlined).
+- Headless relay ([`headless/plan.md`](modules/headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
   account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get
   only the global chain and relay copies (device roles and audiences, §6); relayed messages are held to the pledge
@@ -584,7 +584,7 @@ Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.
   three settings under Services); new WebRTC sessions use the offered servers after the configured ones. It ships as
   `.deb`/`.rpm` packages that update themselves by a timer, and as a container image (also the base of a Home
   Assistant add-on); measurements on constrained hardware are in the plan.
-- Updates ([`updates.md`](updates.md)): the core reads the release feed over Tor (`OrchestratorRuntime.updates`); dnf
+- Updates ([`updates.md`](modules/updates.md)): the core reads the release feed over Tor (`OrchestratorRuntime.updates`); dnf
   updates the Fedora desktop, the app runs the Windows MSI itself, macOS and Android only show a notice. Not yet
   checked on Windows, arm64 or with a real release.
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
@@ -602,7 +602,7 @@ Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.
 4. **Wire it in the composition root**, with constructor-injected interfaces.
 5. **Wire types go in `protocol`.** A new envelope or payload gets a codec with round-trip tests and an
    observability profile if it adds routing metadata. A DAG body layout change is a new body
-   version with its decoder kept (`docs/message-storage.md` §2).
+   version with its decoder kept (`docs/modules/message-storage.md` §2).
 6. **Respect the delivery contract** (§6): never ACK before handling, never NACK a `DEFER`, never delete on an
    unknown reason.
 7. **No extensions on our own types.** Behaviour of a type defined here is a member of that type, or a plain

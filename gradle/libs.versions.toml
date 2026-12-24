@@ -55,7 +55,7 @@ jnativehook = "2.2.2"
 qrcodeKotlin = "4.5.0"
 # QR decoding for the Android scanner and the JVM invite test (Apache-2.0).
 zxing = "3.5.3"
-# Push wakes (docs/mobile/push-notifications.md). FCM in the play flavor only, without the Google Services plugin:
+# Push wakes (docs/modules/mobile/push-notifications.md). FCM in the play flavor only, without the Google Services plugin:
 # Firebase is initialized at run time from a gateway's public identifiers. Its POM declares Play services' tasks and
 # basement runtime-only, so the two the app calls (the token's Task, the availability check) are named here at the
 # versions firebase-messaging asks for.

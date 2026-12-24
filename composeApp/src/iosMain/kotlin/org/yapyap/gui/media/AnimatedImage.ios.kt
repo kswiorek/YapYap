@@ -7,7 +7,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import org.yapyap.orchestrator.file.FileSource
 
-/** Coil on iOS draws the first frame only; the iOS GUI is a stub (docs/gui/11-files-and-embeds.md §1). */
+/** Coil on iOS draws the first frame only; the iOS GUI is a stub (docs/modules/gui/11-files-and-embeds.md §1). */
 @Composable
 actual fun AnimatedImage(
     source: FileSource,

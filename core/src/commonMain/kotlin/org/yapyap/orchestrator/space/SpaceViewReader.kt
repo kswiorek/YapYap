@@ -36,7 +36,7 @@ internal class SpaceViewReader(
         )
     }
 
-    /** The rooms that belong to [control]'s space by the link rule (docs/spaces/spaces.md §C.1). */
+    /** The rooms that belong to [control]'s space by the link rule (docs/modules/spaces/spaces.md §C.1). */
     suspend fun linkedRooms(control: ControlView): List<RoomView> {
         val rooms = roomRepository.roomsOfSpace(control.spaceId)
         val members = roomRepository.memberStatusesOfRooms(rooms.map { it.roomId })

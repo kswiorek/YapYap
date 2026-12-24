@@ -63,7 +63,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     )
 }
 
-/** The STUN/TURN servers the network's devices offer (docs/headless/plan.md §9.2), whose they are. */
+/** The STUN/TURN servers the network's devices offer (docs/modules/headless/plan.md §9.2), whose they are. */
 @Composable
 private fun OfferedIceServers(runtime: OrchestratorRuntime) {
     val colors = yapColors

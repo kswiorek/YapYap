@@ -9,7 +9,7 @@ import org.yapyap.protocol.RoomMemberStatus;
 import org.yapyap.protocol.RoomType;
 import org.yapyap.protocol.MessageId;
 
--- space_id is the genesis claim (docs/spaces/spaces.md R14), checked at read by the link rule: no FK.
+-- space_id is the genesis claim (docs/modules/spaces/spaces.md R14), checked at read by the link rule: no FK.
 -- default_bits / join_policy / archived / settings_cause_node_id are the fold-committed settings
 -- (default_bits is an AccessBit mask, 6 = WRITE | REACT).
 CREATE TABLE rooms (
@@ -29,7 +29,7 @@ CREATE TABLE room_members (
     role TEXT AS RoomMemberRole NOT NULL,
     status TEXT AS RoomMemberStatus NOT NULL,
     -- The READ boundary: the node that ended the account's read access (bounded sync serve +
-    -- ping-contradiction re-push + the removal-boundary display policy, docs/room events.md §3/§6).
+    -- ping-contradiction re-push + the removal-boundary display policy, docs/modules/room events.md §3/§6).
     -- Always set on REMOVED, optional on BANNED/INVITED, null on ACTIVE rows and on GLOBAL rows
     -- (no room-DAG removal exists there).
     removal_node_id TEXT AS MessageId,
@@ -56,7 +56,7 @@ CREATE TABLE room_access_boundaries (
     PRIMARY KEY (room_id, account_id, bit)
 );
 
--- A DIRECT room's base relation (docs/friends/friends.md §4.2), one row per DM, written by the room fold's commit.
+-- A DIRECT room's base relation (docs/modules/friends/friends.md §4.2), one row per DM, written by the room fold's commit.
 -- Blocks are not here: a blocked account is a REMOVED member row of the DM on the blocker's devices.
 -- state is a RelationState name, mapped by the room repository (the type is internal to the orchestrator).
 CREATE TABLE room_relations (
@@ -80,7 +80,7 @@ SELECT account_id, role FROM room_members WHERE room_id = ? AND status = 'ACTIVE
 
 -- GUI read: every row the fold ever committed (ACTIVE and REMOVED). The GUI reads
 -- the status for the member list and the removal banner; the render policy itself
--- lives in the message render queries (docs/room events.md §3). A missing
+-- lives in the message render queries (docs/modules/room events.md §3). A missing
 -- row means never-a-member (hidden by default); deferred rows are simply absent
 -- until the account's identity lands and the re-fold commits them.
 selectMemberStatusesForRoom:
@@ -141,7 +141,7 @@ SELECT room_id FROM rooms WHERE room_id != :globalRoomId;
 
 -- The fold commit's room row: the genesis fields plus the settings columns, a targeted update (never
 -- INSERT OR REPLACE, which would drop local-only columns); provisional UNKNOWN rows are overwritten here.
--- space_id is the genesis claim (docs/spaces/spaces.md R14).
+-- space_id is the genesis claim (docs/modules/spaces/spaces.md R14).
 updateRoomFromFold:
 UPDATE rooms
 SET name = :name,
@@ -213,7 +213,7 @@ deleteRelation:
 DELETE FROM room_relations WHERE room_id = :roomId;
 
 -- Every DM of :local with the other account's row and the pair's relation (null while NONE), in one read
--- (docs/friends/friends.md §6.4). The other account REMOVED is :local's block of it (§4.6).
+-- (docs/modules/friends/friends.md §6.4). The other account REMOVED is :local's block of it (§4.6).
 selectDirectStandings:
 SELECT other.room_id, other.account_id, other.status,
        rel.state, rel.requester_account_id, rel.requested_at, rel.cause_node_id

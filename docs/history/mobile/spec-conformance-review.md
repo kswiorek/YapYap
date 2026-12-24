@@ -1,6 +1,6 @@
 # Spec conformance review: mobile phases 1–6
 
-Range: `3ce8f9e0..274911c2` on `mobile` (3 commits, 177 files). Spec: `docs/mobile/plan.md` (status table, owner
+Range: `3ce8f9e0..274911c2` on `mobile` (3 commits, 177 files). Spec: `docs/modules/mobile/plan.md` (status table, owner
 decisions, ground rules, current state, phases 1–6 briefs and outcomes). No task directory and no review brief, so there
 is no contract file. The findings are in `docs/history/mobile/spec-findings.json`.
 
@@ -71,7 +71,7 @@ Counts: critical 0 · warning 3 · info 8.
   - add the "leave during boot without the exemption" check to the Phase 3/4 device checks.
 
 **SPEC-2: `guide.md` §5 and `gui-api.md` say `MainActivity` builds the factory, and that `YapSession` calls
-`create()` on each start** (`docs/guide.md:265`, `docs/gui-api.md:22-23`; docs)
+`create()` on each start** (`docs/guide.md:265`, `docs/modules/gui-api.md:22-23`; docs)
 
 - **Rule.** Phase 3 step 1: "`YapYapApplication` then builds the `OrchestratorFactory` too". Ground rule: same-change
   docs. guide.md is the rules-of-the-code, and a disagreement between code and doc is a bug.
@@ -101,7 +101,7 @@ do** (`.maister/docs/standards/frontend/responsive.md:44`, `:56`; docs)
   - `screens/shell/RoomMemberDialogs.kt:126` (`AddMembersDialog`), `:267` (`MemberActionDialog`) and `:377`
     (`LeaveRoomDialog`)
 
-  `docs/gui/10-windows.md` already says "The recovery key (W4) and confirm dialogs stay cards".
+  `docs/modules/gui/10-windows.md` already says "The recovery key (W4) and confirm dialogs stay cards".
 - **Fix (pick one).**
   - Move `AddMembersDialog` (a roster that wants the full height on a phone) and, if wanted, the member-action and
     leave dialogs onto `YapModal`, then list the remaining deliberate cards in the rule and the evidence (recovery
@@ -130,7 +130,7 @@ do** (`.maister/docs/standards/frontend/responsive.md:44`, `:56`; docs)
   - Let `linger()` hold whenever a start is pending or the node is not `Stopped`. Or have `runWhileOnScreen`
     re-enqueue the linger once a queued start lands while the app is off screen.
 
-**SPEC-5: "Boots, stops and resets now hold one lock" is broader than the code** (`docs/mobile/plan.md:649`;
+**SPEC-5: "Boots, stops and resets now hold one lock" is broader than the code** (`docs/modules/mobile/plan.md:649`;
 `YapSession.kt:193` `stop()`, `:206` `awaitStop()`; correctness)
 
 - `stop()` and `awaitStop()` call `orchestrator?.stop()` without `lifecycle`. `DefaultOrchestrator.stop()` returns at
@@ -140,7 +140,7 @@ do** (`.maister/docs/standards/frontend/responsive.md:44`, `:56`; docs)
 - **Fix.** Take the lock in `awaitStop()` (the caller's `SHUTDOWN_TIMEOUT` already bounds it) and in `stop()` (which
   has no callers: remove it, or lock it). Or narrow the plan's sentence to `stopNode` and resets.
 
-**SPEC-6: `docs/gui/10-windows.md` still says the keyboard inset is Phase 6** (`docs/gui/10-windows.md:56-57`; docs)
+**SPEC-6: `docs/modules/gui/10-windows.md` still says the keyboard inset is Phase 6** (`docs/modules/gui/10-windows.md:56-57`; docs)
 
 - The doc reads "the shell is padded by the system bars and the display cutout; the keyboard (`ime`) is Phase 6".
 - Phase 6 made `AppRoot` pad by `WindowInsets.safeDrawing`, which includes the IME (`App.kt`), with `adjustResize`
@@ -148,17 +148,17 @@ do** (`.maister/docs/standards/frontend/responsive.md:44`, `:56`; docs)
 - **Fix.** "As built (Phases 5–6): `AppRoot` pads by `safeDrawing` (system bars, cutout and the soft keyboard);
   `adjustResize` in the manifest."
 
-**SPEC-7: `docs/gui/07` says `NodeService` keeps the process alive whenever the node runs**
-(`docs/gui/07-implementation-plan.md:59`; docs)
+**SPEC-7: `docs/modules/gui/07` says `NodeService` keeps the process alive whenever the node runs**
+(`docs/history/gui/07-implementation-plan.md:59`; docs)
 
 - The doc reads "While the node is Running, `NodeService` (a foreground service) keeps the process alive". That is
   true only in the always-on mode since Phase 4: periodic mode runs no service (`BackgroundRunner.runWhileOnScreen`).
 - **Fix.** Add "in the always-on background mode; the periodic mode has no service and syncs through WorkManager".
 
-**SPEC-8: `docs/gui/08` gives the periodic cadence as "~15 min"** (`docs/gui/08-feature-readiness.md:121`; docs)
+**SPEC-8: `docs/modules/gui/08` gives the periodic cadence as "~15 min"** (`docs/modules/gui/08-feature-readiness.md:121`; docs)
 
 - The doc reads "periodic (WorkManager sync every ~15 min)". The plan's measurement, the setting's text and
-  `docs/gui/05-settings.md` all say every 15 to 45 minutes, less often in Doze.
+  `docs/modules/gui/05-settings.md` all say every 15 to 45 minutes, less often in Doze.
 - **Fix.** "every 15 to 45 minutes".
 
 **SPEC-9: the INDEX summaries of the vision and the roadmap are stale** (`.maister/docs/INDEX.md:35-36`, `:45-46`;
@@ -171,7 +171,7 @@ docs)
 - **Fix.** Refresh both summaries:
   - "Android core, background modes, notifications and compact/touch shell built; file pickers and calls not built;
     iOS compiles";
-  - "high: mobile version (docs/mobile/plan.md)"; medium: "re-enable desktop ProGuard".
+  - "high: mobile version (docs/modules/mobile/plan.md)"; medium: "re-enable desktop ProGuard".
 
 **SPEC-10: `guide.md` §8 lists "WebRTC data channels" as working on Android with no recorded check**
 (`docs/guide.md:435`; tests)
@@ -183,7 +183,7 @@ docs)
 - **Fix.** Either record the check (a direct link to the desktop opening on Android in a two-node run), or move
   "WebRTC data channels" from the working list to "built, checked in Phase 7".
 
-**SPEC-11: the keyring's AAD binding is claimed but not tested** (`docs/mobile/plan.md:482`;
+**SPEC-11: the keyring's AAD binding is claimed but not tested** (`docs/modules/mobile/plan.md:482`;
 `core/src/androidDeviceTest/kotlin/org/yapyap/crypto/AndroidKeystoreKeyringSessionFactoryTest.kt`; tests)
 
 - The plan says "the service and account are the AAD, so an entry copied onto another name does not open". The

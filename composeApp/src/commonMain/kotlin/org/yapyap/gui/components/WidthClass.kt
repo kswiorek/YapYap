@@ -5,7 +5,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * The window's width class (docs/gui/02-layout-and-adaptive.md §2), in the dp the app draws in (after the interface
+ * The window's width class (docs/modules/gui/02-layout-and-adaptive.md §2), in the dp the app draws in (after the interface
  * zoom). It picks the shell's layout: Compact is one pane with a drawer and a bottom navigation bar, Medium the rail
  * beside one pane, Expanded the rail, room list and chat with the side panel over the chat, Wide the same with the
  * side panel docked beside the chat.

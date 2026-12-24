@@ -77,7 +77,7 @@ internal data class AttachmentOrigin(
 )
 
 /**
- * What a room holds, for the room list (docs/friends/friends.md §5.1): a `VERIFIED` `Text` or `Call` by the local
+ * What a room holds, for the room list (docs/modules/friends/friends.md §5.1): a `VERIFIED` `Text` or `Call` by the local
  * account ([ownContent]) and by another ([othersContent]); a `VERIFIED` genesis by the local account ([ownStart]); a
  * node this version cannot read ([hasUnsupported]).
  */
@@ -178,7 +178,7 @@ internal interface MessageRepository {
     suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage>
 
     /**
-     * Renderable room page (docs/room events.md §3): the removal-boundary display
+     * Renderable room page (docs/modules/room events.md §3): the removal-boundary display
      * policy, enforced in SQL — the room's rows the
      * GUI may show (ACTIVE authors; REMOVED authors only inside their removal
      * node's ancestor closure). Hidden rows never leave the DB, so window pages
@@ -225,7 +225,7 @@ internal interface MessageRepository {
     suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId? = null): List<ThreadSummary>
 
     /**
-     * Full-text search (docs/message-storage.md §5) over the renderable messages of all chat rooms, or of
+     * Full-text search (docs/modules/message-storage.md §5) over the renderable messages of all chat rooms, or of
      * [roomId] only: [query] is what the user typed (never FTS syntax; it is cut into prefix-matched terms,
      * all of which must match), results are best match first, then newest. Same render policy as
      * [renderableMessagesInRoom]. Empty for a [query] without a term. [limit] must be in
@@ -255,7 +255,7 @@ internal interface MessageRepository {
     suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage>
 
     /**
-     * Fold input rows (docs/room events.md §4): `VERIFIED` ∧ `ancestry_complete`,
+     * Fold input rows (docs/modules/room events.md §4): `VERIFIED` ∧ `ancestry_complete`,
      * all payload types. Ancestor-closed, so the room fold builds order/closures
      * over exactly these rows.
      */
@@ -264,7 +264,7 @@ internal interface MessageRepository {
     /** True if the room holds any message at all (genesis/empty-room checks). */
     suspend fun hasMessages(roomId: RoomId): Boolean
 
-    /** True if the room holds a `VERIFIED` genesis (a `DIRECT` room may hold several, docs/friends/friends.md §3.3). */
+    /** True if the room holds a `VERIFIED` genesis (a `DIRECT` room may hold several, docs/modules/friends/friends.md §3.3). */
     suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean
 
     suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean)
@@ -848,7 +848,7 @@ internal class DefaultMessageRepository(
     }
 
     /**
-     * Re-derives one group's winner (docs/spaces/spaces.md I21): among the group's nodes that are no strict
+     * Re-derives one group's winner (docs/modules/spaces/spaces.md I21): among the group's nodes that are no strict
      * ancestor of another, the highest [MessageId]. The whole group is read every time because an incremental
      * compare could take an orphan for concurrent.
      */

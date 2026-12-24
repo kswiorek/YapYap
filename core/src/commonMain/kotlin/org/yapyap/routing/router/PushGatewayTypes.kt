@@ -2,7 +2,7 @@ package org.yapyap.routing.router
 
 import kotlin.time.Instant
 
-// This device's push gateway as the router reports it (docs/mobile/push-notifications.md §2).
+// This device's push gateway as the router reports it (docs/modules/mobile/push-notifications.md §2).
 
 /**
  * Why the push gateway's latest send wasn't accepted: the push service's answer, folded into the router's vocabulary

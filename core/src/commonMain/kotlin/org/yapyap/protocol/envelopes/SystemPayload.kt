@@ -138,7 +138,7 @@ internal sealed interface SystemPayload {
     }
 
     /**
-     * One device's place in a call (docs/av/design.md §4.1). [sentAt] is the sender's clock when it sent
+     * One device's place in a call (docs/modules/av/design.md §4.1). [sentAt] is the sender's clock when it sent
      * this: presence takes Tor or WebRTC, so one can overtake an older one, and the receiver keeps the newest by
      * comparing it with the same device's earlier ones only (no skew between devices).
      */
@@ -280,7 +280,7 @@ internal sealed interface SystemPayload {
     }
 
     /**
-     * Asks a push provider to wake [targetDeviceId] (docs/mobile/push-notifications.md §1). It names the device, never
+     * Asks a push provider to wake [targetDeviceId] (docs/modules/mobile/push-notifications.md §1). It names the device, never
      * a token, which the provider looks up on the chain, and doesn't say what for. The ACK means the push service
      * accepted the push; `DECLINED` and `UNAVAILABLE` send the asker on to another provider.
      *
@@ -335,7 +335,7 @@ internal sealed interface SystemPayload {
     }
 
     /**
-     * What a device tells the account's other devices of itself (docs/mobile/push-notifications.md §5.2), and nobody
+     * What a device tells the account's other devices of itself (docs/modules/mobile/push-notifications.md §5.2), and nobody
      * else: whether its user is [active] there and it takes care of their alerts, and the rooms whose call, still
      * young enough to ring, its user declined or left. It is the whole state, so each one replaces the last.
      */

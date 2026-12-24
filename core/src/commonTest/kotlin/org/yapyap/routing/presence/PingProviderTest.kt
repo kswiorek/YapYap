@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
- * Ping threading (docs/room events.md §6): the sender account is resolved in
+ * Ping threading (docs/modules/room events.md §6): the sender account is resolved in
  * the routing layer and the flow stays account-level, both ways — frontiers
  * are asked for per account and received ones go up per account. What they
  * mean (sync, reopening declined syncs, removal re-push) is the orchestrator's

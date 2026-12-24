@@ -1,6 +1,6 @@
 ## GUI Boundary
 
-How the Compose GUI consumes the core. This file derives from docs/gui-api.md (the authoritative GUI API contract),
+How the Compose GUI consumes the core. This file derives from docs/modules/gui-api.md (the authoritative GUI API contract),
 corroborated by the enforcing tests (`composeApp/src/jvmTest/kotlin/org/yapyap/GuiApiBoundaryTest.kt`,
 `core/src/jvmTest/kotlin/org/yapyap/PublicApiSurfaceTest.kt`) and the build configuration. The structural counterpart is
 the module layering: `:composeApp` depends on `:core` (via `implementation(project(":core"))`); `:core` declares
@@ -98,7 +98,7 @@ wording, how long a hint stays, when to give up on it. New core state that only 
 setting follows the same line: it belongs in the core's config only if it changes what the core sends, stores or does,
 and otherwise in `UiPreferences`.
 
-Sources: owner decision, 2026-12-21 (`docs/mobile/push-notifications.md` D29, D33).
+Sources: owner decision, 2026-12-21 (`docs/modules/mobile/push-notifications.md` D29, D33).
 Evidence:
 
 - "Loading new messages": the core lists the rooms with pending syncs; the GUI owns the line and its 2-minute limit.

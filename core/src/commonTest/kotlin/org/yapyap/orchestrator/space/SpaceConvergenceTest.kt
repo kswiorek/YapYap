@@ -55,7 +55,7 @@ private class SimNode(
 private class PassResult(val writes: Int, val waiting: Int)
 
 /**
- * One deterministic world (docs/spaces/plan-C.md C1.10): every account runs a device holding its own copy of the
+ * One deterministic world (docs/history/spaces/plan-C.md C1.10): every account runs a device holding its own copy of the
  * control DAG and of each room DAG. Random admin and member actions hit the control room, deliveries are random,
  * and a device's reconcile pass may crash before writing. After full delivery the devices reconcile until a round
  * writes nothing; then every linked room must match the desired state of the shared control state.

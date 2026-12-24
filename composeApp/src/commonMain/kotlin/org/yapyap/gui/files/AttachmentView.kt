@@ -79,7 +79,7 @@ val InlineImageMaxWidth = 400.dp
 val InlineImageMaxHeight = 300.dp
 
 
-/** One attachment of a message, drawn from what this device has of the file (docs/gui/11-files-and-embeds.md §3). */
+/** One attachment of a message, drawn from what this device has of the file (docs/modules/gui/11-files-and-embeds.md §3). */
 @Composable
 fun AttachmentView(
     attachment: MessageAttachment,

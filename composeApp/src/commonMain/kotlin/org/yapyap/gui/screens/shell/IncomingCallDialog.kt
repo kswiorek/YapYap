@@ -39,7 +39,7 @@ import yapyap.composeapp.generated.resources.call_incoming_from
 import yapyap.composeapp.generated.resources.call_incoming_title
 
 /**
- * A call ringing on this device (docs/av/design.md §5): accept joins it, decline (or Esc) stops it ringing
+ * A call ringing on this device (docs/modules/av/design.md §5): accept joins it, decline (or Esc) stops it ringing
  * here only. The caller's avatar pulses while it rings.
  */
 @Composable

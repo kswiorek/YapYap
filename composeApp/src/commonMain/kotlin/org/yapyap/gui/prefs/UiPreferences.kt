@@ -58,7 +58,7 @@ data class UiPreferences(
     val seenFriendRequests: Map<String, Long> = emptyMap(),
     /**
      * Days after the local account declines an account's request that a further request of that account is held back
-     * (docs/friends/friends.md §4.4); it shows once they have passed.
+     * (docs/modules/friends/friends.md §4.4); it shows once they have passed.
      */
     val friendRequestCooldownDays: Int = 30,
     val schemaVersion: Int = CURRENT_SCHEMA,
@@ -202,7 +202,7 @@ enum class RingHere {
 enum class BackgroundMode {
     /**
      * As [PERIODIC], and a push from the network wakes the node to sync when a message or a call waits for it
-     * (docs/mobile/push-notifications.md). Until a push gateway or a UnifiedPush distributor is there to register
+     * (docs/modules/mobile/push-notifications.md). Until a push gateway or a UnifiedPush distributor is there to register
      * with, only the periodic sync wakes it.
      */
     @SerialName("push")
@@ -218,7 +218,7 @@ enum class BackgroundMode {
 }
 
 /**
- * How this device asks to be woken by push (docs/mobile/push-notifications.md); only Android registers for push.
+ * How this device asks to be woken by push (docs/modules/mobile/push-notifications.md); only Android registers for push.
  *
  * @property preferredProjectId the Firebase project the user picked, used for FCM while any device offers it; null
  *   lets the app choose.
@@ -326,7 +326,7 @@ enum class InputMode {
 }
 
 /**
- * Call audio settings (docs/av/design.md §12.4.6): saved here, handed to the core at start and on every change.
+ * Call audio settings (docs/modules/av/design.md §12.4.6): saved here, handed to the core at start and on every change.
  * Device ids are `MediaDeviceId.value`; null follows the system default.
  */
 @Serializable
@@ -358,11 +358,11 @@ data class VoicePrefs(
     val cameraQuality: CameraQuality = CameraQuality.HD,
     /** The desktop sound a screen share carries: none, everything but YapYap, or the one app picked in the share dialog. */
     val streamAudio: StreamAudio = StreamAudio.ALL_EXCEPT_YAPYAP,
-    /** The default size of a screen share, used unless the share dialog picks another (docs/av/design.md §9). */
+    /** The default size of a screen share, used unless the share dialog picks another (docs/modules/av/design.md §9). */
     val streamResolution: StreamResolution = StreamResolution.P1080,
     /** The default frame rate of a screen share, used unless the share dialog picks another. */
     val streamFrameRate: StreamFrameRate = StreamFrameRate.FPS_30,
-    /** The codec preferred for camera video; AUTO is the GPU's (docs/av/design.md §12.4.11). */
+    /** The codec preferred for camera video; AUTO is the GPU's (docs/modules/av/design.md §12.4.11). */
     val cameraCodec: CodecChoice = CodecChoice.AUTO,
     /** The codec preferred for screen shares; AUTO is the GPU's. */
     val screenCodec: CodecChoice = CodecChoice.AUTO,

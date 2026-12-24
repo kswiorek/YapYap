@@ -1,5 +1,5 @@
 # Reads GitHub's list of releases and writes the newest complete one as {version, tag, feed, packages}, or null.
-# `feed` is the site's release.json (docs/updates.md §4.1; the app's ReleaseFeed.kt reads it), `packages` the files the
+# `feed` is the site's release.json (docs/modules/updates.md §4.1; the app's ReleaseFeed.kt reads it), `packages` the files the
 # package repositories list. Complete means that every asset below is uploaded: the release workflows finish at
 # different times, and none of a half-uploaded release may be offered. A tag with a suffix (v1.2.3-beta) is never
 # offered.

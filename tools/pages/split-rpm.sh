@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Splits the release's desktop RPM into the packages the dnf repository offers, so that an update downloads only what
-# changed (docs/updates.md §4.2): yapyap, and the yapyap-libs and yapyap-runtime it needs, which keep their version
+# changed (docs/modules/updates.md §4.2): yapyap, and the yapyap-libs and yapyap-runtime it needs, which keep their version
 # for as long as their content stays the same.
 # usage: split-rpm.sh <full rpm> <url of the live repository> <repository folder>
 # Writes the packages and packages.json into the folder. packages.json lists, newest first, the releases in the

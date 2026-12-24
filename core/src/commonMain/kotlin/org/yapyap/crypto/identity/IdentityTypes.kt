@@ -17,7 +17,7 @@ internal data class LocalSignedPreKey(
 }
 
 /**
- * Lifecycle of a stored signed prekey (docs/e2ee.md "SPK rotation"). Only this device's own rows
+ * Lifecycle of a stored signed prekey (docs/modules/e2ee.md "SPK rotation"). Only this device's own rows
  * move through all three; a peer's row is only ever [ACTIVE] (replaced when the peer rotates).
  */
 public enum class SignedPreKeyStatus {

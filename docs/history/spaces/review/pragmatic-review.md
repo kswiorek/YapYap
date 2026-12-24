@@ -7,7 +7,7 @@
 
 **Inputs read:**
 - Project scale: `.maister/docs/project/vision.md` (pre-release v0.0.6, 20–40-person trusted network), `.maister/docs/standards/global/minimal-implementation.md`.
-- Design: `docs/spaces/spaces.md`; GUI contract: `docs/gui-api.md`.
+- Design: `docs/modules/spaces/spaces.md`; GUI contract: `docs/modules/gui-api.md`.
 - **Previous review:** `docs/history/spaces/review/pragmatic-review.md` (2026-12-15).
 - **Cleanup/response notes:** `docs/history/spaces/review/cleanup.md` (agreed plan and "done" notes).
 - Current source under `core/src/commonMain`, `composeApp/src/commonMain`.
@@ -72,7 +72,7 @@ Sources: prior findings in `docs/history/spaces/review/pragmatic-review.md`; res
 | Prior item | Cleanup handling | Current-tree verification |
 |---|---|---|
 | **C1** Join-history gap-row backup | Decision 1: `joinRoom` in `SpaceJoins.kt` publishes `MemberJoin`, then calls `SyncCoordinator.requestFrontierSync`; `publishControlJoin` folded into `publishMemberJoin`; `firstAttemptAt` removed. Explicitly notes grace timing / two-device convergence tests are not added (follow-up gaps section explains why (b) is skipped). | `SpaceJoins.kt:22-33`; `RoomEventProjector.kt:390-406`; no `requestJoinSync`/`firstAttemptAt` callers left in orchestrator sync (`DefaultSyncCoordinator.kt:314` uses grace). Backup path exists. |
-| **H1** Two overlapping room models / five GUI merge sites | Decision 4: `RoomDetails` gains `spaceId` + effective `archived`; `SpaceRoomView` reduced to id + metadata; `defaultRoleBits` deleted; GUI reads one `RoomsController.items` stream; `docs/gui-api.md` updated for `rooms`/`spaces`. Residual: `RoomsController` still rebuilds per incoming message, explicitly called "the next step". | `RoomServiceTypes.kt:21-34`; `SpaceServiceTypes.kt:62-70`; `RoomsController.kt:102-156`; `TaskbarBadgeController.kt:15-23`; `MessageNotifier.kt:77-82` filters the unified list. |
+| **H1** Two overlapping room models / five GUI merge sites | Decision 4: `RoomDetails` gains `spaceId` + effective `archived`; `SpaceRoomView` reduced to id + metadata; `defaultRoleBits` deleted; GUI reads one `RoomsController.items` stream; `docs/modules/gui-api.md` updated for `rooms`/`spaces`. Residual: `RoomsController` still rebuilds per incoming message, explicitly called "the next step". | `RoomServiceTypes.kt:21-34`; `SpaceServiceTypes.kt:62-70`; `RoomsController.kt:102-156`; `TaskbarBadgeController.kt:15-23`; `MessageNotifier.kt:77-82` filters the unified list. |
 | **H2** Room capabilities scattered (`isControlRoom`, `holdsCalls`, typing bug) | Decision 5: control-room folder gives `READ` only; one `contentRefusal(roomId, account, bit)`; `RoomPolicy` replaces link checks; all `RoomService` membership mutators refuse space rooms; tests added per cleanup. | `RoomFold.kt:695-704`; `DefaultMessagingService.kt:246,295,632-645`; `RoomPolicy.kt:14-21`; `DefaultRoomService.kt:160-237`. |
 | **H3** `DefaultRoomHistoryPush` duplicated fold membership semantics | Decision 6: fold records `MemberAdmission`; `MemberAdded` carries `admission` + `previousRemovalNodeId`; history push uses them and SQL closure; `traceMembership`/private `closureOf` deleted. | `RoomFoldTypes.kt:59-64`; `RoomEventProjector.kt:88-93,823-827`; `DefaultRoomHistoryPush.kt:66-88` uses admission and `findAncestorClosure`. |
 | **M1** Duplicated `GRANTABLE_BITS` / room-creation policy | Decision 9 + mechanical M4: `AccessBit.GRANTABLE` is one set; `desiredNewRoom` feeds `createLinkedRoom`; `DefaultRoomService.createRoom` not shared, explicitly explained ("does not fall out naturally"). | `SpaceDesiredState.kt:57-112`; `DefaultSpaceService.kt:279-286`; `SpaceDraft.kt:112`; `CreateSpaceRoomDialog.kt:100`; `SpaceDesiredState.kt:86,108`. |
@@ -330,9 +330,9 @@ Severity reflects pragmatic impact (duplication, special paths, DX), not securit
 
 `SpaceTypes.kt:26,35` both scan `members.values.firstOrNull { it.role == OWNER }`; a shared helper or `owner` field on retrieval is enough. `DefaultSpaceReconciler.kt:174-188` (`isStale`) and `234-264` (`execute`) each match all `RoomCorrection` subclasses to extract target/cause; adding `val target: AccountId?`/`val key` to `RoomCorrection` (`SpaceTypes.kt:65-119`) would remove a 12-branch duplication and make a new correction type fail in one place instead of two. Low.
 
-#### L-6. Stale `docs/gui-api.md` reference to removed `SpaceRoomView.accessBits`
+#### L-6. Stale `docs/modules/gui-api.md` reference to removed `SpaceRoomView.accessBits`
 
-`docs/gui-api.md:94` still says: "Access follows the effective bits (`RoomDetails.accessBits`, `SpaceRoomView.accessBits`)". Cleanup Decision 4 removed all `SpaceRoomView` fields except `roomId` and `metadata` (`SpaceServiceTypes.kt:62-70`), and updated `docs/gui-api.md:97` for `spaces`, but missed this line in the `messaging` row. Fix the doc line; also note `SpaceMetadataKeys` still duplicates core `MetadataBounds` key strings (`"name"`, and icon/banner keys) because core is internal (cleanup explains the arrangement, so this is only a consistency nit).
+`docs/modules/gui-api.md:94` still says: "Access follows the effective bits (`RoomDetails.accessBits`, `SpaceRoomView.accessBits`)". Cleanup Decision 4 removed all `SpaceRoomView` fields except `roomId` and `metadata` (`SpaceServiceTypes.kt:62-70`), and updated `docs/modules/gui-api.md:97` for `spaces`, but missed this line in the `messaging` row. Fix the doc line; also note `SpaceMetadataKeys` still duplicates core `MetadataBounds` key strings (`"name"`, and icon/banner keys) because core is internal (cleanup explains the arrangement, so this is only a consistency nit).
 
 ---
 
@@ -361,7 +361,7 @@ Severity reflects pragmatic impact (duplication, special paths, DX), not securit
   - Decision 9 See-gate is documented in `spaces.md` §C.7 (`623-628`) and implemented as GUI clearing; matches.
   - Decision 10 link rule/former-owner rationale is recorded; matches `SpaceDesiredState.linkedRooms:24-33` and `RoomFold.onHandover`.
   - Decision 11 forged causes: `requestCause` gone; reconciler no longer files sync rows for causes; matches.
-  - **Mismatch:** `docs/gui-api.md:94` still mentions removed `SpaceRoomView.accessBits` (see §L-6), and `cleanup.md` Decision 1's "one candidate rule" / Decision 7's "Not done: nothing" / read-fan-out claims describe more than the tree delivers (§3.4).
+  - **Mismatch:** `docs/modules/gui-api.md:94` still mentions removed `SpaceRoomView.accessBits` (see §L-6), and `cleanup.md` Decision 1's "one candidate rule" / Decision 7's "Not done: nothing" / read-fan-out claims describe more than the tree delivers (§3.4).
 - **Threat model / admin authority (code-review H1 context):** scoped metadata PKs are in place; hot-media pull is entitlement-filtered (`FilePullCoordinator.kt:195-206`); `FilePullCoordinator` behavior aligns with `spaces.md` A5. No new requirement gaps found in this pragmatic pass.
 
 ---
@@ -386,7 +386,7 @@ Severity reflects pragmatic impact (duplication, special paths, DX), not securit
 | See-gating bit clearing | `CreateSpaceRoomDialog.toggled` (97-102) vs `SpaceDraft.withBit`/`clearedWhereUnseen` (100-114) | See M-5 |
 | Metadata key constants | Core `MetadataBounds` (`MetadataEntries.kt:18-27`) vs GUI `SpaceMetadataKeys` (4-13) + `SpaceRoles` COLOUR/HOIST/ORDER alias (13-19) | Cleanup explicitly notes core is internal; low residual (remove alias/group keys) |
 | Room owner lookup | `ControlView.owner`/`RoomView.owner` (`SpaceTypes.kt:26,35`); `RoomCorrection` mapping in reconciler `isStale`/`execute` (174-188, 234-264) | Low; see L-5 |
-| Stale doc reference | `docs/gui-api.md:94` `SpaceRoomView.accessBits` (field removed) | Fix doc; see L-6 |
+| Stale doc reference | `docs/modules/gui-api.md:94` `SpaceRoomView.accessBits` (field removed) | Fix doc; see L-6 |
 
 **Dead / unused code check:**
 - Prior M10 dead items are gone from production: no `spacesLinking`, `deleteOffersOf`, `boundariesOf` repository method, `defaultRoleBits`, `requestJoinSync`, `firstAttemptAt` parameter, `traceMembership`, `shareOffer` re-read, `SpaceRoomView.archived`.
@@ -466,7 +466,7 @@ Severity reflects pragmatic impact (duplication, special paths, DX), not securit
 | Prior finding silent omissions | 1 wrapper + 2 unexplained partials (H4 cross-service, M11 acceptOffer) | 0 (each fixed or rationale recorded) |
 | Prior findings fully addressed | 16 of 22 | 22 of 22 (or explicitly decided) |
 
-**Effort summary:** Priority 1 ~0.5–1 day incl. wiring/tests; Priority 2 ~0.5 day incl. read-count guard; Priority 3 ~0.5–1 day incl. focused tests. Quick wins (remove wrapper, fix `acceptOffer` candidate expression if not folded into Priority 1, fix `DefaultSpaceReconciler.start` loop, fix `docs/gui-api.md:94`) each under 30 minutes.
+**Effort summary:** Priority 1 ~0.5–1 day incl. wiring/tests; Priority 2 ~0.5 day incl. read-count guard; Priority 3 ~0.5–1 day incl. focused tests. Quick wins (remove wrapper, fix `acceptOffer` candidate expression if not folded into Priority 1, fix `DefaultSpaceReconciler.start` loop, fix `docs/modules/gui-api.md:94`) each under 30 minutes.
 
 ---
 
@@ -476,6 +476,6 @@ The spaces cleanup was substantive and mostly successful: the critical join back
 
 1. **Remove the last convention-only special path** by making join publication own its frontier-sync backup and candidate rule (`RoomEventProjector.publishMemberJoin` + one `SpaceJoins` object), and delete the remaining forwarding wrapper (`DefaultSpaceReconciler.kt:340-341`) that the previous review flagged twice but `cleanup.md` never mentions.
 2. **Finish the read/name generalization** so `DefaultSpaceService` and `DefaultRoomService` share one space-room metadata helper, `DefaultSpaceReconciler.start` uses `controlRoomIds()`, and add the read-count guard test the prior M6 asked for (or record why it is deferred).
-3. **Collapse the remaining duplicated orchestration** (auth/result helpers + `DefaultRoomService.publish` guard; image import/publish/refuse mapping between `SpaceService.setSpaceMedia` and `AccountService.updateProfile`; GUI account pickers/person rows/See-clearing) and reconcile the two small documentation/cleanup-claim gaps (`docs/gui-api.md:94` `SpaceRoomView.accessBits`; `cleanup.md`'s "one candidate rule"/"Not done: nothing" wording).
+3. **Collapse the remaining duplicated orchestration** (auth/result helpers + `DefaultRoomService.publish` guard; image import/publish/refuse mapping between `SpaceService.setSpaceMedia` and `AccountService.updateProfile`; GUI account pickers/person rows/See-clearing) and reconcile the two small documentation/cleanup-claim gaps (`docs/modules/gui-api.md:94` `SpaceRoomView.accessBits`; `cleanup.md`'s "one candidate rule"/"Not done: nothing" wording).
 
 No correctness-critical issue was found in this pragmatic pass beyond the pre-existing compaction risks the cleanup addressed; the priorities above are about removing the remaining "glued-on" paths and making the cleanup claims true in the tree.

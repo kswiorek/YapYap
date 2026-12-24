@@ -1,4 +1,4 @@
-# The headless relay under systemd (docs/headless/plan.md §10). The yapyap-relay package installs, enables and starts
+# The headless relay under systemd (docs/modules/headless/plan.md §10). The yapyap-relay package installs, enables and starts
 # it; `sudo -u yapyap yapyap-relay invite` then prints the onboarding QR.
 [Unit]
 Description=YapYap headless relay

@@ -1,6 +1,6 @@
 # E2EE key lifecycle — implementation plan
 
-Implements the [key lifecycle design](../../e2ee.md#key-lifecycle-design-2026-12-01) in `e2ee.md`: forget banned
+Implements the [key lifecycle design](../../modules/e2ee.md#key-lifecycle-design-2026-12-01) in `e2ee.md`: forget banned
 peers, collapse sessions to one lane per peer, rotate signed prekeys (SPKs) through the global chain, and reserve
 one-time prekeys (OPKs) for the next session's 4-DH handshake.
 

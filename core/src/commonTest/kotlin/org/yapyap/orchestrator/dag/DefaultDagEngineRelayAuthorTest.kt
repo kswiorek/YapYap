@@ -23,7 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** A relay never authors room content (docs/headless/plan.md §5): its room nodes are rejected, GLOBAL is not judged. */
+/** A relay never authors room content (docs/modules/headless/plan.md §5): its room nodes are rejected, GLOBAL is not judged. */
 class DefaultDagEngineRelayAuthorTest {
     private val crypto = DefaultCryptoProvider()
     private val local = AccountId("local")

@@ -33,7 +33,7 @@ import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 
 /**
- * The mic test's loopback call (docs/av/design.md §12.4.9): [sender] sends the microphone [source] to [receiver],
+ * The mic test's loopback call (docs/modules/av/design.md §12.4.9): [sender] sends the microphone [source] to [receiver],
  * both throwaway connections on the media engine, connected in-process with no ICE servers. The received
  * stream is registered with [media] like a call's, so the audio module plays it once enabled ([setPlayback])
  * and a playout device switch sees it. [level] comes from [sender]'s media-source statistics.

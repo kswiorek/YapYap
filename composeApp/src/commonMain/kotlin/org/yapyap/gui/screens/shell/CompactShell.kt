@@ -217,7 +217,7 @@ fun CompactNavBar(
 }
 
 /**
- * The rail as a drawer from the left edge (the Compact shell, docs/gui/02-layout-and-adaptive.md §2): the same
+ * The rail as a drawer from the left edge (the Compact shell, docs/modules/gui/02-layout-and-adaptive.md §2): the same
  * destinations and actions as [Rail], labelled, with the [spaces] in the [rail]'s order and its folders; a long-press
  * sheet moves a space or folder up and down. A pick, a scrim tap, Esc or a back event closes it.
  */

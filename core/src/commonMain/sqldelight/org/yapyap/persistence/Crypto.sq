@@ -140,7 +140,7 @@ DELETE FROM crypto_session_generations
 WHERE peer_device_id = ?;
 
 -- This device's one-time prekeys, each reserved for one peer device's next 4-DH handshake to us
--- (docs/e2ee.md "One-time prekeys"): at most one RESERVED per peer. CONSUMED rows exist only
+-- (docs/modules/e2ee.md "One-time prekeys"): at most one RESERVED per peer. CONSUMED rows exist only
 -- between the bootstrap that used the key and the keyring delete that follows it. Private halves
 -- live in the keyring.
 CREATE TABLE one_time_prekeys (

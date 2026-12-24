@@ -31,7 +31,7 @@ import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-/** The engine's `DIRECT` rules (docs/friends/friends.md §3.3, §3.5): the genesis shape, outsiders, the mint. */
+/** The engine's `DIRECT` rules (docs/modules/friends/friends.md §3.3, §3.5): the genesis shape, outsiders, the mint. */
 class DefaultDagEngineDirectTest {
     private val crypto = DefaultCryptoProvider()
     private val local = AccountId("local")

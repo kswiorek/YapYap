@@ -47,7 +47,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
- * FILE inbound dispatch (docs/envelope-redesign.md §5): OFFER admission, CHUNK checks and their
+ * FILE inbound dispatch (docs/modules/envelope-redesign.md §5): OFFER admission, CHUNK checks and their
  * sinks, ACK/CANCEL/COMPLETE routing, and REQUEST refusal — all over the real target side,
  * engine and seal registry, with passthrough protections and in-memory stores.
  */

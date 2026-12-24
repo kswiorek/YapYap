@@ -5,7 +5,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.identity.OneTimePreKeyId
 
 /**
- * The latest one-time prekey each peer device reserved for us (docs/e2ee.md "One-time prekeys"),
+ * The latest one-time prekey each peer device reserved for us (docs/modules/e2ee.md "One-time prekeys"),
  * kept apart from the session rows so it survives session pruning. Used once, by our next session
  * bootstrap to that peer; the record stays afterwards, marked taken, so copies of the same offer
  * still in flight are recognised.

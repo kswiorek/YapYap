@@ -17,7 +17,7 @@ internal fun perConnectionBitrate(encoding: SenderEncoding, connections: Int, mi
 }
 
 /**
- * Applies [encoding] to [sender] of [connection] (docs/av/design.md §9): the first encoding's max bitrate
+ * Applies [encoding] to [sender] of [connection] (docs/modules/av/design.md §9): the first encoding's max bitrate
  * [maxBitrateBps] and frame rate, and the degradation preference. With [preferCodecs], also the codec preferences
  * of its transceiver; call that only right after the track is added, before negotiation. Failures throw; the
  * caller logs them.

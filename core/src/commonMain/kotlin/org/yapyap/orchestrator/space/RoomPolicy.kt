@@ -1,7 +1,7 @@
 package org.yapyap.orchestrator.space
 
 /**
- * What a room's place in the space model decides for the services (docs/spaces/spaces.md §C.1, §C.3): whether it is a
+ * What a room's place in the space model decides for the services (docs/modules/spaces/spaces.md §C.1, §C.3): whether it is a
  * space's control room, whether the link rule ties it to a space, and which of those make it a standalone chat or a
  * call room. Read once per question by [SpaceViewReader.policyOf].
  *

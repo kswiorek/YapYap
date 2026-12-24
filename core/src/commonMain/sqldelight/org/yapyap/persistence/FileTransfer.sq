@@ -4,7 +4,7 @@ import org.yapyap.protocol.ContentId;
 import org.yapyap.protocol.PeerId;
 import org.yapyap.protocol.TransferId;
 
--- Every transfer this device sends (docs/envelope-redesign.md §5.3): one hop of one seal's chunks
+-- Every transfer this device sends (docs/modules/envelope-redesign.md §5.3): one hop of one seal's chunks
 -- to [peer]. Ours carry a seal we hold (file_seals); a relay forward names the incoming hop whose
 -- stored ciphertext it sends ([source_transfer_id]). Restart-recoverable from these rows plus the outbox. Status is a plain
 -- string mapped in the store.

@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Reads the engine's statistics (`WebRtc.Stats`, untyped maps named as in the W3C webrtc-stats spec) into
- * [WebRtcConnectionStats] (docs/webrtc-health.md §3). Every non-web engine runs libwebrtc, so the names match
+ * [WebRtcConnectionStats] (docs/modules/webrtc-health.md §3). Every non-web engine runs libwebrtc, so the names match
  * across platforms; the value types do not (a counter may arrive as a Long, an Int or a BigInteger), so every
  * number is read as a [Number]. A missing or malformed field reads as null (or zero for a counter), and an entry
  * of an unknown media kind is skipped: statistics are advice, never a reason to fail.

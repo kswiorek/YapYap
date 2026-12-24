@@ -1,6 +1,6 @@
 package org.yapyap.gui.screens.settings
 
-// The rows of the push settings on Android (docs/mobile/push-notifications.md §2).
+// The rows of the push settings on Android (docs/modules/mobile/push-notifications.md §2).
 
 /** A UnifiedPush distributor installed on this phone, with the name the launcher shows for it. */
 data class UnifiedPushApp(val packageName: String, val label: String)

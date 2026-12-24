@@ -24,7 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** SQL contract of `selectDirectRoomEvents` (docs/friends/friends.md §4.4) through `MessageRepository.relationWrites`. */
+/** SQL contract of `selectDirectRoomEvents` (docs/modules/friends/friends.md §4.4) through `MessageRepository.relationWrites`. */
 class MessageRelationWritesJvmTest {
 
     private var connection: DatabaseConnection? = null

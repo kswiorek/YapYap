@@ -44,7 +44,7 @@ internal data class CallFlags(
 /**
  * A media source a participant can send, and what it is in a call. Sent as its track's own id
  * ([trackId]), which the receiver reads from the remote description's `a=msid` (the received track may carry
- * another id), so it tells a camera from a screen without any extra signal (docs/av/design.md §7.3, §13.1).
+ * another id), so it tells a camera from a screen without any extra signal (docs/modules/av/design.md §7.3, §13.1).
  */
 public enum class SourceKind(internal val trackId: String) {
     MIC("mic"),
@@ -67,7 +67,7 @@ public enum class SourceKind(internal val trackId: String) {
         internal fun ofTrackId(trackId: String): SourceKind? = entries.firstOrNull { it.trackId == trackId }
 
         /**
-         * The source a received track was sent as, by its [trackId] (docs/av/design.md §7.3); audio without a
+         * The source a received track was sent as, by its [trackId] (docs/modules/av/design.md §7.3); audio without a
          * known id is the microphone, the one audio source a device sends. Null for video no kind names.
          */
         internal fun ofTrack(trackId: String, audio: Boolean): SourceKind? =

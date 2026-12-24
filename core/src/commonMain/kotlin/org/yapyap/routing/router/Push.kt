@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 
-/** Waking phones by push, as the orchestrator uses it (docs/mobile/push-notifications.md §1, §2). */
+/** Waking phones by push, as the orchestrator uses it (docs/modules/mobile/push-notifications.md §1, §2). */
 internal interface Push {
     /**
      * Gets the account's phones woken for [messages], which this device received and its user is not here to see.

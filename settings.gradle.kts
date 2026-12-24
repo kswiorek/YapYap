@@ -61,7 +61,7 @@ val enableAndroid = providers.gradleProperty("enableAndroid")
     .get()
 gradle.extra["enableAndroid"] = enableAndroid
 
-// The version this build is: 1.2.3, or 1.2.3-beta4 for a beta of it (docs/updates.md §4.1). Its two parts are for the
+// The version this build is: 1.2.3, or 1.2.3-beta4 for a beta of it (docs/modules/updates.md §4.1). Its two parts are for the
 // packages whose format takes numbers only, which must rank a beta below its release: the numbers, and a build number of
 // the beta's own, or 99 for the release.
 val appVersion = providers.gradleProperty("appVersion").get()

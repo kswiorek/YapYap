@@ -41,7 +41,7 @@ internal data class RoomMember(
 )
 
 /**
- * A room's fold-committed settings (docs/spaces/spaces.md §C.2): the bits every `ACTIVE` member holds
+ * A room's fold-committed settings (docs/modules/spaces/spaces.md §C.2): the bits every `ACTIVE` member holds
  * beyond `READ`, the join policy and the archive. [cause] is the control-room node the last applied
  * setting change cited (null when none did).
  */
@@ -62,7 +62,7 @@ internal data class RoomSettings(
     }
 }
 
-/** The base relation of a `DIRECT` room's pair (docs/friends/friends.md §4.2); a block is a member row, not a state. */
+/** The base relation of a `DIRECT` room's pair (docs/modules/friends/friends.md §4.2); a block is a member row, not a state. */
 internal enum class RelationState {
     NONE,
     REQUESTED,
@@ -86,7 +86,7 @@ internal data class PairRelation(
 
 /**
  * The local account's standing with [other] in their DM [roomId]: the pair's [relation], and whether the local account
- * blocks [other] (its row `REMOVED` by the block, docs/friends/friends.md §4.6).
+ * blocks [other] (its row `REMOVED` by the block, docs/modules/friends/friends.md §4.6).
  */
 internal data class DirectStanding(
     val roomId: RoomId,
@@ -109,7 +109,7 @@ internal interface RoomRepository {
     /**
      * ACTIVE members of [roomId] (access read: sync gate, fan-out, sync
      * candidates). REMOVED rows never grant access — removal cuts sync from the
-     * first committed REMOVED row (docs/room events.md §5).
+     * first committed REMOVED row (docs/modules/room events.md §5).
      */
     suspend fun membersOfRoom(roomId: RoomId): List<AccountId>
 
@@ -118,7 +118,7 @@ internal interface RoomRepository {
      * (GUI read: member list, removal banner). A missing account means never-a-member
      * at fold position;
      * rows for accounts whose identity has not landed yet are absent until the
-     * re-fold commits them (projection deferral, docs/room events.md §5).
+     * re-fold commits them (projection deferral, docs/modules/room events.md §5).
      */
     suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember>
 

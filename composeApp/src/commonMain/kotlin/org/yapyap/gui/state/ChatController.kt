@@ -75,7 +75,7 @@ data class ChatUiState(
  * Screen-scoped controller for one open room. Owns the `RoomMessageWindow`
  * lifecycle (open on start, close on dispose) and the optimistic-send list,
  * deduped by `messageId` when the real item lands (03-ux-patterns.md §1.6), the attach
- * tray, and the reports of sends with files (docs/gui/11-files-and-embeds.md §4). Failures that
+ * tray, and the reports of sends with files (docs/modules/gui/11-files-and-embeds.md §4). Failures that
  * have no row of their own go to [onError].
  *
  * [localId], [resolveName] and [onError] are read when they are needed, so the owner may

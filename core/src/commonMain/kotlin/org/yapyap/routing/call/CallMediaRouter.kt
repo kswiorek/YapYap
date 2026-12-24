@@ -40,7 +40,7 @@ import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 
 /**
- * Sends the call's local sources to the devices that should get them (docs/av/design.md §7.3). The orchestrator
+ * Sends the call's local sources to the devices that should get them (docs/modules/av/design.md §7.3). The orchestrator
  * says which source goes to which participants, by handle ([setRoutes]); this keeps that applied on the WebRTC
  * sessions as they come and go: a device without a session gets one opened (explicit intent, through
  * [linkKeeper]'s `await`), a session that connects gets its sources attached, a device that drops out of the

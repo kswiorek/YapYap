@@ -59,7 +59,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
 /**
- * Call presence state (docs/av/design.md §4–§5, §7.2). Remote participants are kept per room and keyed by
+ * Call presence state (docs/modules/av/design.md §4–§5, §7.2). Remote participants are kept per room and keyed by
  * `(account, handle)`, so an account may be in a call from several devices; this device's own place lives in
  * [LocalCallState], which the router's link-up snapshot reads too. Everything is in memory: presence is live
  * and rebuilt from announcements after a restart.
@@ -317,7 +317,7 @@ internal class DefaultCallService(
     }
 
     override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
-        // A call is the first write to a DM as much as a message is (docs/friends/friends.md §3.3).
+        // A call is the first write to a DM as much as a message is (docs/modules/friends/friends.md §3.3).
         try {
             roomEvents.ensureDirectRoom(roomId)
         } catch (_: DagException) {
@@ -583,7 +583,7 @@ internal class DefaultCallService(
 
     /**
      * Sends [own] as [state] to the room's members, our own account's other devices included. With [ring] the call
-     * rings for the others, so their offline devices are woken by push (docs/mobile/push-notifications.md); ours
+     * rings for the others, so their offline devices are woken by push (docs/modules/mobile/push-notifications.md); ours
      * aren't, since a call we are in never rings for us.
      */
     private suspend fun announce(own: OwnCall, state: CallPresenceState, ring: Boolean = false) {

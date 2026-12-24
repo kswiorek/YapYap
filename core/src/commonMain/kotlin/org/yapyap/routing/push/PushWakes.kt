@@ -5,7 +5,7 @@ import org.yapyap.protocol.PeerId
 import kotlin.time.Duration
 
 /**
- * The sender side of push (docs/mobile/push-notifications.md §1): gets phones woken that a message or a ringing call
+ * The sender side of push (docs/modules/mobile/push-notifications.md §1): gets phones woken that a message or a ringing call
  * waits for, through whichever provider can reach them, until they show up or there is no point any more.
  *
  * A queued message asks through its outbox row ([org.yapyap.routing.store.PushWakeMark]); this interface is for the

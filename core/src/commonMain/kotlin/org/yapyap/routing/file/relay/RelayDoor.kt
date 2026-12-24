@@ -15,7 +15,7 @@ import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.IncomingTransfer
 
 /**
- * The relay's sink (docs/envelope-redesign.md §5.4): a hop for another device is received like
+ * The relay's sink (docs/modules/envelope-redesign.md §5.4): a hop for another device is received like
  * any other, and what it carries is parked as it arrived, since the relay can't open it.
  *
  * - a hop is admitted only from its origin (one hop, ever), for a known final target, within the

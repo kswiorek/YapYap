@@ -44,7 +44,7 @@ import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
 /**
- * [Media] over the platform's [MediaNative], and the registry behind the ids (docs/av/design.md §8.1): every
+ * [Media] over the platform's [MediaNative], and the registry behind the ids (docs/modules/av/design.md §8.1): every
  * native track lives here, local sources by [LocalSourceId] and received streams by [RemoteStreamId], and the
  * layers pass only the ids. Devices are listed only while someone watches them (a headless relay never touches
  * its audio system). Calls drive it through [CallMedia].

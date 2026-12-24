@@ -67,7 +67,7 @@ configured as below.
 1. Tag the commit `v<major>.<minor>.<patch>`, or `v<major>.<minor>.<patch>-beta<n>` for a beta, and push the tag. The
    tag is the version: the release workflows read it and pass it to Gradle as `appVersion`, and every package's version
    follows from it. A beta is offered to nobody, and whoever installs it is offered the release of the same number
-   ([docs/updates.md](docs/updates.md) §4.1). Any other tag fails the release.
+   ([docs/modules/updates.md](docs/modules/updates.md) §4.1). Any other tag fails the release.
 2. `desktop-release.yml` builds the desktop packages and `android-release.yml` the signed APKs; both attach them to
    the tag's release. `appVersion` in `gradle.properties` is only for local builds and runs without a tag; keep it
    near the latest release.

@@ -130,7 +130,7 @@ internal enum class RelayBackup(val code: Long) {
 }
 
 /**
- * Whether the phone a message is for should be woken by push (docs/mobile/push-notifications.md §1.2). A wake is owed
+ * Whether the phone a message is for should be woken by push (docs/modules/mobile/push-notifications.md §1.2). A wake is owed
  * when delivery looks doubtful, as relay copies are, and no desktop of the account confirms the message.
  */
 internal enum class PushWakeMark(val code: Long) {

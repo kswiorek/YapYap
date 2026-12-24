@@ -118,7 +118,7 @@ private enum class FriendsTab(val label: StringResource, val icon: ImageVector) 
 private val TOUCH_TARGET = 48.dp
 
 /**
- * The friends home (docs/friends/friends.md §7.2): tabs Online, All, Pending and Blocked, and Add friend, a search over
+ * The friends home (docs/modules/friends/friends.md §7.2): tabs Online, All, Pending and Blocked, and Add friend, a search over
  * the `ACTIVE` accounts of the network. Opening Pending marks the incoming requests it shows as seen.
  */
 @Composable

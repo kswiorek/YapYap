@@ -31,7 +31,7 @@ internal fun torBackend(
 
 /**
  * The direct path for [loopback] mode, on the node's [media] (its engine and local tracks); a node without media (a
- * relay, docs/headless/plan.md §4) has none. A loopback WebRTC backend does not exist yet.
+ * relay, docs/modules/headless/plan.md §4) has none. A loopback WebRTC backend does not exist yet.
  */
 internal fun webRtcTransport(
     loopback: LoopbackTransport,

@@ -731,7 +731,7 @@ class DefaultCallServiceTest {
         assertEquals(Instant.fromEpochSeconds(0), bothMuted.joinedAt)
     }
 
-    // --- media (docs/av/design.md §12.4) -------------------------------------------------------------------
+    // --- media (docs/modules/av/design.md §12.4) -------------------------------------------------------------------
 
     @Test
     fun join_opensTheMicrophone_enabledUnderPushToTalk() = runTest {
@@ -1270,7 +1270,7 @@ class DefaultCallServiceTest {
         assertEquals(1, h.media.micOptions.size)
     }
 
-    // --- voice activity (docs/av/design.md §8.3, §12.4.5) --------------------------------------------------
+    // --- voice activity (docs/modules/av/design.md §8.3, §12.4.5) --------------------------------------------------
 
     @Test
     fun voiceActivity_noSpeech_micOff() = runTest {
@@ -1396,7 +1396,7 @@ class DefaultCallServiceTest {
         assertEquals(false, h.service.audioLevels.value.selfSpeaking)
     }
 
-    // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------
+    // --- call log (docs/modules/av/design.md §6.1) -----------------------------------------------------------------
 
     @Test
     fun join_nobodyElseInTheCall_logsJoinedFirst() = runTest {

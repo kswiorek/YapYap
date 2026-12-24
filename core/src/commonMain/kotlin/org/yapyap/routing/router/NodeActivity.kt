@@ -4,7 +4,7 @@ import kotlin.time.Instant
 
 /**
  * What this node is busy with, for a shell that stops the node once it is idle (a phone in the background,
- * docs/mobile/push-notifications.md §3.2). Device-local.
+ * docs/modules/mobile/push-notifications.md §3.2). Device-local.
  *
  * @property linked a link to some peer is open.
  * @property lastPacketAt when something a user would miss last came or went: a message, a sync, file data, a change in

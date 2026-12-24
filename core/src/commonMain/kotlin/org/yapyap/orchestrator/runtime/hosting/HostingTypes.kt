@@ -2,7 +2,7 @@ package org.yapyap.orchestrator.runtime.hosting
 
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The hosting runtime's vocabulary (docs/headless/plan.md §9).
+// The hosting runtime's vocabulary (docs/modules/headless/plan.md §9).
 
 /** The services this device hosts; null for one that isn't set up. */
 public data class HostedServicesView(val iceServer: HostedIceServer?, val pushGateway: FcmClientConfig?)

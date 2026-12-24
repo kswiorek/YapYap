@@ -16,7 +16,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.uuid.Uuid
 
-/** The versioned node layout of docs/message-storage.md §2: format version, body versions, bounds. */
+/** The versioned node layout of docs/modules/message-storage.md §2: format version, body versions, bounds. */
 class DagPayloadFormatTest {
     private val signature = byteArrayOf(0x0a, 0x0b, 0x0c)
     private val account = AccountId("author-account")

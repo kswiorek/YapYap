@@ -22,7 +22,7 @@ import org.yapyap.routing.store.OutgoingTransfer
 import kotlin.uuid.Uuid
 
 /**
- * The relay's onward half (docs/envelope-redesign.md §5.4): once a relay hop is whole, one
+ * The relay's onward half (docs/modules/envelope-redesign.md §5.4): once a relay hop is whole, one
  * forward — an ordinary transfer of the same seal and shape to the final target, its chunks read
  * from the stored ciphertext. However the forward ends, the relay forgets the hop: a finished one
  * is delivered, and anything else is the pull path's to recover (forwards never re-deposit — one

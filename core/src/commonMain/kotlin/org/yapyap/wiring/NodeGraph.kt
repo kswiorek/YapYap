@@ -149,7 +149,7 @@ internal class NodeGraph(
     private val clock = Clock.System
 
     // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop(). A relay has no
-    // direct path and builds none (docs/headless/plan.md §4).
+    // direct path and builds none (docs/modules/headless/plan.md §4).
     private val mediaConfig = MediaConfig()
     private val media = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
         null
@@ -209,7 +209,7 @@ internal class NodeGraph(
         rooms = roomRepository,
     )
 
-    // Which room ids are DMs, and whose (docs/friends/friends.md §3.2).
+    // Which room ids are DMs, and whose (docs/modules/friends/friends.md §3.2).
     private val directRooms = DefaultDirectRooms(identityStore, localIdentity, crypto)
     private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
     private val pendingFilePullStore = DefaultPendingFilePullStore(database)
@@ -266,14 +266,14 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
-    // Push senders (docs/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
+    // Push senders (docs/modules/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
     // they get a client of their own, which connects to public addresses only.
     private val pushHttp = pushHttpClient()
     private val webPushHttp = webPushHttpClient()
     private val fcm = DefaultFcmClient(pushHttp, clock)
     private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
 
-    // What this device hosts for the network (docs/headless/plan.md §9.2).
+    // What this device hosts for the network (docs/modules/headless/plan.md §9.2).
     private val hostedServices =
         DefaultHostedServicesStore(layout.servicesFile, platform.configFileWatcher(layout.servicesFile))
     private val pushGatewayKeyCheck = PushGatewayKeyCheck(hostedServices, pushGatewayKeys)
@@ -348,7 +348,7 @@ internal class NodeGraph(
     )
 
     // History, folds and sync
-    // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
+    // Rewrites the projection of stored messages written by older projection code (docs/modules/message-storage.md §4).
     private val messageReprojector = MessageReprojector(messageRepository)
 
     private val dagEngine = DefaultDagEngine(
@@ -397,7 +397,7 @@ internal class NodeGraph(
         override suspend fun socksPort(): Int? = torBackend.socksPort()
     }
 
-    // The network's policy file, fetched through this node's Tor (docs/updates.md §2.3).
+    // The network's policy file, fetched through this node's Tor (docs/modules/updates.md §2.3).
     private val networkPolicyLoader = NetworkPolicyLoader(
         config = config.networkPolicyConfig,
         chain = globalEventProjector.networkPolicySource,
@@ -407,7 +407,7 @@ internal class NodeGraph(
         clock = clock,
     )
 
-    // New releases (docs/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
+    // New releases (docs/modules/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
     private val releaseFeedLoader = ReleaseFeedLoader(
         config = ReleaseFeedConfig(),
         runningVersion = BuildInfo.VERSION,

@@ -19,14 +19,14 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.router.MessageCarrier
 
-/** Where [DefaultCallService] logs this device's own joins and leaves (docs/av/design.md §6.1). */
+/** Where [DefaultCallService] logs this device's own joins and leaves (docs/modules/av/design.md §6.1). */
 internal fun interface CallLog {
     /** Logs a join or leave; [boundary] is "first" for a join and "last" for a leave: the writer saw nobody else. */
     suspend fun write(roomId: RoomId, change: CallChange, boundary: Boolean)
 }
 
 /**
- * Writes this device's own `Call` nodes (docs/av/design.md §6.1): appends one to the room's history and
+ * Writes this device's own `Call` nodes (docs/modules/av/design.md §6.1): appends one to the room's history and
  * pushes it to the room's members, the local account's other devices included; the pull path delivers it
  * regardless. [appended] tells the room windows, which learn about our own appends only from their author.
  */

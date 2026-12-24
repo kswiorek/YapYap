@@ -119,7 +119,7 @@ jobs:
           path: composeApp/build/compose/binaries/main-release/app/**
           if-no-files-found: warn
 
-      # The dnf repository on Pages lists only packages signed with its key (docs/updates.md §4.2).
+      # The dnf repository on Pages lists only packages signed with its key (docs/modules/updates.md §4.2).
       - name: Sign the RPM
         if: runner.os == 'Linux'
         env:

@@ -5,7 +5,7 @@ import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcPeerConnection
 import org.yapyap.transport.webrtc.types.SenderEncoding
 
-/** Mobile media is not built yet (docs/av/design.md §13); the sender keeps libwebrtc's defaults. */
+/** Mobile media is not built yet (docs/modules/av/design.md §13); the sender keeps libwebrtc's defaults. */
 internal actual fun tuneSender(
     engine: WebRtcEngine,
     connection: WebRtcPeerConnection,

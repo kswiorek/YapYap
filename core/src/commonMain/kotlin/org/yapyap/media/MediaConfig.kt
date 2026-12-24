@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
  * they are plain fields, not settings.
  */
 internal data class MediaConfig(
-    /** How often the mic test reads its level: about ten readings a second (docs/av/design.md §12.4.9). */
+    /** How often the mic test reads its level: about ten readings a second (docs/modules/av/design.md §12.4.9). */
     val micTestLevelInterval: Duration = 100.milliseconds,
     /** The voice detector's threshold when a gate gives none: the voice probability from which audio is speech. */
     val voiceActivityThreshold: Double = 0.5,

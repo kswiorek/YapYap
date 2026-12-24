@@ -1,6 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The headless relay (docs/headless/plan.md): the core in HEADLESS_RELAY mode behind a small CLI, no GUI.
+// The headless relay (docs/modules/headless/plan.md): the core in HEADLESS_RELAY mode behind a small CLI, no GUI.
 plugins {
     alias(libs.plugins.kotlinJvm)
     application

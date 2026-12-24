@@ -50,7 +50,7 @@ internal class RoomFoldCommit(
 
 /**
  * The room projector's single write port: one fold's output lands in ONE database transaction, so a reader
- * never sees new members with an old catalog or stale pin verdicts (docs/spaces/plan-C.md C1.6). Each table is
+ * never sees new members with an old catalog or stale pin verdicts (docs/history/spaces/plan-C.md C1.6). Each table is
  * still written by its owning repository's queries.
  */
 internal interface RoomFoldStore {

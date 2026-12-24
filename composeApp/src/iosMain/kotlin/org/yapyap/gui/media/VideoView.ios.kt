@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** Media on this platform is not built yet (docs/av/plan.md, mobile media): the view stays empty. */
+/** Media on this platform is not built yet (docs/history/av/plan.md, mobile media): the view stays empty. */
 @Composable
 actual fun VideoView(
     video: Video,

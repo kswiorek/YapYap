@@ -1,4 +1,4 @@
-# The relay's .deb and .rpm (docs/updates.md §4.4), built by build-packages.sh, which runs nfpm beside the staged `relay` tree.
+# The relay's .deb and .rpm (docs/modules/updates.md §4.4), built by build-packages.sh, which runs nfpm beside the staged `relay` tree.
 name: yapyap-relay
 arch: ${PACKAGE_ARCH}
 version: ${APP_VERSION}

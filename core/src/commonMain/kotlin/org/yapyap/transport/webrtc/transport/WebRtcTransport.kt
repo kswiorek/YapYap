@@ -64,7 +64,7 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
     /**
      * Whether [signal] still speaks for the live session with its target. The router sends only those: a signal
      * waits its turn behind slower ones, and one whose session has ended since would only disturb the peer's
-     * current session (docs/webrtc-health.md §1). A refusal always does.
+     * current session (docs/modules/webrtc-health.md §1). A refusal always does.
      */
     fun isCurrent(signal: WebRtcSignal): Boolean
 
@@ -87,7 +87,7 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
      */
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
 
-    /** Streams peers send us, started and ended (docs/av/design.md §8.6); only their ids leave the backend. */
+    /** Streams peers send us, started and ended (docs/modules/av/design.md §8.6); only their ids leave the backend. */
     val remoteStreamEvents: Flow<WebRtcRemoteStreamEvent>
 
     /** Sends [source] to [target] on its open session; as the backend's `attachTrack` does. */

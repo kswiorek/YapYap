@@ -9,7 +9,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.PushGatewayStats
 
 /**
- * Push (docs/mobile/push-notifications.md §2): the push providers the network offers, where this device is woken, and
+ * Push (docs/modules/mobile/push-notifications.md §2): the push providers the network offers, where this device is woken, and
  * this device as a provider.
  *
  * A phone publishes where it is woken, never by whom: a Firebase project and its token there, or a UnifiedPush

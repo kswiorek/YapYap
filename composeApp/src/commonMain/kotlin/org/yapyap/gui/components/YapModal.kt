@@ -13,7 +13,7 @@ import org.yapyap.gui.theme.yapColors
 
 /**
  * A dialog that is a [YapDialogCard] at most [maxWidth] wide over a [ScrimOverlay], and a full screen on a Compact
- * window (docs/gui/02-layout-and-adaptive.md §2), where a card would be a cramped strip. [onDismiss], [onConfirm] and
+ * window (docs/modules/gui/02-layout-and-adaptive.md §2), where a card would be a cramped strip. [onDismiss], [onConfirm] and
  * [confirmEnabled] are the scrim's; [modifier] applies to the card and to the screen alike.
  */
 @Composable

@@ -41,7 +41,7 @@ framework on the wire — the novel complexity lives in hand-written protocol, r
 - **Android Telecom** self-managed `ConnectionService`/`PhoneAccount` (system permission `MANAGE_OWN_CALLS`, no extra
   library) — ringing/answer/decline/hang-up/hold for the system's call surfaces; call audio mode/focus/routing stay in
   `AndroidMediaNative`
-- GUI design spec pack in `docs/gui/` (tokens captured from Discord via `tools/discord-capture`)
+- GUI design spec pack in `docs/modules/gui/` (tokens captured from Discord via `tools/discord-capture`)
 
 ### Backend
 
@@ -147,7 +147,7 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - WebRTC: ktor-client-webrtc's Android engine brings `io.getstream:stream-webrtc-android` 1.3.10
   (`libjingle_peerconnection_so`); nothing pulls in Google Play Services
 - Two product flavors, `play` and `foss` (dimension `distribution`, same `org.yapyap` package, P6 of
-  `docs/mobile/push-notifications.md`). Both wake by UnifiedPush (`org.unifiedpush.android:connector` 3.3.6,
+  `docs/modules/mobile/push-notifications.md`). Both wake by UnifiedPush (`org.unifiedpush.android:connector` 3.3.6,
   Apache-2.0, in `composeApp`'s androidMain; it decrypts RFC 8291 with Tink). Only `play` adds
   `firebase-messaging` 26.0.3, with `play-services-tasks` 18.4.1 and `play-services-basement` 18.9.0 named for the
   token's `Task` and the availability check (Firebase's POM declares them runtime-only). There is no Google Services
@@ -197,7 +197,7 @@ keystore and its passwords from repository secrets), checks each signature and a
 `YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
 resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
 workflow and on a `network.toml` change: the network policy, the release feed and the signed dnf and apt repositories
-(`tools/pages`, `docs/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
+(`tools/pages`, `docs/modules/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
 install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
 it through Google's hosted Maven Central mirror first (`settings.gradle.kts`) with retries/backoff for fallback
 (`gradle.properties`), and `setup-gradle` uses `cache-cleanup: never` so artifacts used only by one workflow (such as

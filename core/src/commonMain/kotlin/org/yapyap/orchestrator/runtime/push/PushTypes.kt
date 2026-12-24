@@ -4,7 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
-// The push runtime's vocabulary (docs/mobile/push-notifications.md §2).
+// The push runtime's vocabulary (docs/modules/mobile/push-notifications.md §2).
 
 /**
  * A device that pushes through FCM for others: its committed services include the Firebase project [fcm]. Several may

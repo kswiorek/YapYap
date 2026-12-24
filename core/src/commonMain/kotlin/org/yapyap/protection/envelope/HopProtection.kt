@@ -13,7 +13,7 @@ import org.yapyap.protocol.envelopes.UnsignedEnvelope
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * The hop layer every family shares (docs/envelope-redesign.md §2, §3.1): this device signs every
+ * The hop layer every family shares (docs/modules/envelope-redesign.md §2, §3.1): this device signs every
  * envelope it sends — relay forwards included — and a receiver verifies the hop's source before
  * anything else reads the packet. The signature covers `hop header ‖ routing header ‖ contentId`.
  */

@@ -10,7 +10,7 @@ internal class StaleProjection(
 )
 
 /**
- * The reprojector's view of the message store (docs/message-storage.md §4): scan the rows projected below
+ * The reprojector's view of the message store (docs/modules/message-storage.md §4): scan the rows projected below
  * [CURRENT_PROJECTION_VERSION] and rewrite their projection. [DefaultMessageRepository] implements it,
  * so the projected columns are written in one owner, and only from [MessageProjection].
  */

@@ -147,7 +147,7 @@ internal class InboundEnvelopeProcessor(
             return
         }
 
-        // Every hop signs what it sends (docs/envelope-redesign.md §3.1). A known source's
+        // Every hop signs what it sends (docs/modules/envelope-redesign.md §3.1). A known source's
         // signature is checked before dedup, so a forged packet can never claim a real packet id
         // and is never answered. An unknown source has no key to check: only BOOTSTRAP gets this
         // far, and its content carries its own authentication.

@@ -1,4 +1,4 @@
--- Spaces (docs/spaces/plan-C.md C1.2). The migration runs with foreign keys off inside one transaction,
+-- Spaces (docs/history/spaces/plan-C.md C1.2). The migration runs with foreign keys off inside one transaction,
 -- followed by foreign_key_check (DatabaseInitializer).
 
 -- rooms: rebuilt to drop the foreign key from space_id to the legacy spaces table (space_id is now the

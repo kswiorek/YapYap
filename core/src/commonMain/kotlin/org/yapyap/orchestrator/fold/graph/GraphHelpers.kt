@@ -5,7 +5,7 @@ import org.yapyap.protocol.MessageId
 
 /**
  * Pure graph helpers over stored rows, shared by the sibling fold tiers
- * (docs/room events.md §4: mechanical extraction, no tier logic moves).
+ * (docs/modules/room events.md §4: mechanical extraction, no tier logic moves).
  *
  * Extracted verbatim from `DefaultGlobalEventProjector`; the global dynamics fuzzer
  * and projector tests run unchanged as the equivalence proof. `foldInputSet`

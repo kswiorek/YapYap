@@ -5,7 +5,7 @@ import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
 
 /**
- * Friends and blocks (docs/friends/friends.md §4, §6.1). Every action writes a `RelationSet` into the local account's
+ * Friends and blocks (docs/modules/friends/friends.md §4, §6.1). Every action writes a `RelationSet` into the local account's
  * DM with the account, minting the DM first if nothing of it exists yet; the room fold judges it like every room event,
  * so a race degrades to a no-op write. Each action pre-checks against [relations] and refuses with a value.
  */

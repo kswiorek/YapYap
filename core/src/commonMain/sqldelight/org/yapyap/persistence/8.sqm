@@ -1,4 +1,4 @@
--- Device services on the chain (docs/headless/plan.md §9.1).
+-- Device services on the chain (docs/modules/headless/plan.md §9.1).
 
 CREATE TABLE device_services (
     device_id TEXT NOT NULL,

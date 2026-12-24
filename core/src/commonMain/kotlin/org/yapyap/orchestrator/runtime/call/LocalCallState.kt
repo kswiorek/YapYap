@@ -16,7 +16,7 @@ import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-/** The one call this device is in, and how it shows there (docs/av/design.md §4.1). */
+/** The one call this device is in, and how it shows there (docs/modules/av/design.md §4.1). */
 internal data class OwnCall(
     val roomId: RoomId,
     val joinedAt: Instant,

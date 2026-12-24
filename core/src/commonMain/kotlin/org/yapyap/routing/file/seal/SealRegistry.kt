@@ -47,7 +47,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.uuid.Uuid
 
 /**
- * The origin side of the small path (docs/envelope-redesign.md §5.2–§5.6): seals and what becomes
+ * The origin side of the small path (docs/modules/envelope-redesign.md §5.2–§5.6): seals and what becomes
  * of them. A push seals the file once per target device and opens the direct transfer; when that
  * transfer's peer looks gone, one deposit round carries the same seal and the remainder to the
  * relays the policy picks. The seal's state follows from its transfers:

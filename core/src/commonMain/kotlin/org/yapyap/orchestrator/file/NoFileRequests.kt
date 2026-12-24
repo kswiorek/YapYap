@@ -6,7 +6,7 @@ import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileRequestSource
 
 /**
- * The file requests of a headless relay (docs/headless/plan.md §5): nobody looks at files there, so it wants none and
+ * The file requests of a headless relay (docs/modules/headless/plan.md §5): nobody looks at files there, so it wants none and
  * serves none. A pull stored earlier is dropped when it comes due, since nothing is wanted.
  */
 internal class NoFileRequests : FileRequestSource {

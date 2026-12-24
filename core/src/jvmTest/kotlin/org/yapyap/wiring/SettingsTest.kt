@@ -31,7 +31,7 @@ class SettingsTest {
     @Test
     fun overrides_roundTripThroughGroupedToml() {
         val numberField = userNumberField()
-        // The settings file also holds the user's values of network fields (docs/updates.md §1.5).
+        // The settings file also holds the user's values of network fields (docs/modules/updates.md §1.5).
         val periodField = FIELDS.filterIsInstance<PeriodField>().first { it.source == FieldSource.NETWORK }
         val overrides: Overrides = mapOf(
             numberField.id to ConfigValue.Number(4096L),

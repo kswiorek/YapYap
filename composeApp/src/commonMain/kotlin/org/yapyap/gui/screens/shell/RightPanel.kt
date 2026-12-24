@@ -81,7 +81,7 @@ fun RightPanel(
 ) {
     val colors = yapColors
     val isGroup = isGroupRoom(details.type)
-    // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
+    // Render policy (docs/modules/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {
         details.members.filter { it.status == RoomMemberStatus.ACTIVE }

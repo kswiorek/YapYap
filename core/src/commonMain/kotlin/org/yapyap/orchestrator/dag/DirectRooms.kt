@@ -9,7 +9,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 
 /**
- * The pair directory (docs/friends/friends.md §3.2): which room ids are the `DIRECT` room of a pair of known accounts,
+ * The pair directory (docs/modules/friends/friends.md §3.2): which room ids are the `DIRECT` room of a pair of known accounts,
  * and of which pair, before any row or genesis of the room is stored. The engine's outsider rule, messaging and the
  * room service ask it.
  */

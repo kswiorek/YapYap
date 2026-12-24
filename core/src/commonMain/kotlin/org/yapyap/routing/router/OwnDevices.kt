@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.RoomId
 
 /**
- * What the account's devices tell each other while they are linked (docs/mobile/push-notifications.md §5): where its
+ * What the account's devices tell each other while they are linked (docs/modules/mobile/push-notifications.md §5): where its
  * user is, and which ringing calls they declined. No other account learns any of it. A device whose links all close is
  * forgotten a little later ([RouterConfig.ownDeviceGrace], [RouterConfig.ownDeviceDeclinesKept]); one that logs off no
  * longer counts as active at once.

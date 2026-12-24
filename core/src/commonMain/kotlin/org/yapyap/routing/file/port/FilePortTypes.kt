@@ -45,7 +45,7 @@ internal sealed interface FileEvent {
 
     /**
      * Our send to [target] is handed off: what the target holds plus a relay's whole copy cover
-     * the file, so relays deliver the rest without us. Not a delivery proof (docs/envelope-redesign.md §5.6).
+     * the file, so relays deliver the rest without us. Not a delivery proof (docs/modules/envelope-redesign.md §5.6).
      */
     data class OutgoingHandedOff(
         val fileId: FileId,

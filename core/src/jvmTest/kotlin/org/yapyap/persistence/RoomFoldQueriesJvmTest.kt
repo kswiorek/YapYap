@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
- * SQL contract for the room fold's storage boundary (docs/room events.md §4–§5):
+ * SQL contract for the room fold's storage boundary (docs/modules/room events.md §4–§5):
  * the foldable filter is exactly `VERIFIED` ∧ stored flag, the chat-room sweep
  * excludes GLOBAL, the fold commit's room row is a targeted update, and the member-table
  * FKs are enforced — which is what makes projection deferral load-bearing.
@@ -254,7 +254,7 @@ class RoomFoldQueriesJvmTest {
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
         rooms.upsertMember(room, removed, RoomMemberRole.ADMIN, RoomMemberStatus.REMOVED)
 
-        // Access read: REMOVED rows never grant access (docs/room events.md §5).
+        // Access read: REMOVED rows never grant access (docs/modules/room events.md §5).
         assertEquals(listOf(FixtureAccountId), rooms.membersOfRoom(room))
     }
 
@@ -274,7 +274,7 @@ class RoomFoldQueriesJvmTest {
         rooms.upsertMember(room, removed, RoomMemberRole.ADMIN, RoomMemberStatus.REMOVED)
 
         // GUI read: every committed row, with the status the GUI reads for the
-        // member list and removal banner (docs/room events.md §3) — including REMOVED rows.
+        // member list and removal banner (docs/modules/room events.md §3) — including REMOVED rows.
         val rows = rooms.memberStatusesOfRoom(room).associateBy { it.accountId }
         assertEquals(
             RoomMember(FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),

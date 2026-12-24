@@ -29,7 +29,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * One outgoing transfer, run as its own actor (docs/envelope-redesign.md §5.3–§5.4): it owns the
+ * One outgoing transfer, run as its own actor (docs/modules/envelope-redesign.md §5.3–§5.4): it owns the
  * transfer row copy, its [ChunkSource], the queued chunk window, the offer/progress clocks and the
  * gone flag, and serialises every operation on that state through its mailbox. A slow plaintext
  * read or store write blocks only this transfer; the engine's mux stays free for everyone else.

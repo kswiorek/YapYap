@@ -2,7 +2,7 @@ package org.yapyap.headless
 
 import java.nio.file.Path
 
-/** Where a relay keeps its state: the data directory and, outside it, the key file (docs/headless/plan.md §6). */
+/** Where a relay keeps its state: the data directory and, outside it, the key file (docs/modules/headless/plan.md §6). */
 internal data class RelayPaths(val dataDirectory: Path, val keyFile: Path) {
     val controlSocket: Path get() = dataDirectory.resolve(CONTROL_SOCKET_NAME)
 

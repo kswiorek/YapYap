@@ -1,4 +1,4 @@
-# The sandbox's images (docs/testnet.md). Context: testnet's build/image-context, with the node's and the relay's
+# The sandbox's images (docs/modules/testnet.md). Context: testnet's build/image-context, with the node's and the relay's
 # distributions in it. The app starts Tor as a program its library unpacks from a jar; here that program is a script
 # that starts the same Tor with the private network's settings, so the app and the relay run unchanged.
 

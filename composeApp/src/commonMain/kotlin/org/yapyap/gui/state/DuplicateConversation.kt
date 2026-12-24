@@ -6,7 +6,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 
 /**
- * The conversation the local account already has with exactly [members] (docs/friends/friends.md §7.5), or null: for
+ * The conversation the local account already has with exactly [members] (docs/modules/friends/friends.md §7.5), or null: for
  * one account its DM when there is something in it, else the standalone group room whose `ACTIVE` members are exactly
  * [members] and the local account, the one with the latest preview first.
  */

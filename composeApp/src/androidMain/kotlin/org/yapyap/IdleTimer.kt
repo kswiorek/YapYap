@@ -8,7 +8,7 @@ import kotlin.time.Instant
 import kotlin.time.TimeSource
 
 /**
- * How long a node nobody looks at keeps running (docs/mobile/push-notifications.md §3.2).
+ * How long a node nobody looks at keeps running (docs/modules/mobile/push-notifications.md §3.2).
  *
  * @property idle without traffic a user would miss, counted from the first link.
  * @property giveUp without a link, or without such traffic while something still holds the node open.

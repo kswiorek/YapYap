@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
-/** What a phone keeps quiet about (docs/mobile/push-notifications.md §3.3, walkthroughs 3, 5 and 6). */
+/** What a phone keeps quiet about (docs/modules/mobile/push-notifications.md §3.3, walkthroughs 3, 5 and 6). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneQuietTest {
     private val room = RoomId(Uuid.random())

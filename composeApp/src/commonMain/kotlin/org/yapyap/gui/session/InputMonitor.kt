@@ -12,7 +12,7 @@ import org.yapyap.orchestrator.runtime.push.PushService
 import kotlin.time.Duration
 
 /**
- * Whether somebody uses the computer this runs on (docs/mobile/push-notifications.md §5.1). Only a desktop has one: a
+ * Whether somebody uses the computer this runs on (docs/modules/mobile/push-notifications.md §5.1). Only a desktop has one: a
  * phone in use has the app on its screen, or its own notifications do the rest.
  */
 interface InputMonitor {

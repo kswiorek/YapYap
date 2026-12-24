@@ -76,7 +76,7 @@ internal class DefaultFileTransferService(
 
     override suspend fun deleteFile(fileId: FileId) = control.deleteFile(fileId)
 
-    /** docs/file/gui-surface.md §3.2: the rows, checked in this order. */
+    /** docs/modules/file/gui-surface.md §3.2: the rows, checked in this order. */
     private suspend fun state(fileId: FileId, descriptor: FileDescriptor?, receive: FileReceiveRow?): FileState {
         if (descriptor?.status == FileDescriptorStatus.DELETED) return FileState.NotDownloaded
         if (descriptor?.status == FileDescriptorStatus.HELD &&

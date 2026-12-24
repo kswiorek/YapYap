@@ -12,7 +12,7 @@ import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.io.files.Path as IoPath
 
-/** `yapyap-relay`: the headless relay (docs/headless/plan.md §10). Settings come from the data directory's files. */
+/** `yapyap-relay`: the headless relay (docs/modules/headless/plan.md §10). Settings come from the data directory's files. */
 fun main(args: Array<String>) {
     val command = try {
         parseRelayArgs(args.toList())

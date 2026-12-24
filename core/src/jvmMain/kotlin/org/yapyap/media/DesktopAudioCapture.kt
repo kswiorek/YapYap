@@ -3,7 +3,7 @@ package org.yapyap.media
 import java.util.concurrent.locks.LockSupport
 
 /**
- * Our own capture of what the desktop plays, for a screen share's sound (docs/av/plan.md 3.13): the audio module
+ * Our own capture of what the desktop plays, for a screen share's sound (docs/history/av/plan.md 3.13): the audio module
  * records only the microphone. Apps are processes: [AudioApp.id] is a process id.
  */
 internal interface DesktopAudioCapture {

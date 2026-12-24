@@ -3,7 +3,7 @@
 **Date**: 2026-11-30 **Path**: `composeApp/src` (commonMain, jvmMain, androidMain, iosMain, commonTest, jvmTest; about
 13.7k lines)
 **Scope**: all (quality, security, performance, best practices), reviewed against
-`.maister/docs/standards/{frontend,global,testing}` and `docs/gui-api.md`
+`.maister/docs/standards/{frontend,global,testing}` and `docs/modules/gui-api.md`
 **Status**: ⚠️ Issues Found (no security-critical findings; 3 real correctness bugs and a large clean-code backlog)
 
 ## Summary
@@ -367,7 +367,7 @@ Touches: `SettingsModal.kt` (1429 lines), `MainShell.kt` (893), `ChatView.kt` (6
   `MainShell.kt:271-272,279-281,441-442,823-824,844-845`, `UserPanel.kt:33`, `RoomList.kt:64-65`,
   `SettingsModal.kt:1414-1415`, `Dialogs.kt:120`, `ChatView.kt:463-466` ("crashed the list" history),
   `YapSession.kt:63-65`. About 60 comments cite spec tags (`W4`, `M3`, `§6.5`, "plan §1"): keep only where they point at
-  a doc that exists (`docs/gui/` does), and drop the "M3/M4" milestone ones.
+  a doc that exists (`docs/modules/gui/` does), and drop the "M3/M4" milestone ones.
 - G-7: TODO format: `MessageText.kt:229` `TODO(M3)` for `ClickableText` deprecation (do the migration to
   `LinkAnnotation`, J); `AttachmentView.kt:111`, `FilesPane.kt:242` are `//TODO [File GUI]` and tied to the roadmap,
   fine.

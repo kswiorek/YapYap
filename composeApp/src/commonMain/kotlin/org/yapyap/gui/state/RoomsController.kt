@@ -113,7 +113,7 @@ fun roomListItem(
 
 /**
  * Composes the one room list, space rooms included: projection order from `rooms.rooms`, sorted by
- * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1). Each row carries its
+ * local pins → preview timestamp desc → name (docs/modules/gui/03-ux-patterns.md §2.1). Each row carries its
  * [RoomPlacement], decided from the friend relations; the surfaces pick the rows they show.
  */
 class RoomsController(

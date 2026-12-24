@@ -1,7 +1,7 @@
 ## Composition Root
 
 How the core is assembled. This file derives from docs/guide.md §5 (the composition root — the authoritative
-rules-of-the-code document), with routing detail from docs/router.md. The built composition roots are
+rules-of-the-code document), with routing detail from docs/modules/router.md. The built composition roots are
 `wiring/DefaultNodeAssembler.kt`, `wiring/VaultGraph.kt` and `wiring/NodeGraph.kt`.
 
 ### Two-phase Vault/Node composition, built fresh every start
@@ -119,7 +119,7 @@ Evidence:
   JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory); androidMain's are
   `Android*`-prefixed (AndroidKeystoreKeyringSessionFactory, AndroidEncryptedDriverFactory, AndroidNetworkMonitor,
   AndroidFileAccess, AndroidMediaNative).
-- docs/guide.md §5 and docs/av/plan.md phase 1: "A platform supplies primitives, never components."
+- docs/guide.md §5 and docs/history/av/plan.md phase 1: "A platform supplies primitives, never components."
 - Examples: wiring/Platform.kt, core/src/jvmMain/kotlin/org/yapyap/wiring/OrchestratorFactory.jvm.kt,
   core/src/androidMain/kotlin/org/yapyap/wiring/OrchestratorFactory.android.kt.
 

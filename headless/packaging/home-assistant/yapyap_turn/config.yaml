@@ -1,4 +1,4 @@
-# Home Assistant add-on: a TURN server (coturn) for the network's calls and direct links (docs/headless/plan.md §9.2).
+# Home Assistant add-on: a TURN server (coturn) for the network's calls and direct links (docs/modules/headless/plan.md §9.2).
 # Home Assistant builds it from this folder's Dockerfile, so its version is raised by hand with any change here.
 name: YapYap TURN
 version: "1.0.1"

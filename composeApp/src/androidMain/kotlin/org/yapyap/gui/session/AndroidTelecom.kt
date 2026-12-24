@@ -58,7 +58,7 @@ internal object AndroidTelecom {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else mainHandler.post(block)
     }
 
-    @Suppress("DEPRECATION") // Self-managed PhoneAccount is the chosen no-extra-library path (docs/mobile/plan.md Phase E).
+    @Suppress("DEPRECATION") // Self-managed PhoneAccount is the chosen no-extra-library path (docs/modules/mobile/plan.md Phase E).
     fun init(context: Context) = onMain {
         if (initialized) return@onMain
         this.context = context.applicationContext

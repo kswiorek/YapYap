@@ -1,6 +1,6 @@
 # Code Review Report
 
-**Date**: 2026-12-11 **Path**: uncommitted changes on branch `servers` (plan A: docs/spaces/plan-A.md, account metadata
+**Date**: 2026-12-11 **Path**: uncommitted changes on branch `servers` (plan A: docs/history/spaces/plan-A.md, account metadata
 on GLOBAL)
 **Scope**: all **Status**: ⚠️ Issues Found
 
@@ -78,7 +78,7 @@ None.
   (spaces.md I2, "serve a file in media_refs with scope R to an ACTIVE member of R") does not discuss attachments that
   already have a narrower scope.
 - **Recommendation**: Have the owner decide whether this is accepted. If it is, add one sentence to the serve-gate
-  section of `docs/file/design.md`. If not, options are:
+  section of `docs/modules/file/design.md`. If not, options are:
     - honour the media leg only when the descriptor was imported or received as profile media (a provenance flag);
     - or require that no `message_attachments` row with a narrower visibility names the same `fileId`.
 - **Fixable**: false (design decision)
@@ -108,7 +108,7 @@ None.
   cap applies to both copies.
 - **I2. `publishUpdateAccountMetadata` waits for every push to start**: `GlobalEventProjector.kt:383-386`.
   `pushHot` runs under `coroutineScope`, so `updateProfile` (and the GUI's busy state) waits for 2 × members
-  `pushFile` starts. According to the new `docs/file/design.md` paragraph, a receiver that has not yet folded the event
+  `pushFile` starts. According to the new `docs/modules/file/design.md` paragraph, a receiver that has not yet folded the event
   refuses the OFFER, so the push mostly loses the race and the pull leg delivers. This is acceptable, but the push
   leg's value is low. Consider measuring it in the two-node check before keeping the extra latency.
 - **I3. `MediaRef` construction invariants act as decode failures**: `MetadataEntries.kt:46-54`. A blank MIME type,

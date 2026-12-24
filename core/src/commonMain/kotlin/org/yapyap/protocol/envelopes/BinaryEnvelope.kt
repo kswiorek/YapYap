@@ -8,7 +8,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * The one envelope on the wire, for every packet family (docs/envelope-redesign.md §2):
+ * The one envelope on the wire, for every packet family (docs/modules/envelope-redesign.md §2):
  *
  * - the **hop header** — this hop only: who hands the bytes to whom, now;
  * - the **routing header** ([routingHeader]) — public, typed by [packetType]: what any device that

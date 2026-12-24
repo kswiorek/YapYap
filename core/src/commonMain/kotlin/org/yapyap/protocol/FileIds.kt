@@ -19,7 +19,7 @@ public value class FileId(public val value: String) {
 
 /**
  * One hop of the small path: a transfer between two devices moving a range of one seal's chunks
- * (docs/envelope-redesign.md §5.3). Every hop has its own.
+ * (docs/modules/envelope-redesign.md §5.3). Every hop has its own.
  */
 @JvmInline
 public value class TransferId(public val value: Uuid)

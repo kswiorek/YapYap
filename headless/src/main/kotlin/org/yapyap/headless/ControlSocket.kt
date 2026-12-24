@@ -21,7 +21,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The relay's control socket (docs/headless/plan.md §10): a Unix domain socket, mode 0600, one line-oriented exchange
+ * The relay's control socket (docs/modules/headless/plan.md §10): a Unix domain socket, mode 0600, one line-oriented exchange
  * per connection — the client sends a verb line, the node answers with text and closes. Clients are served one at a
  * time, so one that sends nothing is dropped after [commandTimeout].
  */

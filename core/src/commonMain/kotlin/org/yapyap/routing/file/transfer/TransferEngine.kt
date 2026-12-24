@@ -34,7 +34,7 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 
 /**
- * Runs every transfer this device sends (docs/envelope-redesign.md §5.3–§5.4): ours and relay
+ * Runs every transfer this device sends (docs/modules/envelope-redesign.md §5.3–§5.4): ours and relay
  * forwards alike, each one hop over its [ChunkSource]. What a transfer is *for* is its owner's
  * business: the engine reports [events] and never decides about seals, deposits or relays.
  *

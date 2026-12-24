@@ -4,7 +4,7 @@
 
     <application>
         <!-- No google-services.json: Firebase is initialized in YapYapApplication.onCreate, for the Firebase project of
-             the push gateway this device uses (docs/mobile/push-notifications.md, Spike Findings). The provider would
+             the push gateway this device uses (docs/modules/mobile/push-notifications.md, Spike Findings). The provider would
              initialize it from resources the app doesn't have. -->
         <provider
                 android:name="com.google.firebase.provider.FirebaseInitProvider"

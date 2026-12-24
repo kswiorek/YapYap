@@ -50,7 +50,7 @@ reopen or any other foreign node arrives.
 - The five GUI merge sites (`MainShell`, `MessageNotifier`, `TaskbarBadgeController`, `ShellSelection`/`SpacePane`,
   `SpacesController`) read the one stream. Notifications never fire for unlisted, broken-link or control rooms.
 - Delete `SpaceRoomView.defaultRoleBits` and any other field the unified row makes redundant.
-- Reverses decision I17 in `docs/gui-api.md`; update it.
+- Reverses decision I17 in `docs/modules/gui-api.md`; update it.
 
 Done. `RoomDetails` gains `spaceId` and the effective `archived`; `DefaultRoomService.refreshRooms` lists standalone
 rooms and linked rooms the local account is ACTIVE in (by `RoomPolicy`), loads each control view once per pass, and
@@ -118,7 +118,7 @@ its author to the authorisers (the fold used to drop it). Not done: nothing.
   ban and edit, the owner can still hand over, members can always leave. The GUI shows Manage and Invite for an
   archived space instead of hiding them (`SpacesController.canInvite`, `ShellOverlays`, `SpaceProfileModal`,
   `SpacePane`). Otherwise archiving would have to be permanent, which was decided against. Align
-  `docs/gui/04-screens.md`.
+  `docs/modules/gui/04-screens.md`.
 
 Done. `SpaceRoomView.archived` is own-or-space in `detailsOf`; `SpacesController` passes it as is; `roomAccess` is the
 GUI's only mask, and the room fold masks the bits for the core's own checks (same rule, different consumer). Archived
@@ -234,7 +234,7 @@ Done 11: `requestCause` deleted; the reconciler keeps `syncCoordinator` for join
   `SpaceMetadataKeys`
   (the core's `MetadataBounds` is internal), `ProfileBanner` with an icon slot, `ProfileEditorController.dispose` plus
   `discardPreparedProfileImage`.
-- **Docs and comments (M10):** `docs/room events.md` on the genesis `spaceId` (`updateRoomFromFold` writes it
+- **Docs and comments (M10):** `docs/modules/room events.md` on the genesis `spaceId` (`updateRoomFromFold` writes it
   verbatim — fix the doc, or `COALESCE` if a local value ever matters); stale comments in `RoomEventProjector`,
   `DefaultSyncCoordinator` and `SpaceRoomView.archived`; bound `SettingSet`/`SpaceRoomSettingSet` `value` decode like
   the key; keep the C3 note for the service surface the GUI does not use yet. — done (core): `room events.md` genesis
@@ -312,7 +312,7 @@ Done 11: `requestCause` deleted; the reconciler keeps `syncCoordinator` for join
 - **`DefaultSyncCoordinator.start` uses `guarded`:** the ping and published-join collectors log through the shared
   helper (same event, message and fields as before).
 - **Small items done:** `DefaultSpaceOfferInbox.receive` reads the offer list once (L-1); `ControlView`/`RoomView` share
-  `ownerOf` and `RoomCorrection.target` removed the second 12-branch match (L-5); `docs/gui-api.md` names only
+  `ownerOf` and `RoomCorrection.target` removed the second 12-branch match (L-5); `docs/modules/gui-api.md` names only
   `RoomDetails.accessBits` (L-6); the GUI account multi-pickers and person rows share `AccountPickList`, `PersonRow` and
   `PanelRow` (M-5); the import order in `DefaultRoomServiceTest` is fixed.
 - **One `MemberRow` in the right panel (M-5):** `RightPanel.kt` defines the public `MemberRow` and `SpaceMembersPanel`

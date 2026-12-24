@@ -5,7 +5,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 
 /**
- * The media service's API for the orchestrator's `CallService` (docs/av/design.md §8.1, §12.4): it opens and
+ * The media service's API for the orchestrator's `CallService` (docs/modules/av/design.md §8.1, §12.4): it opens and
  * closes a call's sources and switches them and the received streams on and off, all by id. The call never touches a track; the GUI never
  * toggles one.
  */

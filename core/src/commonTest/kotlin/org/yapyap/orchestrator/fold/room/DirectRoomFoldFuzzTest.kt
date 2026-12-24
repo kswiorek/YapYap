@@ -77,7 +77,7 @@ private class DirectFuzzWorld(private val r: Random) {
 }
 
 /**
- * Dynamics fuzzer for the DM fold (docs/friends/friends.md §4.2, §4.6), the sibling of [RoomFoldDynamicsFuzzTest]:
+ * Dynamics fuzzer for the DM fold (docs/modules/friends/friends.md §4.2, §4.6), the sibling of [RoomFoldDynamicsFuzzTest]:
  * the invariants of any world, and planted events whose outcome the concurrency rule decides, asserted on every seed.
  * Like the room fold, the DM fold is a function of the canonical order; each planted concurrent pair is emitted in a
  * random order, so the seeds cover both sides of the tie-break.

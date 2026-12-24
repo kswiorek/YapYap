@@ -9,7 +9,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 
 /**
- * What one account may see of one room (docs/room events.md §5): the whole room, its
+ * What one account may see of one room (docs/modules/room events.md §5): the whole room, its
  * member-era history up to and including its removal node, everything but a DM's block, or nothing.
  */
 internal sealed interface VisibilityScope {
@@ -20,7 +20,7 @@ internal sealed interface VisibilityScope {
     data class UpTo(val removalNode: MessageId) : VisibilityScope
 
     /**
-     * The blocked account of a `DIRECT` room (docs/friends/friends.md §4.6): everything but [blockNode] and its
+     * The blocked account of a `DIRECT` room (docs/modules/friends/friends.md §4.6): everything but [blockNode] and its
      * descendants. What it wrote after the block stays servable: it holds that anyway, and the block stays unseen.
      */
     data class Except(val blockNode: MessageId) : VisibilityScope

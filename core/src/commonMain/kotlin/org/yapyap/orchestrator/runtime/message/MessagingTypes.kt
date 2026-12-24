@@ -67,7 +67,7 @@ public sealed interface MessageDisplayItem {
     ) : MessageDisplayItem
 
     /**
-     * One `Call` node of the room's call log (docs/av/design.md §6): [device] of [accountId] joined or left
+     * One `Call` node of the room's call log (docs/modules/av/design.md §6): [device] of [accountId] joined or left
      * the room's call. [boundary] is the writer's view when it wrote the node: on a join, it saw nobody else
      * in the call (it started one); on a leave, it left nobody behind (the call ended). How the nodes read as
      * calls (grouping, durations, missed calls) is the GUI's; [RoomMessageWindow.calls] has all of a room's.
@@ -280,7 +280,7 @@ public sealed interface OutgoingSendState {
  * "Something new in this room" signal carrying the policy-vetted
  * [MessageDisplayItem], unformatted — presentation (truncation, "sent a file"
  * labels) is the GUI's call. The emit path is gated on the renderable check
- * (docs/room events.md §3, enforced in SQL), so hidden messages and
+ * (docs/modules/room events.md §3, enforced in SQL), so hidden messages and
  * non-displayable payloads never ride this event; [org.yapyap.orchestrator.runtime.message.MessagingService.roomPreview]
  * remains the source of truth for initial population and re-pulls (e.g.
  * after a REJECTED drop).
@@ -292,7 +292,7 @@ public data class IncomingMessageEvent(
 )
 
 /**
- * Latest *visible* message of a room (docs/room events.md §3): the newest row
+ * Latest *visible* message of a room (docs/modules/room events.md §3): the newest row
  * of the renderable page query — non-`REJECTED` and inside the removal boundary —
  * that maps to a [MessageDisplayItem]. Null when the room holds no visible message
  * (empty, pre-fold, or all-hidden).

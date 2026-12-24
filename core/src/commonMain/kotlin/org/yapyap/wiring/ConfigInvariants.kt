@@ -15,7 +15,7 @@ internal object ConfigInvariants {
         val orchestrator = config.orchestrator
 
         // Content lives as long as its first hop set and no hop extends it, so ratchet content
-        // arriving at the end of its lifetime must still decrypt (docs/envelope-redesign.md §2):
+        // arriving at the end of its lifetime must still decrypt (docs/modules/envelope-redesign.md §2):
         // a relayed message, and a seal carried by a late relay forward.
         if (router.binaryEnvelopeLifetime >= crypto.supersededSessionRetention) {
             add(
@@ -31,7 +31,7 @@ internal object ConfigInvariants {
         }
 
         // A retired signed prekey must outlive every first flight and file OFFER sealed against
-        // it by a peer that had not yet folded the rotation (docs/e2ee.md "SPK rotation").
+        // it by a peer that had not yet folded the rotation (docs/modules/e2ee.md "SPK rotation").
         if (router.binaryEnvelopeLifetime >= crypto.retiredSignedPreKeyRetention) {
             add(
                 "Envelope lifetime (${router.binaryEnvelopeLifetime}) must be shorter than the retired " +
@@ -89,7 +89,7 @@ internal object ConfigInvariants {
         }
 
         // A WebRTC link open waits sessionAwaitTimeout for its session; an offer left unanswered must
-        // fail the session before that, so the next open builds a fresh one (docs/webrtc-health.md §1).
+        // fail the session before that, so the next open builds a fresh one (docs/modules/webrtc-health.md §1).
         if (config.webRtc.answerTimeout >= router.sessionAwaitTimeout) {
             add(
                 "WebRTC answer timeout (${config.webRtc.answerTimeout}) must be shorter than the session await " +

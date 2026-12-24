@@ -25,7 +25,7 @@ import java.io.File
 
 /**
  * Android's factory for [dataDirectory]: a full client on [context]'s application. [loopback] and [keyringNamespace]
- * are the local dev profile (docs/gui-api.md).
+ * are the local dev profile (docs/modules/gui-api.md).
  */
 public actual class OrchestratorFactory(
     context: Context,

@@ -19,7 +19,7 @@ internal enum class FileSealKind {
 }
 
 /**
- * A seal's delivery state at its origin (docs/envelope-redesign.md §5.6). SENDING and HANDED_OFF
+ * A seal's delivery state at its origin (docs/modules/envelope-redesign.md §5.6). SENDING and HANDED_OFF
  * are live; the rest are final.
  */
 internal enum class FileSealStatus {
@@ -83,7 +83,7 @@ internal enum class FileTransferStatus {
 }
 
 /**
- * One hop this device sends (docs/envelope-redesign.md §5.3): [shape]'s chunks of seal [sealId]
+ * One hop this device sends (docs/modules/envelope-redesign.md §5.3): [shape]'s chunks of seal [sealId]
  * to [peer]. Ours have no [sourceTransferId]; a relay forward names the incoming hop whose stored
  * ciphertext it sends. [contiguousAcked] is the peer's coverage in this transfer's chunk indices.
  */
@@ -113,7 +113,7 @@ internal class IncomingSeal(
 
 /**
  * A hop delivering chunks of seal [sealId] to us from [sender]. [finalTarget] is the seal's
- * target: us, or another device when we relay the hop (docs/envelope-redesign.md §5.4).
+ * target: us, or another device when we relay the hop (docs/modules/envelope-redesign.md §5.4).
  */
 internal data class IncomingTransfer(
     val transferId: TransferId,

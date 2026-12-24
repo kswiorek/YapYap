@@ -19,7 +19,7 @@ import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 
 /**
- * The direct path of a node that has none: a headless relay (docs/headless/plan.md §4), which builds no WebRTC engine
+ * The direct path of a node that has none: a headless relay (docs/modules/headless/plan.md §4), which builds no WebRTC engine
  * or media stack. Its reachability reads as no usable candidate, so the router reports the direct path `UNAVAILABLE`
  * and never opens a session; incoming signals are dropped; no session, stream or envelope ever appears. Anything that
  * needs a session fails at once.

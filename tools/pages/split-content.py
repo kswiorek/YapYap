@@ -1,4 +1,4 @@
-"""Sorts the unpacked desktop RPM's files into the packages the dnf repository offers (docs/updates.md §4.2).
+"""Sorts the unpacked desktop RPM's files into the packages the dnf repository offers (docs/modules/updates.md §4.2).
 
 usage: split-content.py <root> <out>   moves the files into <out>/<package>/ and writes <out>/<package>.files (rpm's
 %files list) and <out>/<package>.content

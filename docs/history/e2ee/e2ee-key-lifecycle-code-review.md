@@ -5,7 +5,7 @@
 **Scope**: all (quality, security, performance, best practices)
 **Status**: ⚠️ Issues Found (no critical issues)
 
-Grounding: docs/e2ee.md "Key lifecycle (design, 2026-12-01)", docs/history/e2ee/e2ee-key-lifecycle-plan.md (as-built notes),
+Grounding: docs/modules/e2ee.md "Key lifecycle (design, 2026-12-01)", docs/history/e2ee/e2ee-key-lifecycle-plan.md (as-built notes),
 docs/guide.md, .maister/docs/standards (layering, data ownership, delivery, concurrency, persistence).
 
 ## Summary

@@ -1,7 +1,7 @@
 ## Design Constraints
 
 The premises every design decision in YapYap is measured against. This file derives from docs/guide.md §1, README.md
-(the premise list) and docs/e2ee.md (Security assumptions).
+(the premise list) and docs/modules/e2ee.md (Security assumptions).
 
 ### Correctness, resilience and maintainability win over scale
 
@@ -60,7 +60,7 @@ The two push paths trade differently, and the user picks (both in the `play` bui
   distributor's server sees the wake's timing and the address of the gateway that posted, never the sender's. A
   distributor that requires a VAPID key is not supported: an endpoint bound to one key takes one gateway only.
 
-Sources: docs (docs/mobile/push-notifications.md, Decisions and §2;
+Sources: docs (docs/modules/mobile/push-notifications.md, Decisions and §2;
 guide.md §6–§7) · confidence 88.
 Evidence:
 

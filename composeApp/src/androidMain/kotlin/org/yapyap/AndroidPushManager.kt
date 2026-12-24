@@ -25,7 +25,7 @@ import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
- * Keeps this device's push target (docs/mobile/push-notifications.md) in step with the user's [PushPrefs], the push
+ * Keeps this device's push target (docs/modules/mobile/push-notifications.md) in step with the user's [PushPrefs], the push
  * gateways the network offers, and what FCM and the UnifiedPush distributor gave this app. It reconciles while a node
  * runs: when it reaches Running, when the gateways or the prefs change, when a token or a distributor's answer
  * arrives ([onFcmTokenRefreshed] and the `onUnifiedPush*` calls, from the platform services), and when the settings

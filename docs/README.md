@@ -2,14 +2,14 @@
 
 Start with [`guide.md`](guide.md): what YapYap is, its layers and the rules new code follows.
 
-| You want to…                                  | Look in                                                                |
-|-----------------------------------------------|------------------------------------------------------------------------|
-| understand or change something that is built   | the module docs below                                                  |
-| see it drawn                                  | [`diagrams/`](diagrams/README.md)                                      |
-| build something that needs a design first      | [`greenfield/`](greenfield/README.md)                                  |
-| build something that fits what is there       | [`brownfield/`](brownfield/README.md)                                  |
-| know why something is not planned             | [`parked/`](parked/README.md)                                          |
-| know how a decision came about                | [`history/`](history/README.md)                                        |
+| You want to…                                  | Look in |
+|-----------------------------------------------|---|
+| understand or change something that is built   | [`modules/`](#module-docs), listed below |
+| see it drawn                                  | [`diagrams/`](diagrams/README.md) |
+| build something that needs a design first      | [`greenfield/`](greenfield/README.md) |
+| build something that fits what is there       | [`brownfield/`](brownfield/README.md) |
+| know why something is not planned             | [`parked/`](parked/README.md) |
+| know how a decision came about                | [`history/`](history/README.md) |
 
 Coding standards are in [`.maister/docs`](../.maister/docs/INDEX.md).
 
@@ -24,34 +24,32 @@ enough to start. A brownfield item that turns out to need such a rule moves to g
 
 ## Module docs
 
-| Module                         | Doc                                                                                                                     |
-|--------------------------------|-------------------------------------------------------------------------------------------------------------------------|
-| Tor and WebRTC links           | [`transport.md`](transport.md), [`webrtc-health.md`](webrtc-health.md)                                                  |
-| Router                         | [`router.md`](router.md)                                                                                                |
-| Envelope                       | [`envelope-redesign.md`](envelope-redesign.md)                                                                          |
-| Encryption                     | [`e2ee.md`](e2ee.md)                                                                                                    |
-| Message format and storage     | [`message-storage.md`](message-storage.md)                                                                              |
-| Accounts, devices, onboarding  | [`global events.md`](global%20events.md)                                                                                |
-| Rooms and membership           | [`room events.md`](room%20events.md)                                                                                    |
-| Spaces, profiles, reactions    | [`spaces/spaces.md`](spaces/spaces.md)                                                                                  |
-| Friends and DMs                | [`friends/friends.md`](friends/friends.md)                                                                              |
-| Files                          | [`file/design.md`](file/design.md), [`file/gui-surface.md`](file/gui-surface.md)                                        |
-| Calls, camera, screen share    | [`av/design.md`](av/design.md)                                                                                          |
-| Push and read state            | [`mobile/push-notifications.md`](mobile/push-notifications.md)                                                          |
-| Mobile                         | [`mobile/plan.md`](mobile/plan.md)                                                                                      |
-| Headless relay                 | [`headless/plan.md`](headless/plan.md)                                                                                  |
-| Updates and network settings   | [`updates.md`](updates.md)                                                                                              |
-| GUI                            | [`gui/README.md`](gui/README.md); what it may call: [`gui-api.md`](gui-api.md)                                          |
+| Module                         | Doc |
+|--------------------------------|---|
+| Tor and WebRTC links           | [`transport.md`](modules/transport.md), [`webrtc-health.md`](modules/webrtc-health.md) |
+| Router                         | [`router.md`](modules/router.md) |
+| Envelope                       | [`envelope-redesign.md`](modules/envelope-redesign.md) |
+| Encryption                     | [`e2ee.md`](modules/e2ee.md) |
+| Message format and storage     | [`message-storage.md`](modules/message-storage.md) |
+| Accounts, devices, onboarding  | [`global events.md`](modules/global%20events.md) |
+| Rooms and membership           | [`room events.md`](modules/room%20events.md) |
+| Spaces, profiles, reactions    | [`spaces/spaces.md`](modules/spaces/spaces.md) |
+| Friends and DMs                | [`friends/friends.md`](modules/friends/friends.md) |
+| Files                          | [`file/design.md`](modules/file/design.md), [`file/gui-surface.md`](modules/file/gui-surface.md) |
+| Calls, camera, screen share    | [`av/design.md`](modules/av/design.md) |
+| Push and read state            | [`mobile/push-notifications.md`](modules/mobile/push-notifications.md) |
+| Mobile                         | [`mobile/plan.md`](modules/mobile/plan.md) |
+| Headless relay                 | [`headless/plan.md`](modules/headless/plan.md) |
+| Updates and network settings   | [`updates.md`](modules/updates.md) |
+| Test network (sandbox)         | [`testnet.md`](modules/testnet.md) |
+| GUI                            | [`gui/README.md`](modules/gui/README.md); what it may call: [`gui-api.md`](modules/gui-api.md) |
 
-A module doc says how the module is meant to work, how it was built where that differs, and its known issues.
-
-These files are to move into `modules/`, with every code comment that cites them updated in the same change. Until
-then the finished [`av`](av/plan.md), [`gui`](gui/07-implementation-plan.md) and [`spaces`](spaces/plan.md) plans stay
-beside their modules, because code cites them or their neighbours.
+A module doc says how the module is meant to work, how it was built where that differs, and its known issues. The
+plans of `mobile` and `headless` are still open, so they stay with their module.
 
 ## Rules
 
 - A change that moves a rule or a mechanism updates its doc in the same change.
 - Unfinished work is listed once, in greenfield or brownfield. Other docs link there.
-- When a feature lands, its design becomes a module doc and its plan moves to `history/`.
+- When a feature lands, its design moves to `modules/` and its plan moves to `history/`.
 - Nothing in `history/` describes the current code. Don't update it.

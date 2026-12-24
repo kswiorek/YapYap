@@ -8,7 +8,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The policy file a device fetches when neither its user nor its network names one (docs/updates.md §2.2): the
+ * The policy file a device fetches when neither its user nor its network names one (docs/modules/updates.md §2.2): the
  * upstream repository's, which sets nothing until its owner adds values.
  */
 internal const val DEFAULT_NETWORK_POLICY_URL: String =
@@ -18,7 +18,7 @@ internal const val DEFAULT_NETWORK_POLICY_URL: String =
 internal const val NETWORK_POLICY_SCHEMA: Long = 1L
 
 /**
- * Where and how the network's policy file is fetched (docs/updates.md §2). Everything here is on the policy fetch
+ * Where and how the network's policy file is fetched (docs/modules/updates.md §2). Everything here is on the policy fetch
  * path, so none of it is a network value (§1.3): a policy can never stop its own replacement from arriving.
  */
 internal data class NetworkPolicyConfig(

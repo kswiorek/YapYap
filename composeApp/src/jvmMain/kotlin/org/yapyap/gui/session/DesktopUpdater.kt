@@ -24,7 +24,7 @@ private const val VERSION_OPTION = "-D$VERSION_PROPERTY="
 private const val DOWNLOAD_TIMEOUT_MILLIS = 30_000
 
 /**
- * The packaged desktop app's updates (docs/updates.md §4.2, §4.3, §4.5). [launcher] is the app's own executable and
+ * The packaged desktop app's updates (docs/modules/updates.md §4.2, §4.3, §4.5). [launcher] is the app's own executable and
  * [runningVersion] its version, both from the launcher; [args] are this run's, which a restart keeps.
  * [exitThen] stops the node, runs its argument and ends the process.
  */

@@ -5,8 +5,8 @@
 **Scope**: all (quality, security, performance)
 **Status**: ❌ Critical Issues
 
-Judged against `.maister/docs/INDEX.md` standards, `docs/guide.md`, `docs/spaces/spaces.md` Module B (B1–B4, I6, I21,
-I22, I29, R12) and `docs/spaces/plan-B.md`.
+Judged against `.maister/docs/INDEX.md` standards, `docs/guide.md`, `docs/modules/spaces/spaces.md` Module B (B1–B4, I6, I21,
+I22, I29, R12) and `docs/history/spaces/plan-B.md`.
 These deliberate decisions were not flagged: public `MarkOp`; `payload_type` (DagPayloadType) as the kind column;
 `room_id` in the `message_reactions` PK; `MessageRepository.insert` writing parent edges; `updateAuthorization`
 recomputing groups; pins publishing through `RoomEventProjector.publishPin`.

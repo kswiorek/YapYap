@@ -29,6 +29,6 @@ Evidence:
   orchestrator/DefaultOrchestrator.kt, protocol/ProtocolTypes.kt.
 
 ```kotlin
-/** Sole writer of message rows (docs/room events.md §3: the engine is the sole verdict writer — and exposes no reads at all). … */
+/** Sole writer of message rows (docs/modules/room events.md §3: the engine is the sole verdict writer — and exposes no reads at all). … */
 internal interface DagEngine
 ```

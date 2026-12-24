@@ -4,7 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import org.yapyap.protocol.SpaceId
 
 /**
- * The crash and concurrency backstop of spaces (docs/spaces/spaces.md §C.5): compares every linked
+ * The crash and concurrency backstop of spaces (docs/modules/spaces/spaces.md §C.5): compares every linked
  * room with the desired state of its space and writes what the local account may author — as a room
  * admin every correction, as a member only its own joins and leaves. One per device.
  *

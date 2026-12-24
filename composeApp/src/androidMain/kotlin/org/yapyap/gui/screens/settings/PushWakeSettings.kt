@@ -7,7 +7,7 @@ import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 
 /**
- * What the push rows of the Notifications pane show (docs/mobile/push-notifications.md §2), from the user's
+ * What the push rows of the Notifications pane show (docs/modules/mobile/push-notifications.md §2), from the user's
  * [PushPrefs], where the [org.yapyap.AndroidPushManager] stands, the gateways the network offers and the distributors
  * installed.
  *

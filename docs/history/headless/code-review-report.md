@@ -70,7 +70,7 @@ through the code), or *unverified*.
 - **Verified**: traced; `man systemd.service` requires ExecStop to be synchronous and lists SIGTERM the signal, not
   status 143, as clean. Not run under systemd.
 - **Fix**: remove `ExecStop` (a plain SIGTERM runs the hook's stop to its end) and add `SuccessExitStatus=143`. Correct
-  the sentence in `docs/updates.md` §4.4. If the verb stays in the unit, it must wait for the process to end.
+  the sentence in `docs/modules/updates.md` §4.4. If the verb stays in the unit, it must wait for the process to end.
 
 ### W3. One offered TURN or STUN server that libwebrtc refuses breaks WebRTC for the whole network
 

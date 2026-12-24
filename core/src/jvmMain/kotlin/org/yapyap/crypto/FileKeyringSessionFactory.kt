@@ -7,7 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * A headless relay's keyring (docs/headless/plan.md §6): one plain file of `(service, account) → secret` entries,
+ * A headless relay's keyring (docs/modules/headless/plan.md §6): one plain file of `(service, account) → secret` entries,
  * kept outside the data directory and readable by its owner only (mode 0600). An unattended board would need an OS
  * keyring's unlock secret on disk anyway; whoever has the whole disk has the keys, while the database encryption still
  * protects a copied data directory alone.

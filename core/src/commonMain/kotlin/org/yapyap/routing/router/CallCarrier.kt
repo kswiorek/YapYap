@@ -10,7 +10,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import kotlin.time.Duration
 
 /**
- * Call presence between devices (docs/av/design.md §4.2–§4.3). The router fans it out per account and
+ * Call presence between devices (docs/modules/av/design.md §4.2–§4.3). The router fans it out per account and
  * hands it up per sending device, keyed by an opaque [CallHandle]; it carries the room id and never
  * interprets it. Presence is soft state: only open links carry it, nothing is dialed, stored or relayed.
  */
@@ -24,7 +24,7 @@ internal interface CallCarrier {
      * would be stale on arrival, and the link-up snapshot ([org.yapyap.routing.call.port.CallPresenceSnapshotProvider]) catches them up.
      *
      * With [ringingFor], the call rings for every account in [targets] that much longer: until then each of their phones
-     * is woken by push (docs/mobile/push-notifications.md), so it comes online and gets the snapshot.
+     * is woken by push (docs/modules/mobile/push-notifications.md), so it comes online and gets the snapshot.
      */
     suspend fun sendPresence(
         targets: Collection<AccountId>,
@@ -33,7 +33,7 @@ internal interface CallCarrier {
     )
 
     /**
-     * Which local sources to send to whom (docs/av/design.md §7.3): each source goes to the devices behind its
+     * Which local sources to send to whom (docs/modules/av/design.md §7.3): each source goes to the devices behind its
      * handles and to no other device. The latest routes replace the previous ones, and the router keeps them
      * applied as direct sessions come and go (opening one where needed); empty routes send nothing.
      */
@@ -54,7 +54,7 @@ internal interface CallCarrier {
 
     /**
      * Audio levels of the sessions carrying call media, read from statistics every `callStatsInterval`
-     * (docs/av/design.md §12.4.5); [CallAudioLevels.NONE] while none carries media.
+     * (docs/modules/av/design.md §12.4.5); [CallAudioLevels.NONE] while none carries media.
      */
     val audioLevels: StateFlow<CallAudioLevels>
 

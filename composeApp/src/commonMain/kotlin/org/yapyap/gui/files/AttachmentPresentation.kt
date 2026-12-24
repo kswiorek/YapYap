@@ -16,7 +16,7 @@ sealed interface CardStatus {
 
 enum class CardAction { Open, SaveCopy, Download, Cancel }
 
-/** What an attachment shows for its [FileState] (docs/gui/11-files-and-embeds.md §3.2). */
+/** What an attachment shows for its [FileState] (docs/modules/gui/11-files-and-embeds.md §3.2). */
 sealed interface AttachmentPresentation {
     /** Drawn inline as [kind] (an image, a GIF or a video), never [MediaKind.Other]. */
     data class Media(val source: FileSource, val kind: MediaKind) : AttachmentPresentation

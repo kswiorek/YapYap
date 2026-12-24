@@ -104,7 +104,7 @@ import yapyap.composeapp.generated.resources.files_unknown_room
 import yapyap.composeapp.generated.resources.files_unknown_sender
 
 /**
- * The Settings section listing what this device stores (docs/gui/11-files-and-embeds.md §5.2).
+ * The Settings section listing what this device stores (docs/modules/gui/11-files-and-embeds.md §5.2).
  * Actions go through [LocalFilesController]; platform file actions that fail become toasts. A file's
  * origin line calls [onOpenMessage] with the message it was sent with (§5.3).
  */

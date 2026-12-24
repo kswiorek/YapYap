@@ -76,7 +76,7 @@ android {
             }
         }
     }
-    // How the app is distributed, which decides how a push wakes it (docs/mobile/push-notifications.md, Settled
+    // How the app is distributed, which decides how a push wakes it (docs/modules/mobile/push-notifications.md, Settled
     // Decision 6). Both flavors are the same app (org.yapyap) with UnifiedPush; only play has FCM, through Google Play
     // services. foss carries no Google services at all (checkFossDependencies).
     flavorDimensions += "distribution"

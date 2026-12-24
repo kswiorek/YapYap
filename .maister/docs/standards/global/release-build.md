@@ -2,7 +2,7 @@
 
 The release builds' code shrinking: R8 on Android's release build (`androidApp`), ProGuard on the desktop's
 (`composeApp`, re-enabled 2026-12-18), and what each of Android's flavors may carry. This file derives from the mobile
-plan's Phase 9 (docs/mobile/plan.md) and push P6 (docs/mobile/push-notifications.md).
+plan's Phase 9 (docs/modules/mobile/plan.md) and push P6 (docs/modules/mobile/push-notifications.md).
 
 ### A class loaded by name gets a keep rule, with its reason
 

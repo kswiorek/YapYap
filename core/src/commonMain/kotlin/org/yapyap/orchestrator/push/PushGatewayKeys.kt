@@ -1,7 +1,7 @@
 package org.yapyap.orchestrator.push
 
 /**
- * What this device asks about a Firebase service-account key (docs/mobile/push-notifications.md §2.1). The orchestrator
+ * What this device asks about a Firebase service-account key (docs/modules/mobile/push-notifications.md §2.1). The orchestrator
  * can't import the sender's transport layer, so the composition root implements this port. Nothing
  * returned or thrown quotes a key.
  */

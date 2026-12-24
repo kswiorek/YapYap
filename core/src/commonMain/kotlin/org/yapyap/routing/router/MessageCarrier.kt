@@ -37,7 +37,7 @@ internal interface MessageCarrier {
      * own-account send with no other devices is a normal, quiet outcome.
      *
      * With [wakePhones], a phone of [target] that the message doesn't reach soon is woken by push, unless a
-     * desktop of the account confirms the message (docs/mobile/push-notifications.md §1.2). Only for what that account's
+     * desktop of the account confirms the message (docs/modules/mobile/push-notifications.md §1.2). Only for what that account's
      * user is notified of: a push service deprioritizes high-priority wakes that lead to no notification.
      */
     suspend fun sendMessage(

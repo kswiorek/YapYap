@@ -1,7 +1,7 @@
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The sandbox (docs/testnet.md): real nodes in containers on a private Tor network. `main` is the desktop node the
+// The sandbox (docs/modules/testnet.md): real nodes in containers on a private Tor network. `main` is the desktop node the
 // containers run, driven over HTTP instead of a GUI; `test` starts the containers and holds the scenarios.
 plugins {
     alias(libs.plugins.kotlinJvm)

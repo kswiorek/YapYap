@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
 /**
- * The per-bit render predicate (docs/spaces/spaces.md §C.2) against the real SQL: every row needs one
+ * The per-bit render predicate (docs/modules/spaces/spaces.md §C.2) against the real SQL: every row needs one
  * AccessBit by payload type (TEXT WRITE, CALL READ, REACTION REACT) and renders iff its author holds the
  * bit now or the row is inside the ancestor closure of the author's boundary for that bit. One negative
  * test per path — each hidden from every page, thread, summary, search, call list, `isRenderable` (the

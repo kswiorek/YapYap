@@ -11,7 +11,7 @@
 
 **Analysis only.** No source, test, or configuration files were modified. This report is the deliverable.
 
-**Baseline context:** Existing review at `docs/spaces/code-review-report.md` (2026-12-12) and designs in `docs/spaces/spaces.md` / `docs/spaces/plan-C.md`. Many findings from that review have since been fixed or generalized (offer intake is synchronous, render CTE walks distinct roots, offer eviction exists, genesis ban bounds exist, `SpaceHistoryPush` was generalized into `RoomHistoryPush`). This review checks the current tree for what remains messy and for residue/regressions introduced by the generalizations.
+**Baseline context:** Existing review at `docs/modules/spaces/code-review-report.md` (2026-12-12) and designs in `docs/modules/spaces/spaces.md` / `docs/history/spaces/plan-C.md`. Many findings from that review have since been fixed or generalized (offer intake is synchronous, render CTE walks distinct roots, offer eviction exists, genesis ban bounds exist, `SpaceHistoryPush` was generalized into `RoomHistoryPush`). This review checks the current tree for what remains messy and for residue/regressions introduced by the generalizations.
 
 ---
 
@@ -69,7 +69,7 @@ Counts by severity:
 - `core/src/commonMain/kotlin/org/yapyap/orchestrator/sync/DefaultSyncCoordinator.kt:75-80` (`processBecameOrphan` only observes `pipeline.ingestResults`)
 - `core/src/commonMain/kotlin/org/yapyap/orchestrator/fold/room/RoomEventProjector.kt:387-414` (`publishMemberJoin`/`publishControlJoin` no longer call `SyncCoordinator`; `appendJoin` only appends/folds/broadcasts)
 - Stale comments: `RoomEventProjector.kt:180-181` ("Nobody pushes a room's history to its joiner, so the missing parents are asked of [candidates] at once"), `DefaultSyncCoordinator.kt:266-274` ("at once for a join's history nobody pushes")
-- Design claim: `docs/spaces/spaces.md:606-610` ("the joins' own gap rows keep the usual sync grace and are only the backup") and `docs/spaces/spaces.md:483-490`.
+- Design claim: `docs/modules/spaces/spaces.md:606-610` ("the joins' own gap rows keep the usual sync grace and are only the backup") and `docs/modules/spaces/spaces.md:483-490`.
 
 **What changed:** In `8dc82dd0`, `RoomEventProjector.publishMemberJoin` called `syncCoordinator.requestJoinSync(...)` and `publishControlJoin` called `requestFrontierSync(...)`. The "Server roles" commit removed both calls and removed `requestJoinSync`, relying on the generalized `RoomHistoryPush` push path.
 
@@ -106,13 +106,13 @@ This is exactly the class of issue the user called out: removing a special-case 
   - `composeApp/.../gui/state/MessageNotifier.kt:76-90` — rebuilds its own `spaceRooms` map and title map
   - `composeApp/.../gui/state/TaskbarBadgeController.kt:16-17,36` — separately merges `items` + `spaces`
   - `composeApp/.../gui/screens/shell/ShellSelection.kt:14-26` + `SpacePane.kt` — operate on the merged `SpaceRoomItem` shape
-- Dead/duplicated field: `SpaceRoomView.defaultRoleBits` is documented in `docs/gui-api.md` and populated at `DefaultSpaceService.kt:142`, but production GUI never reads it (only `DefaultSpaceServiceTest.kt:1259` asserts it).
+- Dead/duplicated field: `SpaceRoomView.defaultRoleBits` is documented in `docs/modules/gui-api.md` and populated at `DefaultSpaceService.kt:142`, but production GUI never reads it (only `DefaultSpaceServiceTest.kt:1259` asserts it).
 - Doc/code drift: `SpaceRoomView.archived` KDoc says "its own archive or the space's" (`SpaceServiceTypes.kt:62-63`), but core sets only the room's own setting (`DefaultSpaceService.kt:143`); the GUI repairs this in `SpacesController.kt:176` with `view.archived || details.archived`.
 
 **Impact:**
 - Every consumer of room lists must know the implicit merge rule (title from `SpaceRoomView.name`, type/access/members from `RoomDetails`, archive OR from two places, hidden/muted prefs) and they implement it slightly differently.
 - This is why notification rules and taskbar rules are duplicated; it also caused the `archived` drift and makes `defaultRoleBits` a misleading dead public field.
-- `docs/gui-api.md` I17 decision ("`RoomService.rooms` keeps standalone rooms only; a space room is listed only where the member is ACTIVE in it") is the source of this fragmentation. The documentation could be changed to expose one room catalogue (with space context) instead of forcing every consumer to join two APIs.
+- `docs/modules/gui-api.md` I17 decision ("`RoomService.rooms` keeps standalone rooms only; a space room is listed only where the member is ACTIVE in it") is the source of this fragmentation. The documentation could be changed to expose one room catalogue (with space context) instead of forcing every consumer to join two APIs.
 
 **Recommendation:**
 - Unify the room view at the core/GUI boundary. Two workable shapes:
@@ -234,7 +234,7 @@ This is exactly the class of issue the user called out: removing a special-case 
 - `core/.../orchestrator/metadata/MetadataTypes.kt:37-40` `MetadataSubject.Role(roleId)` carries only the role id
 - `RoomEventProjector.spaceCommit` writes role metadata scoped to the control room (`RoomEventProjector.kt:778-781`) via `replaceNow`, which deletes by `(subject_kind, subject_id)` (`MetadataRepository.kt:82-97`)
 
-**Problem:** `RoleId` is client-generated random (`DefaultSpaceService.kt:338`) and only guaranteed "never reused" by honest clients. Two spaces can create roles with the same UUID (collusion, copied client, or a malicious admin); both control rooms then write `MetadataSubject.Role(roleId)`, and `replaceNow` deletes/replaces the other space's rows. The doc says role metadata is "scoped to the control room" (`docs/spaces/spaces.md:997-999`), but the storage key ignores `scope_room_id`, so the scope is only a column, not identity.
+**Problem:** `RoleId` is client-generated random (`DefaultSpaceService.kt:338`) and only guaranteed "never reused" by honest clients. Two spaces can create roles with the same UUID (collusion, copied client, or a malicious admin); both control rooms then write `MetadataSubject.Role(roleId)`, and `replaceNow` deletes/replaces the other space's rows. The doc says role metadata is "scoped to the control room" (`docs/modules/spaces/spaces.md:997-999`), but the storage key ignores `scope_room_id`, so the scope is only a column, not identity.
 
 **Recommendation:** Make the role subject space-scoped: either include `scope_room_id` in the primary key for entries/media, or encode the subject id as `spaceId + roleId` (or add a `SpaceRole(spaceId, roleId)` subject kind). Do the same for any future subject whose id is not globally unique. This also makes `metadataReplacement` self-describing.
 
@@ -244,7 +244,7 @@ This is exactly the class of issue the user called out: removing a special-case 
 - `core/.../protocol/AccessBits.kt:44-46`: `of(bits)` returns `normalized(byteArrayOf(AccessBit.maskOf(bits).toByte()))` — **one byte only**
 - `core/.../protocol/ProtocolTypes.kt:54-66`: `AccessBit.mask` is `1 shl index` (`Int`), `maskOf` folds into `Int` (32 bits max)
 - `core/.../protocol/ByteReaderWriter.kt:281`: `MAX_ACCESS_BIT_BYTES` = 32 (up to 256 bit indices)
-- `docs/spaces/spaces.md` R15 (`lines 353-361`): a new bit is added "by assigning the next index"; decoding accepts up to `MAX_ACCESS_BIT_BYTES` and unknown bits; storage keeps known bits as integer masks
+- `docs/modules/spaces/spaces.md` R15 (`lines 353-361`): a new bit is added "by assigning the next index"; decoding accepts up to `MAX_ACCESS_BIT_BYTES` and unknown bits; storage keeps known bits as integer masks
 
 **Problem:** The decoder preserves arbitrary bit strings, but the encoder can never write a bit beyond index 7: `maskOf({index 8})` is `256`, `.toByte()` is `0`; likewise `AccessBits.of` collapses every multi-byte value to one byte. Storage uses `Int` masks (`RoomRepository.kt:272,286,287`, `SpaceRepository.kt:105`) so indices >31 would also break. Adding the next bit (per R15) silently loses it when encoded. `RoomRepository.accessBitOf` (`RoomRepository.kt:346`) throws on any unknown bit row, which conflicts with "unknown bits are kept" if a DB ever contains a future boundary.
 
@@ -354,14 +354,14 @@ This is exactly the class of issue the user called out: removing a special-case 
 - `RoomEventProjector.kt:180-181` still says no one pushes room history, and missing parents are asked "at once"; contradicted by `DefaultRoomHistoryPush` and by the fact sync rows wait grace.
 - `DefaultSyncCoordinator.kt:266-274` says "at once for a join's history nobody pushes", but no caller passes an immediate `firstAttemptAt` (all callers compute `now + syncGracePeriod` at 140/239).
 - `DefaultSpaceService.kt:57-58` says "genesis, access entry and link are written here, the rest is the reconciler's", but `createLinkedRoom` also writes extra `MemberAdd`s (261) and `MemberBan`s (264).
-- `docs/spaces/spaces.md:606-610` claims join gap rows keep usual grace as backup; code currently has no join gap rows (see C1).
+- `docs/modules/spaces/spaces.md:606-610` claims join gap rows keep usual grace as backup; code currently has no join gap rows (see C1).
 - `SpaceRoomView.archived` KDoc says own or space archive (`SpaceServiceTypes.kt:62-63`), but core populates only room archive (`DefaultSpaceService.kt:143`).
 
 **Recommendation:** Update comments/docs in the same change as the code fix; prefer one comment near the unified path instead of duplicated explanations.
 
 #### L2. Doc/design-induced "See gates everything" GUI rule is not in core policy
 
-**Locations:** `SpaceDraft.kt:21-25,78-92` (GUI clears `WRITE/REACT/PIN` when `READ` is turned off; `bitEnabled` uses `role.sees || defaultRole.sees`), while `SpaceDesiredState.desiredRoom` (`SpaceDesiredState.kt:45-91`) simply unions role bits and `RoomFold` accepts arbitrary `SetAccess`/`SpaceRoomAccessSet`. `docs/spaces/spaces.md` C.7/C2 as-built only says union, no deny/ordering; the See-gate is not stated there.
+**Locations:** `SpaceDraft.kt:21-25,78-92` (GUI clears `WRITE/REACT/PIN` when `READ` is turned off; `bitEnabled` uses `role.sees || defaultRole.sees`), while `SpaceDesiredState.desiredRoom` (`SpaceDesiredState.kt:45-91`) simply unions role bits and `RoomFold` accepts arbitrary `SetAccess`/`SpaceRoomAccessSet`. `docs/modules/spaces/spaces.md` C.7/C2 as-built only says union, no deny/ordering; the See-gate is not stated there.
 
 **Impact:** A modified client/API can create a role with `WRITE` but no `READ` (or a default role with bits under no `READ`), and core will grant those bits to anyone who reads through another role; GUI hides this state. The UI rule is sensible but currently a GUI-only policy that is not documented or enforced by the fold/service. It also duplicates bit dependency knowledge in the GUI.
 
@@ -460,7 +460,7 @@ This is exactly the class of issue the user called out: removing a special-case 
 - `DefaultSyncCoordinator.kt:266-274` vs all callers use grace.
 - `DefaultSpaceService.kt:57-58` vs actual extra MemberAdd/MemberBan writes.
 - `SpaceRoomView.kt` `archived` KDoc vs `DefaultSpaceService.kt:143`.
-- `docs/spaces/spaces.md:606-610` vs missing join gap rows.
+- `docs/modules/spaces/spaces.md:606-610` vs missing join gap rows.
 
 These are exactly the "two copies that will drift" symptoms: some are already drifted in behavior, not only prose.
 

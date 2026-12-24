@@ -18,7 +18,7 @@ import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.TransferId
 
 /**
- * The FILE family's routing headers (docs/envelope-redesign.md §4–§5). A transfer is one hop
+ * The FILE family's routing headers (docs/modules/envelope-redesign.md §4–§5). A transfer is one hop
  * between two devices: OFFER opens it, CHUNKs fill it, ACK and CANCEL answer it. COMPLETE is the
  * only seal-level packet (final target → origin). REQUEST starts a serve.
  *
@@ -238,7 +238,7 @@ internal sealed interface FileHeader {
  * The public shape of one transfer: the byte range `[byteFrom, byteTo)` it moves, cut into
  * chunks of [chunkSizeBytes] starting at [byteFrom] (the last may be short). Fixed for the
  * transfer's life; transfers of the same seal may differ in every field, because each chunk's
- * AEAD binds its own byte range (docs/envelope-redesign.md §5.3).
+ * AEAD binds its own byte range (docs/modules/envelope-redesign.md §5.3).
  */
 internal data class TransferShape(
     val chunkSizeBytes: Int,
@@ -309,7 +309,7 @@ internal data class FileManifest(
  * A file sealed for one target device — the plaintext of an OFFER's content. File facts only:
  * the [manifest] and the [key] every chunk of this seal is
  * encrypted under. Made once per (file, target device) per push and carried unchanged by every
- * transfer of it (docs/envelope-redesign.md §5.2).
+ * transfer of it (docs/modules/envelope-redesign.md §5.2).
  */
 internal class FileSeal(
     val manifest: FileManifest,

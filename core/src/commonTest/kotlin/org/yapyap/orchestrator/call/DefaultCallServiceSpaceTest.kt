@@ -46,7 +46,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-/** How the call service follows a space room's types and access bits (docs/spaces/spaces.md §C.1, I15). */
+/** How the call service follows a space room's types and access bits (docs/modules/spaces/spaces.md §C.1, I15). */
 class DefaultCallServiceSpaceTest {
 
     private val local = AccountId("space-call-local")

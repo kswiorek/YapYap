@@ -1,7 +1,7 @@
 ## State
 
 How GUI state is organized in the Compose app. This file derives from the code's own patterns (gui/state, gui/session,
-gui/platform), corroborated by docs/gui-api.md ("Flows are hot — collect them from a coroutine scope") and the
+gui/platform), corroborated by docs/modules/gui-api.md ("Flows are hot — collect them from a coroutine scope") and the
 ConfigStore StateFlow-distribution pattern in the core.
 
 ### Controller pattern: constructor scope + services, StateFlow exposure, runCatching error surfacing
@@ -49,7 +49,7 @@ cleanup runs only at the next dispatch, so `CompletableDeferred.complete` still 
 the result is lost; the result itself reaches the new activity, as the result registry keys launchers deterministically.
 Scope: every platform action awaiting a system screen, later ones too (camera, QR scanner, awaited permissions).
 
-Sources: code · docs/gui/11-files-and-embeds.md §3.6 (Android notes) · docs/mobile/plan.md (Phase 7 outcome).
+Sources: code · docs/modules/gui/11-files-and-embeds.md §3.6 (Android notes) · docs/modules/mobile/plan.md (Phase 7 outcome).
 Evidence:
 
 - `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/DocumentRequests.kt`: the bridge (`register`,

@@ -80,7 +80,7 @@ internal class MessageInboundHandler(
     }
 
     /**
-     * Store-and-forward for another device (docs/envelope-redesign.md §3.2): admitted only from
+     * Store-and-forward for another device (docs/modules/envelope-redesign.md §3.2): admitted only from
      * its origin (one hop, ever — relays never accept from relays), for a known final target. The
      * forward is our own envelope with the same header and content and the same expiry, held to the pledge.
      */

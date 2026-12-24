@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-/** What the account's devices tell each other over their links (docs/mobile/push-notifications.md §5.2). */
+/** What the account's devices tell each other over their links (docs/modules/mobile/push-notifications.md §5.2). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OwnDeviceServiceTest {
     private val room = RoomId(Uuid.random())

@@ -12,7 +12,7 @@ import org.yapyap.protocol.envelopes.hasEntryShapeProblems
 import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 
 /**
- * Pure fold core of the global control room (§2–§3, see docs/fold diagram.mmd).
+ * Pure fold core of the global control room (§2–§3, see docs/diagrams/fold diagram.mmd).
  *
  * Inputs carry only what the gates decide on (ids, authorship, signatures,
  * bindings, verification keys); display data stays out of the shadow state —

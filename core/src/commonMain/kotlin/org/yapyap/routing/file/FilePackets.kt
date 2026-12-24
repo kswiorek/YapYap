@@ -9,7 +9,7 @@ import org.yapyap.routing.store.OutgoingTransfer
 import kotlin.time.Instant
 
 /**
- * Every FILE envelope this device builds (design §3, docs/envelope-redesign.md §5): the one
+ * Every FILE envelope this device builds (design §3, docs/modules/envelope-redesign.md §5): the one
  * place that knows how a FILE packet is addressed and framed, so a change there cannot miss a
  * builder. Constructed by the file service with the routing context.
  */

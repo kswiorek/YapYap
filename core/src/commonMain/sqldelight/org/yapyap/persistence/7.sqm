@@ -1,4 +1,4 @@
--- Friends and DMs (docs/friends/friends.md §6.4): a DIRECT room's base relation, one row per DM.
+-- Friends and DMs (docs/modules/friends/friends.md §6.4): a DIRECT room's base relation, one row per DM.
 
 CREATE TABLE room_relations (
     room_id TEXT NOT NULL PRIMARY KEY,

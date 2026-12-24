@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.time.Duration
 
 /**
- * The platform's native media stack (docs/av/design.md §8.1), a `Platform` primitive: the WebRTC engine,
+ * The platform's native media stack (docs/modules/av/design.md §8.1), a `Platform` primitive: the WebRTC engine,
  * built around the native factory that local media tracks will share, and the devices the platform offers.
  * It lives as long as the node; the transport borrows [engine] and never closes it.
  */

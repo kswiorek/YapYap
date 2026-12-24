@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Resolve Discord's raw CSS custom-property dump into flat sRGB values.
 
-Input : docs/gui/data/discord-tokens.json   (produced by collector.js -> __YAP.tokens())
-Output: docs/gui/data/discord-tokens-resolved.json
+Input : docs/modules/gui/data/discord-tokens.json   (produced by collector.js -> __YAP.tokens())
+Output: docs/modules/gui/data/discord-tokens-resolved.json
         { name: { "hex": "#rrggbb", "alpha": 0..1, "css": "<original>" } }
 
 Discord's values are almost always `color-mix(in oklab, X 100%, Y 0%)`, which is
@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW = ROOT / "docs/gui/data/discord-tokens.json"
-OUT = ROOT / "docs/gui/data/discord-tokens-resolved.json"
+RAW = ROOT / "docs/modules/gui/data/discord-tokens.json"
+OUT = ROOT / "docs/modules/gui/data/discord-tokens-resolved.json"
 
 HSL_RE = re.compile(
     r"hsl\(\s*(-?[\d.]+)\s+calc\(\s*1\s*\*\s*([\d.]+)%\s*\)\s+([\d.]+)%\s*(?:/\s*([\d.]+)\s*)?\)"

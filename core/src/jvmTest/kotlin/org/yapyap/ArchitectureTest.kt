@@ -51,7 +51,7 @@ class ArchitectureTest {
             "routing.call.port",
             "crypto",
             "protocol",
-            // The media service's API: `OrchestratorRuntime.media`, and `CallMedia` (docs/av/design.md §8.1).
+            // The media service's API: `OrchestratorRuntime.media`, and `CallMedia` (docs/modules/av/design.md §8.1).
             "media",
         ),
         // The media service sits between the transport and the orchestrator: it uses the transport's engine and

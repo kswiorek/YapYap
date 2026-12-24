@@ -29,7 +29,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-/** SQL contract of the space columns and tables (docs/spaces/plan-C.md C1.2): the fold commit, the catalog and the offer inbox. */
+/** SQL contract of the space columns and tables (docs/history/spaces/plan-C.md C1.2): the fold commit, the catalog and the offer inbox. */
 class SpaceRepositoryJvmTest {
 
     private var connection: DatabaseConnection? = null

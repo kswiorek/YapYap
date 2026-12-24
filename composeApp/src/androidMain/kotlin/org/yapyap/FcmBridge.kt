@@ -14,7 +14,7 @@ data class FcmBridgeConfig(
 /**
  * FCM through Google Play services, which only `:androidApp`'s play flavor has; the foss flavor has none, so it never
  * reaches Firebase. The app is initialized at run time from a gateway's public identifiers, with no
- * `google-services.json` (docs/mobile/push-notifications.md, Spike Findings).
+ * `google-services.json` (docs/modules/mobile/push-notifications.md, Spike Findings).
  */
 interface FcmBridge {
     /** Whether Google Play services can deliver FCM on this device. */

@@ -13,18 +13,18 @@ when it is done.
 | A pending ownership handover of a space is lost on restart | `DefaultSpaceService` (TODO) | decided, and kept or dropped on purpose |
 | Onboarding forgets whom it waits for on restart | `DefaultOnboardingProvider` (TODO) | the wait continues after a restart |
 | Pushing a file to a large room has no overall limit | `OutgoingAttachments` (TODO) | a limit, or a measurement that none is needed |
-| File transfer soak: multi-GB fetches with forced drops, receiver restarts | [`file/design.md`](../file/design.md) §19 | the matrix has run |
+| File transfer soak: multi-GB fetches with forced drops, receiver restarts | [`file/design.md`](../modules/file/design.md) §19 | the matrix has run |
 | A live Tor and WebRTC test of a space | the opt-in integration tests | the test exists and passes |
 | `prepare_runsAtMostMaxConcurrentImportsAtATime` is flaky | `OutgoingAttachmentsTest` (TODO) | its sources differ in content |
 
-The first three were measured in the mobile soaks ([`mobile/plan.md`](../mobile/plan.md), phases A and B).
+The first three were measured in the mobile soaks ([`mobile/plan.md`](../modules/mobile/plan.md), phases A and B).
 
 ## Mobile
 
 | Gap | Attaches to | Done when |
 |---|---|---|
-| Camera and screen share on Android | `AndroidMediaNative` behind `MediaNative`; [`av/design.md`](../av/design.md) §8.2, §13 | a video call with a desktop works both ways |
-| "Join this project" when setting up a push gateway | [`push-notifications.md`](../mobile/push-notifications.md) phase 6 | waits for the owner's test with two Firebase projects |
+| Camera and screen share on Android | `AndroidMediaNative` behind `MediaNative`; [`av/design.md`](../modules/av/design.md) §8.2, §13 | a video call with a desktop works both ways |
+| "Join this project" when setting up a push gateway | [`push-notifications.md`](../modules/mobile/push-notifications.md) phase 6 | waits for the owner's test with two Firebase projects |
 
 ## Desktop
 
@@ -49,14 +49,14 @@ The first three were measured in the mobile soaks ([`mobile/plan.md`](../mobile/
 
 | Check | Where |
 |---|---|
-| Real phone: calls, QR, soak, battery, wakes | [`mobile/plan.md`](../mobile/plan.md) phases I–K, [`push-notifications.md`](../mobile/push-notifications.md) |
-| Two-node checks of volume, stream viewer, encoder tuning, voice activity | [`av/plan.md`](../av/plan.md) 3.14–3.17 |
-| Relay on constrained hardware | [`headless/plan.md`](../headless/plan.md) H6, H9 |
-| Updates on Windows and arm64 | [`updates.md`](../updates.md) §5–§6 |
+| Real phone: calls, QR, soak, battery, wakes | [`mobile/plan.md`](../modules/mobile/plan.md) phases I–K, [`push-notifications.md`](../modules/mobile/push-notifications.md) |
+| Two-node checks of volume, stream viewer, encoder tuning, voice activity | [`av/plan.md`](../history/av/plan.md) 3.14–3.17 |
+| Relay on constrained hardware | [`headless/plan.md`](../modules/headless/plan.md) H6, H9 |
+| Updates on Windows and arm64 | [`updates.md`](../modules/updates.md) §5–§6 |
 
 ## Smaller debts
 
 - `ArchitectureTest`'s `knownDebt` list only shrinks.
 - `Guarded.kt`: hand-rolled catch-and-log blocks still to replace.
-- E2EE: wiping keys from memory, and a protocol version beyond the session frame ([`e2ee.md`](../e2ee.md), items 7 and 10).
-- File transfer extras such as fetching from several holders ([`file/design.md`](../file/design.md) §18).
+- E2EE: wiping keys from memory, and a protocol version beyond the session frame ([`e2ee.md`](../modules/e2ee.md), items 7 and 10).
+- File transfer extras such as fetching from several holders ([`file/design.md`](../modules/file/design.md) §18).

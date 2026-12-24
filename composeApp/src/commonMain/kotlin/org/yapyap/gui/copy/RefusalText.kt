@@ -75,7 +75,7 @@ private enum class ImageSubject { PROFILE_PICTURE, SPACE_PICTURE }
 
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
- * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
+ * (docs/modules/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
  * for use in coroutines; [sendText], [globalText] and [hostingText] are the composable twins for views that render
  * a refusal.
  */

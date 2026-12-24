@@ -21,7 +21,7 @@ data class HeldBack(val all: Boolean, val rooms: Set<RoomId>) {
 }
 
 /**
- * What a phone holds back (docs/mobile/push-notifications.md §3.3): everything while the user is active on one of their
+ * What a phone holds back (docs/modules/mobile/push-notifications.md §3.3): everything while the user is active on one of their
  * desktops, if they want that, and a room whose newest messages are still coming, since those may turn out to be read
  * already. After a push wake nothing waits: whoever sent it found the user nowhere else.
  */

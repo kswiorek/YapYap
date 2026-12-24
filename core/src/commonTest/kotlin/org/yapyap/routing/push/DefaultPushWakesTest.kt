@@ -50,7 +50,7 @@ import kotlin.uuid.Uuid
 
 /**
  * The sender's side of push over the real outbox and candidate loop: when a phone is woken, through which provider,
- * and until when (docs/mobile/push-notifications.md §1.2 and §1.3). Time is the test scheduler's.
+ * and until when (docs/modules/mobile/push-notifications.md §1.2 and §1.3). Time is the test scheduler's.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushWakesTest {

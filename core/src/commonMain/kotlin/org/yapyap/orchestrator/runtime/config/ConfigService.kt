@@ -16,7 +16,7 @@ public interface ConfigService {
      */
     public suspend fun update(id: String, value: ConfigValue?): UpdateResult
 
-    /** The network policy this device follows and how its last fetch went, live (docs/updates.md §2.4). */
+    /** The network policy this device follows and how its last fetch went, live (docs/modules/updates.md §2.4). */
     public val networkPolicy: StateFlow<NetworkPolicyStatus>
 }
 

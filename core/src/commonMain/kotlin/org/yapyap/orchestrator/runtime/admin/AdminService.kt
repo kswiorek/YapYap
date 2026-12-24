@@ -44,7 +44,7 @@ public interface AdminService {
     public suspend fun removeDevice(target: PeerId): Outcome<GlobalEventRefusal>
 
     /**
-     * The network's policy file as its admins named it (docs/updates.md §2.2), live; empty for the upstream default,
+     * The network's policy file as its admins named it (docs/modules/updates.md §2.2), live; empty for the upstream default,
      * and while the chain has not been folded since start.
      */
     public val networkPolicyUrl: StateFlow<String>

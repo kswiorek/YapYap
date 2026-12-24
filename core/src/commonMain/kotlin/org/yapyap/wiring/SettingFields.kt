@@ -24,7 +24,7 @@ import kotlin.time.Duration
 /**
  * [USER]: only this device's user sets it. [NETWORK]: the network's policy sets it when it has the key, and then it
  * overrides the user; while the policy leaves it out a value in the user's settings file applies, but the app shows it
- * read-only (docs/updates.md §1.5).
+ * read-only (docs/modules/updates.md §1.5).
  * [READ_ONLY]: shown, never set (no field uses it yet).
  */
 internal enum class FieldSource { USER, NETWORK, READ_ONLY }

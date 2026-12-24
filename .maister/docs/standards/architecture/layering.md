@@ -2,7 +2,7 @@
 
 The core is layered like a small network stack: orchestrator → router → transports → protocol, each owning a vocabulary.
 This file derives from docs/guide.md §2 (the layer descriptions — the authoritative rules-of-the-code document) and its
-§9 checklist, with mechanism detail from docs/router.md and docs/transport.md. A generic three-layer
+§9 checklist, with mechanism detail from docs/modules/router.md and docs/modules/transport.md. A generic three-layer
 presentation/business/data split is explicitly rejected: the boundary that matters is who knows about devices and
 packets, and who doesn't.
 
@@ -118,7 +118,7 @@ Evidence:
   `wireValue: Byte` + `fromWireValue`; kotlinx.serialization is imported only by the config files (RuntimeConfig,
   RouterConfig, TorBackendConfig, WebRtcBackendConfig, CryptoSessionConfig, OrchestratorConfig, ConfigStore + GUI
   prefs), never on the wire.
-- docs/mobile/push-notifications.md P3 (owner plan): kotlinx-serialization-json "for Google OAuth2/FCM JSON payloads
+- docs/modules/mobile/push-notifications.md P3 (owner plan): kotlinx-serialization-json "for Google OAuth2/FCM JSON payloads
   only — never on YapYap's wire"; `transport/push` reads and builds that JSON as `JsonElement` trees.
 
 ```kotlin

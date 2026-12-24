@@ -10,7 +10,7 @@ import kotlin.uuid.Uuid
 /**
  * The router's handles for sending devices: one random [CallHandle] per device, minted on first
  * use and kept for the router's lifetime. In memory only; a restart mints new handles, and presence
- * is rebuilt from announcements anyway (docs/av/design.md §4.3).
+ * is rebuilt from announcements anyway (docs/modules/av/design.md §4.3).
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class CallHandles {

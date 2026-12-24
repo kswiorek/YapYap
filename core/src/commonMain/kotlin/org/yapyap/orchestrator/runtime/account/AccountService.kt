@@ -45,7 +45,7 @@ public interface AccountService {
     /**
      * Still-active devices whose branch-1 `AddDevice` was authored by [deviceId],
      * per the last committed fold — the cascade-ban source set for the removal UI
-     * (ban-first-then-query: the set is frozen once the ban lands, docs/global
+     * (ban-first-then-query: the set is frozen once the ban lands, docs/modules/global
      * events.md §3). A removal survivor dies only to its own `RemoveDevice`,
      * never to a second removal of its author — offer [removeOwnDevice] per
      * survivor. Read-only: no onboarding guard.

@@ -88,14 +88,14 @@ public value class SyncId(public val value: Uuid)
 
 /**
  * A local media source the media service opened (a microphone, a camera, a screen). The native track stays in the
- * media service; the layers pass only this id (docs/av/design.md §8).
+ * media service; the layers pass only this id (docs/modules/av/design.md §8).
  */
 @JvmInline
 public value class LocalSourceId(public val value: Uuid)
 
 /**
  * A media stream received from a peer device, registered with the media service. The native track stays there;
- * the layers pass only this id (docs/av/design.md §8).
+ * the layers pass only this id (docs/modules/av/design.md §8).
  */
 @JvmInline
 public value class RemoteStreamId(public val value: Uuid)
@@ -151,7 +151,7 @@ public enum class RoomType(public val wireValue: Byte) {
     GLOBAL_CONTROL(2),
 
     /**
-     * A direct conversation between exactly two accounts (docs/friends/friends.md §3): its id is derived from the pair,
+     * A direct conversation between exactly two accounts (docs/modules/friends/friends.md §3): its id is derived from the pair,
      * so a pair has one, and its membership is fixed by that id.
      */
     DIRECT(3),
@@ -167,7 +167,7 @@ public enum class RoomType(public val wireValue: Byte) {
     UNKNOWN(-1),
 
     /**
-     * Local-only: a genesis named a room type this version does not know (docs/spaces/spaces.md §C.10, R19).
+     * Local-only: a genesis named a room type this version does not know (docs/modules/spaces/spaces.md §C.10, R19).
      * The room folds normally; the GUI hides it behind an "update to open" entry and calls are refused there.
      * Never written: this device builds no room of this type.
      */
@@ -219,7 +219,7 @@ public enum class DagPayloadType(public val wireValue: Byte) {
     PIN(6),
 
     /**
-     * Local-only: a type byte this version does not know (docs/spaces/spaces.md §C.10, R16). Such a node decodes to
+     * Local-only: a type byte this version does not know (docs/modules/spaces/spaces.md §C.10, R16). Such a node decodes to
      * [org.yapyap.protocol.envelopes.DagPayload.Opaque], whose received bytes keep the real type byte. Never written.
      */
     UNSUPPORTED(-1);

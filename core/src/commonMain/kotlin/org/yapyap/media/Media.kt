@@ -6,7 +6,7 @@ import org.yapyap.protocol.RemoteStreamId
 
 /**
  * The devices and, with the media work that follows, the local sources and remote streams of calls
- * (docs/av/design.md §8.1, §12.3). Ids cross the layers; native objects never leave the core.
+ * (docs/modules/av/design.md §8.1, §12.3). Ids cross the layers; native objects never leave the core.
  */
 public interface Media {
     /** This device's microphones, speakers and cameras; empty until first collected, kept current while collected. */
@@ -14,7 +14,7 @@ public interface Media {
 
     /**
      * True while a call into the platform's media stack has gone unanswered far longer than any should
-     * (docs/av/design.md §8.1): the audio or video system stopped responding, as libwebrtc's PulseAudio module does
+     * (docs/modules/av/design.md §8.1): the audio or video system stopped responding, as libwebrtc's PulseAudio module does
      * when a recording stream never starts. Sound, video and joining calls stay stuck until YapYap restarts;
      * false again if the call returns after all.
      */
@@ -74,7 +74,7 @@ public interface Media {
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)
 
     /**
-     * Starts a mic test (docs/av/design.md §12.4.9): the chosen microphone (`CallService.setInput`) opened with
+     * Starts a mic test (docs/modules/av/design.md §12.4.9): the chosen microphone (`CallService.setInput`) opened with
      * [audio], sent through a local loopback call, so its [MicTest.level] and, with playback on, what peers would
      * hear; [gate] says when it is heard, as the call's microphone is gated. Null when the microphone cannot be
      * opened. The caller closes it.

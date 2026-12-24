@@ -2,7 +2,7 @@ import kotlin.Boolean;
 import org.yapyap.protocol.MessageId;
 import org.yapyap.protocol.RoomId;
 
--- What the account has read of each room (docs/mobile/push-notifications.md §4). Orchestrator-owned.
+-- What the account has read of each room (docs/modules/mobile/push-notifications.md §4). Orchestrator-owned.
 -- baseline_known: whether this includes what the account had read before this device existed. Until another device that
 -- knows has said so, this device counts everything older than itself as read.
 -- The messages of read_tips, by kind (see ReadPosition): a TIP covers itself and everything before it and is what

@@ -23,7 +23,7 @@ internal data class ObservabilityProfile(
 )
 
 /**
- * Which metadata is visible on the wire (docs/envelope-redesign.md §2, §4). Every family shares
+ * Which metadata is visible on the wire (docs/modules/envelope-redesign.md §2, §4). Every family shares
  * one envelope: the hop header and the routing header are routing-visible by construction, and
  * the content is what the family seals. A family that adds a routing-header field adds it to its
  * profile here.

@@ -6,7 +6,7 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.IdentityStatus
 
 /**
- * Maintenance task publishing this device's signed-prekey rotations (docs/e2ee.md "SPK rotation"):
+ * Maintenance task publishing this device's signed-prekey rotations (docs/modules/e2ee.md "SPK rotation"):
  * when one is due, appends `SetSignedPreKey` to the global chain; the fold activates it. Runs only
  * once the local device is confirmed and active on the chain — a provisional or banned device's
  * rotation would be void. A failed publish leaves the prekey unpublished and is retried next tick.

@@ -34,7 +34,7 @@ internal data class WebRtcBackendConfig(
      * How long a local offer (a session's first, or a renegotiation's) waits for its answer before the session
      * fails, so that the next open builds a fresh one: an offer lost on the way is never answered. Shorter than the
      * router's `sessionAwaitTimeout` (checked in `wiring/ConfigInvariants`), so a link open that times out finds its
-     * session already failed. The measured answer times behind it are in docs/webrtc-health.md §1.
+     * session already failed. The measured answer times behind it are in docs/modules/webrtc-health.md §1.
      */
     val answerTimeout: Duration = 40.seconds,
     /** How long ICE candidates that arrived before their offer are kept for the session it creates. */
@@ -52,7 +52,7 @@ internal data class WebRtcBackendConfig(
     val eventReplayDepth: Int = 256,
     /** How often a file channel's backpressure wait re-reads the live buffered amount between events. */
     val bufferedAmountRecheck: Duration = 250.milliseconds,
-    /** The least a crowded call's share of an upload budget may be, so a sender still moves (docs/av/design.md §9). */
+    /** The least a crowded call's share of an upload budget may be, so a sender still moves (docs/modules/av/design.md §9). */
     val minBudgetShareBps: Int = 100_000,
 ) {
     init {

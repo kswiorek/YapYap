@@ -1,7 +1,7 @@
 # Friends and DMs: pragmatic review
 
 Scope: `git diff master...HEAD` on branch `friends` (friends 1 to 7, 141 files, +7.8k/−0.8k lines, about half of it tests).
-Spec: `docs/friends/friends.md`. Project scale: a pre-release messenger for 20 to 40 trusted people. The standards
+Spec: `docs/modules/friends/friends.md`. Project scale: a pre-release messenger for 20 to 40 trusted people. The standards
 favour correctness and simplicity over scale.
 
 The review looks for duplication, odd special cases, wrappers that add nothing, code that does not fit the rest of the

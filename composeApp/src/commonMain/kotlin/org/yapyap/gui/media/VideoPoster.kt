@@ -56,7 +56,7 @@ private val FRAME_WAIT = 3.seconds
 /**
  * First frames of videos, captured once per process. Only touched from composition and effects,
  * which run on the UI thread. Kept in memory only: a poster file of a private video would outlive
- * `deleteFile` (docs/gui/11-files-and-embeds.md §2 rejects thumbnail files for that reason).
+ * `deleteFile` (docs/modules/gui/11-files-and-embeds.md §2 rejects thumbnail files for that reason).
  */
 private val posters = mutableStateMapOf<FileSource, ImageBitmap>()
 

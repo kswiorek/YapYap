@@ -18,7 +18,7 @@ import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.IncomingTransfer
 
 /**
- * The FILE family's inbound face (docs/envelope-redesign.md §5): dispatch by routing header.
+ * The FILE family's inbound face (docs/modules/envelope-redesign.md §5): dispatch by routing header.
  *
  * Every hop delivering to us is one [IncomingTransfer], received the same way; only what happens
  * to it differs, and that is its [TransferSink]'s, picked by the seal's final target: the

@@ -20,7 +20,7 @@ data class CallLogSummary(
 )
 
 /**
- * Reads a room's call log nodes into its calls (docs/av/design.md §6.2–§6.3), one line each in the timeline.
+ * Reads a room's call log nodes into its calls (docs/modules/av/design.md §6.2–§6.3), one line each in the timeline.
  * It is history for the user, not state: every node is one device's own join or leave.
  *
  * - A call opens at a `Joined(first)` and closes at the next `Left(last)` or the next `Joined(first)`,

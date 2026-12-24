@@ -89,7 +89,7 @@ internal class DefaultCryptoSessionManager(
             handshakeSignedPreKeyIsStale(remoteDeviceId, loaded.meta)
         ) {
             // The peer rotated before replying: our handshake names a prekey it is retiring.
-            // Start the next generation on its current prekey (docs/e2ee.md "SPK rotation").
+            // Start the next generation on its current prekey (docs/modules/e2ee.md "SPK rotation").
             sessionStore.markSuperseded(remoteDeviceId, loaded.meta.role, loaded.meta.sessionGeneration, clock.now())
             loaded = null
         }
@@ -132,7 +132,7 @@ internal class DefaultCryptoSessionManager(
     }
 
     /**
-     * Keeps the peer's offer for our next bootstrap to it (docs/e2ee.md "One-time prekeys").
+     * Keeps the peer's offer for our next bootstrap to it (docs/modules/e2ee.md "One-time prekeys").
      * - The same offer again (every message carries it) costs one lookup and changes nothing.
      * - An offer one of our stored initiator sessions already used is ignored: copies of a consumed
      *   offer still in flight, or an older one delivered late, must not be stored again. Any such

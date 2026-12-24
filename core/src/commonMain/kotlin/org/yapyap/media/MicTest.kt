@@ -9,7 +9,7 @@ public interface MicTest : AutoCloseable {
 
     /**
      * The loopback call delivered the microphone, so [setPlayback] can be heard. It may stay false on a machine
-     * with no network interface up (docs/av/design.md §13.3); the level shows regardless.
+     * with no network interface up (docs/modules/av/design.md §13.3); the level shows regardless.
      */
     public val playbackAvailable: StateFlow<Boolean>
 

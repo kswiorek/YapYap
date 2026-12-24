@@ -13,7 +13,7 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 
 /**
- * Google's push service and a UnifiedPush server in one (docs/testnet.md). Inside the sandbox Google's host names lead
+ * Google's push service and a UnifiedPush server in one (docs/modules/testnet.md). Inside the sandbox Google's host names lead
  * here, with a certificate the images trust, so the push providers send what they would send to Google. Nothing is pushed
  * on: a test reads what came (`/pushes`) and starts the phone itself.
  */

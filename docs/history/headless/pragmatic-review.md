@@ -1,7 +1,7 @@
 # Headless relay — pragmatic review
 
 **Date:** 2026-12-18 **Branch:** `headless` (`git diff master...HEAD`, commits `334e69b5`..`33cc77a2`, H1–H7 and H9)
-**Spec:** [plan.md](../../headless/plan.md) and its "As built" notes **Reference:** [spaces cleanup](../spaces/review/cleanup.md)
+**Spec:** [plan.md](../../modules/headless/plan.md) and its "As built" notes **Reference:** [spaces cleanup](../spaces/review/cleanup.md)
 
 Analysis only: no code was changed. Line numbers are from this checkout.
 
@@ -507,5 +507,5 @@ The owner asked for every finding to be applied; the open questions were settled
   (`followOnboarding` takes the lock).
 - **Open questions — done.** A relay does not count: the last-device recovery-key gate and the handover pre-check ask
   for `Audience.USERS`, and the global fold accepts an owner successor only when it holds an ACTIVE device that is not
-  `HEADLESS` (`FoldDevice.deviceType`; `docs/global events.md` §3). `tombstoneAccount` deletes the account's devices'
+  `HEADLESS` (`FoldDevice.deviceType`; `docs/modules/global events.md` §3). `tombstoneAccount` deletes the account's devices'
   `device_services` rows.

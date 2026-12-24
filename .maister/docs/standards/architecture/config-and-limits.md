@@ -2,7 +2,7 @@
 
 Where config types live and how size limits are chained. This file derives from docs/guide.md §2 (config service and
 Size limits — the authoritative rules-of-the-code document), with the content-lifetime invariants from
-docs/envelope-redesign.md §2/§11 and docs/e2ee.md.
+docs/modules/envelope-redesign.md §2/§11 and docs/modules/e2ee.md.
 
 ### Each layer defines its own config type next to its code
 
@@ -28,12 +28,12 @@ the device's defaults apply (the derivation helpers in `wiring/SettingFields` ta
 `RouterConfig.relayForOthers` is off for `ANDROID` and `APPLE` and on for `DESKTOP` and `HEADLESS`; `PingProvider`
 only reads the flag.
 
-Sources: docs (guide.md §2; docs/mobile/plan.md Phase 4, owner decision 5) · code · confidence 85.
+Sources: docs (guide.md §2; docs/modules/mobile/plan.md Phase 4, owner decision 5) · code · confidence 85.
 Evidence:
 
 - guide.md §2 (config): "where a default differs by device type, `wiring/runtimeDefaultsFor` picks it, and no layer
   branches on the platform to choose a config value."
-- docs/mobile/plan.md owner decision 5: "Relay for others" is "off by default on phones and on elsewhere"; Phase 4
+- docs/modules/mobile/plan.md owner decision 5: "Relay for others" is "off by default on phones and on elsewhere"; Phase 4
   outcome: "`wiring/runtimeDefaultsFor(deviceType)` makes the defaults the settings apply onto".
 - Code: `wiring/RuntimeConfig.kt` (`runtimeDefaultsFor`), `wiring/VaultGraph.kt` (`ConfigStore(…,
   runtimeDefaultsFor(bootConfig.localDeviceType))`), `routing/presence/PingProvider.kt` (reads `relayForOthers` only).
@@ -82,7 +82,7 @@ transport limits are constants). (3) **Network values** are layer config fields 
 `wiring/Settings.kt`: everything that shapes how the network performs and may need tuning (lifetimes, cadences, retry
 delays, the timeouts that decide a peer is gone, windows between devices), and both sides of any relation between two
 devices' values. The network's policy file sets them and then overrides the user; while it leaves one out, a
-value written by hand into `userSettings.toml` applies, and the app only shows it (docs/updates.md §1.5, §3). Receivers enforce their own value. Nothing on the policy fetch path
+value written by hand into `userSettings.toml` applies, and the app only shows it (docs/modules/updates.md §1.5, §3). Receivers enforce their own value. Nothing on the policy fetch path
 (Tor start-up, SOCKS, probe, supervisor) is a network value. (4) **Local mechanics** — this device's own concurrency,
 safety-net polls and pacing — are plain config fields deliberately not in the settings `FIELDS`. Never invent a value
 because it sounds right: a bound either derives from something real or is a stated protocol contract.
@@ -95,7 +95,7 @@ purely visual numbers may stay beside their screens.
 Sources: docs (docs/history/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.
 Evidence:
 
-- Owner, 2026-12-21 (docs/mobile/push-notifications.md D30): "if it is an invented value, it most likely should not be a
+- Owner, 2026-12-21 (docs/modules/mobile/push-notifications.md D30): "if it is an invented value, it most likely should not be a
   constant".
 - cleanup.md §2.8.1 (the taxonomy): "four kinds of number" — protocol constants, derived sizes, network values, local
   mechanics, each with the examples above.

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Link previews under messages and their settings (docs/gui/11-files-and-embeds.md §6). -->
+<!-- Link previews under messages and their settings (docs/modules/gui/11-files-and-embeds.md §6). -->
 <resources>
     <string name="embed_more">+%1$d more previews</string>
     <string name="embed_hide">Hide preview</string>

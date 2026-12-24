@@ -1,7 +1,7 @@
 ## Persistence
 
 SQLDelight/SQLCipher conventions for the encrypted database. This file derives from docs/guide.md §2 (persistence
-service) and §4 (schema rules — the authoritative rules-of-the-code document), with event-log FK policy from docs/global
+service) and §4 (schema rules — the authoritative rules-of-the-code document), with event-log FK policy from docs/modules/global
 events.md.
 
 ### Schema changes ship with a migration; FKs off + foreign_key_check

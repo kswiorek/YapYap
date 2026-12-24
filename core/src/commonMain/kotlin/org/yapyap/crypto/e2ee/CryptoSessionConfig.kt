@@ -11,7 +11,7 @@ internal data class CryptoSessionConfig(
     val supersededSessionRetention: Duration = 3.days,
     /** Mark a canonical ACTIVE session superseded after this idle period (future job). */
     val canonicalIdleSupersede: Duration = 14.days,
-    /** This device publishes a new signed prekey once its active one is this old (docs/e2ee.md "SPK rotation"). */
+    /** This device publishes a new signed prekey once its active one is this old (docs/modules/e2ee.md "SPK rotation"). */
     val signedPreKeyRotation: Duration = 30.days,
     /**
      * A retired signed prekey's private half is deleted this long after its successor became

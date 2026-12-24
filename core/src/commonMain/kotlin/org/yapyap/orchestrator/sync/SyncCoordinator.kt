@@ -16,11 +16,11 @@ internal interface SyncCoordinator {
      *
      * [senderAccount] is the pinger's account (null when their device is
      * unknown). For an unknown room it becomes the candidate (the pinger's
-     * assertion that we are in the room — docs/room events.md §6); for a known
+     * assertion that we are in the room — docs/modules/room events.md §6); for a known
      * room it is appended to the re-triggered rows' candidates (insert-if-absent,
      * so the sender is always a candidate — universal accumulation). A known sender also
      * gets the room's declined syncs reopened for it, and the removal node re-pushed when
-     * our fold says it was removed from the room (docs/room events.md §6).
+     * our fold says it was removed from the room (docs/modules/room events.md §6).
      *
      * [candidates] are accounts known to hold the history (a published join's candidates: the joiner's inviter and the room's members; see [org.yapyap.orchestrator.fold.room.RoomEventProjector.publishedJoins]):
      * they are added to every row this call files or re-triggers, insert-if-absent, like the sender, but
@@ -39,7 +39,7 @@ internal interface SyncCoordinator {
      * of its pending sync rows' candidates
      * (insert-if-absent). Driven by the folds' state-change flows plus a
      * boot sweep — candidates frozen at row-mint time would otherwise never
-     * learn about later-added members (docs/room events.md §6). Append-only,
+     * learn about later-added members (docs/modules/room events.md §6). Append-only,
      * never replace: ping-sender and author candidates contributed by other
      * triggers survive.
      */

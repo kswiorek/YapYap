@@ -9,7 +9,7 @@ import kotlin.math.roundToLong
 
 // ---------------------------------------------------------------------------
 // The fields. This is the single place a setting is defined: the user's own first, then the network's
-// (docs/updates.md §3), which the network's policy overrides and the user sets while it does not.
+// (docs/modules/updates.md §3), which the network's policy overrides and the user sets while it does not.
 // ---------------------------------------------------------------------------
 
 internal val FIELDS: List<Field> = listOf(

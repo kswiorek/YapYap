@@ -4,7 +4,7 @@ import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.mentions.ReferenceNames
 
 /**
- * The Discord dialect layer (docs/gui/07-implementation-plan.md §5) in front of the markdown
+ * The Discord dialect layer (docs/history/gui/07-implementation-plan.md §5) in front of the markdown
  * library's CommonMark/GFM parser. It turns a message into markdown the library reads the way
  * Discord would:
  *

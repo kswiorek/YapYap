@@ -74,7 +74,7 @@ public interface MessagingService {
     /**
      * Lookup of a single message by id, mapped to its GUI display item: a reply's quoted message,
      * a thread's root. Null when it is unknown here, not displayable, or hidden by the room's
-     * render policy (docs/room events.md §3).
+     * render policy (docs/modules/room events.md §3).
      */
     public suspend fun getMessage(messageId: MessageId): MessageDisplayItem?
 
@@ -110,7 +110,7 @@ public interface MessagingService {
      * it is cut into words, each matched as a word prefix (`zol` finds `żółw`; diacritics and case are
      * ignored) and all of them must match. Newest first, one page of at most [limit] hits; pass the
      * page's [MessageSearchPage.next] as [after] for the next one. Same render policy as the room windows
-     * (docs/room events.md §3), so a hidden message is never a hit. Empty for input without a letter or
+     * (docs/modules/room events.md §3), so a hidden message is never a hit. Empty for input without a letter or
      * digit. [limit] must be in `1..200` (else [IllegalArgumentException]); only the first 16 words of
      * [query] count.
      */
@@ -122,7 +122,7 @@ public interface MessagingService {
     ): MessageSearchPage
 
     /**
-     * Latest visible message of [roomId] for the room list (docs/room events.md
+     * Latest visible message of [roomId] for the room list (docs/modules/room events.md
      * §3): walks newest→oldest over one page and returns the first non-`REJECTED`
      * displayable message whose author passes the render policy. Null when no
      * visible message exists (empty room, pre-fold room, deferred authors,

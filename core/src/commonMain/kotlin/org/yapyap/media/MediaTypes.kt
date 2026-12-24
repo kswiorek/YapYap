@@ -59,7 +59,7 @@ public data class VideoSize(val width: Int, val height: Int) {
 }
 
 /**
- * The format a camera or screen is captured at (docs/av/design.md §9): frames of at most [maxSize] (null: the
+ * The format a camera or screen is captured at (docs/modules/av/design.md §9): frames of at most [maxSize] (null: the
  * source's own size) at [frameRate] frames a second. A camera takes its closest format at or below it; libwebrtc
  * lowers it further under load.
  */
@@ -75,7 +75,7 @@ public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int) {
     }
 }
 
-/** A video codec a sender may prefer (docs/av/design.md §9). */
+/** A video codec a sender may prefer (docs/modules/av/design.md §9). */
 public enum class VideoCodec(public val mimeType: String) {
     VP8("video/VP8"),
     VP9("video/VP9"),
@@ -92,7 +92,7 @@ public value class Bitrate(public val bitsPerSecond: Long) {
 }
 
 /**
- * The video settings the GUI saves and hands to [Media.setVideoSettings] (docs/av/design.md §12.4.11): a codec to
+ * The video settings the GUI saves and hands to [Media.setVideoSettings] (docs/modules/av/design.md §12.4.11): a codec to
  * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), and the most one
  * source sends in total over every connection (null: no cap). They apply to the next track a connection takes.
  */
@@ -133,7 +133,7 @@ public data class AudioAppId(val value: String) {
 /** An app playing sound, as [Media.listAudioApps] found it. */
 public data class AudioApp(val id: AudioAppId, val name: String)
 
-/** What a screen share's sound captures (docs/av/plan.md 3.13). */
+/** What a screen share's sound captures (docs/history/av/plan.md 3.13). */
 public sealed interface DesktopAudio {
     /** Everything playing except YapYap: our own playout of the call would echo back to the others. */
     public data object AllButOurs : DesktopAudio
@@ -167,7 +167,7 @@ public interface VideoSubscription {
     public fun close()
 }
 
-/** When the microphone sends, besides mute (docs/av/design.md §8.3, §12.4.5). In `media`, since the mic test takes it too. */
+/** When the microphone sends, besides mute (docs/modules/av/design.md §8.3, §12.4.5). In `media`, since the mic test takes it too. */
 public sealed interface VoiceGate {
     /**
      * While the microphone hears speech, as both checks asked for agree: [voice] while libwebrtc's voice detector

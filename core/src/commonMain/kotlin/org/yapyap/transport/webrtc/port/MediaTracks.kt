@@ -6,7 +6,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.types.SenderEncoding
 
 /**
- * Where the WebRTC backend gets local tracks and leaves remote ones (docs/av/design.md §8.1). The media service
+ * Where the WebRTC backend gets local tracks and leaves remote ones (docs/modules/av/design.md §8.1). The media service
  * implements it: it owns every native track, and the layers above pass only the ids.
  */
 internal interface MediaTracks {

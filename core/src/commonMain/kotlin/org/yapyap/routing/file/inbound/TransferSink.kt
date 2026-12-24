@@ -6,7 +6,7 @@ import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.store.IncomingTransfer
 
 /**
- * What the receiving end of a transfer does with it (docs/envelope-redesign.md §5.1): the target
+ * What the receiving end of a transfer does with it (docs/modules/envelope-redesign.md §5.1): the target
  * decrypts and ingests, a relay parks the ciphertext and forwards it once whole. The transfer is
  * the same either way: [FileInboundHandler] picks the sink by the seal's final target and runs
  * the checks every hop passes before a sink sees it.

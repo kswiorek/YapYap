@@ -1,7 +1,7 @@
 ## Data Ownership
 
 Who writes which table. This file derives from docs/guide.md §4 (the ownership table and rules — the authoritative
-rules-of-the-code document), corroborated by docs/global events.md and docs/room events.md; per-table ownership is
+rules-of-the-code document), corroborated by docs/modules/global events.md and docs/modules/room events.md; per-table ownership is
 enforced by `ArchitectureTest`'s `queryOwners` map.
 
 ### Every table has exactly one owning layer

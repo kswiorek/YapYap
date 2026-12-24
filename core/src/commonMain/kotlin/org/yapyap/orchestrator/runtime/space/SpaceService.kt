@@ -13,7 +13,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 
 /**
- * GUI-facing space management (docs/spaces/spaces.md Module C). A space is policy over its rooms: every action
+ * GUI-facing space management (docs/modules/spaces/spaces.md Module C). A space is policy over its rooms: every action
  * writes the control room first, then the room events that carry it out, each citing the control node as its
  * cause (R5). A crash in between leaves the rooms behind the control state; the reconciler finishes the action.
  *

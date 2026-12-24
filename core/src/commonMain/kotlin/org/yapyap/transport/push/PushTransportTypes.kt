@@ -1,6 +1,6 @@
 package org.yapyap.transport.push
 
-// The push senders' vocabulary (docs/mobile/push-notifications.md §2).
+// The push senders' vocabulary (docs/modules/mobile/push-notifications.md §2).
 
 /**
  * What one push send ended in. A send never throws for an HTTP or network failure: each one is a value here.

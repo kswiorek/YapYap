@@ -462,7 +462,7 @@ internal class DefaultDagEngine(
         if (payload.roomId == RoomId.GLOBAL) {
             return VerificationState.PENDING
         }
-        // A relay never authors room content (docs/headless/plan.md §5): a stolen relay cannot post as its owner.
+        // A relay never authors room content (docs/modules/headless/plan.md §5): a stolen relay cannot post as its owner.
         // An author not known yet stays PENDING below and is judged again once its AddDevice folds.
         if (identityReader.getDeviceType(payload.authorDeviceId) == DeviceType.HEADLESS) {
             return VerificationState.REJECTED
@@ -490,8 +490,8 @@ internal class DefaultDagEngine(
 
     /**
      * Message-local structural rules (§3): a node in a `DIRECT` room by an account outside its pair is
-     * `REJECTED` first (docs/friends/friends.md §3.5); a node the room fold may read but this version cannot
-     * is `UNSUPPORTED` (docs/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
+     * `REJECTED` first (docs/modules/friends/friends.md §3.5); a node the room fold may read but this version cannot
+     * is `UNSUPPORTED` (docs/modules/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
      * newer kind cannot be judged either; only `RoomCreated` may claim genesis position, a known
      * kind's bytes must decode, and its `roomId` must match the self-certifying derivation (the pair's, for a
      * `DIRECT` genesis). A non-genesis `RoomCreated` fails the genesis-hash derivation on its own; a `DIRECT` one is
@@ -500,7 +500,7 @@ internal class DefaultDagEngine(
      */
     private suspend fun structuralCheck(payload: DagPayload): VerificationState? {
         // A DM's membership is fixed by its id: a node by anyone outside the pair is a forgery of any kind
-        // (docs/friends/friends.md §3.5), judged from the header and the pair directory alone.
+        // (docs/modules/friends/friends.md §3.5), judged from the header and the pair directory alone.
         directRooms.pairOf(payload.roomId)?.let { pair ->
             if (payload.senderAccountId !in pair) return VerificationState.REJECTED
         }
@@ -532,7 +532,7 @@ internal class DefaultDagEngine(
     }
 
     /**
-     * A `DIRECT` genesis (docs/friends/friends.md §3.3): no parents, exactly two distinct members, its author among them, no space,
+     * A `DIRECT` genesis (docs/modules/friends/friends.md §3.3): no parents, exactly two distinct members, its author among them, no space,
      * owner, settings or bans, and the pair's own id. Its id comes from the pair, not from the genesis bytes.
      */
     private suspend fun isValidDirectGenesis(

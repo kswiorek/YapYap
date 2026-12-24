@@ -28,7 +28,7 @@ import yapyap.composeapp.generated.resources.embed_more
 data class EmbedSelection(val shown: List<EmbedCandidate>, val hiddenCount: Int)
 
 /**
- * Picks the embeds to load for a message (docs/gui/07-implementation-plan.md §7b): none when
+ * Picks the embeds to load for a message (docs/history/gui/07-implementation-plan.md §7b): none when
  * previews are off, dismissed ones dropped, then the first [EmbedPrefs.maxPerMessage] unless [expanded].
  */
 fun selectEmbeds(

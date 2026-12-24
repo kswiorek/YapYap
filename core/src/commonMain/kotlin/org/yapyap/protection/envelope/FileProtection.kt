@@ -8,7 +8,7 @@ import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 
 /**
- * FILE content protection (docs/envelope-redesign.md §5), handed only to file routing:
+ * FILE content protection (docs/modules/envelope-redesign.md §5), handed only to file routing:
  *
  * - **Seals** go through the Double Ratchet, from the origin to the seal's target device — one
  *   frame per seal, however many hops carry it. The seal is the only carrier of its [SealKey].

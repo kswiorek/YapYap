@@ -44,7 +44,7 @@ import kotlin.time.Duration
 
 /**
  * The file concern, both directions, and the orchestrator-facing [FileCarrier]
- * (docs/envelope-redesign.md §5):
+ * (docs/modules/envelope-redesign.md §5):
  *
  * - **transfers** ([TransferEngine]) — every hop we send, ours and relay forwards alike;
  * - **seals** ([SealRegistry]) — the origin side: push, serve, deposits, delivery state;

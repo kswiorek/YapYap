@@ -1,7 +1,7 @@
 ## Identity
 
 How identity keys and stores are handled. This file derives from docs/guide.md §7 (identity rules — the authoritative
-rules-of-the-code document) with GUI-facing statements from docs/gui-api.md.
+rules-of-the-code document) with GUI-facing statements from docs/modules/gui-api.md.
 
 ### Account signing key exists only on the first device
 

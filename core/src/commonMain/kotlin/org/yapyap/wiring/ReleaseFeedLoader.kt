@@ -13,7 +13,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 
 /**
- * Looks for a release newer than this build (docs/updates.md §4.1): reads the feed through Tor once Tor is online,
+ * Looks for a release newer than this build (docs/modules/updates.md §4.1): reads the feed through Tor once Tor is online,
  * then every [ReleaseFeedConfig.checkInterval], and after [ReleaseFeedConfig.retryDelay] when a try fails, which
  * leaves the last answer standing. On a [platform] without releases it does nothing.
  */

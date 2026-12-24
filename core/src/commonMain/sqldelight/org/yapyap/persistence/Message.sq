@@ -44,7 +44,7 @@ CREATE TABLE messages (
     reply_to TEXT AS MessageId,
     thread_root TEXT AS MessageId,
     thread_name TEXT,
-    -- UNREADABLE: the body version is newer than this device reads (DagPayload.Opaque); see docs/message-storage.md.
+    -- UNREADABLE: the body version is newer than this device reads (DagPayload.Opaque); see docs/modules/message-storage.md.
     decode_state TEXT AS DecodeState NOT NULL DEFAULT 'DECODED',
     -- The projection code version that wrote the projected columns above (MessageProjection); rows below the
     -- current version are rewritten by MessageReprojector. body_text is a TEXT node's text, null otherwise.
@@ -60,7 +60,7 @@ CREATE TABLE messages (
 );
 
 -- One winner per (room, target, key, author) among the REACTION nodes and per (room, target) among the PIN nodes
--- (docs/spaces/spaces.md I21): the maximal node by ancestry, highest message id breaking ties. A pin row's author
+-- (docs/modules/spaces/spaces.md I21): the maximal node by ancestry, highest message id breaking ties. A pin row's author
 -- is the winning node's. Rebuildable from `messages`.
 CREATE TABLE message_reactions (
     room_id TEXT AS RoomId NOT NULL,
@@ -75,7 +75,7 @@ CREATE TABLE message_reactions (
 
 CREATE INDEX message_reactions_room_idx ON message_reactions(room_id, payload_type);
 
--- Full-text index over the searchable text of readable TEXT nodes (docs/message-storage.md §5): the
+-- Full-text index over the searchable text of readable TEXT nodes (docs/modules/message-storage.md §5): the
 -- projection's own copy (MessageProjection), written with the row's other projected columns and rebuildable
 -- from the payload bytes. message_id is the messages.message_id string (MessageIdAdapter form).
 CREATE VIRTUAL TABLE message_fts USING fts5(
@@ -123,7 +123,7 @@ CREATE INDEX messages_thread_display_order_idx ON messages(
     message_id DESC
 );
 
--- Renderable room page (docs/room events.md §3, docs/spaces/spaces.md §C.2): the per-bit render predicate,
+-- Renderable room page (docs/modules/room events.md §3, docs/modules/spaces/spaces.md §C.2): the per-bit render predicate,
 -- enforced in SQL — hidden rows never leave the DB. Each row requires one AccessBit by payload type
 -- (TEXT -> WRITE 1, CALL -> READ 0, REACTION -> REACT 2; a PIN is judged by the fold's authorization and needs
 -- its author's READ 0). A row of author a with required bit b renders iff a's ACTIVE room_members row holds b in
@@ -209,7 +209,7 @@ WHERE m.room_id = :roomId
 ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
 LIMIT :limit;
 
--- The room's renderable CALL nodes (its call log, docs/av/design.md §6), oldest first: same visibility as
+-- The room's renderable CALL nodes (its call log, docs/modules/av/design.md §6), oldest first: same visibility as
 -- selectRenderablePageDesc — KEEP IN SYNC.
 selectRenderableCallNodes:
 WITH RECURSIVE
@@ -355,7 +355,7 @@ GROUP BY m.thread_root
 ORDER BY last_activity DESC;
 
 -- Full-text search over the renderable messages of all chat rooms, or of one room when :roomId is set
--- (docs/message-storage.md §5). :match is an FTS5 query built by MessageSearchQuery, never raw user input.
+-- (docs/modules/message-storage.md §5). :match is an FTS5 query built by MessageSearchQuery, never raw user input.
 -- Same visibility as selectRenderablePageDesc — KEEP IN SYNC — with the bounds/anc CTE keyed per room so one
 -- statement serves every room: authors holding the row's bit render; others only inside their boundary's ancestor
 -- closure for that bit; never-held never; REJECTED never. Rooms whose genesis has not folded (UNKNOWN) are left out, as
@@ -463,7 +463,7 @@ INSERT OR IGNORE INTO messages (
 selectMessageById:
 SELECT * FROM messages WHERE message_id = ?;
 
--- Reprojection scan (docs/message-storage.md §4): one keyset page of rows projected below :currentVersion, by message_id.
+-- Reprojection scan (docs/modules/message-storage.md §4): one keyset page of rows projected below :currentVersion, by message_id.
 -- Rows that fail to decode stay below the version; the cursor moves past them.
 selectStaleProjections:
 SELECT message_id, message_payload FROM messages
@@ -485,7 +485,7 @@ WHERE message_id = ?;
 -- unresolvable authorship) are never advertised and never built on. Parked orphan
 -- tips are excluded and rejoin automatically once their gap closes *and* they verify.
 -- Without :excluded and its descendants (nothing for NULL): what a blocked account of a DM is pinged with
--- (docs/friends/friends.md §4.6), so the block never shows in a frontier.
+-- (docs/modules/friends/friends.md §4.6), so the block never shows in a frontier.
 selectRoomFrontier:
 WITH RECURSIVE excluded(id) AS (
     SELECT message_id FROM messages WHERE :excluded IS NOT NULL AND message_id = :excluded
@@ -544,11 +544,11 @@ SELECT * FROM messages WHERE verification_state = 'PENDING';
 selectAllUnsupportedInRooms:
 SELECT * FROM messages WHERE verification_state = 'UNSUPPORTED' AND room_id != :globalRoomId;
 
--- Per chat room holding a message (one room when :roomId is set), for the room list (docs/friends/friends.md §5.1): a VERIFIED Text or
+-- Per chat room holding a message (one room when :roomId is set), for the room list (docs/modules/friends/friends.md §5.1): a VERIFIED Text or
 -- Call by :local, one by another account, a VERIFIED genesis by :local, and an UNSUPPORTED node (the GUI's "newer
 -- content" notice). One EXISTS per flag, each stopping at its first match on messages_room_payload_order_idx.
 -- Every VERIFIED room event in :local's DMs, or in :roomId alone, for the friend service to read the relation writes
--- out of (docs/friends/friends.md §4.4): a DM holds its genesis and a few RelationSets.
+-- out of (docs/modules/friends/friends.md §4.4): a DM holds its genesis and a few RelationSets.
 selectDirectRoomEvents:
 SELECT m.room_id, m.message_payload
 FROM messages m
@@ -603,7 +603,7 @@ SELECT * FROM messages
 WHERE room_id = ?
 ORDER BY created_at_epoch_seconds DESC, message_id DESC;
 
--- Fold input rows (docs/room events.md §4): the adapter-filtered fold set —
+-- Fold input rows (docs/modules/room events.md §4): the adapter-filtered fold set —
 -- VERIFIED ∧ stored flag, all payload types. Ancestor-closed (the flag requires
 -- every ancestor VERIFIED), so the projector builds order/closures over exactly
 -- these rows. Same two predicates as selectRoomFrontier, minus the tip check.
@@ -718,7 +718,7 @@ WHERE messages.message_id = (
 
 -- ---- reactions and pins (message_reactions) ----
 
--- The renderable winning ADDs of the given targets' reactions and pins (docs/spaces/spaces.md I21): the
+-- The renderable winning ADDs of the given targets' reactions and pins (docs/modules/spaces/spaces.md I21): the
 -- winner node gets the render predicate of selectRenderablePageDesc — KEEP IN SYNC — and a PIN winner also needs
 -- authorization VALID. Ordered by the winner's time, so a chip appears where its first reaction came.
 selectMarksForTargets:
@@ -802,7 +802,7 @@ WHERE mr.room_id = :roomId
                     AND b.bit = CASE t.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds, m.message_id;
 
--- A group's winner (docs/spaces/spaces.md I21): among its nodes that still count, those no other member descends
+-- A group's winner (docs/modules/spaces/spaces.md I21): among its nodes that still count, those no other member descends
 -- from, the highest id. A REACTION group is one author's (:senderAccountId); a PIN group spans every author (NULL).
 selectMarkGroupWinner:
 WITH RECURSIVE

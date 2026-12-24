@@ -11,7 +11,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.envelopes.DagPayload
 
 /**
- * Brings every row projected below [CURRENT_PROJECTION_VERSION] up to date (docs/message-storage.md §4):
+ * Brings every row projected below [CURRENT_PROJECTION_VERSION] up to date (docs/modules/message-storage.md §4):
  * re-decodes its stored bytes and rewrites its projection, in batches of [BATCH_SIZE] rows (one transaction
  * per batch), in the background. Rows it has not reached keep their old projection.
  *

@@ -27,15 +27,15 @@ Evidence:
 
 ### envelope-redesign.md and file/design.md are the designs of record for envelopes and files
 
-docs/envelope-redesign.md covers the envelope layering and the seal/hop model, docs/file/design.md the whole of file
+docs/modules/envelope-redesign.md covers the envelope layering and the seal/hop model, docs/modules/file/design.md the whole of file
 transfer. They agree; where they do not, that is a bug in one of them.
 
 Sources: docs (file/design.md intro) · confidence 92.
 
 ### Where docs live
 
-docs/README.md is the map. Module docs describe what is built: the design, how it was built, known issues. A feature that
-needs a new rule other devices must follow, or a new way for the app to run, is greenfield: it gets a folder in
+docs/README.md is the map. Module docs (docs/modules/) describe what is built: the design, how it was built, known issues. A feature that
+needs a new rule other devices must follow, or a new way for the app to run, is greenfield: it gets a stub in
 docs/greenfield/ and no code before the owner approves its design. Work that fits existing interfaces is a row in
 docs/brownfield/README.md. Ideas not planned go to docs/parked/ with the reason. Finished plans and reviews move to
 docs/history/, which never describes the current code and is not updated. Unfinished work is listed once.

@@ -44,7 +44,7 @@ internal data class OrchestratorConfig(
     val syncMaxMessages: Int = 20,
     /**
      * Max requester frontier IDs honored per sync response (responder-side bound).
-     * Policy: truncate, never refuse (docs/room events.md §6) — the bound is a
+     * Policy: truncate, never refuse (docs/modules/room events.md §6) — the bound is a
      * DoS guard against forged requests, not a paging mechanism (appends
      * reference the whole frontier, so the covering antichain stays tiny).
      * Truncation is merely wasteful, never incorrect: see DefaultSyncPayloadProvider.
@@ -52,7 +52,7 @@ internal data class OrchestratorConfig(
     val syncMaxKnownIds: Int = 64,
     /**
      * Backoff between removal-node re-pushes to the same account and room
-     * (ping-contradiction recovery, docs/room events.md §6): the ping is the
+     * (ping-contradiction recovery, docs/modules/room events.md §6): the ping is the
      * proof, the backoff is the rate governor.
      */
     val removalRePushBackoff: Duration = 1.hours,
@@ -73,12 +73,12 @@ internal data class OrchestratorConfig(
      * lost refresh does not drop anyone.
      */
     val callPresenceExpiryFactor: Double = 2.5,
-    /** A call rings while every participant joined less than this long ago (docs/av/design.md §5). */
+    /** A call rings while every participant joined less than this long ago (docs/modules/av/design.md §5). */
     val callRingWindow: Duration = 45.seconds,
     /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
     val callExpiryTick: Duration = 1.seconds,
     /**
-     * Single device per call (docs/av/design.md §7.2): this device leaves a call when another device of
+     * Single device per call (docs/modules/av/design.md §7.2): this device leaves a call when another device of
      * its account joins it later. On by default, since two devices in one physical room feed back.
      */
     val singleDevicePerCall: Boolean = true,
@@ -89,13 +89,13 @@ internal data class OrchestratorConfig(
     val metadataBudgetBytes: Int = 2048,
     /**
      * How long the space reconciler waits before correcting a room after a control-room change another
-     * account authored (docs/spaces/spaces.md §C.5): the acting admin's device finishes its own action first.
+     * account authored (docs/modules/spaces/spaces.md §C.5): the acting admin's device finishes its own action first.
      * A local mechanic, not a network setting.
      */
     val reconcileGrace: Duration = 30.seconds,
     /**
      * How long the space reconciler holds a correction back because the control node its room row cites is not held
-     * locally (docs/spaces/spaces.md §C.5), counted from when this device first saw the node missing. A local mechanic.
+     * locally (docs/modules/spaces/spaces.md §C.5), counted from when this device first saw the node missing. A local mechanic.
      */
     val staleCauseWait: Duration = 5.minutes,
     /** How long a received space offer stays in the inbox (decision I12). Network-uniform: every member expires offers alike. */
@@ -105,7 +105,7 @@ internal data class OrchestratorConfig(
     /** Offers kept over all inviters, newest first. A device-local bound, not a network setting. */
     val maxSpaceOffersTotal: Int = 64,
     /**
-     * Nodes a device pushes to an account that just became a member of a room (docs/room events.md §6), the newest of
+     * Nodes a device pushes to an account that just became a member of a room (docs/modules/room events.md §6), the newest of
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
@@ -121,7 +121,7 @@ internal data class OrchestratorConfig(
     val unreadRecountDelay: Duration = 250.milliseconds,
     /** Read state: how long after reading, or after an own device links, it is sent; what changes meanwhile goes along. */
     val readStateSendDelay: Duration = 2.seconds,
-    /** When this desktop gets the user's phones woken for messages it received (docs/mobile/push-notifications.md §5.3). */
+    /** When this desktop gets the user's phones woken for messages it received (docs/modules/mobile/push-notifications.md §5.3). */
     val notifyMyPhone: NotifyMyPhone = NotifyMyPhone.WHEN_AWAY,
     /** Whether quitting this desktop hands the messages still unread over to the user's phones. */
     val handOverOnQuit: Boolean = false,

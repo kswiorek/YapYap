@@ -98,7 +98,7 @@ internal sealed class ProtectionException(
      * The ratchet frame was opened before: the same content arrived again (a message's direct
      * copy and its relay copy, a seal carried by two hops). PERMANENT for these bytes — they can
      * never be opened again — but the packet was processed when it was first opened, so routing
-     * answers it like a processed packet (docs/envelope-redesign.md §3.3).
+     * answers it like a processed packet (docs/modules/envelope-redesign.md §3.3).
      */
     class Duplicate(cause: CryptoSessionException) :
         ProtectionException(

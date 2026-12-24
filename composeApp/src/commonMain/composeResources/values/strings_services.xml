@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Settings → Services (desktop): docs/headless/plan.md §9.2. The push gateway's own strings are in strings_push.xml. -->
+    <!-- Settings → Services (desktop): docs/modules/headless/plan.md §9.2. The push gateway's own strings are in strings_push.xml. -->
     <string name="settings_nav_services">Services</string>
     <string name="services_intro">What this device runs for everyone in your network. It suits a device that stays on. It is kept in services.toml in the data folder; saving here drops comments written into that file.</string>
     <string name="services_push_gateway">Push gateway</string>

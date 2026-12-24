@@ -12,7 +12,7 @@ import kotlinx.io.files.Path
 import okio.Path.Companion.toPath
 import org.yapyap.orchestrator.file.FileSource
 
-/** The loader every attachment and embed image goes through (docs/gui/11-files-and-embeds.md §2). */
+/** The loader every attachment and embed image goes through (docs/modules/gui/11-files-and-embeds.md §2). */
 val LocalYapImageLoader = staticCompositionLocalOf<ImageLoader> { error("No image loader provided") }
 
 /**

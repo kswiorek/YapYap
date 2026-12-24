@@ -32,7 +32,7 @@ import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
-/** When a desktop gets the user's phones woken (docs/mobile/push-notifications.md §5.3, walkthroughs 3–5 and 9). */
+/** When a desktop gets the user's phones woken (docs/modules/mobile/push-notifications.md §5.3, walkthroughs 3–5 and 9). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneHandoverTest {
     private val me = AccountId("me")

@@ -1,7 +1,7 @@
 package org.yapyap.orchestrator.store
 
 /**
- * Turns what a user typed into an FTS5 `MATCH` expression (docs/message-storage.md §5). User input never
+ * Turns what a user typed into an FTS5 `MATCH` expression (docs/modules/message-storage.md §5). User input never
  * reaches `MATCH` as FTS syntax: it is cut into terms at everything that is not a letter, digit or
  * combining mark, so no quote, operator or column filter survives, and each term is quoted (a phrase of one
  * token) with a trailing `*` for prefix matching. Terms are joined with spaces, which FTS5 reads as AND.

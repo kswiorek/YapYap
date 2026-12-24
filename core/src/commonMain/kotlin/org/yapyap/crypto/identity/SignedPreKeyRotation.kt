@@ -9,7 +9,7 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import kotlin.time.Clock
 
 /**
- * This device's side of signed-prekey rotation (docs/e2ee.md "SPK rotation"): decides when a new
+ * This device's side of signed-prekey rotation (docs/modules/e2ee.md "SPK rotation"): decides when a new
  * prekey is due, tracks its publication, and deletes retired prekeys after their grace period.
  * Activation and retirement are the fold's: a prekey becomes ACTIVE only when the chain says so.
  */

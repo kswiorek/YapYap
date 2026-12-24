@@ -41,11 +41,11 @@ internal class DefaultSyncPayloadProvider(
         val roomId = request.roomId
         // A relay is served the global chain only: a stolen relay cannot pull its owner's rooms.
         if (requesterRole == DeviceRole.RELAY && roomId != RoomId.GLOBAL) return emptyList()
-        // Membership gate (docs/room events.md §5, narrowed to the removal boundary), decided
+        // Membership gate (docs/modules/room events.md §5, narrowed to the removal boundary), decided
         // once per request by the shared RoomVisibility rule: ACTIVE members are served the
         // room; REMOVED members only their member-era history (the ancestor closure of their
         // removal node, removal event included); a DM's blocked account everything but the block
-        // (docs/friends/friends.md §4.6); never-members get the generic NACK.
+        // (docs/modules/friends/friends.md §4.6); never-members get the generic NACK.
         // Denial returns empty so the router declines the request (a generic NACK), without
         // revealing whether the room is empty or access was denied.
         var excluded: Set<MessageId> = emptySet()
@@ -80,7 +80,7 @@ internal class DefaultSyncPayloadProvider(
         // re-requests until every target arrives, so no per-request limit is needed.
         val limit = orchestratorConfig.value.syncMaxMessages
         // The requester may send its whole frontier; bound how much of it we
-        // honor. Policy: truncate, never refuse (docs/room events.md §6).
+        // honor. Policy: truncate, never refuse (docs/modules/room events.md §6).
         // Truncation is merely wasteful, never incorrect: the target is always
         // collected first (BFS root), partial batches converge via the
         // hold-minted rows (each delivered message reveals its own gaps), and

@@ -28,7 +28,7 @@ sealed interface Video {
 typealias ShowVideo = (Video, (VideoFrame) -> Unit) -> VideoSubscription?
 
 /**
- * Shows [video]'s frames (docs/av/design.md §8.5), [cropped] to fill the view (a camera) or fitted whole inside it
+ * Shows [video]'s frames (docs/modules/av/design.md §8.5), [cropped] to fill the view (a camera) or fitted whole inside it
  * (a screen, whose edges matter), keeping their shape; [mirrored] flips them, as a self-view should. Draws nothing
  * until the first frame (or ever, for a video that is gone), and stops the frames when it leaves composition.
  */

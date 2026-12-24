@@ -71,7 +71,7 @@ internal data class TypingIndicatorEvent(
 )
 
 /**
- * An opaque key for one device sending call presence, minted by this router (docs/av/design.md §4.3).
+ * An opaque key for one device sending call presence, minted by this router (docs/modules/av/design.md §4.3).
  * The orchestrator keys participants by `(account, handle)` and never learns the device's address; the
  * router maps a handle back to its device when media needs it. Lives as long as the router.
  */
@@ -128,7 +128,7 @@ internal data class CallAudioLevels(val self: Double, val byHandle: Map<CallHand
  * The sender account is the authenticated pinger's account
  * (`getAccountIdForDevice`), or null when the device is unknown. Null senders
  * still drive frontier sync for known rooms (membership candidates suffice);
- * only the unknown-room candidate path needs the sender (docs/room events.md
+ * only the unknown-room candidate path needs the sender (docs/modules/room events.md
  * §6), so a null sender there skips row creation and a later ping re-triggers
  * once identity lands.
  *
@@ -240,7 +240,7 @@ internal sealed interface PeerSendOutcome {
 
 /**
  * What a device is for, as far as routing cares: a [USER] device has a person behind it; a [RELAY] (a headless relay,
- * docs/headless/plan.md §5) only stores and forwards and serves the global chain.
+ * docs/modules/headless/plan.md §5) only stores and forwards and serves the global chain.
  */
 internal enum class DeviceRole {
     USER,
@@ -298,7 +298,7 @@ internal interface DeviceDirectory {
     suspend fun getPushProviders(target: PushTarget): List<PeerId>
 
     /**
-     * Relay admission (docs/envelope-redesign.md §3.2): a device we know, whose own status and whose
+     * Relay admission (docs/modules/envelope-redesign.md §3.2): a device we know, whose own status and whose
      * account's status are both not BANNED. A relay stores only what such an origin sent it, for such
      * a final target.
      */

@@ -14,7 +14,7 @@ import org.yapyap.protocol.TorEndpoint
  * Two-level dispatch mirrors BinaryEnvelope → BootstrapHeader → BootstrapPayload:
  * [DagPayloadType.GLOBAL_EVENT] selects the DAG node type, [GlobalEventKind] selects the event.
  *
- * Signature layering (see docs/global events.md §1.5) — three signatures, three jobs:
+ * Signature layering (see docs/modules/global events.md §1.5) — three signatures, three jobs:
  *  - node-level [DagPayload.authorSignature]: INSERTION authorization (the author device must
  *    be known + ACTIVE in fold state at that position);
  *  - [AddDevice.keySignature]: BINDING authorization (the target account consents to the device
@@ -401,7 +401,7 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
-     * Rotates the author device's signed prekey (docs/e2ee.md "SPK rotation"). The author IS the
+     * Rotates the author device's signed prekey (docs/modules/e2ee.md "SPK rotation"). The author IS the
      * subject — no target field. Valid iff the author device is ACTIVE and unsealed at that fold
      * position and [signature] (the device signing key over [publicKey], the layout provisioning
      * signs) verifies. The last valid one in canonical order is the device's current SPK; the
@@ -464,7 +464,7 @@ internal sealed interface GlobalEventPayload {
      * ([entries]) and media references ([media]). The subject is always the node's `senderAccountId`
      * (no target field), so an account can only edit itself. The last applied event in canonical order
      * wins; a null value or ref is ill-formed here (it only removes a key in a diff). Fold rules:
-     * docs/spaces/spaces.md Module A.
+     * docs/modules/spaces/spaces.md Module A.
      */
     data class UpdateAccountMetadata(
         val entries: List<MetadataEntry>,
@@ -499,7 +499,7 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
-     * Replaces the author device's whole list of offered [DeviceService]s (docs/headless/plan.md §9);
+     * Replaces the author device's whole list of offered [DeviceService]s (docs/modules/headless/plan.md §9);
      * an empty list withdraws everything. The author IS the subject, as for [SetSignedPreKey]: valid iff
      * the author device is ACTIVE and unsealed at that fold position, and the last valid one in canonical
      * order is the device's list. Removing or banning the device clears it.
@@ -540,7 +540,7 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
-     * Names the network's policy file (docs/updates.md §2.2): the https url every device fetches its network settings
+     * Names the network's policy file (docs/modules/updates.md §2.2): the https url every device fetches its network settings
      * from, unless its user set one; an empty [url] returns the network to the upstream default. Valid iff its author
      * is an effective admin, unsealed, at its fold position; the last valid one in canonical order is the network's.
      * A [url] that is not https stays VERIFIED with no effect (authenticity-only doctrine).

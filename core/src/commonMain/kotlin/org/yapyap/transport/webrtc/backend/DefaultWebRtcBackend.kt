@@ -73,7 +73,7 @@ import kotlin.uuid.Uuid
  * factory with local media tracks), so the backend never builds or closes it; [stop] closes only the
  * backend's own connections.
  *
- * Media (docs/av/design.md §7.3, §8.1): tracks ride the same connection. Local tracks come from [mediaTracks]
+ * Media (docs/modules/av/design.md §7.3, §8.1): tracks ride the same connection. Local tracks come from [mediaTracks]
  * by id and are sent with [attachTrack]; every track a peer sends is handed to [mediaTracks] and reported upward
  * by id only ([remoteStreamEvents]), and ended there before its connection is freed.
  *
@@ -84,7 +84,7 @@ import kotlin.uuid.Uuid
  * (online again, switched, woke from sleep), gets an ICE restart instead: the renegotiation keeps its
  * channels, so file fetches survive a network change.
  *
- * Session ids (docs/webrtc-health.md §1): every signal names the session it is from and the one it is meant for,
+ * Session ids (docs/modules/webrtc-health.md §1): every signal names the session it is from and the one it is meant for,
  * so a peer that restarted cannot answer an old session's renegotiation as a new one. An offer for a session we
  * don't have, or one we cannot apply, is refused, and a refusal fails the offerer's session; a first offer from a
  * newer session of the peer's replaces ours; other signals for a session we don't have are dropped.
@@ -543,7 +543,7 @@ internal class DefaultWebRtcBackend(
 
     /**
      * Re-tunes the senders of [source] in [sharers] to their share of [encoding]'s budget over [connections]
-     * (docs/av/design.md §9), one session's lock at a time; senders not tuned again keep their last bitrate.
+     * (docs/modules/av/design.md §9), one session's lock at a time; senders not tuned again keep their last bitrate.
      */
     private suspend fun retuneSharers(
         source: LocalSourceId,
@@ -674,7 +674,7 @@ internal class DefaultWebRtcBackend(
     }
 
     /**
-     * The session [offer] is for (docs/webrtc-health.md §1, signals name their session): ours it names; a new
+     * The session [offer] is for (docs/modules/webrtc-health.md §1, signals name their session): ours it names; a new
      * one for a first offer when we have none, or when ours is paired with an older session of the peer's (the
      * peer restarted, or its old session ended unseen), which is ended for it; ours unpaired in a glare of first
      * offers. Null when the offer is refused (it names a session we don't have) or ignored (a first offer from a

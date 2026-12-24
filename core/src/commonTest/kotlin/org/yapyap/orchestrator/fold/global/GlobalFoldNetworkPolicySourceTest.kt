@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** The fold's rules for `SetNetworkPolicySource` (docs/updates.md §2.2): admins only, the last valid one wins. */
+/** The fold's rules for `SetNetworkPolicySource` (docs/modules/updates.md §2.2): admins only, the last valid one wins. */
 class GlobalFoldNetworkPolicySourceTest {
 
     private val owner = AccountId("owner")
