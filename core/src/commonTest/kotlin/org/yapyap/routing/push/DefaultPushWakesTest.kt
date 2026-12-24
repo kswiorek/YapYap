@@ -303,12 +303,12 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun awaitAsked_waitsForTheProvidersAnswer_notForThePhone() = runTest {
+    fun handOverToProviders_waitsForTheProvidersAnswer_notForThePhone() = runTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
         r.wakes.wakePhones(listOf(MessageId(Uuid.random())))
 
-        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        val waiting = backgroundScope.launch { r.wakes.handOverToProviders() }
         runCurrent()
         assertTrue(waiting.isActive)
         r.answer()
@@ -318,7 +318,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun awaitAsked_afterAWakeThatCouldNotBeHandled_doesNotWaitForIt() = runTest {
+    fun handOverToProviders_afterAWakeThatCouldNotBeHandled_doesNotWaitForIt() = runTest {
         val r = rig()
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
         r.wakes.wakePhones(object : AbstractCollection<MessageId>() {
@@ -326,22 +326,58 @@ class DefaultPushWakesTest {
             override fun iterator(): Iterator<MessageId> = error("unreadable")
         })
 
-        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        val waiting = backgroundScope.launch { r.wakes.handOverToProviders() }
         runCurrent()
 
         assertFalse(waiting.isActive)
     }
 
     @Test
-    fun awaitAsked_noProviderLinked_doesNotWait() = runTest {
+    fun handOverToProviders_noProviderLinked_doesNotWait() = runTest {
         val r = rig(linked = emptyArray())
         r.world.identity.pushTargets[OWN_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "own-token")
         r.wakes.wakePhones(listOf(MessageId(Uuid.random())))
 
-        val waiting = backgroundScope.launch { r.wakes.awaitAsked() }
+        val waiting = backgroundScope.launch { r.wakes.handOverToProviders() }
         runCurrent()
 
         assertFalse(waiting.isActive)
+    }
+
+    @Test
+    fun handOverToProviders_linkedDesktopStillSilent_wakesThePhoneWithoutTheUsualWait() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        val message = MessageId(Uuid.random())
+        r.queue(PHONE_DEVICE, message)
+        r.queue(DESKTOP_DEVICE, message)
+        runCurrent()
+        assertTrue(r.asked.isEmpty(), "the desktop has time to confirm")
+
+        val waiting = backgroundScope.launch { r.wakes.handOverToProviders() }
+        runCurrent()
+        assertEquals(listOf(PROVIDER_A), r.providersAsked)
+        assertTrue(waiting.isActive)
+        r.answer()
+        runCurrent()
+
+        assertFalse(waiting.isActive)
+    }
+
+    @Test
+    fun handOverToProviders_linkedDesktopConfirmed_wakesNobody() = runTest {
+        val r = rig(PROVIDER_A, DESKTOP_DEVICE)
+        val message = MessageId(Uuid.random())
+        r.queue(PHONE_DEVICE, message)
+        val toDesktop = r.queue(DESKTOP_DEVICE, message)
+        runCurrent()
+        r.ack(toDesktop)
+        runCurrent()
+
+        val waiting = backgroundScope.launch { r.wakes.handOverToProviders() }
+        runCurrent()
+
+        assertFalse(waiting.isActive)
+        assertTrue(r.asked.isEmpty())
     }
 
     @Test

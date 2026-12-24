@@ -61,8 +61,8 @@ import kotlin.uuid.Uuid
  *
  * **When a message's wake is owed:** the outbox reports a row whose delivery looks doubtful
  * ([OutboxProcessor.doubtfulDeliveries]). With none of the account's desktops linked, the wake is owed at once;
- * otherwise only if no desktop confirms the message within `RouterConfig.pushDesktopAckWait`. The row's mark holds
- * that, so a restart goes on where it was.
+ * otherwise only if no desktop confirms the message within `RouterConfig.pushDesktopAckWait`, or before this device
+ * closes ([handOverToProviders]). The row's mark holds that, so a restart goes on where it was.
  * What no row holds, a message whose session is not ready or one this device received, is owed in memory.
  *
  * **Until when:** the phone is heard from, the message is delivered, confirmed by a desktop or expired, or the
@@ -86,6 +86,7 @@ internal class DefaultPushWakes(
         data object Started : Event
         class Undelivered(val message: UndeliveredMessage) : Event
         class DesktopSilent(val message: UndeliveredMessage) : Event
+        data object Closing : Event
         class HandedOver(val messages: Collection<MessageId>) : Event
         class Confirmed(val device: PeerId, val messageId: MessageId) : Event
         class Ringing(val devices: Collection<PeerId>, val until: Instant) : Event
@@ -179,8 +180,13 @@ internal class DefaultPushWakes(
 
     override fun wakePhones(messages: Collection<MessageId>) = post(Event.HandedOver(messages))
 
-    /** Returns once every wake filed so far was asked of a provider and answered, or has none to ask right now. */
-    suspend fun awaitAsked() {
+    /**
+     * For closing, after [OutboxProcessor.handOverToRelays]: a message no desktop has confirmed by now is owed its wake
+     * at once, since nobody is left to wait for the desktop (its link may only look open). Returns once every wake
+     * filed so far was asked of a provider and answered, or has none to ask right now; the caller bounds it.
+     */
+    suspend fun handOverToProviders() {
+        post(Event.Closing)
         // The flows only say when to look: a handled event may be seen here before the wake it left. That is set first,
         // so reading the values in this order never misses it.
         combine(unhandled, core.activity, arriving) { _, _, _ -> }
@@ -240,6 +246,7 @@ internal class DefaultPushWakes(
             Event.Started -> rows.targetsOwedWakes().forEach { file(WakeKey(it, WakeKind.MESSAGE), Instant.DISTANT_FUTURE) }
             is Event.Undelivered -> onUndelivered(event.message, scope)
             is Event.DesktopSilent -> onDesktopSilent(event.message)
+            Event.Closing -> awaitingDesktop.value.forEach { onDesktopSilent(it) }
             is Event.HandedOver -> onHandedOver(event.messages)
             is Event.Confirmed -> onConfirmed(event.device, event.messageId)
             is Event.Ringing -> event.devices.filter { ctx.devices.getPushTarget(it) != null }

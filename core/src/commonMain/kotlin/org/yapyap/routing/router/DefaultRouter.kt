@@ -538,7 +538,7 @@ internal class DefaultRouter(
         val finished = try {
             withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) {
                 outboxProcessor.handOverToRelays()
-                pushWakes.awaitAsked()
+                pushWakes.handOverToProviders()
             } != null
         } catch (e: CancellationException) {
             throw e
