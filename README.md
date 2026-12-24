@@ -50,8 +50,9 @@ Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
   sudo curl -fsSo /etc/apt/sources.list.d/yapyap.sources https://kswiorek.github.io/YapYap/yapyap.sources
   sudo apt update && sudo apt install yapyap-relay
   ```
-- **Android** (9 or newer): `YapYap-<version>-arm64-v8a.apk` for a phone, `-x86_64.apk` for an emulator or an x86
-  Chromebook, `-universal.apk` for either. Not on Google Play: allow your browser or file manager to install apps,
+- **Android** (12 or newer): `YapYap-<version>-play-arm64-v8a.apk` for a phone, or `-foss-arm64-v8a.apk` for one
+  without Google services: it holds no Google code and is woken for new messages only through a UnifiedPush app. Of
+  each, `-x86_64.apk` is for an emulator or an x86 Chromebook, `-universal.apk` for either. Not on Google Play: allow your browser or file manager to install apps,
   then open the APK. `SHA256SUMS-android.txt` beside them holds their checksums. Every release is signed with the
   same key, so a newer APK installs over the older one and keeps the app's data; Android refuses one signed with
   another key, and since the app's data is never backed up (its keys stay in the phone's Keystore), the only way
@@ -70,6 +71,9 @@ configured as below.
 2. `desktop-release.yml` builds the desktop packages and `android-release.yml` the signed APKs; both attach them to
    the tag's release. `appVersion` in `gradle.properties` is only for local builds and runs without a tag; keep it
    near the latest release.
+3. The release's text is written by `tools/release/notes.sh`: up to ten commit subjects since the release before, and
+   which file is for what (`tools/release/downloads.md`; change it with the packages). For a summary above them, tag
+   with a message (`git tag -a`). A rerun writes the text again, over any edit made on GitHub.
 
 The Android release key never enters the repository. The workflow reads it from four repository secrets:
 `ANDROID_KEYSTORE_BASE64` (the keystore file, `base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`,

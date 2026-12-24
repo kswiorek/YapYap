@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Prints a tag's release text: the tag's own message if it has one (git tag -a), the newest changes since the release
-# before it, and a link to all of them. A beta follows the tag before it, a stable release the last stable one. The
+# before it, what each file is for (downloads.md), and a link to all the changes. A beta follows the tag before it, a stable release the last stable one. The
 # three release workflows write the same release, so each gives it this same text. Needs the whole history and its tags.
 set -euo pipefail
 tag="$1"
+here="$(dirname "$0")"
 max=10
 # git describe matches globs: a stable release skips the tags with a suffix.
 only_stable=()
@@ -23,6 +24,7 @@ if [ "${#changes[@]}" -gt 0 ]; then
   [ "${#changes[@]}" -le "$max" ] || echo "- and $((${#changes[@]} - max)) more"
   echo
 fi
+cat "$here/downloads.md"
 if [ -n "$previous" ]; then
   echo "**Full changelog:** https://github.com/$GITHUB_REPOSITORY/compare/$previous...$tag"
 fi
