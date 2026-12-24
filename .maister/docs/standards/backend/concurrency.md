@@ -1,7 +1,7 @@
 ## Concurrency
 
 How the core's coroutines are shaped so one slow or hung piece of work never stalls its neighbours. This file derives
-from docs/file/cleanup.md (§2.5.1, §2.6, §2.11.1 and the §7 post-landing review), which settled the rules while
+from docs/history/file/cleanup.md (§2.5.1, §2.6, §2.11.1 and the §7 post-landing review), which settled the rules while
 restructuring the file-transfer tree; they apply to any long-lived or per-item work in the core.
 
 ### Long-lived per-item work runs as a session over a mux, never on a shared serial loop
@@ -12,7 +12,7 @@ registry, start-time recovery, and a mux that posts inputs into session mailboxe
 itself. A periodic tick is a fixed cadence — a ticker feeding a `CONFLATED` channel that the loop selects ahead of the
 mailbox — never an idle timeout on the mailbox, so a busy mailbox cannot starve expiry.
 
-Sources: docs (docs/file/cleanup.md §2.5.1, §7) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §2.5.1, §7) · confidence 90.
 Evidence:
 
 - cleanup.md §2.5.1: each outgoing transfer "becomes an `OutgoingTransferSession` — its own mailbox … its own guarded
@@ -30,7 +30,7 @@ wake) may stay inline. Locks guard planning only: plan under the mutex, execute 
 two-phase fanouts, with an in-memory in-flight guard (a per-operation lease) instead of a placeholder row. No per-call
 timeouts layered on local work; expiry and sweeps are the backstop.
 
-Sources: docs (docs/file/cleanup.md §2.6, §2.11.1) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §2.6, §2.11.1) · confidence 90.
 Evidence:
 
 - cleanup.md §2.11.1: "route all sends through separate coroutines … unless it is just an enqueue, which is fast and
@@ -47,7 +47,7 @@ field. Catch-and-log goes through one helper that rethrows `CancellationExceptio
 `Throwable`) and logs the throwable — `fileGuarded` in routing/file/FileGuard.kt — instead of hand-rolled try/catch
 copies.
 
-Sources: docs (docs/file/cleanup.md §7) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §7) · confidence 90.
 Evidence:
 
 - cleanup.md §7: "The large path has no late-init … a pull runs its session loop as a child of the pull call, a serve

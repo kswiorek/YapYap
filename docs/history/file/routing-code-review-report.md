@@ -256,7 +256,7 @@ lateinit").**
 - `.maister/docs/standards/global/documentation.md:30-33`, which says "do not extract standards from docs/file/". This
   contradicts §5.
 - Fix: mark the review done. Keep the design.md rewrite and the soak matrix as open roadmap items. Replace the caveat
-  with "reviewed 2026-11-27, see docs/file/cleanup.md" and regenerate INDEX.
+  with "reviewed 2026-11-27, see docs/history/file/cleanup.md" and regenerate INDEX.
 
 **W16. Pre-cleanup names in the standards.**
 
@@ -267,7 +267,7 @@ lateinit").**
 
 **W17. cleanup.md and design.md still describe the code as not yet conforming.**
 
-- `docs/file/cleanup.md:9-11` ("until the steps below land, the code and these docs disagree … known bug") and
+- `docs/history/file/cleanup.md:9-11` ("until the steps below land, the code and these docs disagree … known bug") and
   `docs/file/design.md:24-25`.
 - Nothing marks cleanup.md as landed.
 - `docs/file/design.md:1043` cites "cleanup.md §2.1" for the four kinds of number; it should be §2.8.

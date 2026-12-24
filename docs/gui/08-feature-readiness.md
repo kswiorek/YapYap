@@ -1,5 +1,7 @@
 # 08 — Feature readiness: ready, stub, out
 
+What to build next is listed in [`../greenfield/`](../greenfield/README.md) and [`../brownfield/`](../brownfield/README.md).
+
 YapYap is **early alpha** for a product whose target is "Discord, self-hosted". Almost every Discord
 feature is going to exist eventually. So the GUI is not allowed to simply omit them — an app that
 keeps changing shape as features land is worse than one that always had the shelf.
@@ -26,43 +28,8 @@ Rules for a stub:
 
 ## 1. Capability model
 
-```kotlin
-@Immutable
-data class Capabilities(
-    // READY today
-    val roomChat: Boolean = true,
-    val typing: Boolean = true,
-    val attachmentCards: Boolean = true,
-    val mentions: Boolean = true,
-    val attachments: Boolean = true,
-    val embeds: Boolean = true,
-    val inlinePreviews: Boolean = true,
-    val replies: Boolean = true,
-    val threads: Boolean = true,
-    val search: Boolean = true,
-    val reactions: Boolean = true,
-    val pins: Boolean = true,
-    // STUB today
-    val gifs: Boolean = false,
-    val stickers: Boolean = false,
-    val customEmoji: Boolean = false,
-    val messageEditing: Boolean = false,
-    val messageDeletion: Boolean = false,
-    val friends: Boolean = false,
-    val guilds: Boolean = false,
-    val categories: Boolean = false,
-    val voice: Boolean = false,
-    val video: Boolean = false,
-    val screenShare: Boolean = false,
-    val richPresence: Boolean = false,
-    val statusMessage: Boolean = false,
-    val multipleAccounts: Boolean = false,
-    val lightTheme: Boolean = false,
-    val customKeybinds: Boolean = false,
-    val pushNotifications: Boolean = false,
-    val localisation: Boolean = false,
-)
-```
+The flags and their current values are in `composeApp/src/commonMain/kotlin/org/yapyap/gui/capabilities/Capabilities.kt`.
+Several `STUB` flags there have no reader yet.
 
 Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `StubPage()`. The app takes them from
 `platformCapabilities()`: the desktop's are the defaults; Android and iOS turn `video` and `screenShare` off, and
@@ -76,11 +43,11 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 
 | Feature                                        | State     | Alpha behaviour                                                            | Stub content                                              | Seam                                            |
 |------------------------------------------------|-----------|----------------------------------------------------------------------------|-----------------------------------------------------------|-------------------------------------------------|
-| Avatars (view)                                 | **STUB**  | Deterministic gradient + initials, correct circle/ring/status-dot geometry | — (already looks final)                                   | `AvatarSource`: `Generated(id)` → `Remote(url)` |
-| Avatar upload / crop                           | **STUB**  | —                                                                          | "Change avatar" row in profile edit, `Soon` chip          | `ProfileEditor`                                 |
-| Banners                                        | **STUB**  | Deterministic gradient, 105 dp, same crop                                  | —                                                         | `BannerSource`                                  |
+| Avatars (view) | **READY** | The profile picture; a generated gradient with initials until there is one | — | `YapAvatar` |
+| Avatar upload / crop | **READY** | In the profile editor | — | `ProfileEditorModal` |
+| Banners | **READY** | The profile background; a gradient until there is one | — | `ProfileCard` |
 | Display name / handle                          | **READY** | Read-only from chain                                                       | —                                                         | `AccountView`                                   |
-| Profile editing (bio, pronouns, links, badges) | **STUB**  | Profile popout shows the sections with placeholder lines                   | "Edit profile" opens a page with disabled fields + `Soon` | Section list, not fixed layout                  |
+| Profile editing (bio, pronouns, links, badges) | **READY** | Name, bio, pronouns and links; no badges | — | `ProfileEditorController` |
 | Badges                                         | **STUB**  | One "Alpha" chip only                                                      | Empty badge row                                           | `badges: List<Badge>`                           |
 | Multiple accounts                              | **STUB**  | Rail top slot exists, single account                                       | "Add another account" item with `Soon`                    | Rail slot                                       |
 
@@ -111,10 +78,10 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Idle / DND / custom status / activity | **STUB**            | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
 | Typing                                | **READY**           | Real                                                              | —                                    | —                               |
 | Unread / read state | **READY** | `MessagingService.unread` / `markRead`, shared by the account's devices; dot only | — | — |
-| Mention badges                        | **STUB**            | Badge slot exists, always 0                                       | —                                    | `RoomRow(mentionCount)`         |
-| Friends                               | **STUB**            | Rail/menu entry opens W24                                         | Stub page with the real 4 tabs       | `FriendsService`                |
-| Add friend / requests                 | **STUB**            | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |
-| Blocking                              | **STUB**            | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
+| Mention badges | **READY** | The rail and the inbox count rooms with a mention | — | `RailBadge`, `InboxPopout` |
+| Friends | **READY** | The friends home; one DM room per pair | — | `FriendsHome`, `runtime.friends` |
+| Add friend / requests | **READY** | Request, accept, decline, withdraw | — | `FriendsController` |
+| Blocking | **READY** | Silent blocks, from the account menu | — | `AccountActions` |
 | Notifications (desktop)               | **READY**           | New messages while the window is not in focus, or the user is away; one per room | — | `NotificationSink`, `WindowFocus` |
 | Notifications (Android)               | **READY**           | One per room on the Messages channel, listing its messages with their senders (a burst alerts once, later messages update silently); a tap opens the room | — | `AndroidNotificationSink`, `MessageNotifier` |
 | Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
@@ -128,15 +95,15 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Feature                            | State              | Alpha behaviour                                                                                                   | Stub content                                     | Seam                                      |
 |------------------------------------|--------------------|-------------------------------------------------------------------------------------------------------------------|--------------------------------------------------|-------------------------------------------|
 | Rooms (flat list)                  | **READY**          | Real                                                                                                              | —                                                | `RoomListModel`                           |
-| Servers / guilds                   | **STUB**           | Rail shows one network icon; no server switching                                                                  | "Add a server" item with `Soon`; W25 page exists | `Grouping` function                       |
-| Categories                         | **STUB**           | One implicit group "Rooms" + "Pinned"                                                                             | Collapsible header renders, only one exists      | `Grouping` function                       |
+| Servers / guilds | **READY** | Spaces, with folders in the rail | — | `SpacePane`, `runtime.spaces` |
+| Categories | **READY** | Room categories in a space, reordered by dragging | — | `SpaceRoomTree` |
 | Channel topics                     | **STUB**           | Header shows the last-message preview instead                                                                     | Topic slot, editable later                       | Header subtitle                           |
-| Voice channels                     | **STUB**           | Behind `voice` (on): opening shows the chat with the call strip (who sits there, Join/Leave); joining carries audio, on Android too | Call strip (`CallStrip.kt`)                      | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
+| Voice channels | **READY** | The call strip shows who is there; joining carries audio, on Android too | — | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
 | Stage channels                     | **STUB**           | Same as voice with a stage icon                                                                                   | W29 stage variant                                | `RoomType`                                |
 | Forum / announcement channels      | **STUB**           | Render with their icon in the list; opening behaves like a text room + `Soon`                                     | Placeholder layout inside the room               | `RoomType`                                |
 | Video / screen share               | **READY** (desktop) | Camera tiles and screen share with desktop sound on the desktop, behind `video`/`screenShare` (on); off on Android and iOS, which show no camera, share or video settings and watch no camera | —                                                | `Media.showVideo`                         |
-| Roles & permissions                | **READY** (coarse) | Owner / admin / member                                                                                            | Granular ACLs listed with `Soon`                 | `PermissionGate`                          |
-| Server settings                    | **STUB**           | —                                                                                                                 | W25b with the real sections, all stubbed         | `GuildSettings`                           |
+| Roles & permissions | **READY** | Owner, admin, member, and custom roles with bits per room | — | `RoleAccessMatrix` |
+| Server settings | **READY** | The manage dialog: overview, roles, members | — | `screens/managespace` |
 | Server events                      | **STUB**           | —                                                                                                                 | Events pane inside W25b                          | `EventService`                            |
 | Server onboarding / welcome screen | **STUB**           | —                                                                                                                 | Welcome editor page from the server header menu  | `OnboardingConfig`                        |
 
@@ -145,7 +112,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Feature                               | State     | Alpha behaviour                                                  | Stub content                   | Seam                        |
 |---------------------------------------|-----------|------------------------------------------------------------------|--------------------------------|-----------------------------|
 | Dark theme                            | **READY** | Real                                                             | —                              | `YapColors`                 |
-| Light theme / system                  | **STUB**  | Toggle exists; selecting Light shows `Soon` toast and stays dark | Theme swatches render          | second `YapColors` instance |
+| Light theme / system | **READY** | Dark, light, or as the system | — | `YapLightColors` |
 | Custom themes / accent                | **STUB**  | Accent swatches work; "Custom" swatch with `Soon`                | —                              | palette generation          |
 | Density / message display / text size | **READY** | Real                                                             | —                              | prefs                       |
 | Localisation                          | **STUB**  | English only                                                     | Language row with `Soon`       | string resources            |
@@ -186,6 +153,8 @@ If someone asks for one of these later, it's a product decision — not a GUI ga
 ---
 
 ## 5. Stub screen inventory
+
+> Written before most of these were built. §2 has the current state.
 
 Every stub page is listed with its final chrome in [`10-windows.md`](10-windows.md) §17. Summary:
 

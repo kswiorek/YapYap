@@ -73,17 +73,8 @@ On touch devices there is no hover: long-press opens the context sheet with the 
 
 ### 1.4.1 Near-term vs later
 
-The product direction is to match Discord's message surface closely — reactions, attachments,
-GIFs, embeds — but the backend for most of that does not exist yet. The plan is to **build the
-shelf now and fill it later**, not to hide it.
-
-| Capability                                      | State     | Alpha behaviour                                                      |
-|-------------------------------------------------|-----------|----------------------------------------------------------------------|
-| Text, files (metadata), gaps                    | **READY** | render for real                                                      |
-| File download / open                            | **STUB**  | card renders; the download action explains it's coming               |
-| Reactions, GIFs, stickers, custom emoji, embeds | **STUB**  | slots exist at the right size; pickers open with placeholder content |
-| Replies, threads, edits, deletes, pins, search  | **STUB**  | menu items and header buttons exist with a `Soon` chip               |
-| Voice messages                                  | **OUT**   | not planned                                                          |
+The product direction is to match Discord's message surface closely. What is built and what is still a stub is in
+[`08-feature-readiness.md`](08-feature-readiness.md) §2; voice messages are not planned.
 
 The concrete rule is in §8: **a stub always has the finished layout and never fakes data.**
 

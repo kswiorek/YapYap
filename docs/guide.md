@@ -4,7 +4,7 @@ This guide explains what YapYap is, how the core is layered, and the rules new c
 the design, not the current state of any one class: when the code and this guide disagree, treat that as a bug
 in one of them and raise it, don't silently follow the code.
 
-Deeper references: [`transport.md`](transport.md) (Tor/WebRTC links), [`router.md`](router.md) (router
+All docs, and where unfinished work is listed: [`README.md`](README.md). Deeper references: [`transport.md`](transport.md) (Tor/WebRTC links), [`router.md`](router.md) (router
 internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md`](envelope-redesign.md)
 (the one envelope every family shares, and the small-file path on seals and hops), [`file/design.md`](file/design.md)
 (file transfer design), [`webrtc-health.md`](webrtc-health.md) (WebRTC session repair and reachability),
@@ -18,7 +18,7 @@ devices, admin chain), [`room events.md`](room%20events.md) (rooms and membershi
 
 ## 1. What YapYap is
 
-- A messenger for a small trusted network (about 10–20 users). Correctness, resilience and maintainability win
+- A messenger for a small trusted network (about 20–40 people). Correctness, resilience and maintainability win
   over scale.
 - No servers it depends on. Every device runs the Kotlin core as a library; the same core runs headless on
   optional always-on nodes (e.g. a Raspberry Pi) that act as relays and availability anchors.
@@ -510,10 +510,12 @@ Working:
   per-room defaults, per-member extra bits and the `archived` setting, a concurrency rule in which a narrowing beats a
   concurrent widening, and a per-bit render predicate in SQL ([`room events.md`](room%20events.md) §12,
   [`message-storage.md`](message-storage.md) §4).
-- Spaces (C1, default role only): a control room per space, a catalog of linked rooms, a pure desired-state function and
+- Spaces: a control room per space, a catalog of linked rooms, a pure desired-state function and
   a reconciler that writes the room events, invitation offers pushed point to point, and `runtime.spaces`
   (`SpaceService`); `MessagingService`, `RoomService` and `CallService` follow the effective bits ([
-  `spaces/spaces.md`](spaces/spaces.md) Module C).
+  `spaces/spaces.md`](spaces/spaces.md) Module C). Custom roles with per-room bits, member management, join policy,
+  archive, categories, space pictures and leaving with a successor work in the GUI. An owner who loses every device
+  without a recovery code leaves the space unarchivable.
 - Onboarding by invite, adding devices, recovery.
 - Account metadata (profile name, free-text fields, avatar and background) on GLOBAL: the fold commits the latest
   `UpdateAccountMetadata` whole, the budgeted text fields are projected on receive, and the hot images move through the
@@ -530,18 +532,13 @@ Working:
   is future work.
 - Compose desktop GUI.
 
-Not done yet:
+Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.md) (needs a design first) and
+[`brownfield/`](brownfield/README.md) (fits what exists); this list is the state of what is partly built:
 
+- Editing and deleting messages: the menu entries only say that they are coming.
 - GUI file actions on iOS (open, save, pick): the desktop and Android have them ([
   `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md) §3.6); iOS's throw (mobile plan Phase 12). No mobile
   device has a drop target.
-- Spaces beyond C1 ([`spaces/plan-C.md`](spaces/plan-C.md)): custom roles (C2: the role events, the access map for
-  roles other than the default, per-member `extraBits` from assigned roles) and the rest of the GUI (C3: member
-  management, join-policy and archive controls, the room tree from metadata, space and room avatars, the archived tab);
-  until then every `ACTIVE` member holds the default role only, so the desired per-member `extraBits` are always empty.
-  No
-  local "forget this space"; an owner who loses every device without a recovery code leaves the space unarchivable.
-  No live-transport (Tor / WebRTC) integration test of a space yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
@@ -590,8 +587,6 @@ Not done yet:
 - Updates ([`updates.md`](updates.md)): the core reads the release feed over Tor (`OrchestratorRuntime.updates`); dnf
   updates the Fedora desktop, the app runs the Windows MSI itself, macOS and Android only show a notice. Not yet
   checked on Windows, arm64 or with a real release.
-- `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
-  newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 
 ## 9. Writing new code

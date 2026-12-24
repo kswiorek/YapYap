@@ -25,33 +25,29 @@ Evidence:
 - guide.md §9 step 8: "**Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same
   change; mechanism details go in the layer's own doc."
 
-### envelope-redesign.md is the design of record for envelope + file topics
+### envelope-redesign.md and file/design.md are the designs of record for envelopes and files
 
-envelope-redesign.md (agreed 24 November 2026, implemented on the files branch) is the design of record for the envelope
-layering and the small-file path until file/design.md is rewritten on it; where the two disagree, envelope-redesign.md
-is the newer decision. guide.md §8 likewise flags file/design.md as pending rewrite. Treat docs/file/ content as
-provisional — do not extract standards from it.
+docs/envelope-redesign.md covers the envelope layering and the seal/hop model, docs/file/design.md the whole of file
+transfer. They agree; where they do not, that is a bug in one of them.
 
-Sources: docs (envelope-redesign.md intro; guide.md §8) · confidence 90.
-Evidence:
+Sources: docs (file/design.md intro) · confidence 92.
 
-- envelope-redesign.md (intro): "This document is the design of record for the envelope layering and the small-file path
-  until `file/design.md` is rewritten on it (§10); where the two disagree, this one is the newer decision."
-- guide.md §8 (Not done yet): "`file/design.md` rewritten on seals and hops (`envelope-redesign.md` is the newer
-  decision where they differ)."
+### Where docs live
+
+docs/README.md is the map. Module docs describe what is built: the design, how it was built, known issues. A feature that
+needs a new rule other devices must follow, or a new way for the app to run, is greenfield: it gets a folder in
+docs/greenfield/ and no code before the owner approves its design. Work that fits existing interfaces is a row in
+docs/brownfield/README.md. Ideas not planned go to docs/parked/ with the reason. Finished plans and reviews move to
+docs/history/, which never describes the current code and is not updated. Unfinished work is listed once.
+
+Sources: owner decision (2026-12-24) · confidence 95.
 
 ### Check feature status before assuming a surface exists
 
-guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface. Not done yet
-includes: GUI file actions on mobile (the desktop file screens are built), file-transfer
-soak and test matrix, audio/video media tracks, mobile push measured on a real phone (built, wakes not yet delivered on one), metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
+guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface.
+docs/greenfield/ and docs/brownfield/ list what is still to build.
 
-Sources: docs (guide.md §8) · confidence 88.
-Evidence:
-
-- guide.md §8: "Not done yet: - GUI file surface (progress, accept/decline, open: the core's `FileTransferService` has
-  them, no screen calls them yet) … - Audio/video media (session contracts exist; media tracks do not). - Metadata minimization beyond the current observability profiles
-  (desirable, not a v1 blocker)."
+Sources: docs (guide.md §8) · confidence 92.
 
 ### AI assistants ground in .maister docs and run maister workflows via the skill tool
 

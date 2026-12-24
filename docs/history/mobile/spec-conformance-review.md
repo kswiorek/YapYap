@@ -2,7 +2,7 @@
 
 Range: `3ce8f9e0..274911c2` on `mobile` (3 commits, 177 files). Spec: `docs/mobile/plan.md` (status table, owner
 decisions, ground rules, current state, phases 1–6 briefs and outcomes). No task directory and no review brief, so there
-is no contract file. The findings are in `.maister/reviews/spec-findings.json`.
+is no contract file. The findings are in `docs/history/mobile/spec-findings.json`.
 
 **TL;DR.** Phases 1–6 are built as the plan says. The owner decisions hold in code: always-on is the default
 background mode, the catalog has no Play Services, phones do not relay for others by default, and backup is off.

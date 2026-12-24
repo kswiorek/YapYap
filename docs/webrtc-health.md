@@ -64,7 +64,7 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     after 40 s. The link came back 5 min 25 s after the switch, 10 s after a stream from the phone became the
     desktop's Tor link. A message sent while no link of any kind was up took 59 s, over Tor. Back to Wi-Fi: the same,
     1 min 55 s. So after a network switch the direct link now waits only for Tor to carry signals both ways again,
-    plus at most a timeout; the stale descriptor is Tor's own gap (on the roadmap's backlog). *Airplane mode, 40 s:*
+    plus at most a timeout; the stale descriptor is Tor's own gap (in [`brownfield/`](brownfield/README.md)). *Airplane mode, 40 s:*
     both sessions failed by ICE while offline; Tor's return to `Ready` cleared the keeper's backoff, and the direct
     link was back 25 s after the network. A 60 MB file sent then went over it in 12 s. *Desktop restart:* the phone's
     session closed and the phone offered at once into the stopped desktop. The restarted desktop's first offer reached
@@ -149,8 +149,8 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     formed on the next open, 35 s after that offer. No case needed a restart, and no half-open link stayed (before
     Phase B the killed process held a message 11 minutes). What still slows the phone's restart is Tor's: a dial
     that waits out its budget while the peer's new stream is up, our own stream to a dead process kept as the
-    session (the lower onion's stream wins), and Phase A's late descriptor fetch, all three on the roadmap's
-    backlog.
+    session (the lower onion's stream wins), and Phase A's late descriptor fetch, all three in
+    [`brownfield/`](brownfield/README.md).
 
 - **The restart gap, fixed by the rule above** (found 2026-12-14 in the mobile plan's Phase 7 checks, fixed in
   mobile finish Phase B). The Android app was reinstalled while its session with a desktop was up. Five seconds later
@@ -206,7 +206,8 @@ impossible on their network.
   soak it had none to clear: the backoff never passed its first step (24–35 s), and recovery waited on Tor's signal
   paths and on the WebRTC keeper's targets (peers heard from within `proactiveSessionFreshness`, 60 s), not on it.
 - STUN servers: the defaults are Google's STUN servers in `WebRtcBackendConfig.iceServers`. The WebRTC config is not
-  wired to the user settings yet, so its defaults apply until it is. TURN on relay nodes is future work.
+  wired to the user settings yet, so its defaults apply until it is. Devices can offer STUN and TURN servers on
+  the chain, used after these ([`headless/plan.md`](headless/plan.md) §9.2).
 - Tests: the candidate classifier and the reach fold (unit), the keeper's flap backoff, the status mapping,
   and an opt-in probe on this machine that finds its host candidates.
 

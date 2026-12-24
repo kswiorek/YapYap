@@ -2,8 +2,8 @@
 
 This document records the review of the implemented file branch — the roadmap's owner-selected "review and
 finalize the unreviewed file-transfer branch" item — and the cleanup that review ordered. It is the change
-plan: [`design.md`](design.md) describes the steady state this cleanup produces, this file describes how the
-code gets there. [`../envelope-redesign.md`](../envelope-redesign.md) remains the design of record for the
+plan: [`design.md`](../../file/design.md) describes the steady state this cleanup produces, this file describes how the
+code gets there. [`../envelope-redesign.md`](../../envelope-redesign.md) remains the design of record for the
 small path, and nothing here moves a mechanism: every wire value, every seal, hop and delivery rule stands.
 
 **Status: landed** (commits "cleanup 1-3" to "cleanup 7" on the `files` branch, followed by a review pass on
@@ -619,9 +619,9 @@ later renamed `filePullAttemptTimeout` (§7).
   "transferId-grain" wording fixed to file-grain).
 - Codec round-trip tests updated in place for `LargeFileFrame`; everything stays `internal` —
   `PublicApiSurfaceTest` untouched.
-- Docs: this file; [`design.md`](design.md) (intro review note, §1, §6.6, §9, §12-§13, §14-§16, §19);
-  [`../envelope-redesign.md`](../envelope-redesign.md) (§4, §5.2, §5.9, §11 note);
-  [`../guide.md`](../guide.md) §4 table; [`../router.md`](../router.md) (service table, package layout,
+- Docs: this file; [`design.md`](../../file/design.md) (intro review note, §1, §6.6, §9, §12-§13, §14-§16, §19);
+  [`../envelope-redesign.md`](../../envelope-redesign.md) (§4, §5.2, §5.9, §11 note);
+  [`../guide.md`](../../guide.md) §4 table; [`../router.md`](../../router.md) (service table, package layout,
   DefaultRouter notes); both `.mmd` diagrams — all already updated to the steady state as part of writing
   this plan.
 - maister standards (`/maister/standards-update`) once the cleanup lands: store-owned child-table views,

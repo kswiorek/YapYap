@@ -5,8 +5,8 @@ hardening, and known gaps to address before building further protocol features o
 
 Related diagrams:
 
-- [`e2ee diagram.mmd`](e2ee%20diagram.mmd) — high-level X3DH + Double Ratchet flow
-- [`x3dh diagram.mmd`](x3dh%20diagram.mmd) — X3DH handshake detail
+- [`e2ee diagram.mmd`](history/early-planning/e2ee%20diagram.mmd) — high-level X3DH + Double Ratchet flow
+- [`x3dh diagram.mmd`](history/early-planning/x3dh%20diagram.mmd) — X3DH handshake detail
 
 Primary implementation locations:
 
@@ -27,7 +27,7 @@ Primary implementation locations:
 > design of record for signed-prekey rotation and one-time prekeys, and all of it is built: banned peers are
 > forgotten, sessions are one lane per peer (the epoch-2 upgrade is gone), SPKs rotate, and OPKs are reserved per
 > peer for the next session's 4-DH handshake. Plan and as-built notes:
-> [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md).
+> [`e2ee-key-lifecycle-plan.md`](history/e2ee/e2ee-key-lifecycle-plan.md).
 
 ---
 
@@ -410,7 +410,7 @@ deletes the `crypto_sessions` of every peer whose device is `BANNED` on its next
 ## Key lifecycle (design, 2026-12-01)
 
 Design of record for signed-prekey (SPK) rotation and one-time prekeys (OPKs), built in four phases
-([`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md)). Device identity keys stay immutable (they *are* the
+([`e2ee-key-lifecycle-plan.md`](history/e2ee/e2ee-key-lifecycle-plan.md)). Device identity keys stay immutable (they *are* the
 identity); only prekeys rotate.
 
 ### What each key protects

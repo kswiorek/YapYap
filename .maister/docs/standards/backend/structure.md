@@ -39,7 +39,7 @@ not riding along in a behaviour file. A data class with exactly one consumer may
 first suspect it as an unneeded wrapper. Wire-concept files that pair a codec with the vocabulary it owns
 (`FileHeader.kt`, `LargeFileFrame.kt`, `FileIds.kt`) and other concept-named files (`NackPolicy.kt`, `Keys.kt`) stay.
 
-Sources: code; docs (docs/file/cleanup.md §2.13) · confidence 86.
+Sources: code; docs (docs/history/file/cleanup.md §2.13) · confidence 86.
 Evidence:
 
 - 190 of 224 sampled core files (85%) are named exactly after a type declared in them.

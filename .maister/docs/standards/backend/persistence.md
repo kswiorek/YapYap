@@ -59,7 +59,7 @@ interfaces, so there is no need for wrappers. The read is one statement (a LEFT 
 in a subquery), never one query per row. This is intra-layer; "the reading layer declares the view" applies only to
 cross-layer reads (`DeviceDirectory`, `PeerKeyDirectory`).
 
-Sources: docs (docs/file/cleanup.md §2.7, §7) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §2.7, §7) · confidence 90.
 Evidence:
 
 - cleanup.md §2.7: the view's composition "belongs to **the store that owns the tables**, handed out as a named view,

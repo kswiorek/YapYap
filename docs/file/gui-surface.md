@@ -161,7 +161,7 @@ of returning. Without it, `fileState` would show `NotDownloaded` with a button t
 
 `FileReceiveStatus` gains `NO_SPACE`, and DECLINED narrows to "the user cancelled". The reason lives in the
 status, not in a nullable reason column beside it: a column that means something only for one status is the
-shape [`orchestrator-cleanup.md`](orchestrator-cleanup.md) §2.14 removed from the receive row.
+shape [`orchestrator-cleanup.md`](../history/file/orchestrator-cleanup.md) §2.14 removed from the receive row.
 
 - **Writers.** `reserve` (an OFFER that does not fit) and `declineIfNoSpace` (a receive that stopped fitting)
   write NO_SPACE; `decline` (from `cancelDownload`) keeps writing DECLINED. `declineRow` takes the status it
@@ -172,7 +172,7 @@ shape [`orchestrator-cleanup.md`](orchestrator-cleanup.md) §2.14 removed from t
   the user clicks Download.
 - **No schema change.** `file_receives.status` is text through the enum adapter; `6.sqm` is untouched.
 - [`design.md`](design.md) §8 (no-space admission), §14 (the receive state machine) and §16 (invariants naming
-  DECLINED) follow; [`orchestrator-cleanup.md`](orchestrator-cleanup.md) §2.1.2's "DECLINED narrows to … or there
+  DECLINED) follow; [`orchestrator-cleanup.md`](../history/file/orchestrator-cleanup.md) §2.1.2's "DECLINED narrows to … or there
   was no space" is superseded here.
 
 ## 4. Governance and docs with the change

@@ -1,8 +1,8 @@
 # Envelope and file transfer redesign
 
 Agreed 24 November 2026 and implemented on the `files` branch. This document is the design of record
-for the envelope layering and the small-file path until [`file/design.md`](file/design.md) is rewritten
-on it (§10); where the two disagree, this one is the newer decision. §11 records where the
+for the envelope layering and the small-file path together with [`file/design.md`](file/design.md), which was
+since rewritten on it; where the two disagree, that is a bug in one of them. §11 records where the
 implementation settled details this document left open.
 
 It replaces two things at once, because the second only makes sense with the first:
@@ -470,7 +470,7 @@ Where the code settled what this document left open (the code is the reference f
   the peer's link closing. Only a seal's direct transfer acts on them (one deposit round).
 - **Config.** `wiring/ConfigInvariants` also checks `binaryEnvelopeLifetime <
   supersededSessionRetention` (relayed messages keep their first hop's expiry).
-- **Cleanup (27 November 2026).** The review recorded in [`file/cleanup.md`](file/cleanup.md) reshaped
+- **Cleanup (27 November 2026).** The review recorded in [`file/cleanup.md`](history/file/cleanup.md) reshaped
   `routing/file` without touching a mechanism in this document: per-transfer sessions over a mux, the
   large path split into puller and holder sessions behind a channel mux, pull naming (`FilePullProcessor`,
   `file_pull_attempts`), the frames renamed `LargeFileFrame` with kinds `PULL`/`PULL_OK`/`DECLINED` (wire

@@ -1,7 +1,7 @@
 # Headless relay — pragmatic review
 
 **Date:** 2026-12-18 **Branch:** `headless` (`git diff master...HEAD`, commits `334e69b5`..`33cc77a2`, H1–H7 and H9)
-**Spec:** [plan.md](plan.md) and its "As built" notes **Reference:** [spaces cleanup](../spaces/review/cleanup.md)
+**Spec:** [plan.md](../../headless/plan.md) and its "As built" notes **Reference:** [spaces cleanup](../spaces/review/cleanup.md)
 
 Analysis only: no code was changed. Line numbers are from this checkout.
 

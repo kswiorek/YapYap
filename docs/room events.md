@@ -7,15 +7,11 @@ ping-threading fix for unknown-room sync. It extends the machinery of
 destruction, authenticity-only verdicts) to a second tier, and records why several simpler
 designs were rejected. Written so implementation can resume without re-deriving the reasoning.
 
-The sprint-4 landing this builds on: the responder-side sync gate (`DefaultSyncPayloadProvider`: serve only rooms in
-`roomsOfPeer(requester)`, generic NACK on
-denial) is implemented and tested; everything else here is not yet implemented except §6 (ping threading with the
-universal accumulation rule, the author candidate, the
-inert-gated re-open hook, the membership refresh, and the retry backoff — all
-landed with tests; see §6 for the as-built deltas from the original plan).
+Status: implemented. The design below was written before most of it; the "As built" sections and §12–§13 record where the
+code differs and win over the earlier text.
 
-Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`db schema.mmd`](db%20schema.mmd),
-[`Synchronization diagram.mmd`](Synchronization%20diagram.mmd).
+Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`db schema.mmd`](history/early-planning/db%20schema.mmd),
+[`Synchronization diagram.mmd`](history/early-planning/Synchronization%20diagram.mmd).
 
 ---
 

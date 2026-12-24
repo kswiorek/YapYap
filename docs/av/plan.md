@@ -267,7 +267,7 @@ stream volume are built, core and GUI. Left: the manual call (1). Then:
 2. Our workarounds against 0.16, rechecked one at a time against the 1.0 changelog, and removed where the library
    now covers them: `changingSenders` (0.18 guards `CustomAudioSource`'s sinks), the double-dispose guard in
    `release` (1.0.0 disposes native objects once), the media queue around video sinks (1.0.0 makes track sinks safe
-   from any thread). A peer connection's native stack leaking on close (`docs/av/code-review-report.md`, W1) is
+   from any thread). A peer connection's native stack leaking on close (`docs/history/av/code-review-report.md`, W1) is
    checked again.
 3. `MediaNative.setVolume(track, volume)` over `AudioTrack.setVolume` (0 to 10, 1 as received; mixer gain, so
    echo cancellation is untouched). `CallService.setUserVolume(account, volume, device)` beside `setUserMuted`,

@@ -6,7 +6,7 @@ YapYap is a peer-to-peer messenger: every device runs the same Kotlin core (`:co
 top through a deliberately tiny boundary; there is no server. The authoritative rules-of-the-code are `docs/guide.md`
 (dependency table §3, data ownership §4, composition-root rules §5, delivery contract §6, new-code checklist §9), backed
 by per-layer deep docs (`transport.md`, `router.md`, `e2ee.md`, `envelope-redesign.md`, `global events.md`,
-`room events.md`, `gui-api.md`) and ~20 mermaid diagrams in `docs/`. This file is the overview; the deep docs win on
+`room events.md`, `gui-api.md`) and the diagrams in `docs/diagrams/`; `docs/README.md` lists them all. This file is the overview; the deep docs win on
 detail.
 
 ## Architecture Pattern
@@ -176,7 +176,7 @@ no content and only boots a sleeping phone to pull, so a lost wake is made up by
 
 ## Database Schema
 
-Schema diagram: `docs/db schema.mmd`. Sources of truth are the 17 `.sq` files under `core` persistence; schema
+Every table with its owner: `docs/guide.md` §4. Sources of truth are the `.sq` files under `core` persistence; schema
 changes ship with `.sqm` migrations (FKs off + `foreign_key_check`). Per-table data ownership (guide §4) is enforced by
 `ArchitectureTest`.
 
@@ -205,10 +205,5 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)
 
 ---
-**Quality caveat (owner note)**: both sides of file transfer were reviewed and cleaned up in November 2026 — the
-routing side (`routing/file/*`, the routing file stores) in `docs/file/cleanup.md`, the orchestrator side
-(`orchestrator/file/*`) in `docs/file/orchestrator-cleanup.md` with its follow-up review in
-`docs/file/code-review-report.md`; `docs/envelope-redesign.md` stays their design of record. The reviewed exemplar
-is the whole core, file code included. Still unwired: the GUI file-transfer surface (see the roadmap).
-
-*Based on codebase analysis performed 2026-11-25*
+**Quality note (owner)**: the whole core, file code included, was reviewed and cleaned up by November 2026 and is the
+exemplar to follow. The records are in `docs/history/file/`.

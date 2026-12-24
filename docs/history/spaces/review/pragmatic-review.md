@@ -8,8 +8,8 @@
 **Inputs read:**
 - Project scale: `.maister/docs/project/vision.md` (pre-release v0.0.6, 20–40-person trusted network), `.maister/docs/standards/global/minimal-implementation.md`.
 - Design: `docs/spaces/spaces.md`; GUI contract: `docs/gui-api.md`.
-- **Previous review:** `docs/spaces/review/pragmatic-review.md` (2026-12-15).
-- **Cleanup/response notes:** `docs/spaces/review/cleanup.md` (agreed plan and "done" notes).
+- **Previous review:** `docs/history/spaces/review/pragmatic-review.md` (2026-12-15).
+- **Cleanup/response notes:** `docs/history/spaces/review/cleanup.md` (agreed plan and "done" notes).
 - Current source under `core/src/commonMain`, `composeApp/src/commonMain`.
 
 ---
@@ -65,7 +65,7 @@ What remains is a smaller, more specific set of **"glued-on" paths and duplicate
 
 ## 3. Previous Review vs Cleanup — Reconciliation
 
-Sources: prior findings in `docs/spaces/review/pragmatic-review.md`; responses/decisions in `docs/spaces/review/cleanup.md`.
+Sources: prior findings in `docs/history/spaces/review/pragmatic-review.md`; responses/decisions in `docs/history/spaces/review/cleanup.md`.
 
 ### 3.1 Fully addressed (with any residual explicitly explained)
 

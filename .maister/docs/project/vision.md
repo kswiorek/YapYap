@@ -8,8 +8,7 @@ large file transfers, and all communication — including group chats — is end
 
 ## Current State
 
-- **Age**: ~7 months (first commit 2026-04-21)
-- **Status**: Active development, pre-release **v0.0.6** (299 commits, last commit 2026-11-25)
+- **Status**: active development since 2026-04-21; releases are the `v*` tags
 - **Users**: none yet — pre-release; designed for a personal/small trusted network, with optional headless relay nodes
   (e.g. Raspberry Pis) anchoring availability
 - **Tech Stack**: Kotlin 2.3.20 (KMP) core + Compose Multiplatform 1.10.3 GUI; SQLDelight/SQLCipher persistence;
@@ -37,29 +36,18 @@ Serverless, metadata-conscious communication for a small trusted network. The de
 The rules of the code — layering, data ownership, delivery contract, writing-new-code checklist — live in
 `docs/guide.md`, and are enforced by governance tests, not just prose.
 
-## Goals (Next 6-12 Months)
+## Goals
 
-Owner-selected primary goals:
-
-1. **Finalize the file branch** — the file-transfer implementation (`orchestrator/file/*`, `routing/file/*`) was
-   freshly redesigned and then reviewed end to end (Nov 2026): the routing side in `docs/file/cleanup.md`, the
-   orchestrator side in `docs/file/orchestrator-cleanup.md` with its follow-up review in
-   `docs/file/code-review-report.md`. Remaining work items: clean the `[File cleanup]` TODOs (send-state timing
-   dependency, async-loop questions, push-start concurrency cap), add the missing soak test matrix
-   (`docs/file/design.md` describes the seals-and-hops model as built).
-2. **Wire the GUI file-transfer surface** — done on the desktop (Nov 2026): attachments, sending, the Files settings
-   section and link embeds (`docs/gui/11-files-and-embeds.md`); Android's file actions followed (Dec 2026, mobile
-   plan Phase 7), iOS's remain (`docs/guide.md` §8).
+Kept in `docs/greenfield/README.md` (features to design, in order) and `docs/brownfield/README.md` (work that fits what
+exists).
 
 ## Evolution
 
-- `docs/sprints.mmd` is the **early-planning roadmap** (kanban, Sprints 0–7: storage/crypto primitives → router MVP + 1:
+- `docs/history/early-planning/sprints.mmd` is the **early-planning roadmap** (kanban, Sprints 0–7: storage/crypto primitives → router MVP + 1:
   1 E2EE → sync + DAG → boot recovery → RBAC/ban → large files + group keys → WebRTC resilience/AV → hardening/release).
   It reflects intent at planning time, not current state: Megolm-style group sender keys were never built (a per-device
   double-ratchet fan-out was), and routing became Tor-default rather than WebRTC-first.
 - The wire protocol was consolidated in Nov 2026 into a single signed `BinaryEnvelope` covering all 5 packet families
   (MESSAGE/SIGNAL/FILE/SYSTEM/BOOTSTRAP) — see `docs/envelope-redesign.md`.
-- **Code-review standing**: the strictly reviewed, exemplar part of the codebase is the whole core — routing
-  (router/outbox/presence/sync/message, including its file branch), orchestrator (dag/fold/pipeline/boot, including
-  its file branch), crypto, protocol, persistence, wiring. Both file branches were reviewed in November 2026 (see
-  `docs/file/cleanup.md` and `docs/file/orchestrator-cleanup.md`); the GUI file-transfer surface is still unwired.
+- **Code-review standing**: the whole core was strictly reviewed and is the exemplar to follow, both file branches
+  included (November 2026). The reviews are in `docs/history/`.

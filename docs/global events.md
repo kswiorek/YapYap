@@ -569,7 +569,7 @@ RbacProjector(
 - Runs on **all nodes including headless relays** (relays need the projection for the 4d firewall).
   The global room syncs through the same gap machinery as any room.
 
-## 8. Onboarding flow (deferred; agreed direction)
+## 8. Onboarding flow
 
 The onboarding family is three roles a node can play, all fed by one BOOTSTRAP flow on the router
 (`Router.bootstrapPackets`, dispatched consumer-side by payload kind — the same
@@ -754,11 +754,10 @@ are REJECTED:
   `DagEngine.verificationStateChanges`, GUI rejection handling (skip REJECTED at ingest; drop
   already-displayed items on PENDING/VERIFIED → REJECTED via `VerificationStateChange`).
   Global-room PENDING events are not touched by reverify (the projector folds them).
-- **Not yet wired (land with the projector)**: the `stateChanges.DeviceAdded` →
-  `reverifyPendingFor` hook, the boot sweep (`reverifyAllPending` once after the first fold),
-  and the still-active branch-1 subtree query for the cascade-ban UI (ban-first-then-query, §3).
+- **Wired since**: the `DeviceAdded` → `reverifyPendingFor` hook and the boot sweep (`reverifyAllPending`), both in
+  `GlobalEventProjector`.
 - Relay eviction policy for banned devices' queued packets (§5 — decide when implementing 4d).
-- Push notifications (deferred project-wide).
+- Push notifications: built ([`mobile/push-notifications.md`](mobile/push-notifications.md)).
 
 ## 11. Alternatives considered (sprint 4 — fold & revocation semantics)
 

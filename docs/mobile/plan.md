@@ -94,7 +94,7 @@ Steps:
    each a message both ways and a large file from desktop, timed from logs.
 5. Passive soak (a day): use normally in always-on; desktop sends every hour or so; note notification times,
    lateness, service survival, vendor battery kills.
-6. Write all results/failures; add follow-up work here or backlog by owner; check roadmap technical debt notes about
+6. Write all results/failures; add follow-up work to [`brownfield/`](../brownfield/README.md); check its reliability rows about
    WebRTC/Tor flapping.
 
 **Exit:** call items judged and recorded; each soak case recovers without restart; failures fixed in a follow-up
@@ -334,7 +334,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - **WebRTC gaps fixed (finish A/B):** `answerTimeout = 40 s` (under `sessionAwaitTimeout = 45 s`, measured from
   Tor logs: normal 0.1–5 s, slow first/restart 9.4–22.8 s, outliers 55.8/60.6 s due dial); session-tagged signals
   `WebRtcSessionId` UUIDv7 + `REFUSAL` kind; late stale signals dropped/refused; peer restart/reinstall cases
-  recover without half-open links; residual Tor transport gaps backlogged in roadmap/webrtc-health (described in
+  recover without half-open links; residual Tor transport gaps listed in [`brownfield/`](../brownfield/README.md) (described in
   Phase B outcome below).
 - **One owner for Android call audio (M3, 2026-12-16):** mode/focus/proximity/routing in `AndroidMediaNative`,
   entered on first mic/playout start, left on last stop; `AndroidCallSink` only ringing/Telecom/service state.
@@ -484,7 +484,7 @@ Docs/standards:
 - `docs/guide.md` §5/§8, `docs/transport.md`, `docs/gui-api.md`,
   `docs/gui/{02-layout-and-adaptive,04-screens,05-settings,07-implementation-plan,08-feature-readiness,10-windows,
   11-files-and-embeds}.md`, `docs/webrtc-health.md`, `docs/av/design.md` §8.3/§13, `docs/envelope-redesign.md`,
-  `docs/push notification diagram.mmd`, `docs/mobile/push-notifications.md`, `docs/mobile/plan.md` (this file).
+  `docs/history/early-planning/push notification diagram.mmd`, `docs/mobile/push-notifications.md`, `docs/mobile/plan.md` (this file).
 - `.maister/docs/standards/{frontend/responsive,frontend/resources,frontend/components,frontend/state,
   global/release-build,global/design-constraints,architecture/config-and-limits,backend/transport}.md`,
   `.maister/docs/project/{roadmap,tech-stack,architecture}.md`, `.maister/docs/INDEX.md`.

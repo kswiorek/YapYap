@@ -25,14 +25,14 @@ a cleanup:
 - store-owned candidate views;
 - one incoming-transfer model for target and relay hops.
 
-[`cleanup.md`](cleanup.md) records its decisions, all of which have landed. The orchestrator side (`orchestrator/file`)
-has since been cleaned up ([`orchestrator-cleanup.md`](orchestrator-cleanup.md)) and reviewed
-([`code-review-report.md`](code-review-report.md)); both sides have landed.
+[`cleanup.md`](../history/file/cleanup.md) records its decisions, all of which have landed. The orchestrator side (`orchestrator/file`)
+has since been cleaned up ([`orchestrator-cleanup.md`](../history/file/orchestrator-cleanup.md)) and reviewed
+([`code-review-report.md`](../history/file/code-review-report.md)); both sides have landed.
 
 Related: [`../guide.md`](../guide.md) (layer model, dependency rules, the delivery model in §6),
 [`../transport.md`](../transport.md) (links, channels, frame limits), [`../router.md`](../router.md) (outbox and
 relay machinery), [`../e2ee.md`](../e2ee.md) (sessions: they carry the seal, deliberately **not** chunk
-content, §4). Diagrams: [`transfer paths.mmd`](transfer%20paths.mmd), [`transfer states.mmd`](transfer%20states.mmd).
+content, §4). Diagrams: [`transfer paths.mmd`](../diagrams/transfer%20paths.mmd), [`transfer states.mmd`](../diagrams/transfer%20states.mmd).
 
 ## 1. Scope and philosophy
 
@@ -1329,7 +1329,7 @@ table (guide §4), and the domains never mix. Guide §4's ownership table record
 
 ## 14. State machines
 
-See [`transfer states.mmd`](transfer%20states.mmd). Compact listing:
+See [`transfer states.mmd`](../diagrams/transfer%20states.mmd). Compact listing:
 
 - **Seal (routing, origin side).** SENDING → DELIVERED (the direct transfer DONE, or COMPLETE) / HANDED_OFF (a deposit
   DONE; the direct push stops) / DECLINED (the target refused the OFFER) / ENDED (every transfer ended otherwise) /
@@ -1372,7 +1372,7 @@ See [`transfer states.mmd`](transfer%20states.mmd). Compact listing:
 ## 15. Config
 
 Per guide §2, each layer's config type lives next to its code. There are four kinds of number, agreed at the
-file-branch review ([`cleanup.md`](cleanup.md) §2.8):
+file-branch review ([`cleanup.md`](../history/file/cleanup.md) §2.8):
 
 - **Protocol constants**: the contract for this version, changing only with the format.
     - The block-size rule and the `fileId` version tag (§2): every device must compute the same `fileId` for the same
@@ -1661,13 +1661,12 @@ Also deferred:
 - group sender keys: additive by design, and also the fan-out and deposit-cost optimisation for multi-device accounts;
 - a coverage answer on the forwarded OFFER beyond today's ACK, to save duplicate relay forwards;
 - a separate outbox in-flight cap for FILE rows, only if a stress test asks for one (§6.2);
-- a relay server (TURN) for device pairs that cannot connect directly (§6.6);
 - a disk-based relay store, only if `smallFileMaxBytes` grows;
 - replacing the positioned read with kotlinx.io #241;
 - bare transfers: a separate table, if a GUI-only send without a message ever needs one;
 - relay storage presets (tens of GB for always-on nodes);
-- the GUI file actions on mobile (desktop is built, [`../gui/11-files-and-embeds.md`](../gui/11-files-and-embeds.md));
-- the orchestrator-side review and umbrella naming ([`cleanup.md`](cleanup.md) §6).
+- the GUI file actions on iOS (desktop and Android are built, [`../gui/11-files-and-embeds.md`](../gui/11-files-and-embeds.md));
+- the orchestrator-side review and umbrella naming ([`cleanup.md`](../history/file/cleanup.md) §6).
 
 ## 19. Test matrix
 

@@ -92,7 +92,7 @@ algorithm or an outside specification fixes the number, or when every device mus
 small, is a field of its layer's config with a comment saying what it does. A GUI concern goes to `UiPreferences`, and
 purely visual numbers may stay beside their screens.
 
-Sources: docs (docs/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.
 Evidence:
 
 - Owner, 2026-12-21 (docs/mobile/push-notifications.md D30): "if it is an invented value, it most likely should not be a

@@ -1,6 +1,6 @@
 # Friends, direct messages and room placement — design
 
-Status: **implemented** (December 2026), phased in [`plan.md`](plan.md); the self room (§10) is future work.
+Status: **implemented** (December 2026), phased in [`plan.md`](../history/friends/plan.md); the self room (§10) is future work.
 Landed behaviour moves into [`guide.md`](../guide.md) and the layer docs per the same-change rule;
 [`room events.md`](../room%20events.md) §2–§3 gain the `DIRECT` exceptions of §3 here in the same change.
 

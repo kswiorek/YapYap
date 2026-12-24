@@ -85,7 +85,7 @@ reader can tell data from behaviour at the call site. The same port keeps the sa
 the axis they mean (Large/Small, Push/Pull); avoid words that blur them — the file code bans "fetch" in identifiers
 (prose may still say a device fetches bytes).
 
-Sources: docs (docs/file/cleanup.md §2.1, §2.5.3) · confidence 90.
+Sources: docs (docs/history/file/cleanup.md §2.1, §2.5.3) · confidence 90.
 Evidence:
 
 - cleanup.md §2.1: "stores are always named for their type … live components keep their domain noun"; "The

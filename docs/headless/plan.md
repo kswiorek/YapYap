@@ -1,6 +1,7 @@
 # Headless relay plan
 
-Status: design settled with the owner on 2026-12-18; nothing implemented yet. Branch `headless`.
+Status: built and merged, apart from the open items in §12 (H6, H9 and the update checks). The "As built" notes there
+win over the design text. Settled with the owner on 2026-12-18.
 
 A headless relay is an always-on YapYap node with no GUI (a Raspberry Pi Zero class board with 1 GB of RAM, a VPS, a
 home server) that keeps the network reachable: it stores and forwards for others, serves the global chain, and can
@@ -8,7 +9,7 @@ offer network services (STUN/TURN now, a push gateway once push lands). It runs 
 Differences exist only where they buy real savings and stay contained (wiring, the platform, one launcher module); no
 relay branches spread through the layers.
 
-## 1. Where the code stands
+## 1. Where the code stood before
 
 Already there:
 

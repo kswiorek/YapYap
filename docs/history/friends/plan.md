@@ -1,6 +1,6 @@
 # Plan — friends, DMs and room placement
 
-Design: [`friends.md`](friends.md) (§ numbers below are its sections). Prerequisite §3.7 (no writes before the local
+Design: [`friends.md`](../../friends/friends.md) (§ numbers below are its sections). Prerequisite §3.7 (no writes before the local
 device is confirmed) has landed.
 
 Phases run in order: each leaves the build green with its tests. F5 and F6 both need only F4's API and can run side by

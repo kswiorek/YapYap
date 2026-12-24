@@ -2,7 +2,7 @@
 
 The event-chain model: global (identity/RBAC) and room folds, verification verdicts, revocation, membership projection.
 This file derives from docs/global events.md and docs/room events.md (the design documents for the event chains, quoted
-normatively below) plus docs/db schema.mmd. Ownership of the projected tables is covered in
+normatively below) plus docs/history/early-planning/db schema.mmd. Ownership of the projected tables is covered in
 architecture/data-ownership.md; the sync lifecycle op placement also appears here because it is decided in room
 events.md.
 

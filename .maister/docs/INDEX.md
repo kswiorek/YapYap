@@ -20,41 +20,23 @@ Coding standards, conventions, and best practices organized by domain.
 
 Located in `.maister/docs/project/`
 
-Generated from project analysis on 2026-11-25 (maister-init Phase 6), updated 2026-11-30. These four documents
-describe YapYap as it actually is; read the ones relevant to your task. The file-transfer implementation is reviewed
-end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side (`orchestrator/file/`) in
-`docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
-The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
-WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
-The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
-state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
-notifications and proper process management: built, reviewed, redesigned 2026-12-21 and rebuilt; the design,
-its phases and the owner's tests left are in `docs/mobile/push-notifications.md`; then owner-led real-phone
-session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
-build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
-`android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
+These four documents describe YapYap as it is; read the ones relevant to your task. How each module works, and what is
+left to build, is in `docs/`: start at `docs/README.md`.
+
+- **Module docs** (`docs/guide.md` and the docs it links): the design, how it was built, known issues.
+- **`docs/greenfield/`**: features that need an approved design before any code. Don't implement one that has none.
+- **`docs/brownfield/`**: work that fits what exists; a table row is enough to start.
+- **`docs/parked/`**: ideas not planned, with the reason.
+- **`docs/history/`**: finished plans, reviews and early planning. Never a description of the current code.
 
 ### Vision (`project/vision.md`)
 
-YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people) —
-every device runs the same Kotlin core, all traffic is E2EE (X3DH + Double Ratchet) over Tor with store-and-forward
-relays, and WebRTC (signaled over Tor) is the low-latency / large-file path. Covers current state (pre-release v0.0.6;
-desktop works end-to-end; the core runs on Android with a push, periodic or always-on background mode, notifications and
-a shell that fits a phone and works by touch, files through the system's picker, viewers and share sheet, voice
-calls with the desktop, and signed R8-minified APKs from a version tag; no video on mobile yet, iOS only compiles),
-owner-selected goals (finalize the file branch — remaining `[File cleanup]` TODOs and the soak matrix; wire the GUI
-file-transfer surface), and project evolution.
+YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people),
+the state of each platform, the goals and how the project evolved.
 
 ### Roadmap (`project/roadmap.md`)
 
-Where the project stands and what's next: working features (Tor/WebRTC transports, router with outbox/relays/ACK/sync,
-1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
-priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
-version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
-build/install done; push/process redesign built, then owner real-phone/battery/tagged-release
-checks); medium priorities (E2EE backlog, docs drift fixes; desktop release ProGuard done 2026-12-18);
-technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A and B; three Tor gaps after a peer
-restarts or re-publishes, found in their soaks); future considerations (AV/media, hardening).
+A pointer: what is next lives in `docs/greenfield/` and `docs/brownfield/`, not in a list of its own.
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -166,8 +148,8 @@ reader that acts on it (detail nothing reacts to stays local), plain pre-fleet s
 File grains (fileId orchestrator, sealId/transferId routing), one seal per (file, target device) with fresh seals on
 serve, seal key never leaves routing and protection, chunk AEAD binds the byte range, relays forward only whole
 transfers, HANDED_OFF/DELIVERED completion, incoming seal row written at open, seal registry owns seals, fileId stays
-off the wire — per envelope-redesign.md (both file sides reviewed: docs/file/cleanup.md for routing,
-docs/file/orchestrator-cleanup.md + docs/file/code-review-report.md for the orchestrator).
+off the wire — per envelope-redesign.md (both file sides reviewed: docs/history/file/cleanup.md for routing,
+docs/history/file/orchestrator-cleanup.md + docs/history/file/code-review-report.md for the orchestrator).
 
 #### E2EE (`standards/protocol/e2ee.md`)
 
@@ -231,8 +213,8 @@ before commit, unused code is debt.
 #### Documentation (`standards/global/documentation.md`)
 
 guide.md is the rules-of-the-code (code/doc disagreement is a bug), same-change rule for doc updates,
-envelope-redesign.md as design of record for envelope + file topics (docs/file/ provisional), check the §8 not-done list
-before assuming a surface exists, AI assistants ground in .maister docs and run maister workflows via the skill tool.
+envelope-redesign.md and file/design.md as designs of record for envelope and files, where docs live (module docs,
+greenfield, brownfield, parked, history), check the §8 not-done list before assuming a surface exists, AI assistants ground in .maister docs and run maister workflows via the skill tool.
 
 #### Design Constraints (`standards/global/design-constraints.md`)
 
@@ -459,166 +441,5 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-25 — commit messages standard (`global/commits.md`): releases list commit subjects
-(`tools/release/notes.sh`).
-2026-12-24 — a stop hands messages over in one step: the router's `handOverUnconfirmedMessages`
-within `closingHandOverBudget` also waits for the wakes phones are owed (`stopSendWait` is gone).
-2026-12-24 — push simplified after a pragmatic review: one `Router.push` (`wakePhones`,
-`unwakeableAccounts`, `gatewayStats`) instead of `pushGateway` and detours through `ownDevices` and `presence`; guide §2/§6,
-gui-api, updates §3, push-notifications.
-2026-12-23 — hosted services: a device's TURN server and push gateway moved out of the settings and the
-keyring into `services.toml` (`orchestrator/hosting`, `runtime.hosting`, Settings → Services); guide §2/§7, gui-api, updates §3,
-`docs/headless/plan.md` §9.2, push-notifications §2.4, identity and design-constraints standards, architecture.
-2026-12-23 — push phases 4–6: read state shared between a user's devices, away detection and the
-handover to their phones (`orchestrator/push/PhoneHandover`, `routing/own`), and `Presence.unwakeableAccounts` with its
-line in a DM. Guide, GUI API, delivery and design-constraints standards, architecture and roadmap updated.
-2026-12-23 — push phase 3: a wake runs an expedited job, off-screen runs end when the node is idle
-(`runtime.activity`, `IdleTimer`), minSdk 31 (architecture, tech-stack, background-work, guide §8, `docs/mobile/`).
-2026-12-23 — push redesign phase 2, sending wakes (`docs/mobile/push-notifications.md`): `PushWakes`
-on the candidate loop, `outbox.push_wake`, targets that name a Firebase project instead of a gateway, late gateway
-answers with the `UNAVAILABLE` NACK, WebPush to public addresses only (OkHttp on the desktop), VAPID and the import file
-gone; guide §2/§6/§7, gui-api, global events, updates §3, design-constraints, delivery, architecture, tech-stack.
-2026-12-23 — `master` (headless relays, updates, network policy) merged into `mobile`, phase 0 of the
-push redesign: one `SetDeviceServices` (kind 11, as released in v0.4.0) with `IceServer` (1) and `PushGateway` (2),
-`device_push_targets` in migration 9, `DeviceServicesPublisher` the list's only publisher
-(`docs/mobile/push-notifications.md`, `docs/global events.md`, `docs/headless/plan.md` §9.3).
-2026-12-21 — push redesigned (`docs/mobile/push-notifications.md` rewritten; design only, no code):
-wakes retried across providers on the shared candidate loop, providers interchangeable per Firebase project, VAPID and
-the import file removed, expedited jobs without a notification, read state shared between own devices, away detection
-and handover, and the rule that an invented value is not a constant. The standards change with the code. `plan.md` and
-the roadmap point to it. It holds a decision log with the owner's own words (Owner or Agreed), walkthroughs
-as acceptance cases, and phases 0–6 with their files, traps and tests. Two standards from it (owner decision): the core
-exposes the state it has and the GUI decides how to show it (`gui-boundary.md`), and a value on the wire has a reader
-that acts on it (`envelope.md`).
-2026-12-21 — push P9's docs done (`docs/mobile/push-notifications.md`, Phase P9 Status): the
-docs now match the push code. `docs/guide.md` §6 (a push wake is latency only and never a delivery path), §7 (the
-gateway's keyring slots; tokens and endpoints never printed) and §8; `docs/global events.md` (the wire shape of
-`SetDeviceServices` kind 9 with entry kind 2 reserved for `IceServer`, `SetPushTarget` kind 10, `PushWake`);
-architecture (push services as external integrations), vision, roadmap and `docs/mobile/plan.md` (Phase J shares
-its nights with P9's battery comparison; the stale "No Google Play Services" note fixed). New section in the
-`design-constraints.md` standard, as P9's plan asked: push gateways are optional and run by members, with the
-FCM/UnifiedPush trade-off; `documentation.md`'s not-done list updated. The P9 Status holds the owner's runbook (log
-lines to time each hop, no new code), the result tables, the values the numbers decide and the Stage 2 inputs. The
-real-phone matrix and the Stage 2 decision are the owner's.
-2026-12-21 — pragmatic review cleanup (whole worktree): `ChatController`/`ThreadsController` share
-`MessageWindowSession` and `MessageWindowScrollEffects`; `FcmClientConfig` is the one public Firebase config
-(`FcmGatewayPublicConfig` deleted, `FcmBridgeConfig` only at the `:androidApp` seam); `PublishResult`/`JoinResult`/
-`MarkResult` folded into `Outcome`; `PushWakeUrgency`/`PushWakeMarker` one core definition; push gateway lookup,
-gate and publish guard unified (`PushGatewayGate`); one push send-result/HTTP-status mapper; GUI controllers share
-`BusyGuard` and outcome actions; Android status derived properties, typed bootstrap import outcome, connector
-`FailedReason`, one `Base64Url` helper, shared invite actions, core `RoomDetails.rings`, `PushTarget.gatewayDeviceId`
-and a single persisted registration DTO conversion. Docs updated to match.
-2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
-desktop's Settings → Network → Push gateway (`PushGatewayPane`/`PushGatewayController`: status, Firebase setup form
-with the four identifiers from `google-services.json` and the service-account key pasted or picked, checked before
-it is sent and kept in the keyring, VAPID-only, Remove Firebase and Turn off after a confirmation), and the Android
-push rows under Notifications → Push (`PushWakeRows`, an `expect` composable: status, method in the play build,
-gateway and UnifiedPush app pickers, the battery exemption; `PushWakeSettings.of` decides what shows), gated on
-`Capabilities.pushGateway`/`pushNotifications`. A picked distributor forgets its decline, and coming back to the
-screen rechecks the distributors (`AndroidPushManager`). Architecture, roadmap, `docs/guide.md`,
-`docs/mobile/plan.md`, `docs/gui/05-settings.md`, `docs/gui/08-feature-readiness.md`. Seeing the screens is left to
-the owner.
-2026-12-20 — push P7 done (`docs/mobile/push-notifications.md`, Phase P7 Status):
-`BackgroundMode.PUSH` is a new install's default (a saved mode is kept) and the only mode that registers for push
-(`UiPreferences.activePush()`); a push wake opens a 3-minute window, held by `NodeService` or, when Android refuses
-it a background start, an expedited `PushWakeWorker` with a network; holds wait for a ringing call; `NodeService` is
-sticky only in always-on; an idle process ends itself when the push gateway's Firebase project changed.
-`BackgroundRunner` is host-tested through `BackgroundNode`/`BackgroundPlatform` ports (architecture, tech-stack,
-vision, roadmap, `docs/guide.md`, `docs/mobile/plan.md`). The device walkthrough, the fallback cadence and the wake
-window length are left to the owner.
-2026-12-20 — push P6 done (`docs/mobile/push-notifications.md`, Phase P6 Status): `:androidApp`
-has `play` (firebase-messaging 26.0.3, no Google Services plugin, `FirebaseInitProvider` removed) and `foss`
-flavors, both with the UnifiedPush connector 3.3.6; `:androidApp:checkFossDependencies` (in `check`, both Android
-workflows) fails if foss carries Google services; release APKs are `YapYap-<ver>-<flavor>-<abi>.apk`.
-`YapYapApplication` is abstract (each flavor's `FlavorApplication` supplies the FCM bridge); `AndroidPushManager`
-keeps the push target in step with the gateways and `UiPreferences.push`; wakes reach a logging hook
-(`BackgroundRunner.onPushWake`) until P7. Tech-stack, architecture, `docs/mobile/plan.md` build notes. Wake delivery
-on a phone and FCM installation IDs (registration tokens are deprecated) are open for the owner. Two standards from
-P6 (owner decision): the foss flavor carries no Google services (`release-build.md`), and an interface `:androidApp`
-implements takes plain values (`gui-boundary.md`).
-2026-12-19 — push P5 done (`docs/mobile/push-notifications.md`, Phase P5 Status, with the
-headless gateway setup flow): `OrchestratorRuntime.push` (`PushService`: `gateways`, `localTarget`,
-`localGatewayStatus`; idempotent target registration refused as `TargetNotFound`/`TargetNotEligible` for a device
-offering no gateway of that kind; FCM/VAPID-only gateway setup and disable), `orchestrator/push` (the gateway setup
-writing the keyring and publishing only the push-gateway entry of the device's services, and `PushGatewayBootstrap`
-applying `push-gateway-import.toml` at start in every node mode, then reconciling with the keyring),
-`Router.pushGateway` (stats and credential reload) and the public `PushGatewayFailure` (GUI API and boundary
-whitelists; `docs/gui-api.md`, `docs/guide.md` §2, architecture). No headless launcher exists yet.
-2026-12-19 — push P4 done (`docs/mobile/push-notifications.md`, Phase P4 Status): `routing/push`
-holds the sender's `PushWakeDispatcher` (skips a device with an open link, coalesces per device and urgency, sends a
-`PushWake` to the target's gateway or posts a gateway-less UnifiedPush endpoint) and the gateway's `PushGatewayService`
-(forwards only for active devices whose target names it, coalesces, caps sends in flight, suppresses refused targets);
-the orchestrator asks for a wake with `wakeOnOffline` on `sendMessage`/`sendPresence` (text messages to other accounts,
-a ringing call start); wiring builds the HTTP client and implements the keyring port (`docs/guide.md` §2 Router,
-architecture). The delivery standard now says its "sends never open connections" rule covers outbox entries:
-fire-and-forget SYSTEM packets (ping, log-off, push wake) take an open link or let Tor dial on demand, and typing and
-call presence go only over an open link (owner decision; `docs/guide.md` §6).
-2026-12-19 — push P3 done (`docs/mobile/push-notifications.md`, Phase P3 Status): `transport/push`
-holds the FCM HTTP v1 sender (RS256 assertion, cached access token, one retry on 401) and the WebPush sender (RFC 8291
-`aes128gcm`, VAPID ES256), with a closed `PushSendResult` that carries no token or endpoint; core gains ktor-client
-and kotlinx-serialization-json (tech-stack, architecture, `docs/guide.md` §2). The layering standard now allows
-kotlinx.serialization for Google's JSON in `transport/push`, never on YapYap's wire.
-2026-12-19 — push P2 done (`docs/mobile/push-notifications.md`, Phase P2 Status): the global fold
-folds `SetDeviceServices`/`SetPushTarget` (author device is the subject, latest valid wins, a ban clears both), the
-commit writes `device_services`/`device_push_targets` and emits `DeviceServicesChanged`/`PushTargetChanged`, and
-`DeviceDirectory`/`IdentityReader` read them (`docs/global events.md` §7); the events standard no longer lists a
-local-only `push_token`.
-2026-12-19 — push P1 done (`docs/mobile/push-notifications.md`, Phase P1 Status): global events
-`SetDeviceServices` (9) and `SetPushTarget` (10), SYSTEM `PushWake` (9), the push gateway's two `KeySlot`s and the
-`device_services`/`device_push_targets` tables (migration 8; `docs/guide.md` §4 ownership, `docs/global events.md`
-event table); on-phone JVM tests need sqlite-jdbc's glibc native (`docs/mobile/plan.md` ground rules). New
-architecture standard in `data-types.md` (owner decision): secrets and capabilities are never printed.
-2026-12-19 — the Android debug build is `org.yapyap.debug` ("YapYap Debug") and installs
-beside the release `org.yapyap`; building and debugging on the phone itself (Termux + proot, aarch64 aapt2
-override, Wireless debugging to `127.0.0.1`) recorded in `docs/mobile/plan.md` ground rules (tech-stack updated).
-2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);
-new frontend standard `background-work.md` (background-started WorkManager work that needs the network declares
-`NetworkType.CONNECTED`); the push plan's gateway event generalized to `SetDeviceServices` (push gateways now, ICE
-servers later).
-2026-12-18 — desktop release build: ProGuard re-enabled (`composeApp/proguard-rules.pro`), curated
-jlink runtime and native-resource trimming (Linux RPM ~320 MB → ~86 MB); docs and release-build standard updated.
-2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
-and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
-2026-12-18 — mobile Phase H done: owner set the four GitHub release secrets, CI built the signed APKs and the app
-installs fine; master merged into mobile with tag-driven release versioning (`v<major>.<minor>.<patch>` passed as
-`-PappVersion` by both release workflows; `appVersion` local fallback) and icon/test fixes.
-2026-12-18 — mobile Android finish Phases C–G and the post-merge cleanup implemented: string escapes and
-notification bursts, speaking ring without a detector, invite QR and CameraX/ZXing scanning, self-managed Telecom
-account; review cleanups M1–M3/L1–L8, spaces touch/reorder, touch targets and call-audio ownership
-(`docs/av/design.md` §8.3, tech-stack). A whole-work re-review then confined Telecom state/calls to the main looper
-with ordered hold handling, queued permission requests, locked call-audio routing and disabled move items while busy.
-`core:connectedAndroidDeviceTest` passed 18/18 on `tablet_test` API 31 and the Compact emulator walkthrough was
-recorded in `docs/mobile/plan.md`. **All mobile docs were consolidated into `docs/mobile/plan.md`; old
-`android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were removed.**
-2026-12-16 — the mobile follow-ups after the merge (now in `docs/mobile/plan.md`); `SignalHeader` ends in an optional
-`WireExtensions` block.
-2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
-(dialogs on `YapModal`, `NavPanel` and the account picker sized by the width class, spaces in the Compact drawer).
-2026-12-14 — the Tor gaps found in mobile finish Phases A and B backlogged (roadmap technical
-debt: a send waiting on a dial, a dead stream kept as the session link, a stale onion descriptor).
-2026-12-14 — mobile finish Phase B: WebRTC signals name their session, so a peer's restart no
-longer leaves a half-open link (roadmap debt item closed; webrtc-health §1, transport, envelope-redesign).
-2026-12-14 — mobile finish Phase A: an unanswered WebRTC offer fails its session (roadmap debt
-item closed).
-2026-12-14 — standard from mobile plan phase 9: release builds (keep rules for classes loaded by
-name, checked on a release build).
-2026-12-14 — mobile plan phase 9: the Android release build (tech-stack, roadmap, vision).
-2026-12-14 — standards from mobile plan phase 8: apostrophes in Compose strings (resources),
-Android transceivers read through `withTransceivers` (transport).
-2026-12-14 — mobile plan phase 8: voice calls on Android (vision, roadmap, architecture).
-2026-12-14 — the state standard: system-screen results through a process-level bridge.
-2026-12-14 — mobile plan phase 7: files on Android (vision, roadmap). 2026-12-13 — mobile phases
-1–6 spec review: the vision and roadmap summaries caught up; the
-responsive standard names the dialogs that stay cards (add members became a `YapModal`). Mobile plan phase 6: touch
-and the soft keyboard (roadmap, vision; the `%%` strings debt closed); frontend standards for input-dependent behaviour (responsive), action menus as popup or sheet
-(components) and the single `%` (resources). Phase 5: navigationevent-compose for back (tech-stack); frontend standards
-for back handling and tap-swallowing layers (components) and width classes with YapModal (responsive). Phase 4: the
-background mode (always on or periodic, WorkManager in tech-stack, the workers in architecture); phones opt out of
-relaying (vision, roadmap); per-device-type defaults in `wiring/runtimeDefaultsFor` (config and limits). Phase 3:
-`YapYapApplication` owns the session and builds the factory, so `:androidApp` depends on `:composeApp` only (GUI
-boundary, tech-stack); the node service and Android resources in `composeApp` (architecture). Phase 2: the core runs on
-Android (SQLCipher for Android, `jvmCommonMain`, device tests); `FileAppLogger` (logging); platform naming and the
-per-platform factory constructor (composition root)
-2026-12-11 — coding-style standard gains "No extension functions on types we control" (owner
-decision after spaces Module B)
+Changes are in git history; the log up to 2026-12-24 is in `docs/history/docs-changelog.md`.
 **Maintained by**: Documentation Manager skill
