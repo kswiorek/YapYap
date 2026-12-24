@@ -28,10 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # The packaged runtime is linked from this JDK: Temurin's needs only an old glibc (build-packages.sh).
+      # The packaged runtime is linked from this JDK: Corretto's needs only an old glibc (build-packages.sh).
       - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: corretto
           java-version: 21
 
       - name: Setup Gradle

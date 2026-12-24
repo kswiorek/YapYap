@@ -166,7 +166,7 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 No servers. The optional headless relay ships as a container image (`headless/packaging/Containerfile`: a jlink
 runtime of six modules with a CDS archive on `debian:bookworm-slim`, the `:headless` install as its contents;
 linux/arm64 and linux/amd64 pushed to GHCR by `relay-image.yml` on a `v*` tag), the base of a Home Assistant add-on,
-and as `.deb`/`.rpm` packages for a plain Linux host (`headless/packaging/linux`, nfpm, a jlink runtime from Temurin 21,
+and as `.deb`/`.rpm` packages for a plain Linux host (`headless/packaging/linux`, nfpm, a jlink runtime from Corretto 21,
 a systemd unit and a daily update timer), built for x86_64 and aarch64 by `relay-packages.yml` on a `v*` tag.
 
 ### CI/CD
@@ -185,7 +185,7 @@ Intel release app image with the app and runtime entitlements under `composeApp/
 packaged. Info.plist carries microphone/camera/local-network usage strings, and the dmg's name in the release says
 its architecture. The release job publishes whatever was built, even when one of the builds failed. No Developer ID certificate or notarization is configured yet, so macOS downloads
 need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
-(`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
+(`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15` (Apple silicon; the Intel runners are often not to be had).
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
 (`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
 host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on

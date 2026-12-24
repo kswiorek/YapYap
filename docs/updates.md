@@ -440,7 +440,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
 - [ ] **U7 — Relay packages.** nfpm `.deb`/`.rpm` for amd64 and arm64, the apt repository, the update timer, restart
   on upgrade, the HA version bump in CI. Check on a Debian arm64 host: install, upgrade by the timer, restart.
   *As built (open: arm64, and the first HA version bump):* `headless/packaging/linux` and
-  `relay-packages.yml`. The package holds the relay, a Temurin 21 jlink runtime and only its own processor's Tor and
+  `relay-packages.yml`. The package holds the relay, a Corretto 21 jlink runtime and only its own processor's Tor and
   SQLite libraries (67 MB). A first install enables and starts the relay and the timer; an upgrade restarts a running
   relay; removal keeps the data and the keys. apt cannot name a package on another host, so the `.deb` files are on
   Pages. Checked in x86_64 systemd containers (Debian 12, Fedora 45) with real Tor: install from the signed

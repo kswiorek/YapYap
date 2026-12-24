@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the relay's .deb and .rpm for this machine's processor into the directory given, from
-# `./gradlew :headless:installDist`. Needs APP_VERSION, nfpm, zip and JAVA_HOME: a Temurin JDK 21, whose runtime runs on an
+# `./gradlew :headless:installDist`. Needs APP_VERSION, nfpm, zip and JAVA_HOME: a Corretto JDK 21, whose runtime runs on an
 # old glibc (a distribution's own JDK needs that distribution's, and Debian 12 then cannot start the relay).
 set -euo pipefail
 out="$(mkdir -p "$1" && cd "$1" && pwd)"
