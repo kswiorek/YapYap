@@ -81,6 +81,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Before the download: a checkout empties the folder. It fetches a tag without its message, hence the second fetch.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Write the release notes
+        run: |
+          git fetch --tags --force
+          tools/release/notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - name: Download the packages
         uses: actions/download-artifact@v5
         with:
@@ -102,4 +112,4 @@ jobs:
           # A tag with a suffix (v1.2.3-beta4) must not become the repository's latest release.
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: dist/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md

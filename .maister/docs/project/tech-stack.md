@@ -183,7 +183,9 @@ Apple Silicon app image with `composeApp/packaging/macos/entitlements.plist`, bu
 the build's `:composeApp:adhocSignMacApp` task (via `composeApp/packaging/macos/adhoc-sign.sh`) ad-hoc signs the
 Intel release app image with the app and runtime entitlements under `composeApp/packaging/macos/` before the dmg is
 packaged. Info.plist carries microphone/camera/local-network usage strings, and the dmg's name in the release says
-its architecture. The release job publishes whatever was built, even when one of the builds failed. No Developer ID certificate or notarization is configured yet, so macOS downloads
+its architecture. The release job publishes whatever was built, even when one of the builds failed. The three
+workflows that add to a release give it the same text (`tools/release/notes.sh`): the tag's own message, if it has one, and up
+to ten commit subjects since the release before. No Developer ID certificate or notarization is configured yet, so macOS downloads
 need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15` (Apple silicon; the Intel runners are often not to be had).
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs

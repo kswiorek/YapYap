@@ -162,6 +162,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Before the download: a checkout empties the folder. It fetches a tag without its message, hence the second fetch.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Write the release notes
+        run: |
+          git fetch --tags --force
+          tools/release/notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+
       - name: Download all artifacts
         uses: actions/download-artifact@v5
         with:
@@ -194,4 +204,4 @@ jobs:
             dist/YapYap-installer-Windows/**/*.msi
             dist/YapYap-installer-Windows/**/*.exe
             dist/YapYap-installer-macOS-*/*.dmg
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md
