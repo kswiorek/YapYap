@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,21 +57,25 @@ import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.isConfirmKeyPress
 import org.yapyap.gui.composer.ComposerEdit
+import org.yapyap.gui.composer.ComposerPreview
 import org.yapyap.gui.composer.ComposerSuggestion
 import org.yapyap.gui.composer.Emoji
 import org.yapyap.gui.composer.EmojiPicker
 import org.yapyap.gui.composer.EmojiPickerPopup
 import org.yapyap.gui.composer.MentionCandidate
+import org.yapyap.gui.composer.PreviewToggle
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.composer.SuggestionPopup
 import org.yapyap.gui.composer.activeQuery
 import org.yapyap.gui.composer.applySuggestion
 import org.yapyap.gui.composer.insertText
 import org.yapyap.gui.composer.suggestionsFor
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceTransformation
 import org.yapyap.gui.mentions.keepReferencesWhole
 import org.yapyap.gui.platform.touchInput
+import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -108,6 +113,8 @@ private val ReplyIconSize = 12.dp
  * Typing `@`, `#` or `:xx` at a word start opens an autocomplete popup over [members], [rooms] or the
  * emoji table; while it is open Up/Down/Enter/Tab/Esc drive it and Enter never sends. The emoji
  * picker is a popup above the composer, and a sheet on a Compact window.
+ *
+ * While the text has formatting a small checkbox offers a preview of it above the input; the choice is a preference.
  */
 @Composable
 fun ChatComposer(
@@ -204,10 +211,16 @@ fun ChatComposer(
         }
     }
 
+    val preferences = LocalUiPreferences.current
+    val prefs by preferences.prefs.collectAsState()
+    val formatted = remember(field.text) { DiscordMarkdownTransformer.hasFormatting(field.text) }
+    val previewed = formatted && prefs.chat.previewFormatting
+
     val topRadius = if (reply == null) YapRadius.sm else 0.dp
     val inputShape = RoundedCornerShape(topRadius, topRadius, YapRadius.sm, YapRadius.sm)
     Box(modifier) {
         Column {
+            if (previewed) ComposerPreview(field.text, members, rooms)
             reply?.let { ReplyBar(it, onCancelReply, if (touch) TouchTarget else LineHeight) }
             Row(
                 Modifier.fillMaxWidth()
@@ -292,6 +305,15 @@ fun ChatComposer(
                         "$used / $maxBytes",
                         style = yapType.bodyXs.copy(color = if (used > maxBytes) colors.danger else colors.textMuted),
                         modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                if (formatted) {
+                    PreviewToggle(
+                        checked = previewed,
+                        onCheckedChange = { on ->
+                            preferences.update { it.copy(chat = it.chat.copy(previewFormatting = on)) }
+                        },
+                        modifier = Modifier.padding(start = 8.dp).heightIn(min = buttonSize),
                     )
                 }
                 YapIconButton(

@@ -180,6 +180,16 @@ class DiscordMarkdownTransformerTest {
     }
 
     @Test
+    fun hasFormatting_isTrueOnlyForTextDrawnOtherwise() {
+        listOf("**b**", "a\n- b", "> q", "# h", "`c`", "||s||", "<t:0>", "[a](https://x.y)").forEach {
+            assertTrue(DiscordMarkdownTransformer.hasFormatting(it), it)
+        }
+        listOf("plain", " 2 * 3 * 4 ", "snake_case_word", "**half", "a - b", "@${"ab".repeat(32)}").forEach {
+            assertFalse(DiscordMarkdownTransformer.hasFormatting(it), it)
+        }
+    }
+
+    @Test
     fun stripToPlain_removesFormatting() {
         assertEquals("bold and italic", DiscordMarkdownTransformer.stripToPlain("**bold** and *italic*"))
         assertEquals("link", DiscordMarkdownTransformer.stripToPlain("[link](https://example.com)"))

@@ -254,6 +254,8 @@ data class ChatPrefs(
     val sendWithEnter: Boolean = true,
     val showCharCount: Boolean = true,
     val timestamps24h: Boolean = true,
+    /** Whether the composer shows formatted text as the chat will; its checkbox shows only while there is formatting. */
+    val previewFormatting: Boolean = false,
     /** Minutes a chat says that it is still fetching its newest messages; the fetching goes on. No setting shows it. */
     val catchUpHintMinutes: Int = 2,
 ) {

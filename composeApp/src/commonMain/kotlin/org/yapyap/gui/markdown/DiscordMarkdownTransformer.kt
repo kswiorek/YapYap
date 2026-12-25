@@ -95,7 +95,7 @@ object DiscordMarkdownTransformer {
         Regex("\\*\\*([\\s\\S]+?)\\*\\*") to "$1",
         UNDERLINE to "$1",
         Regex("~~(.+?)~~") to "$1",
-        Regex("(^|\\W)\\*(.+?)\\*") to "$1$2",
+        Regex("(^|\\W)\\*(?!\\s)(.+?)(?<!\\s)\\*") to "$1$2",
         Regex("(^|\\W)_([^_]+)_") to "$1$2",
         SPOILER to "$1",
         Regex("\\[(.+?)]\\([^)]+\\)") to "$1",
@@ -305,6 +305,10 @@ object DiscordMarkdownTransformer {
         }
         return out.append(text, pos, text.length).toString()
     }
+
+    /** Whether the chat draws [text] otherwise than as typed; a mention alone doesn't count, the composer shows its name. */
+    fun hasFormatting(text: String): Boolean = stripToPlain(text) != text.trim() || TIMESTAMP.containsMatchIn(text) ||
+        text.lineSequence().any { LIST_ITEM.containsMatchIn(it.trimStart()) }
 
     /** Strip all Discord formatting to plain text. References keep their ids: use the overload for anything shown. */
     fun stripToPlain(text: String): String =

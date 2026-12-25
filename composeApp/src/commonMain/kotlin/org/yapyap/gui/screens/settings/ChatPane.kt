@@ -15,7 +15,6 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
-import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
@@ -48,8 +47,6 @@ import yapyap.composeapp.generated.resources.settings_embeds_desc
 import yapyap.composeapp.generated.resources.settings_keep_copy_up_to
 import yapyap.composeapp.generated.resources.settings_keep_copy_up_to_desc
 import yapyap.composeapp.generated.resources.settings_nav_chat
-import yapyap.composeapp.generated.resources.settings_preview_typing
-import yapyap.composeapp.generated.resources.settings_preview_typing_desc
 import yapyap.composeapp.generated.resources.settings_send_enter
 import yapyap.composeapp.generated.resources.settings_send_enter_desc
 import yapyap.composeapp.generated.resources.settings_text_images
@@ -88,10 +85,6 @@ fun ChatPane(session: YapSession) {
             label = stringResource(Res.string.settings_char_count),
         )
     }
-    SettingsRow(
-        stringResource(Res.string.settings_preview_typing),
-        stringResource(Res.string.settings_preview_typing_desc),
-    ) { SoonChip() }
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_text_images))
     TextAndImagesRows(session)

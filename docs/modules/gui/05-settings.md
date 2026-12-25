@@ -165,7 +165,7 @@ Android):
 | Show embeds and link previews                    | switch                                                 | on            | gated                                     |
 | Show spoiler content                             | switch                                                 | off           | gated                                     |
 | Open threads in split view                       | switch                                                 | off           | gated                                     |
-| Preview emoji / mentions / markdown while typing | switch                                                 | on            | gated (needs the parser)                  |
+| Preview (the composer's own checkbox)            | checkbox, only while the text has formatting           | off           | yes; remembered, no settings row          |
 | Convert emoticons to emoji                       | switch                                                 | on            | gated                                     |
 
 Rows marked **stub** render with the `Soon` chip (`03-ux-patterns.md` §8.1) and answer with the
