@@ -195,7 +195,7 @@ need System Settings → Privacy & Security → Open Anyway on first launch. `de
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
 (`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
 host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `ios.yml`: on the same occasions, builds
-the iPhone app in Debug, unsigned, on `macos-26`, checks that it doesn't link the system's SQLite, and runs
+the iPhone app in Debug, unsigned, on `macos-15`, checks that it doesn't link the system's SQLite, and runs
 `:core:iosSimulatorArm64Test`; no release holds an iPhone app. `android-release.yml`: on
 a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
 `gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
