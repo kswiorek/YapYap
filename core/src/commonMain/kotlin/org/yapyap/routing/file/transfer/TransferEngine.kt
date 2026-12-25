@@ -242,7 +242,7 @@ internal class TransferEngine(
     private suspend fun finish(ended: OutgoingTransfer) {
         registryLock.withLock { sessions.remove(ended.transferId) }
         transferStore.setStatus(ended.transferId, ended.status)
-        outboxStore.deleteByTag(OutboxTag.FileTransfer(ended.transferId))
+        outbox.dropTagged(OutboxTag.FileTransfer(ended.transferId))
         transferStore.deleteChunks(ended.transferId)
         AppLog.info(
             component = LogComponent.FILE,
