@@ -38,5 +38,11 @@ internal data class TorSessionState(
     companion object {
         /** [reason] when the dial failed because Tor found no descriptor for the onion. */
         const val REASON_ONION_NOT_FOUND: String = "onion-not-found"
+
+        /** [reason] when the dial ran out its budget. */
+        const val REASON_DIAL_TIMED_OUT: String = "dial-timed-out"
+
+        /** The [reason]s of a dial that may have failed only because Tor remembers an old lookup of an onion that is up. */
+        val STALE_LOOKUP_REASONS: Set<String> = setOf(REASON_ONION_NOT_FOUND, REASON_DIAL_TIMED_OUT)
     }
 }

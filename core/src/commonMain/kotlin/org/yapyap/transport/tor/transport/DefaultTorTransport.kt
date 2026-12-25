@@ -351,6 +351,7 @@ internal class DefaultTorTransport(
             link?.let { closeLink(it, "dial failed") }
             val reason = when (e) {
                 is TransportException.TorException.OnionNotFound -> TorSessionState.REASON_ONION_NOT_FOUND
+                is TransportException.TorException.DialTimedOut -> TorSessionState.REASON_DIAL_TIMED_OUT
                 else -> e.message ?: e::class.simpleName ?: "dial failed"
             }
             markDialFailed(target, reason, e)

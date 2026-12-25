@@ -36,10 +36,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
- * Tor remembers "descriptor not found" for minutes. When the router has evidence
- * the peer is online (recent ping), that miss is stale: the outbox must ask the
- * transport to drop it and retry soon, instead of failing instantly until Tor
- * forgets on its own.
+ * Tor remembers "descriptor not found" for minutes, and a found descriptor after its device
+ * changed network, which dials then time out on. When the router has evidence the peer is
+ * online (recent ping), that lookup is stale: the outbox must ask the transport to drop it
+ * and retry soon, instead of failing until Tor forgets on its own.
  */
 class OutboxStaleLookupTest {
 
@@ -136,6 +136,18 @@ class OutboxStaleLookupTest {
         val s = setup(peerOnline = { true })
         s.enqueueDue()
         s.failNextWithNotFound()
+
+        s.processor.processDue()
+
+        assertEquals(1, s.tor.refreshOnionLookupsCalls)
+        assertEquals(listOf(remotePeer to now + 10.seconds), s.outbox.setDueForTargetCalls)
+    }
+
+    @Test
+    fun dialTimedOut_forOnlinePeer_refreshesAndRetriesSoon() = runBlocking {
+        val s = setup(peerOnline = { true })
+        s.enqueueDue()
+        s.tor.nextSendError = TransportException.TorException.DialTimedOut("peer.onion")
 
         s.processor.processDue()
 

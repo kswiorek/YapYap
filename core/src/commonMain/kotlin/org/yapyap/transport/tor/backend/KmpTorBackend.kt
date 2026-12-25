@@ -1523,7 +1523,7 @@ internal class KmpTorBackend(
         if (lastSocksCode == NOT_PUBLISHED_SOCKS_CODE) {
             TransportException.TorException.OnionNotFound(target.onionAddress)
         } else {
-            TransportException.TorException.SocksError("Tor send budget exhausted for ${target.onionAddress}")
+            TransportException.TorException.DialTimedOut(target.onionAddress)
         }
 
     private suspend fun refreshAfterStalledFetch(target: TorEndpoint, hsDir: String) {

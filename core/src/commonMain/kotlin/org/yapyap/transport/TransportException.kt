@@ -23,6 +23,12 @@ internal sealed class TransportException(message: String) : Exception(message) {
          * published — or Tor still remembers an earlier miss after it was.
          */
         class OnionNotFound(val onionAddress: String) : TorException("Onion descriptor not found: $onionAddress")
+
+        /**
+         * A dial to [onionAddress] ran out its budget. Tor may be trying where the onion was before its device
+         * changed network: the descriptor it remembers names relays that no longer lead there.
+         */
+        class DialTimedOut(val onionAddress: String) : TorException("Tor dial budget exhausted for $onionAddress")
         class SocksConnectionTimeout : TorException("Socks timeout")
         class TorRuntimeError(message: String) : TorException(message)
 

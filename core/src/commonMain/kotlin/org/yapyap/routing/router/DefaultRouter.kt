@@ -178,12 +178,12 @@ internal class DefaultRouter(
         },
         onFailed = { peer, state ->
             peerAvailabilityRegistry.noteProbeAttempted(peer)
-            // Not found, yet the peer is online (it reached us some other way): Tor's cached
-            // miss is stale. Drop it (throttled; global) and retry soon instead of backing off.
-            val staleMiss = state?.reason == TorSessionState.REASON_ONION_NOT_FOUND &&
+            // Not found or timed out, yet the peer is online (it reached us some other way): Tor's
+            // cached lookup is stale. Drop it (throttled; global) and retry soon instead of backing off.
+            val refreshed = state?.reason in TorSessionState.STALE_LOOKUP_REASONS &&
                     peerAvailabilityRegistry.isOnline(peer) &&
                     ctx.torTransport.refreshOnionLookups()
-            if (staleMiss) ctx.routerConfig.value.onionRefreshRetryDelay else null
+            if (refreshed) ctx.routerConfig.value.onionRefreshRetryDelay else null
         },
     )
 
