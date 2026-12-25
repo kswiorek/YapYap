@@ -1,0 +1,75 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [ master ]
+
+env:
+  # The Xcode the iOS build was made with. The runner's default moves on by itself, past what Kotlin supports.
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  # For the Gradle that Xcode starts as well, which takes no -P: the runner has an Android SDK.
+  ORG_GRADLE_PROJECT_enableAndroid: "false"
+
+jobs:
+  # Proves that the app still builds. It is not signed, so it installs on no phone and nothing is uploaded.
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      # The Gradle daemon runs on the JetBrains Runtime 25 that gradle/gradle-daemon-jvm.properties names; Gradle
+      # downloads it. The runner's own JDK only starts the wrapper.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
+          # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
+          cache-cleanup: never
+
+      # Xcode looks for LibTor.xcframework before it runs Gradle, which makes it while configuring.
+      - name: Make the Tor framework
+        run: |
+          chmod +x gradlew
+          ./gradlew help --console=plain
+
+      # Debug: a release build takes too long to run for every change.
+      - name: Build the app
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath iosApp/build/ci \
+            -clonedSourcePackagesDirPath iosApp/build/spm CODE_SIGNING_ALLOWED=NO build
+
+      # The system's SQLite ignores the database's key without an error and leaves the messages unencrypted.
+      - name: Check that the system's SQLite is not linked
+        run: |
+          app=iosApp/build/ci/Build/Products/Debug-iphoneos/YapYap.app
+          libraries=$(otool -L "$app/YapYap" "$app/YapYap.debug.dylib")
+          echo "$libraries"
+          grep -q SQLCipher <<< "$libraries"
+          ! grep -q libsqlite3 <<< "$libraries"
+
+  # The core on the iOS simulator: the Keychain, the encrypted database, files, Tor's fetches and everything common.
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-cleanup: never
+
+      - name: Run the core's tests on the iOS simulator
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:iosSimulatorArm64Test --console=plain
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-test-reports
+          path: core/build/reports/tests/iosSimulatorArm64Test/**
+          if-no-files-found: ignore
