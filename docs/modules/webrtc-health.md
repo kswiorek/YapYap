@@ -200,8 +200,8 @@ impossible on their network.
 - **Flap backoff** (`LinkKeeper`, both transports): a link that drops after staying up for `stableLinkAfter`
   (60 s) is re-opened at once with its backoff cleared, as before; one that drops sooner counts as a failed
   open, so a flapping peer backs off instead of being re-opened every few seconds. Being connected clears
-  failures only once the link has been up that long. Becoming ready and fresh evidence of the peer (a nudge
-  with reset) still clear backoff. A session failed by the answer watch (§1) counts the same way. A Wi-Fi ↔
+  failures only once the link has been up that long. Becoming ready, Tor working again and the user
+  coming online (`forgetFailures`) still clear backoff, also for an open already under way. A session failed by the answer watch (§1) counts the same way. A Wi-Fi ↔
   cellular switch keeps Tor `Ready` and the probe's verdict, so it clears no backoff. In mobile finish Phase A's
   soak it had none to clear: the backoff never passed its first step (24–35 s), and recovery waited on Tor's signal
   paths and on the WebRTC keeper's targets (peers heard from within `proactiveSessionFreshness`, 60 s), not on it.

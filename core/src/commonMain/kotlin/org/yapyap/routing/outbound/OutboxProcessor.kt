@@ -581,7 +581,7 @@ internal class OutboxProcessor(
             message = "No open link; outbox entries wait for one",
             fields = mapOf("count" to entries.size, "peers" to peers.size, "recheckAt" to until),
         )
-        peers.forEach { peer -> runCatching { linkKeeper.nudge(peer) } }
+        linkKeeper.nudge()
     }
 
     private suspend fun send(dispatch: ClaimedDispatch) {

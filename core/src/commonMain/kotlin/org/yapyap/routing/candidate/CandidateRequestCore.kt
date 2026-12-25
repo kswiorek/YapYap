@@ -337,15 +337,7 @@ internal class CandidateRequestCore<K>(
                 return
             }
             // Ask again as soon as a candidate's link comes up (onLinkUp), not after the backoff.
-            candidateDevices.filterNot { it in row.declined }.forEach {
-                try {
-                    linkKeeper.nudge(it)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Best-effort nudge; the recheck delay is the backstop.
-                }
-            }
+            if (candidateDevices.any { it !in row.declined }) linkKeeper.nudge()
             // No sendable candidate (every device declined, or none linked):
             // the id is inert, not dead. Exponential backoff keeps a dead id at ~one
             // query per interval, capped at an hour.
