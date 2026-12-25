@@ -1165,14 +1165,13 @@ class DefaultPushWakesTest {
 
     /** [PHONE_DEVICE] with a target that only alerts its user, which the [linked] desktops push to. */
     private fun TestScope.alertRig(vararg linked: PeerId = arrayOf(PROVIDER_A, PROVIDER_B)): Rig = rig(*linked).also {
-        val endpoint = PushTarget.UnifiedPush.alertsOnlyEndpoint("https://push.example/KEY")
-        it.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(endpoint)
+        it.world.identity.pushTargets[PHONE_DEVICE] = PushTarget.Alert("https://push.example/KEY")
         it.world.identity.deviceTypes[PROVIDER_A] = DeviceType.DESKTOP
         it.world.identity.deviceTypes[PROVIDER_B] = DeviceType.DESKTOP
     }
 
     @Test
-    fun alertsOnlyTarget_oneAcceptedPush_endsTheWakeForThatMessage() = runTest {
+    fun alertTarget_oneAcceptedPush_endsTheWakeForThatMessage() = runTest {
         val r = alertRig()
         val sent = r.queue(PHONE_DEVICE)
         runCurrent()
@@ -1186,7 +1185,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun alertsOnlyTarget_onlyOneProvider_doesNotPushAgain() = runTest {
+    fun alertTarget_onlyOneProvider_doesNotPushAgain() = runTest {
         val r = alertRig(PROVIDER_A)
         r.queue(PHONE_DEVICE)
         runCurrent()
@@ -1198,7 +1197,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun alertsOnlyTarget_aNewMessage_alertsAgain_andTheProviderIsNotDoubted() = runTest {
+    fun alertTarget_aNewMessage_alertsAgain_andTheProviderIsNotDoubted() = runTest {
         val r = alertRig()
         r.queue(PHONE_DEVICE)
         runCurrent()
@@ -1213,7 +1212,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun alertsOnlyTarget_providerUnavailable_theNextIsAsked() = runTest {
+    fun alertTarget_providerUnavailable_theNextIsAsked() = runTest {
         val r = alertRig()
         r.queue(PHONE_DEVICE)
         runCurrent()
@@ -1225,7 +1224,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun alertsOnlyTarget_handedOverMessage_alertsOnce() = runTest {
+    fun alertTarget_handedOverMessage_alertsOnce() = runTest {
         val r = alertRig()
         r.wakes.messageDeferred(PHONE_DEVICE, MessageId(Uuid.random()))
         runCurrent()

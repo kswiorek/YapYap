@@ -20,12 +20,6 @@ internal const val MAX_PUSH_TARGET_BYTES: Int = 8192
 /** Decode bound for [SystemPayload.PushWake.sealedPayload]. */
 internal const val MAX_PUSH_SEALED_PAYLOAD_BYTES: Int = 4096
 
-/**
- * The query parameter that marks a UnifiedPush endpoint as [PushTarget.UnifiedPush.alertsOnly]. The endpoint's server
- * gets it too and must ignore parameters it does not know.
- */
-private const val ALERTS_ONLY_PARAMETER: String = "yapyap=alert"
-
 /** An uncompressed P-256 point (a WebPush `p256dh` key): `0x04` and two 32-byte coordinates. */
 internal const val P256_UNCOMPRESSED_POINT_BYTES: Int = 65
 
@@ -70,7 +64,8 @@ public data class FcmClientConfig(
 
 internal enum class PushTargetKind(val wireValue: Byte) {
     FCM(1),
-    UNIFIED_PUSH(2);
+    UNIFIED_PUSH(2),
+    ALERT(3);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */
@@ -90,6 +85,12 @@ internal enum class PushTargetKind(val wireValue: Byte) {
 internal sealed interface PushTarget {
     val kindWire: Byte
 
+    /**
+     * Whether an accepted push makes the device start and connect. Where it doesn't, the device is heard from only once
+     * its user opens the app, so an accepted push is all that a sender can do.
+     */
+    val wakesDevice: Boolean
+
     /** The body: what follows the kind byte and the length. */
     fun encodeBody(): ByteArray
 
@@ -99,6 +100,7 @@ internal sealed interface PushTarget {
      */
     data class Fcm(val projectId: String, val token: String) : PushTarget {
         override val kindWire: Byte = PushTargetKind.FCM.wireValue
+        override val wakesDevice: Boolean get() = true
 
         init {
             requirePushText("projectId", projectId, MAX_PUSH_CONFIG_FIELD_BYTES)
@@ -136,21 +138,13 @@ internal sealed interface PushTarget {
         authSecret: ByteArray,
     ) : PushTarget {
         override val kindWire: Byte = PushTargetKind.UNIFIED_PUSH.wireValue
+        override val wakesDevice: Boolean get() = true
 
         val p256dhPublicKey: ByteArray = p256dhPublicKey.copyOf()
         val authSecret: ByteArray = authSecret.copyOf()
 
-        /**
-         * The endpoint shows its user a notification instead of waking YapYap, so an accepted push is all that can be
-         * done: the phone is heard from only once its user opens the app. A version that does not know this treats the
-         * endpoint as any other.
-         */
-        val alertsOnly: Boolean
-            get() = ALERTS_ONLY_PARAMETER in endpointUrl.substringBefore('#').substringAfter('?', "").split('&')
-
         init {
-            requirePushText("endpointUrl", endpointUrl, MAX_PUSH_ENDPOINT_BYTES)
-            require(endpointUrl.startsWith("https://")) { "endpointUrl must be an https URL" }
+            requirePushEndpoint(endpointUrl)
             requireP256Point("p256dhPublicKey", this.p256dhPublicKey)
             require(this.authSecret.size == WEB_PUSH_AUTH_SECRET_BYTES) {
                 "authSecret must be $WEB_PUSH_AUTH_SECRET_BYTES bytes"
@@ -183,12 +177,6 @@ internal sealed interface PushTarget {
         override fun toString(): String = "UnifiedPush"
 
         companion object {
-            /** [endpointUrl], marked as [alertsOnly]. */
-            fun alertsOnlyEndpoint(endpointUrl: String): String {
-                require('#' !in endpointUrl) { "an endpoint has no fragment" }
-                return endpointUrl + (if ('?' in endpointUrl) '&' else '?') + ALERTS_ONLY_PARAMETER
-            }
-
             fun decodeBody(body: ByteArray): UnifiedPush {
                 val reader = ByteReader(body)
                 val endpointUrl = reader.readBoundedString(MAX_PUSH_ENDPOINT_BYTES)
@@ -201,10 +189,43 @@ internal sealed interface PushTarget {
     }
 
     /**
+     * Not woken: [endpointUrl] shows the device's user a notification for any request posted to it, and the user opens
+     * the app. For a system that lets no push of ours start the app. The URL holds all the notification says, so nothing
+     * is sent with it. Posted to by the devices that forward UnifiedPush.
+     */
+    data class Alert(val endpointUrl: String) : PushTarget {
+        override val kindWire: Byte = PushTargetKind.ALERT.wireValue
+        override val wakesDevice: Boolean get() = false
+
+        init {
+            requirePushEndpoint(endpointUrl)
+        }
+
+        override fun encodeBody(): ByteArray {
+            val writer = ByteWriter(4 + endpointUrl.length)
+            writer.writeString(endpointUrl)
+            return writer.toByteArray()
+        }
+
+        override fun toString(): String = "Alert"
+
+        companion object {
+            fun decodeBody(body: ByteArray): Alert {
+                val reader = ByteReader(body)
+                val endpointUrl = reader.readBoundedString(MAX_PUSH_ENDPOINT_BYTES)
+                reader.requireFullyRead()
+                return Alert(endpointUrl)
+            }
+        }
+    }
+
+    /**
      * A target of a kind this version does not know, produced only by decode: this device can neither use nor
      * build one. Its body is kept so the event encodes back unchanged.
      */
     class Unknown(override val kindWire: Byte, body: ByteArray) : PushTarget {
+        /** This device can't push to it at all. */
+        override val wakesDevice: Boolean get() = false
         private val body: ByteArray = body.copyOf()
 
         init {
@@ -238,6 +259,7 @@ internal sealed interface PushTarget {
             when (PushTargetKind.fromWireValue(kindWire)) {
                 PushTargetKind.FCM -> Fcm.decodeBody(body)
                 PushTargetKind.UNIFIED_PUSH -> UnifiedPush.decodeBody(body)
+                PushTargetKind.ALERT -> Alert.decodeBody(body)
                 null -> Unknown(kindWire, body)
             }
     }
@@ -247,6 +269,12 @@ internal sealed interface PushTarget {
 internal fun requirePushText(name: String, value: String, maxBytes: Int) {
     require(value.isNotBlank()) { "$name must not be blank" }
     require(value.encodeToByteArray().size <= maxBytes) { "$name exceeds $maxBytes bytes" }
+}
+
+/** Fails unless [endpointUrl] is an https URL of at most [MAX_PUSH_ENDPOINT_BYTES]. */
+private fun requirePushEndpoint(endpointUrl: String) {
+    requirePushText("endpointUrl", endpointUrl, MAX_PUSH_ENDPOINT_BYTES)
+    require(endpointUrl.startsWith("https://")) { "endpointUrl must be an https URL" }
 }
 
 /** Fails unless [key] is an uncompressed P-256 point: [P256_UNCOMPRESSED_POINT_BYTES] bytes starting with `0x04`. */

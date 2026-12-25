@@ -642,6 +642,15 @@ internal class DefaultIdentityStore(
                         auth_secret = target.authSecret,
                     )
 
+                    is PushTarget.Alert -> queries.putDevicePushTarget(
+                        device_id = deviceId,
+                        target_kind = target.kindWire.toLong(),
+                        project_id = null,
+                        token_or_endpoint = target.endpointUrl,
+                        p256dh_pub_key = null,
+                        auth_secret = null,
+                    )
+
                     is PushTarget.Unknown ->
                         throw IllegalArgumentException("a push target of an unknown kind is not committed")
                 }
@@ -675,6 +684,8 @@ internal class DefaultIdentityStore(
                         authSecret = requireNotNull(auth) { "stored UnifiedPush target without auth" },
                     )
 
+                    PushTargetKind.ALERT -> PushTarget.Alert(endpointUrl = tokenOrEndpoint)
+
                     null -> error("stored push target of unknown kind $kind")
                 }
             }.executeAsOneOrNull()
@@ -685,7 +696,7 @@ internal class DefaultIdentityStore(
             .filterValues { DeviceService.pushGatewayIn(it)?.fcm?.projectId == target.projectId }
             .keys.toList()
 
-        is PushTarget.UnifiedPush -> withContext(dbDispatcher) {
+        is PushTarget.UnifiedPush, is PushTarget.Alert -> withContext(dbDispatcher) {
             database.identityQueries.selectActiveDeviceIds(FORWARDING_TYPES).executeAsList()
         }
 

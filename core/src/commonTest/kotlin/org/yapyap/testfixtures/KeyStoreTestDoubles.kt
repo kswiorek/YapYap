@@ -199,7 +199,7 @@ internal class InMemoryIdentityStore(
         is PushTarget.Fcm -> getActiveDeviceServices()
             .filterValues { DeviceService.pushGatewayIn(it)?.fcm?.projectId == target.projectId }.keys.toList()
 
-        is PushTarget.UnifiedPush, is PushTarget.Unknown -> emptyList()
+        is PushTarget.UnifiedPush, is PushTarget.Alert, is PushTarget.Unknown -> emptyList()
     }
 
     override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? =

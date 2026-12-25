@@ -990,7 +990,7 @@ internal class FakeIdentityResolverForRouter(
     override suspend fun getPushProviders(target: PushTarget): List<PeerId> = synchronized(lock) {
         when (target) {
             is PushTarget.Fcm -> fcmProviders[target.projectId].orEmpty()
-            is PushTarget.UnifiedPush ->
+            is PushTarget.UnifiedPush, is PushTarget.Alert ->
                 deviceTypes.filterValues { it == DeviceType.DESKTOP || it == DeviceType.HEADLESS }.keys.toList()
 
             is PushTarget.Unknown -> emptyList()

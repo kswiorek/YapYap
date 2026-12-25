@@ -178,13 +178,13 @@ class PushTypesCodecTest {
 
     @Test
     fun setPushTarget_unknownKind_roundTripsByteForByte() {
-        val bytes = rawPushTarget(kind = 3, body = byteArrayOf(5, 6, 7))
+        val bytes = rawPushTarget(kind = 9, body = byteArrayOf(5, 6, 7))
 
         val decoded = GlobalEventPayload.decode(bytes)
 
         assertIs<GlobalEventPayload.SetPushTarget>(decoded)
         val unknown = assertIs<PushTarget.Unknown>(decoded.target)
-        assertEquals(3.toByte(), unknown.kindWire)
+        assertEquals(9.toByte(), unknown.kindWire)
         assertContentEquals(byteArrayOf(5, 6, 7), unknown.encodeBody())
         assertContentEquals(bytes, decoded.encode())
     }
@@ -201,9 +201,9 @@ class PushTypesCodecTest {
     @Test
     fun setPushTarget_overBoundTargetBody_refused() {
         assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawPushTarget(kind = 3, body = ByteArray(MAX_PUSH_TARGET_BYTES + 1)))
+            GlobalEventPayload.decode(rawPushTarget(kind = 9, body = ByteArray(MAX_PUSH_TARGET_BYTES + 1)))
         }
-        assertFailsWith<IllegalArgumentException> { PushTarget.Unknown(3, ByteArray(MAX_PUSH_TARGET_BYTES + 1)) }
+        assertFailsWith<IllegalArgumentException> { PushTarget.Unknown(9, ByteArray(MAX_PUSH_TARGET_BYTES + 1)) }
     }
 
     @Test
@@ -260,30 +260,22 @@ class PushTypesCodecTest {
         const val PROJECT = "network-push"
     }
 
-    // --- UnifiedPush.alertsOnly
+    // --- Alert
 
     @Test
-    fun alertsOnlyEndpoint_marksTheAddress_andSurvivesTheWire() {
-        for (endpoint in listOf("https://push.example/KEY", "https://push.example/KEY?title=YapYap")) {
-            val target = PushTarget.UnifiedPush(PushTarget.UnifiedPush.alertsOnlyEndpoint(endpoint), p256Point, authSecret)
+    fun pushTargetAlert_roundTrips_andPrintsNoEndpoint() {
+        val target = PushTarget.Alert("https://push.example/KEY?title=YapYap")
 
-            assertTrue(target.alertsOnly, endpoint)
-            assertTrue(target.endpointUrl.startsWith(endpoint))
-            assertTrue(PushTarget.UnifiedPush.decodeBody(target.encodeBody()).alertsOnly)
-        }
+        assertEquals(target, PushTarget.decode(PushTargetKind.ALERT.wireValue, target.encodeBody()))
+        assertFalse("push.example" in target.toString())
     }
 
     @Test
-    fun alertsOnly_ordinaryEndpoint_isFalse() {
-        for (endpoint in listOf("https://ntfy.sh/upAbCdEf?up=1", "https://ntfy.sh/yapyap=alert", "https://ntfy.sh/a?b=yapyap=alert")) {
-            assertFalse(PushTarget.UnifiedPush(endpoint, p256Point, authSecret).alertsOnly, endpoint)
+    fun pushTargetAlert_badEndpointOrTrailingBytes_refused() {
+        for (endpoint in listOf("", "http://push.example/KEY", "https://" + "e".repeat(MAX_PUSH_ENDPOINT_BYTES))) {
+            assertFailsWith<IllegalArgumentException> { PushTarget.Alert(endpoint) }
         }
-    }
-
-    @Test
-    fun alertsOnlyEndpoint_withAFragment_isRefused() {
-        assertFailsWith<IllegalArgumentException> {
-            PushTarget.UnifiedPush.alertsOnlyEndpoint("https://push.example/KEY#part")
-        }
+        val body = PushTarget.Alert("https://push.example/KEY").encodeBody()
+        assertFailsWith<IllegalArgumentException> { PushTarget.decode(PushTargetKind.ALERT.wireValue, body + byteArrayOf(0)) }
     }
 }

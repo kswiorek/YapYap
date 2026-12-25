@@ -55,7 +55,7 @@ fun AlertPushRows(session: YapSession, runtime: OrchestratorRuntime) {
     }
     val state by controller.state.collectAsState()
     val target by runtime.push.localTarget.collectAsState()
-    val host = (target as? LocalPushTargetView.UnifiedPush)?.endpointHost
+    val host = (target as? LocalPushTargetView.Alert)?.endpointHost
 
     SettingsRow(
         stringResource(Res.string.push_wake_status),

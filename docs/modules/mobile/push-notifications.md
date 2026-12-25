@@ -179,7 +179,7 @@ the phone connects. The answer:
 *Rejected:* test pushes, stored test results, a second score. *Kept (Agreed):* one validate-only send when the volunteer
 saves the setup, since otherwise nobody tells them the key is wrong.
 
-*Exception (approved 2026-12-25):* a target that only alerts its user (§2.2). The phone shows up when its user opens the
+*Exception (Owner, 2026-12-25):* a target that only alerts its user (§2.2), since it would go on alerting otherwise. The phone shows up when its user opens the
 app, so an accepted push ends the wake, and the provider is not judged by it.
 
 **D8. Only text messages and ringing calls wake a phone.** *Owner.* Asked "Should friend requests and space invitations
@@ -596,19 +596,21 @@ URL.
 
 **Endpoints that only alert.** iOS lets only Apple's push wake an app, and that needs a paid developer account. There an
 app such as [Bark](https://github.com/Finb/Bark) tells the user instead: it shows a notification for whatever is posted to
-its address, and a tap opens YapYap. Such an address is a UnifiedPush endpoint like any other, so every provider can post
-to it, older ones included.
+its address, and a tap opens YapYap. Such an address is a push target of its own kind, `PushTarget.Alert`, which holds
+nothing but the endpoint.
 
-- `PushService.registerAlertTarget` marks the endpoint with the query parameter `yapyap=alert`
-  (`PushTarget.UnifiedPush.alertsOnly`), sends one trial through the same WebPush sender, and publishes it once that is
-  accepted. It makes the encryption keys itself and keeps no private one: nobody reads the body. The trial refuses a
-  server without a public address (`ownEndpointHttpClient`), since no provider would push there.
-- **One accepted push ends the wake** (`DefaultPushWakes`) and clears the rows' wake markers, so a message alerts once and
-  the next message alerts again. A sender without this version goes on to the next provider after
-  `pushWakeMessageArrivalWait`, or has the only one push again, so its messages alert more than once.
+- **The same devices post to it,** under the same setting (`forwardUnifiedPush`), on the same loop and through the same
+  HTTP client as UnifiedPush. It is a bare POST: the address says all that the notification shows.
+- `PushService.registerAlertTarget` sends one trial through that client and publishes the target once it is accepted.
+  The client refuses a server without a public address, since no provider would push there either.
+- **One accepted push ends the wake,** since such a target doesn't wake its device (`PushTarget.wakesDevice`), which every
+  kind of target says of itself. `DefaultPushWakes` then clears the rows' wake markers, so a message alerts once and the
+  next message alerts again.
+- **A version without this kind** reads the target as unknown and pushes nothing, as a sender and as a provider. Once
+  updated, it takes the target from the chain when the global fold next commits.
 - The core knows nothing of Bark. The GUI builds the endpoint from the address the user pastes (`BarkAddress`), with the
   fixed text in its query, and a fixed id by which a notification replaces the last.
-- The iPhone's user installs Bark and pastes its address, an exception to D2 that a paid account would end.
+- The iPhone's user installs Bark and pastes its address, an exception to D2 (Owner, 2026-12-25) that only a paid account would end.
 
 ### 2.3 What a push carries
 

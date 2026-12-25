@@ -48,7 +48,7 @@ Related: [`guide.md`](../guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ba
 | `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
 | `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; `PushGateway` public Firebase identifiers; one entry per kind, unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
 | `SetNetworkPolicySource` | the https url of the network's policy file (at most 256 bytes); empty returns to the upstream default                                                                                                                             | Admins only; the last valid one wins (§3 "The policy source follows the fold")    |
-| `SetPushTarget`         | the author device's push target (FCM: Firebase project ID + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`), or none to clear it | The author device is the subject (`docs/modules/mobile/push-notifications.md`)                               |
+| `SetPushTarget`         | the author device's push target (FCM: Firebase project ID + token; UnifiedPush: WebPush endpoint, `p256dh`, `auth`; an alert endpoint), or none to clear it | The author device is the subject (`docs/modules/mobile/push-notifications.md`)                               |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
@@ -71,9 +71,10 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
 - `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
     - **1, `Fcm`:** the Firebase project ID the phone registered with, and its token there.
     - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh` and `auth`.
-    - Neither names a gateway: any device that can reach the target may push to it.
-    - A kind this version does not know decodes as `PushTarget.Unknown`. A token, or an endpoint with its `auth`
-      secret, lets anyone push to the device, so neither is ever printed.
+    - **3, `Alert`:** an endpoint that shows the device's user a notification instead of waking the app.
+    - None names a gateway: any device that can reach the target may push to it.
+    - A kind this version does not know decodes as `PushTarget.Unknown`. A token, an endpoint with its `auth`
+      secret, or an alert endpoint lets anyone push to the device, so none is ever printed.
 - A `PushWake` (SYSTEM kind 9) names only the target device, never a token or what it is for: the gateway reads the
   target's committed `SetPushTarget` and pushes when it can reach it. It answers once the push service did: an ACK, a
   NACK `DECLINED` when it can't push to that phone, or `UNAVAILABLE` (reason 7) when the push service failed. The
