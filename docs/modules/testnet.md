@@ -116,6 +116,16 @@ time:
 - Without relays nobody who is on can introduce the two sides, so Alice's desktops don't learn of Bob's new ones. They do
   once his first desktop is back: Alice's first within seconds, her second a minute later (2026-12-24).
 
+### Sleeping and waking up (`WakeTests`)
+
+Alice's computer sleeps for 45 seconds with the app open. Her network works again as she wakes up, 20 or 75 seconds later;
+until then her router drops everything while she counts as connected. What she writes then arrives within
+20 seconds of her network's return. About 12 minutes, the three groups at the same time.
+
+It guards three faults (2026-12-25), which together cost 14 to 37 seconds: the first dial met Tor's closed SOCKS listener
+and was charged a backoff on every wake; peers sat out that backoff although Tor worked again; and Tor was refreshed only
+once, before the network carried anything.
+
 ### Seen on the way
 
 - A message that another desktop held for Bob could wait after he was back (65 to 90 seconds, in about every second run
