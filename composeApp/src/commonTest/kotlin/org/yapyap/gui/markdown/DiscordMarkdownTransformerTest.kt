@@ -1,6 +1,8 @@
 package org.yapyap.gui.markdown
 
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_CLOSE
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer.BLANK_LINE
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_NUMBER_END
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_OPEN
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.TOKEN_CLOSE
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.TOKEN_OPEN
@@ -13,6 +15,62 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DiscordMarkdownTransformerTest {
+    private fun spoiler(number: Int, content: String) = "$SP_OPEN$number$SP_NUMBER_END$content$SP_CLOSE"
+
+    private fun underline(content: String) = "$UL_OPEN$content$UL_CLOSE"
+
+    @Test
+    fun transform_spanOverSeveralLines_isMarkedOnEach() {
+        assertEquals("${underline("one")}\n${underline("two")}", transform("__one\ntwo__"))
+        assertEquals("${spoiler(0, "a")}\n\n- ${spoiler(0, "b")} ${spoiler(1, "c")}", transform("||a\n- b|| ||c||"))
+    }
+
+    @Test
+    fun transform_escapedMarkers_stayAsTyped() {
+        assertEquals("\\||no||", transform("\\||no||"))
+        assertEquals("\\_\\_no\\_\\_", transform("\\_\\_no\\_\\_"))
+    }
+
+    @Test
+    fun transform_webAddress_isLeftWhole_formattingAroundItIsNot() {
+        assertEquals("https://x.y/a__b__c", transform("https://x.y/a__b__c"))
+        assertEquals(underline("https://x.y"), transform("__https://x.y__"))
+        assertEquals(spoiler(0, "https://x.y"), transform("||https://x.y||"))
+    }
+
+    @Test
+    fun transform_linkThatOpensNothing_isShownAsTyped() {
+        assertEquals("\\[a](javascript:b)", transform("[a](javascript:b)"))
+        assertEquals("[a](https://x.y) [m](mailto:a@x.y)", transform("[a](https://x.y) [m](mailto:a@x.y)"))
+    }
+
+    @Test
+    fun transform_fenceInAQuote_staysInItWithoutTheMarks() {
+        assertEquals("> ```kotlin\n> val x\n> ```", transform("> ```kotlin\n> val x\n> ```"))
+        assertEquals("> ```\n> a\n> b\n> ```", transform(">>> ```\na\nb\n```"))
+    }
+
+    @Test
+    fun transform_fenceInASpoiler_carriesItsNumber() {
+        val out = transform("||```kotlin\nx\n```||").trim()
+        val info = out.lines().first().removePrefix("```")
+        assertEquals("kotlin" to 0, DiscordMarkdownTransformer.fenceInfo(info))
+        assertEquals("kotlin" to null, DiscordMarkdownTransformer.fenceInfo("kotlin"))
+        assertFalse("||" in out, out)
+    }
+
+    @Test
+    fun transform_plainLineAfterAQuoteOrList_isNotPartOfIt() {
+        assertEquals("> a\n\nb", transform("> a\nb"))
+        assertEquals("- a\n\nb", transform("- a\nb"))
+        assertEquals("- a\n  b", transform("- a\n  b"))
+    }
+
+    @Test
+    fun transform_blankLinesBetweenText_areKept() {
+        assertEquals("a\n$BLANK_LINE\n$BLANK_LINE\nb", transform("a\n\n\nb"))
+        assertEquals("a\n\n- b", transform("a\n\n- b"))
+    }
 
     @Test
     fun transform_underline_isMarkedWithSentinels() {
@@ -21,7 +79,7 @@ class DiscordMarkdownTransformerTest {
 
     @Test
     fun transform_spoiler_isMarkedWithSentinels() {
-        assertEquals("a ${SP_OPEN}secret$SP_CLOSE b", transform("a ||secret|| b"))
+        assertEquals("a ${spoiler(0, "secret")} b", transform("a ||secret|| b"))
     }
 
     @Test
@@ -55,7 +113,8 @@ class DiscordMarkdownTransformerTest {
 
     @Test
     fun transform_unterminatedFence_staysText() {
-        assertEquals("```not closed", transform("```not closed"))
+        assertEquals("\\`\\`\\`not closed", transform("```not closed"))
+        assertFalse("```" in transform("``````"))
     }
 
     @Test

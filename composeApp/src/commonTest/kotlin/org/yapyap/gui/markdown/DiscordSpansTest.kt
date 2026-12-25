@@ -7,8 +7,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_CLOSE
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_NUMBER_END
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.SP_OPEN
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.TOKEN_CLOSE
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer.TOKEN_OPEN
@@ -25,10 +27,9 @@ class DiscordSpansTest {
     private val pill = SpanStyle(fontWeight = FontWeight.Bold)
     private val reveal = LinkAnnotation.Clickable("spoiler") {}
 
-    private fun styles(spoiler: SpanStyle? = hidden, link: LinkAnnotation? = reveal) = DiscordSpanStyles(
+    private fun styles(spoiler: SpanStyle = hidden, link: LinkAnnotation? = reveal) = DiscordSpanStyles(
         underline = underline,
-        spoiler = spoiler,
-        spoilerLink = link,
+        spoiler = { SpoilerRun(spoiler, link) },
         token = { payload -> if (payload == "e") TokenRun("@everyone", pill) else null },
     )
 
@@ -47,7 +48,7 @@ class DiscordSpansTest {
 
     @Test
     fun withDiscordSpans_hiddenSpoiler_isStyledAndClickable() {
-        val out = AnnotatedString("x ${SP_OPEN}secret$SP_CLOSE").withDiscordSpans(styles())
+        val out = AnnotatedString("x ${SP_OPEN}0${SP_NUMBER_END}secret$SP_CLOSE").withDiscordSpans(styles())
         assertEquals("x secret", out.text)
         assertEquals(listOf(AnnotatedString.Range(hidden, 2, 8)), out.spanStyles)
         assertEquals(listOf(2 until 8), out.getLinkAnnotations(0, out.length).map { it.start until it.end })
@@ -55,7 +56,7 @@ class DiscordSpansTest {
 
     @Test
     fun withDiscordSpans_revealedSpoiler_hasNoLink() {
-        val out = AnnotatedString("${SP_OPEN}s$SP_CLOSE").withDiscordSpans(styles(spoiler = null, link = null))
+        val out = AnnotatedString("${SP_OPEN}0${SP_NUMBER_END}s$SP_CLOSE").withDiscordSpans(styles(link = null))
         assertEquals("s", out.text)
         assertTrue(out.getLinkAnnotations(0, out.length).isEmpty())
     }
@@ -84,5 +85,27 @@ class DiscordSpansTest {
         val out = source.withDiscordSpans(styles())
         assertEquals("u bold", out.text)
         assertTrue(AnnotatedString.Range(bold, 2, 6) in out.spanStyles, out.spanStyles.toString())
+    }
+
+    @Test
+    fun withDiscordSpans_hiddenSpoiler_hidesTheColoursAndLinksInIt() {
+        val source = buildAnnotatedString {
+            append("${SP_OPEN}0$SP_NUMBER_END${TOKEN_OPEN}e$TOKEN_CLOSE ")
+            withLink(LinkAnnotation.Url("https://x.y")) { withStyle(SpanStyle(Color.Red)) { append("link") } }
+            append(SP_CLOSE)
+        }
+        val out = source.withDiscordSpans(styles())
+        assertEquals("@everyone link", out.text)
+        assertTrue(out.spanStyles.none { it.item.color == Color.Red })
+        assertEquals(listOf<LinkAnnotation>(reveal), out.getLinkAnnotations(0, out.length).map { it.item })
+    }
+
+    @Test
+    fun withDiscordSpans_underlineOverStrikethrough_showsBothLines() {
+        val source = buildAnnotatedString {
+            withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append("${UL_OPEN}x$UL_CLOSE") }
+        }
+        val both = TextDecoration.combine(listOf(TextDecoration.LineThrough, TextDecoration.Underline))
+        assertEquals(both, source.withDiscordSpans(styles()).spanStyles.last().item.textDecoration)
     }
 }

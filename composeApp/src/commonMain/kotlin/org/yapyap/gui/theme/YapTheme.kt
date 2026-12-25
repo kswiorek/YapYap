@@ -59,6 +59,7 @@ data class YapColors(
     val scrim: Color, // --background-scrim #000000 a=0.7216
     val scrollbarThumb: Color, // --scrollbar-thin-thumb #767780 a=1.0
     val codeBg: Color, // inline code and code blocks
+    val codeBorder: Color, // the outline of a code block
     val spoilerBg: Color, // an unrevealed spoiler
     val mentionRowBg: Color, // a message that mentions me (#f8a300 @ 8 %)
     val buttonOutline: Color, // the hairline around a secondary button
@@ -151,7 +152,8 @@ val YapDarkColors = YapColors(
     mentionFg = YapAccent.mentionFg,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
-    codeBg = Color(0xFF242429),
+    codeBg = Color(0xFF222327),
+    codeBorder = Color(0xFF46474F),
     spoilerBg = Color(0xFF202024),
     mentionRowBg = Color(0x14F8A300),
     buttonOutline = Color(0x14FFFFFF),
@@ -206,7 +208,8 @@ val YapLightColors = YapColors(
     mentionFg = YapAccent.mentionFgOnLight,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
-    codeBg = Color(0xFFEBEBED),
+    codeBg = Color(0xFFDDE0E6),
+    codeBorder = Color(0xFFC4C8D0),
     spoilerBg = Color(0xFFD4D5D9),
     mentionRowBg = Color(0x1FF8A300),
     buttonOutline = Color(0x1F000000),
