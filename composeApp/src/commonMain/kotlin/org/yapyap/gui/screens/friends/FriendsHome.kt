@@ -310,7 +310,7 @@ private fun FriendsHeaderAction(adding: Boolean, onClick: () -> Unit) {
             onClick = onClick,
             size = 18.dp,
             padding = 15.dp,
-            tint = colors.textStrong,
+            tint = if (adding) colors.textStrong else colors.onBrand,
         )
     }
 }

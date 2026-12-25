@@ -143,7 +143,7 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
                         Modifier.matchParentSize().clip(CircleShape)
                             .background(if (selected) colors.brand else if (hovered) colors.modHover else colors.bgRaised),
                     )
-                    Icon(icon, description, Modifier.size(20.dp), colors.textStrong)
+                    Icon(icon, description, Modifier.size(20.dp), if (selected) colors.onBrand else colors.textStrong)
                     if (badge > 0) {
                         YapCountBadge(
                             badge,

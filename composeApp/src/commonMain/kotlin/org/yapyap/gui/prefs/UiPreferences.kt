@@ -118,6 +118,12 @@ enum class MessageDisplay {
 @Serializable
 data class AppearancePrefs(
     val theme: ThemeMode = ThemeMode.DARK,
+    /** Whether [customDark] and [customLight] are used in place of the palettes the app ships; [theme] picks the half. */
+    val customColours: Boolean = false,
+    /** The colours changed from the shipped dark palette, `#RRGGBB` by `PaletteColour.key`. */
+    val customDark: Map<String, String> = emptyMap(),
+    /** As [customDark], for the light palette. */
+    val customLight: Map<String, String> = emptyMap(),
     val messageDisplay: MessageDisplay = MessageDisplay.COZY,
     val sidebarWidth: Int = 300,
     /** Width in dp of the search, pinned and threads panels; the user drags the gutter beside them to change it. */

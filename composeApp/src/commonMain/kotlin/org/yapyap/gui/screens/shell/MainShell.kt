@@ -1222,7 +1222,7 @@ private fun ShellContent(
             PoppedOutStreams(
                 windows = streams,
                 keys = poppedOut,
-                theme = prefs.appearance.theme,
+                appearance = prefs.appearance,
                 title = { key -> stringResource(Res.string.call_share_of, names[key.account] ?: unknownUser) },
                 onBringBack = calls::bringBack,
                 fullView = { key, fullscreen, toggle, close ->

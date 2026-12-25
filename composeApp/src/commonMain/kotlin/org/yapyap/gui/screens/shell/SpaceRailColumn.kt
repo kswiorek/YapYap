@@ -63,8 +63,8 @@ import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.SpaceId
@@ -84,7 +84,7 @@ private val FOLDER_NAME_MAX_WIDTH = 36.dp
 /** The folder's own colour, else the brand colour, at the rail's tint. */
 @Composable
 private fun folderTint(folder: SpaceRailEntry.Folder): Color =
-    (SpaceRoles.parseColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
+    (parseHexColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
 
 /** What the space part of the rail asks of the shell. */
 class SpaceRailActions(

@@ -45,6 +45,7 @@ import org.yapyap.gui.platform.touchInput
 import androidx.compose.ui.unit.IntOffset
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.space_folder_colour_default
@@ -130,7 +131,7 @@ private fun ColourSwatches(selected: String?, onPick: (String) -> Unit) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { hex ->
-                    val colour = SpaceRoles.parseColour(hex) ?: return@forEach
+                    val colour = parseHexColour(hex) ?: return@forEach
                     val label = stringResource(Res.string.space_folder_colour_option, hex)
                     Box(
                         Modifier.yapTouchTarget()

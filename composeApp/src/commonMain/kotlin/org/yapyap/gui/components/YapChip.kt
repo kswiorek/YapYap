@@ -42,13 +42,14 @@ fun YapChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(label, style = yapType.bodySmMedium.copy(color = colors.textStrong), maxLines = 1)
+        val text = if (selected) colors.onBrand else colors.textStrong
+        BasicText(label, style = yapType.bodySmMedium.copy(color = text), maxLines = 1)
         if (count > 0) {
             Box(
                 Modifier.padding(start = 6.dp)
                     .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                     .clip(CircleShape)
-                    .background(if (selected) colors.textStrong else colors.danger)
+                    .background(if (selected) colors.onBrand else colors.danger)
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {

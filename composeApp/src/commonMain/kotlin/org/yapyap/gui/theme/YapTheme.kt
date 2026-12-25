@@ -38,6 +38,7 @@ data class YapColors(
     val brandHover: Color, // YapAccent.pinkHover (was #4452bb)
     val brandActive: Color, // YapAccent.pinkActive (was #3a48a3)
     val brandSubtle: Color, // YapAccent.pinkSubtle (was --brand-360 #8ca0fd)
+    val onBrand: Color, // text and icons on brand
     val statusOnline: Color, // --status-online #3d9e60 a=1.0
     val statusIdle: Color, // --text-status-idle #ffcb6e a=1.0
     val statusDnd: Color, // --text-status-dnd #dc4247 a=1.0
@@ -132,6 +133,7 @@ val YapDarkColors = YapColors(
     brandHover = YapAccent.pinkHover,
     brandActive = YapAccent.pinkActive,
     brandSubtle = YapAccent.pinkSubtle,
+    onBrand = Color(0xFFFFFFFF),
     statusOnline = Color(0xFF3D9E60),
     statusIdle = Color(0xFFFFCB6E),
     statusDnd = Color(0xFFDC4247),
@@ -188,6 +190,7 @@ val YapLightColors = YapColors(
     brandHover = YapAccent.pinkHover,
     brandActive = YapAccent.pinkActive,
     brandSubtle = YapAccent.pinkSubtle,
+    onBrand = Color(0xFF060607),
     statusOnline = Color(0xFF3D9E60),
     statusIdle = Color(0xFFB07A1E),
     statusDnd = Color(0xFFDC4247),

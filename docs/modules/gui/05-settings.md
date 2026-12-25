@@ -57,7 +57,7 @@ Components read individual fields; only the settings screens write.
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
-| Appearance                                                     | **mostly ready**                                    | Theme (dark), accent, density, message display, text size, motion are real; light/custom themes are stubs. |
+| Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real;  |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
 | Advanced                                                       | **ready**                                           | Data dir, log level, reset.                                                                                |
@@ -144,8 +144,9 @@ Android):
 
 | Row                                              | Control                                                | Default       | Alpha?                                    |
 |--------------------------------------------------|--------------------------------------------------------|---------------|-------------------------------------------|
-| Theme                                            | segmented: Dark / Light / System                       | Dark          | dark only                                 |
-| Accent colour                                    | 6 swatches (blurple, green, yellow, red, purple, teal) | blurple       | yes                                       |
+| Theme                                            | swatches: Dark / Light / Custom dark / Custom light    | Dark          | yes                                       |
+| Follow the system                                | switch: between the dark and light of the chosen kind  | off           | yes                                       |
+| Custom palette (shown for a custom theme)        | 7 colours in a picker, from the shipped palette        | none changed  | yes; the rest derives (`CustomPalette.kt`) |
 | Density                                          | segmented: Default / Compact                           | Default       | yes                                       |
 | Chat message display                             | segmented: Cozy / Compact                              | Cozy          | yes                                       |
 | Space between message groups                     | slider 0–24                                            | 16            | yes                                       |
@@ -168,9 +169,6 @@ Android):
 Rows marked **stub** render with the `Soon` chip (`03-ux-patterns.md` §8.1) and answer with the
 "coming in a later build" toast. They are visible on purpose: the settings page should look stable
 as features land, not grow a new row every sprint.
-
-`Theme` must be honoured by the theme layer from day one even though Light is a stub — otherwise
-you'll retrofit every colour.
 
 ### 3.4a Voice & Video
 

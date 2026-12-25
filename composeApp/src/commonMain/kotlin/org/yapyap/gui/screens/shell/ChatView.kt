@@ -457,11 +457,11 @@ internal fun JumpToPresent(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(FontAwesomeIcons.Solid.ArrowDown, null, Modifier.size(12.dp), Color.White)
+        Icon(FontAwesomeIcons.Solid.ArrowDown, null, Modifier.size(12.dp), colors.onBrand)
         Spacer(Modifier.width(8.dp))
         BasicText(
             stringResource(Res.string.chat_jump_to_present),
-            style = yapType.bodySmMedium.copy(color = Color.White),
+            style = yapType.bodySmMedium.copy(color = colors.onBrand),
         )
     }
 }
