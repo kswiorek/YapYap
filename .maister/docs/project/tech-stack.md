@@ -194,7 +194,9 @@ need System Settings → Privacy & Security → Open Anyway on first launch. `de
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15` (Apple silicon; the Intel runners are often not to be had).
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
 (`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
-host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
+host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `ios.yml`: on the same occasions, builds
+the iPhone app in Debug, unsigned, on `macos-26`, checks that it doesn't link the system's SQLite, and runs
+`:core:iosSimulatorArm64Test`; no release holds an iPhone app. `android-release.yml`: on
 a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
 `gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
 keystore and its passwords from repository secrets), checks each signature and attaches them, named

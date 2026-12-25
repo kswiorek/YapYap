@@ -11,7 +11,7 @@ a system that does not let it keep running in the background.
 v1 is an iPhone that joins a network (by QR too), exchanges messages with the other devices over Tor and WebRTC, and
 sends, receives, opens and saves files. It notifies locally while its node runs.
 
-Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, animated GIFs, an App Store release, CI for iOS.
+Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, animated GIFs, an App Store release, installable builds from CI.
 
 ## Decisions
 
@@ -66,6 +66,8 @@ Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, animated GIFs
   it but does not link it. Xcode looks for it before Gradle runs, so a fresh clone runs `./gradlew help` once first.
 - **Release:** built without Kotlin/Native's whole-program analyses (`composeApp/build.gradle.kts`), which ran out of
   memory at 6 GB. Without them it still took 25 minutes on an Intel Mac with 16 GB, so work goes on in Debug.
+- **CI:** `ios.yml` checks each pull request and push to `master`: it builds the app in Debug without signing it, so the
+  result installs on no phone, and runs the core's tests on the simulator (`:core:iosSimulatorArm64Test`).
 - **Icon:** Android's launcher icon as one opaque square. iOS rounds the corners itself and paints transparent ones black.
 - **Version:** the build phase "Set Version" writes `appVersion` from `gradle.properties` into the app.
 - **Team id:** in `iosApp/Configuration/Local.xcconfig`, which is not committed.
