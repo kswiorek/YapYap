@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -24,13 +25,16 @@ import org.yapyap.gui.session.AndroidNotifications
 
 private const val NODE_CHANNEL = "node"
 
+/** The service notification's own group: without one, a phone may stack it with a room's messages. */
+private const val NODE_GROUP = "node"
+
 /**
  * Keeps the process, and with it the node, alive in the background: a `specialUse` foreground service with a quiet
  * ongoing notification. In the always-on background mode [BackgroundRunner] starts it when the node is Running or
  * the app leaves the screen during a boot, and stops it when the node settles anywhere else; [BootReceiver] starts it
  * after a reboot or an update, and it then starts the session itself. In the periodic and push modes it runs only
- * through a call ([BackgroundRunner.serviceWanted]), and Android does not start it again after the process dies. It
- * never stops the node.
+ * through a call or a push wake until its messages are in ([BackgroundRunner.serviceWanted]), where the worker boots the node, and Android
+ * does not start it again after the process dies. It never stops the node.
  *
  * While this device is in a call it is a `microphone` service too, which lets the call record with the screen off or
  * another app in front, and its notification names the call. Android grants that only while the app is on screen,
@@ -44,9 +48,10 @@ class NodeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // A start the runner no longer wants (a call that ended before it ran), and a restart after the process died
-        // outside the always-on mode, find nothing to run for.
-        if (!app.background.serviceWanted() || !enterForeground(app.calls.active.value)) {
+        // The foreground first: Android ends the app if a service started for it stops without. A start the runner no
+        // longer wants (a call that ended before it ran), and a restart after the process died outside the always-on
+        // mode, then find nothing to run for.
+        if (!enterForeground(app.calls.active.value) || !app.background.serviceWanted()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -54,8 +59,9 @@ class NodeService : Service() {
             // From the current call on, so a change between the start above and here is not missed.
             following = scope.launch { app.calls.active.collect { call -> enterForeground(call) } }
         }
+        if (!app.background.serviceSticky()) return START_NOT_STICKY
         if (app.session.orchestrator == null) app.session.start()
-        return if (app.background.serviceSticky()) START_STICKY else START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -113,9 +119,15 @@ class NodeService : Service() {
             setShowBadge(false)
         }
         val open = AndroidNotifications.appLaunchIntent(this)
-        val title = if (call != null) R.string.node_call_title else R.string.node_running_title
-        val text = call?.roomTitle ?: getString(R.string.node_running_text)
-        return NotificationCompat.Builder(this, NODE_CHANNEL)
+        val alwaysOn = app.background.serviceSticky()
+        val title = when {
+            call != null -> R.string.node_call_title
+            alwaysOn -> R.string.node_running_title
+            else -> R.string.node_waking_title
+        }
+        val text = call?.roomTitle ?: if (alwaysOn) getString(R.string.node_running_text) else null
+        val builder = NotificationCompat.Builder(this, NODE_CHANNEL)
+            .setGroup(NODE_GROUP)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(title))
             .setContentText(text)
@@ -123,15 +135,32 @@ class NodeService : Service() {
             .setOngoing(true)
             .setShowWhen(false)
             .setContentIntent(open)
-            .build()
+            // A push wake whose messages are in within Android's 10 seconds of delay shows nothing.
+            .setForegroundServiceBehavior(
+                if (call == null && !alwaysOn) NotificationCompat.FOREGROUND_SERVICE_DEFERRED
+                else NotificationCompat.FOREGROUND_SERVICE_DEFAULT,
+            )
+        if (text == null) {
+            builder.setCustomContentView(line(title, R.layout.notification_line_collapsed))
+                .setCustomBigContentView(line(title, R.layout.notification_line))
+        }
+        return builder.build()
     }
+
+    /**
+     * A notification of only a title. Android 12 and later let every notification expand, unless its expanded view is no
+     * higher than the collapsed one, as these two are at the usual text sizes.
+     */
+    private fun line(title: Int, layout: Int): RemoteViews =
+        RemoteViews(packageName, layout).apply { setTextViewText(R.id.notification_line, getString(title)) }
 
     companion object {
         /**
          * Starts the service, or refreshes a running one. Android refuses a start from the background
          * (`ForegroundServiceStartNotAllowedException`) without the battery-optimization exemption or an exemption of
          * the moment, such as a high-priority FCM message's. [BackgroundRunner] starts it while the app is on screen
-         * or just after it leaves, which Android still allows; the other starts that can land in the background (the
+         * or just after it leaves, which Android still allows, and as a push arrives, for which the wake's worker is
+         * enough if refused; the other starts that can land in the background (the
          * node coming up after a reboot, an update or a sticky restart) find the service already running, so a refusal
          * is dropped.
          */

@@ -89,20 +89,124 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun onPushWake_offScreen_asksForAJob_whichRunsTheNodeUntilIdle_withoutTheService() = runTest {
+    fun onPushWake_offScreen_asksForAJob_whichRunsTheNodeUntilIdle_underTheService() = runTest {
         val runner = runner()
 
         assertEquals(PushWakeHandling.SCHEDULED, runner.onPushWake())
         assertEquals(1, platform.wakes)
         assertFalse(node.running)
+        assertTrue(platform.serviceRunning, "while the push still allows the start")
+        assertTrue(runner.serviceWanted())
+        assertFalse(runner.serviceSticky())
 
         wakeJob(runner)
         assertTrue(node.running)
         advanceTimeBy(20.seconds)
         link()
         runCurrent()
+        assertTrue(platform.serviceRunning)
         assertStopsIn(times.idle)
-        assertEquals(0, platform.serviceStarts)
+        assertFalse(platform.serviceRunning)
+        assertFalse(runner.serviceWanted())
+    }
+
+    @Test
+    fun wakeRun_messagesIn_endsTheService_andGoesOnUntilIdle() = runTest {
+        val runner = runner()
+        runner.onPushWake()
+        wakeJob(runner)
+        link()
+        advanceTimeBy(5.seconds)
+        assertTrue(platform.serviceRunning, "connected, but nothing came yet")
+
+        packet(atSecond = 100)
+        advanceTimeBy(times.settle - 1.milliseconds)
+        packet(atSecond = 101)
+        advanceTimeBy(times.settle - 1.milliseconds)
+        assertTrue(platform.serviceRunning, "more keeps coming")
+        advanceTimeBy(2.milliseconds)
+        assertFalse(platform.serviceRunning)
+        assertFalse(runner.serviceWanted())
+
+        assertStopsIn(times.idle - times.settle - 1.milliseconds)
+    }
+
+    @Test
+    fun wakeRun_messageInWhileASyncOrACallWaits_keepsTheService() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        link()
+        ringing.value = RingingCall(room, "General", "Alice")
+        packet(atSecond = 100)
+        node.activity.value = node.activity.value.copy(syncing = true)
+        advanceTimeBy(20.seconds)
+        assertTrue(platform.serviceRunning)
+        ringing.value = null
+        advanceTimeBy(20.seconds)
+        assertTrue(platform.serviceRunning, "a missing message is still asked for")
+
+        node.activity.value = node.activity.value.copy(syncing = false)
+        advanceTimeBy(times.settle + 1.milliseconds)
+        assertFalse(platform.serviceRunning)
+    }
+
+    @Test
+    fun onPushWake_afterItsServiceEnded_startsItAgainUntilTheNextMessage() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        link()
+        runCurrent()
+        packet(atSecond = 100)
+        advanceTimeBy(times.settle + 1.milliseconds)
+        assertFalse(platform.serviceRunning)
+
+        assertEquals(PushWakeHandling.EXTENDED, runner.onPushWake())
+        advanceTimeBy(10.seconds)
+        assertTrue(platform.serviceRunning, "the message from before is not what this push announced")
+
+        packet(atSecond = 200)
+        advanceTimeBy(times.settle + 1.milliseconds)
+        assertFalse(platform.serviceRunning)
+    }
+
+    @Test
+    fun onPushWake_whoseWorkerStaysAway_stopsTheService_whichTheLateWorkerStartsAgain() = runTest {
+        val runner = runner()
+        runner.onPushWake()
+        advanceTimeBy(times.giveUp - 1.seconds)
+        runner.onPushWake()
+        advanceTimeBy(times.giveUp - 1.seconds)
+        assertTrue(platform.serviceRunning, "counts from the last wake")
+        advanceTimeBy(2.seconds)
+        assertFalse(platform.serviceRunning)
+
+        wakeJob(runner)
+        assertTrue(platform.serviceRunning)
+    }
+
+    @Test
+    fun onPushWake_whileTheNodeStops_keepsTheServiceForTheNextJob() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        val stopping = CompletableDeferred<Unit>()
+        node.stopGate = stopping
+        advanceTimeBy(times.giveUp + 1.milliseconds)
+        assertTrue(platform.serviceRunning, "until the node has stopped")
+        runner.onPushWake()
+        stopping.complete(Unit)
+        runCurrent()
+
+        assertTrue(platform.serviceRunning)
+    }
+
+    @Test
+    fun wakeRun_switchedToAlwaysOn_leavesTheServiceRunning() = runTest {
+        val runner = runner()
+        wakeJob(runner)
+        mode(BackgroundMode.ALWAYS_ON)
+        advanceTimeBy(times.giveUp + 1.milliseconds)
+
+        assertTrue(platform.serviceRunning)
     }
 
     @Test
@@ -199,6 +303,7 @@ class BackgroundRunnerTest {
         runCurrent()
 
         assertFalse(node.running)
+        assertFalse(platform.serviceRunning)
         assertEquals(PushWakeHandling.SCHEDULED, runner.onPushWake())
     }
 

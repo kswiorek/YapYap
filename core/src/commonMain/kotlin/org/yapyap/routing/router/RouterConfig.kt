@@ -96,7 +96,7 @@ internal data class RouterConfig(
      * file OFFER its deposit (the link may only look open). Healthy links ACK in about a second,
      * so this rarely fires while the peer is really there.
      */
-    val relayBackupAfter: Duration = 30.seconds,
+    val relayBackupAfter: Duration = 10.seconds,
     /**
      * How long closing waits for relays to confirm messages nobody has confirmed yet, and for the answers to the wakes
      * phones are owed; past it the rest goes at the next start. A healthy relay answers in about a second. With the
@@ -284,6 +284,12 @@ internal data class RouterConfig(
     val pushWakeMessageArrivalWait: Duration = 60.seconds,
     /** [pushWakeMessageArrivalWait] for a ringing call. */
     val pushWakeCallArrivalWait: Duration = 15.seconds,
+    /**
+     * Push wakes: how many accepted pushes a phone that stays away gets before every provider that sent one is left
+     * out until another message. A push may reach a phone whose system then stops the app before it connects, so a
+     * provider with no other to take over pushes again.
+     */
+    val pushWakeMinPushes: Int = 2,
     /** Push wakes: wait before a call's wake that no provider took is tried again; a message's uses [candidateRetryDelay]. */
     val pushWakeCallRetryDelay: Duration = 5.seconds,
     /**
@@ -300,6 +306,11 @@ internal data class RouterConfig(
     val ownDeviceReorderSpan: Duration = 5.seconds,
     /** How long until a state that couldn't be sent to an own device is tried again, unless something changes first. */
     val ownDeviceRetryDelay: Duration = 10.seconds,
+    /**
+     * How long nobody has to be able to wake an account's phones before it is listed. A change of this device's network
+     * closes its links, and the providers' may take half a minute to come back.
+     */
+    val unwakeableAfter: Duration = 1.minutes,
     /** How often the accounts nobody can wake are looked at again while a message waits, for what nothing signals. */
     val unwakeableRecheck: Duration = 1.minutes,
     /** Push provider: a phone pushed to within this window is not pushed to again, whoever asks. */
@@ -392,12 +403,14 @@ internal data class RouterConfig(
         require(pushWakeCallAttemptTimeout > Duration.ZERO) { "pushWakeCallAttemptTimeout must be > 0" }
         require(pushWakeMessageArrivalWait > Duration.ZERO) { "pushWakeMessageArrivalWait must be > 0" }
         require(pushWakeCallArrivalWait > Duration.ZERO) { "pushWakeCallArrivalWait must be > 0" }
+        require(pushWakeMinPushes > 0) { "pushWakeMinPushes must be > 0" }
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
         require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
         require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
         require(ownDeviceReorderSpan >= Duration.ZERO) { "ownDeviceReorderSpan must be >= 0" }
         require(ownDeviceRetryDelay > Duration.ZERO) { "ownDeviceRetryDelay must be > 0" }
         require(closingHandOverBudget >= Duration.ZERO) { "closingHandOverBudget must be >= 0" }
+        require(unwakeableAfter >= Duration.ZERO) { "unwakeableAfter must be >= 0" }
         require(unwakeableRecheck > Duration.ZERO) { "unwakeableRecheck must be > 0" }
         require(pushGatewayCoalesce >= Duration.ZERO) { "pushGatewayCoalesce must be >= 0" }
         require(pushGatewaySendTimeout > Duration.ZERO) { "pushGatewaySendTimeout must be > 0" }

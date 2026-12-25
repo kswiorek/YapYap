@@ -13,7 +13,7 @@ internal interface Push {
     fun wakePhones(messages: Collection<MessageId>)
 
     /**
-     * The accounts a message waits for whose phones nobody can wake right now: no push provider that reaches them is
+     * The accounts a message waits for whose phones nobody could wake for a minute: no push provider that reaches them is
      * linked, or all that are have declined. The message still arrives when they next sync. An account whose phone a
      * provider pushed to without the phone showing up is left out, since the phone may just be off. An account leaves the
      * set once a provider takes the push, or the message no longer waits.

@@ -691,6 +691,16 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.router.pushWakeCallArrivalWait },
         writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeCallArrivalWait = v)) },
     ),
+    NumberField(
+        id = "pushWakeMinPushes",
+        title = "Pushes per wake",
+        description = "How many pushes a phone that stays away gets before the providers that sent them wait for another message. With one provider it pushes again.",
+        group = "Push wakes",
+        source = FieldSource.NETWORK,
+        min = 1L,
+        readValue = { it.router.pushWakeMinPushes.toLong() },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(pushWakeMinPushes = v.toInt())) },
+    ),
     PeriodField(
         id = "pushWakeCallRetryDelay",
         title = "Call wake retry delay",

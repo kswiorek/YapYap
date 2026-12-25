@@ -284,7 +284,8 @@ cleaned up, never dropped.
 
 The Android shell's work with the app off screen: a WorkManager request started from the background that needs the
 network (a sync run, a push wake's run, expedited ones too) declares `NetworkType.CONNECTED`, since Doze
-blocks the app's network for a job without one.
+blocks the app's network for a job without one; a push wake's run has the node service beside its job, against phone
+makers' battery managers.
 
 #### Resources (`standards/frontend/resources.md`)
 

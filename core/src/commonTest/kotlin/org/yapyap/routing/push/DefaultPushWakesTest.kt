@@ -199,10 +199,25 @@ class DefaultPushWakesTest {
     }
 
     @Test
+    fun unwakeableAccounts_providersAwayForAShortWhile_namesNobody() = runTest {
+        val r = rig(linked = emptyArray())
+        r.queue(PHONE_DEVICE)
+        advanceTimeBy(r.config.unwakeableAfter - 1.milliseconds)
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+
+        r.world.openLink(PROVIDER_A)
+        runCurrent()
+        r.answer()
+        advanceTimeBy(5.minutes)
+
+        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
     fun unwakeableAccounts_noProviderLinked_namesTheAccount_untilOneLinks() = runTest {
         val r = rig(linked = emptyArray())
         r.queue(PHONE_DEVICE)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
 
         r.world.openLink(PROVIDER_A)
@@ -223,7 +238,7 @@ class DefaultPushWakesTest {
             r.queue(PHONE_DEVICE)
             runCurrent()
             r.answer(PacketNackReason.DECLINED)
-            runCurrent()
+            advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         }
         assertEquals(listOf(emptySet(), setOf(PHONE_ACCOUNT)), seen)
     }
@@ -232,7 +247,7 @@ class DefaultPushWakesTest {
     fun unwakeableAccounts_messageExpires_theAccountLeaves() = runTest {
         val r = rig(linked = emptyArray())
         r.queue(PHONE_DEVICE, lifetime = 2.minutes)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
         advanceTimeBy(2.minutes + r.config.unwakeableRecheck)
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
@@ -243,7 +258,7 @@ class DefaultPushWakesTest {
         val r = rig(PROVIDER_A)
         r.world.identity.fcmProviders[PROJECT] = listOf(PROVIDER_B)
         r.queue(PHONE_DEVICE)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
         r.world.identity.fcmProviders[PROJECT] = listOf(PROVIDER_A, PROVIDER_B)
         advanceTimeBy(r.config.unwakeableRecheck + 1.seconds)
@@ -257,7 +272,7 @@ class DefaultPushWakesTest {
         runCurrent()
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
         r.answer(PacketNackReason.DECLINED)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
     }
 
@@ -276,7 +291,7 @@ class DefaultPushWakesTest {
         val r = rig(linked = emptyArray())
         val message = MessageId(Uuid.random())
         r.queue(PHONE_DEVICE, message)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertEquals(setOf(PHONE_ACCOUNT), r.wakes.unwakeableAccounts.value)
 
         r.wakes.messageConfirmed(DESKTOP_DEVICE, message)
@@ -290,7 +305,7 @@ class DefaultPushWakesTest {
         val r = rig(linked = emptyArray())
         r.world.identity.pushTargets[SECOND_PHONE_DEVICE] = PushTarget.Fcm(PROJECT, "second")
         r.queue(PHONE_DEVICE)
-        runCurrent()
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
     }
 
@@ -421,7 +436,7 @@ class DefaultPushWakesTest {
         r.queue(PHONE_DEVICE)
         advanceTimeBy(5.seconds)
         assertTrue(r.asked.isEmpty(), "the link looks open")
-        advanceTimeBy(30.seconds)
+        advanceTimeBy(r.config.relayBackupAfter)
 
         assertEquals(listOf(PROVIDER_A), r.providersAsked)
     }
@@ -567,9 +582,12 @@ class DefaultPushWakesTest {
         advanceTimeBy(1.seconds)
 
         r.queue(PHONE_DEVICE)
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait)
+        assertEquals(2, r.asked.size, "the first push and its repeat")
+        r.answer()
         advanceTimeBy(60.minutes)
 
-        assertEquals(1, r.asked.size)
+        assertEquals(2, r.asked.size)
     }
 
     @Test
@@ -611,6 +629,57 @@ class DefaultPushWakesTest {
         advanceTimeBy(10.milliseconds)
 
         assertEquals(listOf(PROVIDER_A, PROVIDER_B), r.providersAsked)
+    }
+
+    @Test
+    fun onlyProvider_acceptsButThePhoneStaysAway_pushesOnceMore_untilAnotherMessage() = runTest {
+        val r = rig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+
+        r.answer()
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait - 1.milliseconds)
+        assertEquals(1, r.asked.size)
+        advanceTimeBy(10.milliseconds)
+        assertEquals(2, r.asked.size)
+        assertTrue(r.wakes.busy.first())
+        r.answer()
+        advanceTimeBy(90.minutes)
+        assertEquals(2, r.asked.size)
+        assertFalse(r.wakes.busy.first())
+
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        assertEquals(3, r.asked.size)
+    }
+
+    @Test
+    fun onlyProvider_phoneArrivesAfterThePush_isNotAskedAgain() = runTest {
+        val r = rig(PROVIDER_A)
+        val sent = r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.answer()
+        advanceTimeBy(5.seconds)
+
+        r.phoneArrives()
+        r.ack(sent)
+        advanceTimeBy(5.minutes)
+
+        assertEquals(1, r.asked.size)
+    }
+
+    @Test
+    fun provider_withoutResult_pushesAgainOnceTheOtherDeclines() = runTest {
+        val r = rig()
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+        r.answer()
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait + 1.seconds)
+
+        r.answer(PacketNackReason.DECLINED)
+        runCurrent()
+
+        assertEquals(listOf(PROVIDER_A, PROVIDER_B, PROVIDER_A), r.providersAsked)
     }
 
     @Test
@@ -690,7 +759,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(5.seconds)
 
         r.phoneArrives()
-        advanceTimeBy(20.seconds)
+        advanceTimeBy(r.config.relayBackupAfter - 1.seconds)
 
         assertEquals(1, r.asked.size)
         assertEquals(PushWakeMark.WANTED, r.outbox.pushWakeOf(sent.packetId))
@@ -913,6 +982,8 @@ class DefaultPushWakesTest {
         r.answer()
         runCurrent()
         assertTrue(r.wakes.busy.first(), "the phone may be on its way")
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait)
+        r.answer()
         advanceTimeBy(r.config.pushWakeMessageArrivalWait + 1.seconds)
 
         assertFalse(r.wakes.busy.first(), "waits for its next attempt")
@@ -956,7 +1027,7 @@ class DefaultPushWakesTest {
     }
 
     @Test
-    fun busy_thirdAttemptAccepted_endsWithTheArrivalWait_notTheBackoff() = runTest {
+    fun busy_thirdAttemptAccepted_endsWithTheLastArrivalWait_notTheBackoff() = runTest {
         val r = rig(PROVIDER_A)
         r.queue(PHONE_DEVICE)
         repeat(2) { attempt ->
@@ -966,6 +1037,8 @@ class DefaultPushWakesTest {
         }
         runCurrent()
 
+        r.answer()
+        advanceTimeBy(r.config.pushWakeMessageArrivalWait + 1.milliseconds)
         r.answer()
         advanceTimeBy(r.config.pushWakeMessageArrivalWait - 1.seconds)
         assertTrue(r.wakes.busy.first())
@@ -1090,8 +1163,8 @@ class DefaultPushWakesTest {
         assertTrue(r.asked.isEmpty())
     }
 
-    /** [PHONE_DEVICE] with a target that only alerts its user, which the desktops [PROVIDER_A] and [PROVIDER_B] push to. */
-    private fun TestScope.alertRig(): Rig = rig().also {
+    /** [PHONE_DEVICE] with a target that only alerts its user, which the [linked] desktops push to. */
+    private fun TestScope.alertRig(vararg linked: PeerId = arrayOf(PROVIDER_A, PROVIDER_B)): Rig = rig(*linked).also {
         val endpoint = PushTarget.UnifiedPush.alertsOnlyEndpoint("https://push.example/KEY")
         it.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(endpoint)
         it.world.identity.deviceTypes[PROVIDER_A] = DeviceType.DESKTOP
@@ -1110,6 +1183,18 @@ class DefaultPushWakesTest {
         assertEquals(1, r.asked.size)
         assertEquals(PushWakeMark.NONE, r.outbox.pushWakeOf(sent.packetId))
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
+    }
+
+    @Test
+    fun alertsOnlyTarget_onlyOneProvider_doesNotPushAgain() = runTest {
+        val r = alertRig(PROVIDER_A)
+        r.queue(PHONE_DEVICE)
+        runCurrent()
+
+        r.answer()
+        advanceTimeBy(3.hours)
+
+        assertEquals(1, r.asked.size)
     }
 
     @Test
