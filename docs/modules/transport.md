@@ -50,6 +50,8 @@ kept open in the background, and sends only use connections that are already ope
   listener echoes back. One-shot frames (`TOR_TRANSPORT_FRAME_MAGIC`: one frame, then close) are no longer
   sent but still accepted from older builds; receiving them can be dropped once no such builds remain. Older
   builds can't accept streams, so to them mixed-version devices rely on relays and the pull path.
+- An accepted connection that breaks off early or starts with something unknown is logged and closed, and the
+  listener goes on: a network change on either side cuts connections at any point (`handleTorConnection`).
 
 ### Streams
 

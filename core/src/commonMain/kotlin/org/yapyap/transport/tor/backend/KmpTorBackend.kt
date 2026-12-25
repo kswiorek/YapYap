@@ -1452,13 +1452,7 @@ internal class KmpTorBackend(
 
     /**
      * Hands an accepted session stream to [incomingStreams], answers a self-probe, or
-     * emits an older build's one-shot frame; see [handleTorConnection]. Genuine parse
-     * failures surface as [TransportException.TorException.TransportFrameError].
-     * Cancellation is rethrown untouched — both cancellation hierarchies (the
-     * `kotlin.coroutines` one and the kotlinx one carrying `JobCancellationException` from
-     * structured-concurrency teardown). Wrapping either — e.g. when in-flight reads are
-     * cancelled at backend shutdown — would turn an orderly stop into a spurious child
-     * failure and an uncaught exception.
+     * emits an older build's one-shot frame; see [handleTorConnection].
      */
     internal suspend fun handleInboundConnection(client: Socket) {
         handleTorConnection(client, TOR_MAX_PAYLOAD_BYTES, inboundFlow, inboundStreams, backendName = "Tor")
