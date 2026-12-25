@@ -20,12 +20,12 @@ What it produces (do not hand-edit the outputs):
 * ``androidApp/src/main/res/drawable/ic_launcher_background.xml``
   solid Yap pink (adaptive background: the icon's shape is the launcher's).
 * ``androidApp/src/main/res/mipmap-*/ic_launcher{,_round}.png`` (48–192 px),
-  iOS ``AppIcon`` 1024 px, ``src/jvmMain/resources/app-icon.png`` (256 px,
+  iOS ``AppIcon`` 1024 px (a full square, iOS crops it), ``src/jvmMain/resources/app-icon.png`` (256 px,
   dev-window icon), ``icons/icon-linux.png`` (512), ``icons/icon-windows.ico``
-  (multi-size), ``icons/icon-macos.icns``.
+  (multi-size), ``icons/icon-macos.icns`` (the iOS art cut to a rounded square).
 
 Requirements: ``inkscape`` (SVG raster), ImageMagick ``magick``/``convert``
-(ICO), and Pillow (``pip install pillow``, ICNS). The script fails loudly when
+(ICO), and Pillow (``pip install pillow``, ICNS and iOS). The script fails loudly when
 a tool is missing instead of writing half the assets.
 
 After tweaking the icon: edit ``yap_icon.svg``, re-run, rebuild the app
@@ -74,6 +74,32 @@ def body_extension(scale: float) -> str:
     pts += [(DISC_CX + inner * math.cos(a0 + (a1 - a0) * i / steps),
              DISC_CY + inner * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
     return "M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in pts) + "Z"
+
+
+# Apple's macOS icon grid on a 1024 px canvas: a rounded square with a transparent margin, which macOS doesn't add itself.
+MAC_CANVAS, MAC_SQUARE, MAC_RADIUS = 1024, 824, 185
+
+
+def square_art(paths, vb_w: float, size: float) -> str:
+    """The icon without its disc, filling a size x size square: pink to the edges, the body continued into the corner."""
+    s = size / vb_w
+    fills = [("#FFFFFF", body_extension(ADAPTIVE_DISC / vb_w)), *paths]
+    return (f'<rect width="{size}" height="{size}" fill="{PINK}"/><g transform="scale({s})">'
+            + "".join(f'<path fill="{fill}" d="{d}"/>' for fill, d in fills) + "</g>")
+
+
+def ios_svg(paths, vb_w: float) -> str:
+    """A full square: iOS crops it to its own shape."""
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">{square_art(paths, vb_w, 1024)}</svg>'
+
+
+def mac_svg(paths, vb_w: float) -> str:
+    """The same art cut to a rounded square."""
+    edge = (MAC_CANVAS - MAC_SQUARE) / 2
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {MAC_CANVAS} {MAC_CANVAS}">'
+            f'<clipPath id="shape"><rect width="{MAC_SQUARE}" height="{MAC_SQUARE}" rx="{MAC_RADIUS}"/></clipPath>'
+            f'<g transform="translate({edge} {edge})"><g clip-path="url(#shape)">'
+            f'{square_art(paths, vb_w, MAC_SQUARE)}</g></g></svg>')
 
 
 # ---------------------------------------------------------------- SVG parsing
@@ -179,12 +205,21 @@ def make_ico(png256: Path, ico: Path) -> None:
     )
 
 
-def make_icns(png1024: Path, icns: Path) -> None:
+def pillow_image():
     try:
         from PIL import Image
     except ImportError:
-        sys.exit("error: Pillow missing (ICNS export); pip install pillow")
-    Image.open(png1024).save(icns)
+        sys.exit("error: Pillow missing (ICNS and iOS export); pip install pillow")
+    return Image
+
+
+def make_icns(png1024: Path, icns: Path) -> None:
+    pillow_image().open(png1024).save(icns)
+
+
+def drop_alpha(png: Path) -> None:
+    """An iOS app icon must not have an alpha channel."""
+    pillow_image().open(png).convert("RGB").save(png)
 
 
 # ---------------------------------------------------------------------- main
@@ -237,9 +272,7 @@ def main() -> None:
     # 5–8. Rasters, all from the single SVG.
     with tempfile.TemporaryDirectory(prefix="yapicons") as tmp:
         tmp = Path(tmp)
-        p1024 = tmp / "icon-1024.png"
         p256 = tmp / "icon-256.png"
-        raster(SRC, p1024, 1024)
         raster(SRC, p256, 256)
 
         for d, size in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72),
@@ -251,8 +284,13 @@ def main() -> None:
             for name in ("ic_launcher.png", "ic_launcher_round.png"):
                 write(res / d / name, data)  # disc is circular; round == square
 
+        square_svg = tmp / "square.svg"
+        ios1024 = tmp / "ios-1024.png"
+        square_svg.write_text(ios_svg(paths, vb_w))
+        raster(square_svg, ios1024, 1024)
+        drop_alpha(ios1024)
         write(ROOT / "iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png",
-              p1024.read_bytes())
+              ios1024.read_bytes())
         write(ROOT / "composeApp/src/jvmMain/resources/app-icon.png", p256.read_bytes())
         p512 = tmp / "icon-512.png"
         raster(SRC, p512, 512)
@@ -260,7 +298,10 @@ def main() -> None:
 
         make_ico(p256, HERE / "icon-windows.ico")
         written.append(HERE / "icon-windows.ico")
-        make_icns(p1024, HERE / "icon-macos.icns")
+        mac1024 = tmp / "mac-1024.png"
+        square_svg.write_text(mac_svg(paths, vb_w))
+        raster(square_svg, mac1024, 1024)
+        make_icns(mac1024, HERE / "icon-macos.icns")
         written.append(HERE / "icon-macos.icns")
 
     print(f"source: {SRC}")
