@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 48dp is all the height Android gives an app's own view in a collapsed notification. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notification_line"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:ellipsize="end"
+    android:gravity="center_vertical"
+    android:includeFontPadding="false"
+    android:singleLine="true"
+    android:textAppearance="@android:style/TextAppearance.Material.Notification" />

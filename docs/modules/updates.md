@@ -154,10 +154,10 @@ Two rules shape the N list beyond tuning:
 | `callStatsInterval`, `callInputLevelInterval`                                                                                                                                                                                                   | —   | I      |                                                                                                                                                                                            |
 | `candidateRetryDelay`, `candidateMaxRetryDelay`, `signalLifetime`, `initialReliability` | — | **N** | retry pacing toward other devices, a signal's wire lifetime and the score relay choice starts from |
 | `logOffTimeout`, `transferTicksPerSweep`, `candidateDuePage`                                                                                                                                                                                    | —   | I      | local pacing                                                                                                                                                                               |
-| push wakes: `pushDesktopAckWait`, `pushWakeMessageAttemptTimeout`, `pushWakeCallAttemptTimeout`, `pushWakeMessageArrivalWait`, `pushWakeCallArrivalWait`, `pushWakeCallRetryDelay` | — | **N** | how fast a sender moves on between other members' providers |
+| push wakes: `pushDesktopAckWait`, `pushWakeMessageAttemptTimeout`, `pushWakeCallAttemptTimeout`, `pushWakeMessageArrivalWait`, `pushWakeCallArrivalWait`, `pushWakeMinPushes`, `pushWakeCallRetryDelay` | — | **N** | how fast a sender moves on between other members' providers |
 | own devices: `ownDeviceGrace`, `ownDeviceDeclinesKept`, `ownDeviceRetryDelay` | — | **N** | how long one device's silence counts for another of the account; declines are kept at least `callRingWindow` (`ConfigInvariants`) |
 | `closingHandOverBudget` | — | I | how long this device's close waits for relays and push providers |
-| `ownDeviceReorderSpan`, `unwakeableRecheck` | — | I | an edge clamp, and a safety-net poll |
+| `ownDeviceReorderSpan`, `unwakeableAfter`, `unwakeableRecheck` | — | I | an edge clamp, when a notice appears, and a safety-net poll |
 | push gateway: `pushGatewayCoalesce`, `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | — | I | how this device pushes for others |
 | `forwardUnifiedPush` | U | U | whether this device posts to other members' push servers, which see its address |
 

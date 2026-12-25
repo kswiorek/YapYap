@@ -70,9 +70,10 @@ import kotlin.uuid.Uuid
  * ringing ends. For a target that only alerts its user ([PushTarget.UnifiedPush.alertsOnly]) also once a push is
  * accepted: the phone shows up when its user opens the app, and another push would alert them again for the same thing.
  *
- * **Which provider:** a linked one, the most reliable first. One that accepted a push without the phone showing up is
- * not asked again for that wake until another message comes, and comes after the others for every phone, in memory,
- * until a phone it woke shows up. This device pushes itself when it can.
+ * **Which provider:** a linked one, the most reliable first. One that accepted a push without the phone showing up
+ * comes after the others for every phone, in memory, until a phone it woke shows up. Once the phone was sent
+ * `RouterConfig.pushWakeMinPushes`, by one provider again if there is no other, each that sent one is not asked again
+ * for that wake until another message comes. This device pushes itself when it can.
  */
 internal class DefaultPushWakes(
     private val ctx: RoutingContext,
@@ -103,6 +104,9 @@ internal class DefaultPushWakes(
     private class Wake(var filedAt: Instant, var until: Instant) {
         /** Providers that accepted a push the phone didn't follow. */
         val withoutResult = mutableSetOf<PeerId>()
+
+        /** The pushes [withoutResult] stands for: a provider may have sent more than one. */
+        var pushesWithoutResult = 0
     }
 
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -132,8 +136,8 @@ internal class DefaultPushWakes(
 
     override val gatewayStats: StateFlow<PushGatewayStats> get() = ownGateway.stats
 
-    /** The phones behind [unwakeableAccounts]; only the job that finds them uses it. */
-    private var unwakeablePhones: Set<PeerId> = emptySet()
+    /** The phones nobody can wake, since when, listed or not yet; only the job that finds them uses it. */
+    private var unwakeableSince: Map<PeerId, Instant> = emptyMap()
 
     /** Something [unwakeableAccounts] depends on changed. */
     private val unwakeableStale = Channel<Unit>(Channel.CONFLATED)
@@ -215,13 +219,15 @@ internal class DefaultPushWakes(
                 while (true) {
                     if (messagesWait()) {
                         // Nothing signals an expired message, or a change of the providers or of the phone's target.
-                        withTimeoutOrNull(ctx.routerConfig.value.unwakeableRecheck) { unwakeableStale.receive() }
+                        withTimeoutOrNull(untilUnwakeableRecheck()) { unwakeableStale.receive() }
                     } else {
                         unwakeableStale.receive()
                     }
                     guarded(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Accounts nobody can wake not found", level = LogLevel.WARN) {
-                        unwakeablePhones = findUnwakeablePhones()
-                        _unwakeableAccounts.value = accountsOf(unwakeablePhones)
+                        val now = ctx.clock.now()
+                        unwakeableSince = findUnwakeablePhones().associateWith { unwakeableSince[it] ?: now }
+                        val listed = unwakeableSince.filterValues { now - it >= ctx.routerConfig.value.unwakeableAfter }
+                        _unwakeableAccounts.value = accountsOf(listed.keys)
                     }
                 }
             },
@@ -308,10 +314,18 @@ internal class DefaultPushWakes(
 
     private suspend fun messagesWait(): Boolean = lock.withLock { wakes.keys.any { it.kind == WakeKind.MESSAGE } }
 
+    /** Until the next phone nobody can wake is listed, and at most `RouterConfig.unwakeableRecheck`. */
+    private fun untilUnwakeableRecheck(): Duration {
+        val config = ctx.routerConfig.value
+        val now = ctx.clock.now()
+        val untilListed = unwakeableSince.values.map { it + config.unwakeableAfter - now }.filter { it > Duration.ZERO }
+        return (untilListed + config.unwakeableRecheck).min()
+    }
+
     /** The phones a message waits for that nobody can wake now. */
     private suspend fun findUnwakeablePhones(): Set<PeerId> {
         val waiting = lock.withLock { wakes.keys.filter { it.kind == WakeKind.MESSAGE } }
-        return waiting.filter { nobodyToAsk(it, before = it.phone in unwakeablePhones) }.map { it.phone }.toSet()
+        return waiting.filter { nobodyToAsk(it, before = it.phone in unwakeableSince) }.map { it.phone }.toSet()
     }
 
     /** The accounts of the [unwakeable] phones, without those that have another phone that takes pushes. */
@@ -372,6 +386,7 @@ internal class DefaultPushWakes(
             wake.filedAt = ctx.clock.now()
             wake.until = maxOf(wake.until, until)
             wake.withoutResult.clear()
+            wake.pushesWithoutResult = 0
         }
         core.askAnew(key)
     }
@@ -404,10 +419,32 @@ internal class DefaultPushWakes(
         }
     }
 
-    /** Has [provider] push, and gives the phone time to show up. A phone that does ends the wake, and this with it. */
+    /**
+     * Has [provider] push, and gives the phone time to show up; again while the phone is due another push and no other
+     * provider can send it. A phone that shows up ends the wake, and this with it.
+     */
     private suspend fun attempt(key: WakeKey, provider: PeerId): CallOutcome {
+        while (true) {
+            when (pushAndWait(key, provider)) {
+                WakeAnswer.DECLINED -> return CallOutcome.Declined
+                WakeAnswer.UNAVAILABLE -> return CallOutcome.Unanswered
+                WakeAnswer.ACCEPTED -> if (!hasPoint(key) || !isDueAnotherPushFrom(provider, key)) return CallOutcome.Unanswered
+            }
+        }
+    }
+
+    /** Whether [key]'s phone was sent fewer pushes than it is due, and only [provider] can send the next. */
+    private suspend fun isDueAnotherPushFrom(provider: PeerId, key: WakeKey): Boolean {
+        val candidates = strategy.candidateDevices(key)
+        if (provider !in candidates) return false
+        val tried = lock.withLock { wakes[key]?.withoutResult?.toSet().orEmpty() }
+        return providerPolicy.pickNextDevice(candidates, strategy.ledger.declinedDevices(key) + tried) == null
+    }
+
+    /** One push by [provider], and the wait for the phone once it was accepted. */
+    private suspend fun pushAndWait(key: WakeKey, provider: PeerId): WakeAnswer {
         // It may have ended since the provider was picked.
-        if (!hasPoint(key)) return CallOutcome.Unanswered
+        if (!hasPoint(key)) return WakeAnswer.UNAVAILABLE
         val config = ctx.routerConfig.value
         val (timeout, arrivalWait) = when (key.kind) {
             WakeKind.MESSAGE -> config.pushWakeMessageAttemptTimeout to config.pushWakeMessageArrivalWait
@@ -425,27 +462,28 @@ internal class DefaultPushWakes(
             message = "A provider was asked to push",
             fields = mapOf("phone" to key.phone, "kind" to key.kind, "provider" to provider, "answer" to answer),
         )
-        when (answer) {
-            WakeAnswer.DECLINED -> return CallOutcome.Declined
-            WakeAnswer.UNAVAILABLE -> return CallOutcome.Unanswered
-            WakeAnswer.ACCEPTED -> Unit
-        }
+        if (answer != WakeAnswer.ACCEPTED) return answer
         if ((ctx.devices.getPushTarget(key.phone) as? PushTarget.UnifiedPush)?.alertsOnly == true) {
             onAlerted(key)
-            return CallOutcome.Unanswered
+            return answer
         }
         arriving.update { it + (key to provider) }
         try {
             delay(arrivalWait)
             // A wake with no point any more, a phone heard from included, says nothing about the provider.
             if (hasPoint(key)) {
-                lock.withLock { wakes[key]?.withoutResult?.add(provider) }
+                lock.withLock {
+                    wakes[key]?.let {
+                        it.withoutResult += provider
+                        it.pushesWithoutResult++
+                    }
+                }
                 doubted.update { it + provider }
             }
         } finally {
             arriving.update { it - key }
         }
-        return CallOutcome.Unanswered
+        return answer
     }
 
     /** The phone's user was told of what [key]'s wake was for, which ends it; only something new tells them again. */
@@ -510,13 +548,16 @@ internal class DefaultPushWakes(
     private inner class WakeStrategy : CandidateStrategy<WakeKey> {
         override val ledger: CandidateLedger<WakeKey> = InMemoryCandidateLedger()
 
-        /** The providers that can reach the phone, this device among them, without those whose push brought no phone. */
+        /** The providers that can reach the phone, this device among them, without those that had their turn ([attempt]). */
         override suspend fun candidateDevices(id: WakeKey): List<PeerId> {
             val target = ctx.devices.getPushTarget(id.phone) ?: return emptyList()
-            val withoutResult = lock.withLock { wakes[id]?.withoutResult?.toSet().orEmpty() }
+            val hadTheirTurn = lock.withLock {
+                wakes[id]?.takeIf { it.pushesWithoutResult >= ctx.routerConfig.value.pushWakeMinPushes }
+                    ?.withoutResult?.toSet().orEmpty()
+            }
             val others = ctx.devices.getPushProviders(target).filter { it != id.phone && it != ctx.localDeviceId }
             val providers = if (ownGateway.serves(id.phone)) others + ctx.localDeviceId else others
-            return providers.filter { it !in withoutResult }
+            return providers.filter { it !in hadTheirTurn }
         }
 
         override suspend fun idsWithCandidate(device: PeerId): List<WakeKey> =

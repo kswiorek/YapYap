@@ -251,6 +251,16 @@ jobs started by UnifiedPush:
 So both paths use the job, Firebase is the one that has to work, and UnifiedPush gets its own mode only if real phones
 show it needs one. Don't build that mode in advance.
 
+*Changed 2026-12-25:* a wake runs the node service again, as well as the job. On the owner's Xiaomi, HyperOS froze the
+app about 5 seconds after the push while the job ran, usually before Tor had connected, and messages came one to two
+minutes late. The owner agreed to the service and its notification ("Checking for messages"). Android may hold that
+back for 10 seconds, so a short wake may show none. It also ends as soon as the messages are in, while the job goes on
+until the node is idle: the owner found the notification up for too long. It has a group of its own, since HyperOS
+otherwise stacks it with the message that came, and one line with no arrow to expand it (`notification_line.xml`; very
+large text brings the arrow back). Two wakes with the battery saver at its default,
+one after 10 idle minutes, were not frozen, but the phone froze no other app at that time either, so it is to be tried
+again with the phone unplugged.
+
 **D15. A 30-second timer decides when the phone stops.** *Owner.*
 
 > "we should optimize it so that it has a timer of some 30s that gets reset on each new message (or meaningful packet)
@@ -433,7 +443,8 @@ How the pieces work together. Use them as acceptance cases.
    phone's job starts, Tor connects, Ann's outbox delivers, and the phone alerts. 30 seconds after the last message the
    phone stops.
 2. **Broken provider.** As above, but the provider ACKs and nothing arrives. After the arrival wait Ann's device asks
-   the next one. The first stays behind the others until a phone it woke shows up.
+   the next one, or the same one once more if it is the only one. The first stays behind the others until a phone it
+   woke shows up.
 3. **Ben plays a game with YapYap open.** His PC ACKs, so Ann's device cancels the wake. The PC is active, so only the
    PC alerts. If the phone happens to sync, it hears "active" from the PC and stays quiet.
 4. **The Discord case.** Ben's PC starts YapYap by itself and he leaves for work. The PC locks or sits idle for 2
@@ -512,9 +523,11 @@ candidates and goes first, without a packet; if that fails, the loop asks the ot
 **No tests and no score for providers** (owner decision). A provider works when the phone shows up. One that accepted
 a wake with no result goes behind the others, in memory, until a phone it woke shows up.
 
-**A phone that is off** makes every provider look silent. Each provider that accepted is asked once; then the entry
-rests until a new message arrives, an untried provider links, or the phone connects. The push service holds the
-accepted wake meanwhile.
+**A phone that is off** makes every provider look silent. Each provider that accepted is asked once, and a phone gets
+at least `pushWakeMinPushes` (2): when no other provider can push, the same one pushes again after the arrival wait. Then
+the entry rests until a new message arrives, an untried provider links, or the phone connects. The push service holds the
+accepted wake meanwhile. An endpoint that only alerts gets one push (§2.2). *The second push was added 2026-12-25:* a phone's system can stop the app right after a push
+that did arrive, and the next push starts it again.
 
 ### 1.4 The provider's side
 
@@ -531,7 +544,8 @@ device can serve. What changes:
 
 ### 1.5 When nobody can wake them
 
-If a message's wake has no linked provider to ask, or all that are linked have declined, the core lists the account in a
+If a message's wake has had no linked provider to ask for `unwakeableAfter`, or all that are linked have declined for that
+long, the core lists the account in a
 `StateFlow` on `runtime.push` (`unwakeableAccounts`), unless another phone of the account needs no wake. The
 GUI shows one quiet line in that DM ("Their phone can't be notified right now. They'll get this when it next syncs.").
 It shows in DMs only and clears by itself.
@@ -591,7 +605,7 @@ to it, older ones included.
   server without a public address (`ownEndpointHttpClient`), since no provider would push there.
 - **One accepted push ends the wake** (`DefaultPushWakes`) and clears the rows' wake markers, so a message alerts once and
   the next message alerts again. A sender without this version goes on to the next provider after
-  `pushWakeMessageArrivalWait`, so its messages alert once per linked provider.
+  `pushWakeMessageArrivalWait`, or has the only one push again, so its messages alert more than once.
 - The core knows nothing of Bark. The GUI builds the endpoint from the address the user pastes (`BarkAddress`), with the
   fixed text in its query, and a fixed id by which a notification replaces the last.
 - The iPhone's user installs Bark and pastes its address, an exception to D2 that a paid account would end.
@@ -650,15 +664,18 @@ serviceAccount = '''
 ### 3.1 Waking
 
 Every wake, FCM or UnifiedPush, enqueues **one expedited WorkManager job** with `NetworkType.CONNECTED` (without it the
-app has no network in Doze). The job runs the node. There is no foreground service and no notification for it, and
-WorkManager holds the wake lock. This fixes two faults: the old wake window held no wake lock, and a wake that arrived
+app has no network in Doze). The job runs the node, and WorkManager holds the wake lock. `NodeService` runs in the
+foreground beside it (D14, changed 2026-12-25), so that a phone maker's battery manager does not freeze the app before Tor
+connects. The push lets the app start it from the background; where Android refuses, the job runs alone. It stops once
+something came and nothing followed for 2 seconds (`IdleTimes.settle`; not while a sync, a wake or a ringing call holds the
+node), with the run, or after the give-up time if the job has not started. This fixes two faults: the old wake window held no wake lock, and a wake that arrived
 while an earlier job was still queued was swallowed. A new wake replaces a job that has not started and extends a
 running one.
 
 - **`minSdk` goes from 28 to 31.** Before Android 12 an expedited job must show a notification, and the oldest phone
   expected is on Android 13. Raising it removes that path rather than maintaining it.
 - `onDeletedMessages` (Google dropped a backlog) counts as a wake.
-- The foreground service, with its notification, remains for calls in progress and for the always-on mode.
+- The foreground service also runs for calls in progress and in the always-on mode.
 
 ### 3.2 When it stops
 
@@ -849,13 +866,14 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushDesktopAckWait`                     | 10 s                             | router        |
 | `pushWakeMessageAttemptTimeout`, `…Call…` | 30 s / 5 s                      | router        |
 | `pushWakeMessageArrivalWait`, `…Call…`   | 60 s / 15 s                      | router        |
+| `pushWakeMinPushes`                      | 2                                | router        |
 | Wake retry: `candidateRetryDelay` (message), `pushWakeCallRetryDelay` | 30 s doubling to 1 h / 5 s fixed | router |
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
 | `ownDeviceDeclinesKept`                  | 45 s, at least `callRingWindow`  | router        |
 | `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
-| `unwakeableRecheck`                      | 1 min                            | router        |
+| `unwakeableAfter`, `unwakeableRecheck`   | 1 min, 1 min                     | router        |
 | `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
 | `readCatchUpWait`                        | 10 s                             | GUI           |
 | Idle timer / give-up                     | 30 s / 3 min                     | Android shell |
@@ -985,7 +1003,8 @@ Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layerin
 2. Add `OutboxTag.PushWake` with stored code 6. Code 3 is missing from the list; don't reuse it.
 3. After an accepted push the call goes on for the arrival wait. It then ends as unanswered, and the loop moves to the
    next candidate.
-4. A provider that accepted without result is not asked again for this entry until a new message arrives. The strategy
+4. A provider that accepted without result is not asked again for this entry until a new message arrives (since
+   2026-12-25 only after `pushWakeMinPushes`, §1.3). The strategy
    leaves it out of `candidateDevices`, because the loop itself asks silent devices again, only last. A provider whose
    phone showed up loses its "behind the others" mark.
 5. If this device can push to the phone itself, the strategy names it as a candidate, `ReliableDevicePolicy`
@@ -1163,7 +1182,7 @@ Steps 1 and 3 are done (2026-12-23); 2 and 4 wait for the owner's tests.
 | Test                                                                               | If it fails                                                                      |
 |------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
 | One Firebase project's key sending for another project (needs two projects, owner) | Providers of one project share a key                                             |
-| An expedited job lasting a whole wake, in Doze and on cellular                     | Start the foreground service from FCM wakes again, with its notification         |
+| An expedited job lasting a whole wake, in Doze and on cellular                     | Done 2026-12-25 (D14): the foreground service runs too; check that it is enough  |
 | Android's quota for expedited jobs started by UnifiedPush                          | A separate mode for UnifiedPush phones (D14), for example the foreground service |
 | The 30 s idle timer on a slow mobile Tor connection                                | Raise it                                                                         |
 | Away detection on GNOME, KDE and Windows                                           | Input inside YapYap only                                                         |
@@ -1303,8 +1322,8 @@ descriptor. From the sender's tap to ingestion took about 8.5 s, including 1.6 s
 Also from the spike: the UnifiedPush receiver is a `PushService`, since `MessagingReceiver` is deprecated; a change of
 Firebase project needs a process restart; and WorkManager may rerun an interrupted job, so the worker is idempotent.
 
-The spike chose the foreground service for wakes. This design uses the expedited job instead, because it needs no
-notification. The spike measured that job only on UnifiedPush wakes, which is why it is in
+The spike chose the foreground service for wakes. This design first used the expedited job alone, because it needs no
+notification; since 2026-12-25 it uses both (D14). The spike measured that job only on UnifiedPush wakes, which is why it is in
 [What needs real devices](#what-needs-real-devices).
 
 ## Sources

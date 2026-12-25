@@ -45,9 +45,10 @@ day a real key gave notifications on an iPhone.
 
 ## The one change for senders
 
-A wake is judged by whether the phone shows up (D7): after a minute without it, the next provider is asked. An Android phone
-shows up by itself. A Bark phone waits for its user, so **each provider linked to the sender posts once for the same
-message, about a minute apart, and each post alerts again.**
+A wake is judged by whether the phone shows up (D7): after a minute without it, the next provider is asked, or the only one
+pushes a second time (`pushWakeMinPushes`). An Android phone shows up by itself. A Bark phone waits for its user, so
+**the same message is posted by each provider linked to the sender, and at least twice, about a minute apart, and each post
+alerts again.**
 
 The fix is in `DefaultPushWakes`: for an endpoint that only notifies, one accepted push ends the wake, and the provider is
 not doubted for it. The phone marks such an endpoint with a parameter in its address that Bark ignores. Only senders need

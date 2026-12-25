@@ -14,7 +14,14 @@ boots but its connections stall. Tor bootstraps inside the distributor's brief r
 publishes its onion. Scope: every worker that boots or holds the node from the background, later ones too. The linger
 that starts as the app leaves the screen is not started from the background.
 
-Sources: docs/modules/mobile/push-notifications.md (Spike Findings, UnifiedPush) · code.
+### A push wake's run has a foreground service beside its job
+
+A phone maker's battery manager may freeze an app that has only a job running, seconds after the push. So
+`BackgroundRunner.onPushWake` starts `NodeService` itself, in the push's callback, where Android still allows a start from
+the background. The job stays the one that boots and holds the node, since the start may be refused. The service
+ends as soon as the messages are in, so that its notification is short.
+
+Sources: docs/modules/mobile/push-notifications.md (Spike Findings, UnifiedPush; D14) · code.
 Evidence:
 
 - Push spike, emulator in deep Doze. An expedited worker without the constraint never published the onion in an 18 s

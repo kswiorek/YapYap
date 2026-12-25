@@ -31,7 +31,7 @@ public interface PushService {
     public val localTarget: StateFlow<LocalPushTargetView>
 
     /**
-     * The accounts a message of this device waits for whose phones nobody can wake right now: no provider that reaches
+     * The accounts a message of this device waits for whose phones nobody could wake for a minute: no provider that reaches
      * them is linked, or all that are have declined. They get it when they next sync. One whose phone a provider pushed to
      * without the phone showing up is left out, since the phone may just be off. An account leaves the set by itself, once
      * a provider takes the push or the message no longer waits.
