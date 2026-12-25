@@ -12,5 +12,5 @@ fun interface QrScanner {
     suspend fun scan(): QrScanResult
 }
 
-/** The platform's QR scanner, or null where there is no camera or scanner (the desktop and iOS for now). */
+/** The platform's QR scanner, or null where there is no camera or scanner (the desktop). */
 expect fun scanQr(): QrScanner?

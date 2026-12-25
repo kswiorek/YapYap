@@ -537,9 +537,7 @@ Not done yet. What to build next is in the [GitHub issues](https://github.com/ks
 first) or `brownfield` (fits what exists); this list is the state of what is partly built:
 
 - Editing and deleting messages: the menu entries only say that they are coming.
-- GUI file actions on iOS (open, save, pick): the desktop and Android have them ([
-  `gui/11-files-and-embeds.md`](modules/gui/11-files-and-embeds.md) §3.6); iOS's throw (mobile plan Phase 12). No mobile
-  device has a drop target.
+- Dropping files onto the chat: the desktop only, no mobile device has a drop target.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](modules/av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
@@ -549,7 +547,7 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
   calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
-  iOS media is not built, so its call UI is knowingly inert until it is.
+  iOS media is not built, and its GUI shows no calls (`voice` is off).
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
   network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message over
   Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The session
@@ -571,12 +569,15 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   minified by R8 and signed with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush)
   and `foss` (UnifiedPush only, no Google services). A version tag builds an APK per flavor and ABI, plus a universal
   one per flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag
-  sets the release version. The iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types,
+  sets the release version. Push wake-ups are built in the core (wire types,
   fold, senders, the router's wakes and gateway, and `runtime.push`), received on Android and set up in Settings. No
   wake has been delivered on a real phone yet. The redesign of December 2026 is built
   ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md)), but for the setup flow that joins another member's
   Firebase project. The values it starts from wait for the real-phone runs. Mobile state, history, ground rules and what
-  is left are in the single [`mobile/plan.md`](modules/mobile/plan.md) (Android first; iOS outlined).
+  is left are in the single [`mobile/plan.md`](modules/mobile/plan.md) (Android).
+- iOS: messages and files are written, for an app signed with a free Apple ID; what has been seen working on a phone, and
+  what has not, is ticked in [`greenfield/ios.md`](greenfield/ios.md). The node runs while the app is on screen; off it, the
+  Bark app can tell the user that messages wait ([`greenfield/bark.md`](greenfield/bark.md)), seen working on a phone.
 - Headless relay ([`headless/plan.md`](modules/headless/plan.md)): the `:headless` module runs the core in
   `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
   account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get

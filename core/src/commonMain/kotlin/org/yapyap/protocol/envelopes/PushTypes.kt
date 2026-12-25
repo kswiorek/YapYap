@@ -20,6 +20,12 @@ internal const val MAX_PUSH_TARGET_BYTES: Int = 8192
 /** Decode bound for [SystemPayload.PushWake.sealedPayload]. */
 internal const val MAX_PUSH_SEALED_PAYLOAD_BYTES: Int = 4096
 
+/**
+ * The query parameter that marks a UnifiedPush endpoint as [PushTarget.UnifiedPush.alertsOnly]. The endpoint's server
+ * gets it too and must ignore parameters it does not know.
+ */
+private const val ALERTS_ONLY_PARAMETER: String = "yapyap=alert"
+
 /** An uncompressed P-256 point (a WebPush `p256dh` key): `0x04` and two 32-byte coordinates. */
 internal const val P256_UNCOMPRESSED_POINT_BYTES: Int = 65
 
@@ -134,6 +140,14 @@ internal sealed interface PushTarget {
         val p256dhPublicKey: ByteArray = p256dhPublicKey.copyOf()
         val authSecret: ByteArray = authSecret.copyOf()
 
+        /**
+         * The endpoint shows its user a notification instead of waking YapYap, so an accepted push is all that can be
+         * done: the phone is heard from only once its user opens the app. A version that does not know this treats the
+         * endpoint as any other.
+         */
+        val alertsOnly: Boolean
+            get() = ALERTS_ONLY_PARAMETER in endpointUrl.substringBefore('#').substringAfter('?', "").split('&')
+
         init {
             requirePushText("endpointUrl", endpointUrl, MAX_PUSH_ENDPOINT_BYTES)
             require(endpointUrl.startsWith("https://")) { "endpointUrl must be an https URL" }
@@ -169,6 +183,12 @@ internal sealed interface PushTarget {
         override fun toString(): String = "UnifiedPush"
 
         companion object {
+            /** [endpointUrl], marked as [alertsOnly]. */
+            fun alertsOnlyEndpoint(endpointUrl: String): String {
+                require('#' !in endpointUrl) { "an endpoint has no fragment" }
+                return endpointUrl + (if ('?' in endpointUrl) '&' else '?') + ALERTS_ONLY_PARAMETER
+            }
+
             fun decodeBody(body: ByteArray): UnifiedPush {
                 val reader = ByteReader(body)
                 val endpointUrl = reader.readBoundedString(MAX_PUSH_ENDPOINT_BYTES)

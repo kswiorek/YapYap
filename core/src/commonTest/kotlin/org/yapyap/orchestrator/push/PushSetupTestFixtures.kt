@@ -172,3 +172,20 @@ internal class PushSetupWorld {
         fun frontierUnavailable(): DagException = DagException.FrontierUnavailable(RoomId.GLOBAL)
     }
 }
+
+/** Endpoints that answer each trial with [answer] and record the targets tried. */
+internal class FakeAlertEndpoints(var answer: AlertEndpointAnswer = AlertEndpointAnswer.ACCEPTED) : AlertEndpoints {
+    val tried = mutableListOf<PushTarget.UnifiedPush>()
+    private var made: Byte = 0
+
+    /** Each target gets keys of its own, as the real ones do. */
+    override suspend fun targetFor(endpointUrl: String): PushTarget.UnifiedPush {
+        val seed = made++
+        return PushTarget.UnifiedPush(endpointUrl, ByteArray(65) { if (it == 0) 4 else seed }, ByteArray(16) { seed })
+    }
+
+    override suspend fun tryOut(target: PushTarget.UnifiedPush): AlertEndpointAnswer {
+        tried += target
+        return answer
+    }
+}

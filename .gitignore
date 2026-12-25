@@ -10,6 +10,8 @@ local.properties
 captures
 .externalNativeBuild
 .cxx
+# This Mac's signing team (iosApp/Configuration/Config.xcconfig)
+iosApp/Configuration/Local.xcconfig
 *.xcodeproj/*
 !*.xcodeproj/project.pbxproj
 !*.xcodeproj/xcshareddata/

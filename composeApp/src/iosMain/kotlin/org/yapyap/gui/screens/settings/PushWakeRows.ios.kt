@@ -4,6 +4,6 @@ import androidx.compose.runtime.Composable
 import org.yapyap.gui.session.YapSession
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 
-/** iOS registers for no push yet: APNs comes with iOS (docs/modules/mobile/plan.md, phases 10–13). */
+/** iOS lets only Apple's push wake an app, which needs a paid account, so another app tells the user instead. */
 @Composable
-actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) = Unit
+actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) = AlertPushRows(session, runtime)

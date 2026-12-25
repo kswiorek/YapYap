@@ -259,4 +259,31 @@ class PushTypesCodecTest {
     private companion object {
         const val PROJECT = "network-push"
     }
+
+    // --- UnifiedPush.alertsOnly
+
+    @Test
+    fun alertsOnlyEndpoint_marksTheAddress_andSurvivesTheWire() {
+        for (endpoint in listOf("https://push.example/KEY", "https://push.example/KEY?title=YapYap")) {
+            val target = PushTarget.UnifiedPush(PushTarget.UnifiedPush.alertsOnlyEndpoint(endpoint), p256Point, authSecret)
+
+            assertTrue(target.alertsOnly, endpoint)
+            assertTrue(target.endpointUrl.startsWith(endpoint))
+            assertTrue(PushTarget.UnifiedPush.decodeBody(target.encodeBody()).alertsOnly)
+        }
+    }
+
+    @Test
+    fun alertsOnly_ordinaryEndpoint_isFalse() {
+        for (endpoint in listOf("https://ntfy.sh/upAbCdEf?up=1", "https://ntfy.sh/yapyap=alert", "https://ntfy.sh/a?b=yapyap=alert")) {
+            assertFalse(PushTarget.UnifiedPush(endpoint, p256Point, authSecret).alertsOnly, endpoint)
+        }
+    }
+
+    @Test
+    fun alertsOnlyEndpoint_withAFragment_isRefused() {
+        assertFailsWith<IllegalArgumentException> {
+            PushTarget.UnifiedPush.alertsOnlyEndpoint("https://push.example/KEY#part")
+        }
+    }
 }

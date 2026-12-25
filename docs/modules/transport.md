@@ -71,13 +71,13 @@ kept open in the background, and sends only use connections that are already ope
   their own) before it is published: Tor caches a failed descriptor lookup and holds or refuses the stream for
   minutes. kmp-tor returns the same runtime per data directory for the life of the process, so observers bound
   to a backend instance are subscribed in `start()` and removed in `stop()`, never registered in the builder.
-- Network changes reach Tor from a process-wide `NetworkMonitor`. Both platforms run `PollingNetworkMonitor`: it
+- Network changes reach Tor from a process-wide `NetworkMonitor`. Every platform runs `PollingNetworkMonitor`: it
   reads the usable networks' keys every 2 s (an interface and its IPv4 address or IPv6 /64), settles a change over
   two polls, and reports a wake-up when its sleep clock jumps by more than 30 s. The desktop's `JvmNetworkMonitor`
   reads the keys from the interfaces, with the wall clock; Android's `AndroidNetworkMonitor` reads the default
   network's link addresses as `ConnectivityManager`'s default-network callback leaves them, with
-  `SystemClock.elapsedRealtime` (which counts deep sleep, so a Doze gap shows). iOS has none yet. They reach Tor two
-  ways. Online/offline goes through kmp-tor's `NetworkObserver`
+  `SystemClock.elapsedRealtime` (which counts deep sleep, so a Doze gap shows); `IosNetworkMonitor` reads the interfaces (`getifaddrs`), with a
+  monotonic clock that counts sleep. They reach Tor two ways. Online/offline goes through kmp-tor's `NetworkObserver`
   (`TorNetworkObserver`, process-wide) as `DisableNetwork`. A switch or wake-up keeps the device online, so
   `KmpTorBackend` cycles `DisableNetwork` itself, drops cached onion lookups and re-verifies publication.
   Setting `DisableNetwork` closes Tor's SOCKS listener and re-enabling reopens it on a new port; the backend

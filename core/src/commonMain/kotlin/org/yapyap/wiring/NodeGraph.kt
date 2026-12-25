@@ -272,6 +272,7 @@ internal class NodeGraph(
     private val webPushHttp = webPushHttpClient()
     private val fcm = DefaultFcmClient(pushHttp, clock)
     private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
+    private val alertEndpoints = DefaultAlertEndpoints(DefaultWebPushClient(pushHttp))
 
     // What this device hosts for the network (docs/modules/headless/plan.md §9.2).
     private val hostedServices =
@@ -594,6 +595,7 @@ internal class NodeGraph(
             smallFileMaxBytes = config.smallFileMaxBytes,
             hostedServices = hostedServices,
             pushGatewayKeys = pushGatewayKeys,
+            alertEndpoints = alertEndpoints,
             pushWakes = router.push,
             ownDevices = router.ownDevices,
             readTracker = ReadTracker(

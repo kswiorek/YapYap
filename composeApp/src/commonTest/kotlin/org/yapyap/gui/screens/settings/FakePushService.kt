@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.push.AlertTargetRefusal
 import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
@@ -20,6 +21,8 @@ sealed interface PublishedTarget {
     data class Fcm(val projectId: String, val token: String) : PublishedTarget
 
     data class UnifiedPush(val endpointUrl: String) : PublishedTarget
+
+    data class Alert(val endpointUrl: String) : PublishedTarget
 }
 
 /**
@@ -51,6 +54,9 @@ class FakePushService(gateways: List<PushGatewayView>? = emptyList()) : PushServ
     val published = mutableListOf<PublishedTarget>()
     var refusal: GlobalEventRefusal? = null
 
+    /** When set, refuses [registerAlertTarget] with it. */
+    var alertRefusal: AlertTargetRefusal? = null
+
     override suspend fun registerFcmTarget(projectId: String, token: String): Outcome<GlobalEventRefusal> =
         publish(PublishedTarget.Fcm(projectId, token), LocalPushTargetView.Fcm(projectId))
 
@@ -62,6 +68,15 @@ class FakePushService(gateways: List<PushGatewayView>? = emptyList()) : PushServ
         PublishedTarget.UnifiedPush(endpointUrl),
         LocalPushTargetView.UnifiedPush("push.example"),
     )
+
+    override suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal> {
+        alertRefusal?.let { return Outcome.Refused(it) }
+        val view = LocalPushTargetView.UnifiedPush("push.example")
+        return when (val outcome = publish(PublishedTarget.Alert(endpointUrl), view)) {
+            Outcome.Published -> Outcome.Published
+            is Outcome.Refused -> Outcome.Refused(AlertTargetRefusal.NotPublished(outcome.reason))
+        }
+    }
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> =
         publish(PublishedTarget.None, LocalPushTargetView.None)

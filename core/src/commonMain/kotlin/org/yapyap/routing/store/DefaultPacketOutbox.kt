@@ -209,6 +209,12 @@ internal class DefaultPacketOutbox(
         }
     }
 
+    override suspend fun clearOwedWakes(target: PeerId) {
+        withContext(dbDispatcher) {
+            queries.clearOwedWakes(target.id)
+        }
+    }
+
     override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean =
         withContext(dbDispatcher) {
             queries.hasOwedWake(target.id, now).executeAsOne()

@@ -14,6 +14,9 @@ import org.yapyap.protocol.envelopes.WEB_PUSH_AUTH_SECRET_BYTES
 import org.yapyap.protocol.envelopes.requireP256Point
 import kotlin.random.Random
 
+/** What a sender needs to encrypt to a WebPush receiver: its `p256dh` key and `auth` secret. */
+internal class WebPushReceiverKeys(val publicKey: ByteArray, val authSecret: ByteArray)
+
 /**
  * WebPush message encryption (RFC 8291) in the `aes128gcm` content coding (RFC 8188), as one record.
  *
@@ -25,6 +28,13 @@ internal class WebPushEncryption(
     private val provider: CryptographyProvider = CryptographyProvider.Default,
     private val random: Random = CryptographyRandom.Default,
 ) {
+    /** The public key and auth secret of a new receiver that keeps no private key, since nothing reads what it gets. */
+    suspend fun newReceiverKeys(): WebPushReceiverKeys = WebPushReceiverKeys(
+        publicKey = provider.get(ECDH).keyPairGenerator(EC.Curve.P256).generateKey()
+            .publicKey.encodeToByteArray(EC.PublicKey.Format.RAW),
+        authSecret = random.nextBytes(WEB_PUSH_AUTH_SECRET_BYTES),
+    )
+
     /** The `aes128gcm` body carrying [plaintext] for the receiver with [receiverPublicKey] and [authSecret]. */
     suspend fun encrypt(plaintext: ByteArray, receiverPublicKey: ByteArray, authSecret: ByteArray): ByteArray {
         val ephemeral = provider.get(ECDH).keyPairGenerator(EC.Curve.P256).generateKey()

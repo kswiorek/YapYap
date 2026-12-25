@@ -1,14 +1,31 @@
 package org.yapyap.testfixtures
 
-import io.ktor.client.webrtc.*
+import app.cash.sqldelight.driver.native.NativeSqliteDriver
+import co.touchlab.sqliter.DatabaseConfiguration
+import co.touchlab.sqliter.NO_VERSION_CHECK
+import io.ktor.client.webrtc.WebRtcEngine
+import org.yapyap.media.IosMediaNative
 import org.yapyap.orchestrator.file.io.FileAccess
+import org.yapyap.orchestrator.file.io.IosFileAccess
 import org.yapyap.persistence.DatabaseConnection
+import org.yapyap.persistence.DatabaseFactory
+import org.yapyap.persistence.DriverFactory
 
-internal actual fun testWebRtcEngine(): WebRtcEngine =
-    TODO("[Multiplatform] iOS live-test WebRTC engine: supplied with the mobile WebRTC engine work")
+internal actual fun testWebRtcEngine(): WebRtcEngine = IosMediaNative().engine
 
 internal actual fun openTestMemoryDatabase(): DatabaseConnection =
-    TODO("[Multiplatform] iOS in-memory database fixture (SQLDelight ios driver)")
+    DatabaseFactory(MemoryDriverFactory).createConnection()
 
-internal actual fun testFileAccess(): FileAccess =
-    TODO("[Multiplatform] iOS FileAccess for tests: supplied with the mobile file work")
+internal actual fun testFileAccess(): FileAccess = IosFileAccess()
+
+private object MemoryDriverFactory : DriverFactory {
+    override fun createDriver() = NativeSqliteDriver(
+        DatabaseConfiguration(
+            name = null,
+            inMemory = true,
+            version = NO_VERSION_CHECK,
+            create = {},
+            extendedConfig = DatabaseConfiguration.Extended(foreignKeyConstraints = true),
+        ),
+    )
+}

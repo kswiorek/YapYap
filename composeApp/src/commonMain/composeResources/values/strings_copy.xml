@@ -42,6 +42,9 @@
     <string name="refusal_global_target_not_eligible">That action doesn't apply right now.</string>
     <string name="refusal_global_self_service_required">Manage your own devices and account from Settings → Devices.</string>
     <string name="refusal_global_invalid_policy_url">The policy file address must start with https://.</string>
+    <string name="refusal_alert_invalid_endpoint">This address can't be used. Copy it from Bark again.</string>
+    <string name="refusal_alert_endpoint_refused">Bark's server doesn't know this address. Copy it from Bark again.</string>
+    <string name="refusal_alert_endpoint_not_reached">Bark's server couldn't send the test notification. Check the connection and try again.</string>
     <string name="refusal_hosting_file_unreadable">services.toml in the data folder can't be read, so nothing in it was changed. Mend it or delete it; the log says what is wrong.</string>
     <string name="refusal_hosting_invalid_ice_server">Enter stun:, turn: or turns: addresses. A turn: or turns: address also needs a username and a password.</string>
     <string name="refusal_hosting_invalid_key">This isn't a service-account key file Google issues: it isn't JSON, a field is missing, or its private key can't be read.</string>
