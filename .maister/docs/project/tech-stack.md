@@ -127,6 +127,10 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - Test source sets `androidHostTest` (local JVM, `testAndroidHostTest`) in `core` and `composeApp`; device tests
   (`androidDeviceTest`, `:core:connectedAndroidDeviceTest` on a running emulator) in `core` only: the keyring,
   SQLCipher, file access and network monitor, which need the device
+- iOS (`docs/greenfield/ios.md`): WebRTC 137.7151.04 and SQLCipher 4.22.0 are prebuilt frameworks, pinned in the Swift
+  package `iosApp/NativeFrameworks`; `LibTor.xcframework` comes from the `kmp.tor.resource-frameworks` Gradle plugin.
+  `linkSqlite` is off, so that the system's SQLite is never linked. `:core` also builds for `iosX64`, for its tests on an
+  Intel Mac's simulator (`:core:iosX64Test`)
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK

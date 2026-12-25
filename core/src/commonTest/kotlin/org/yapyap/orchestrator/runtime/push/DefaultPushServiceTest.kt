@@ -12,7 +12,9 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.push.AlertEndpointAnswer
 import org.yapyap.orchestrator.push.FCM_CONFIG
+import org.yapyap.orchestrator.push.FakeAlertEndpoints
 import org.yapyap.orchestrator.push.GATEWAY_ACCOUNT
 import org.yapyap.orchestrator.push.GATEWAY_DEVICE
 import org.yapyap.orchestrator.push.LOCAL_DEVICE
@@ -42,12 +44,14 @@ class DefaultPushServiceTest {
 
     private class Fixture(val world: PushSetupWorld, val onboarding: MutableStateFlow<OnboardingState>) {
         private val ownDevices = FakeOwnDevices()
+        val alertEndpoints = FakeAlertEndpoints()
         val service = DefaultPushService(
             identityReader = world.store,
             projector = world.projector,
             localIdentity = world.localIdentity,
             onboardingState = onboarding,
             push = world.push,
+            alertEndpoints = alertEndpoints,
             ownDevices = ownDevices,
             phoneHandover = PhoneHandover(ownDevices, world.push, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
         )
@@ -272,5 +276,66 @@ class DefaultPushServiceTest {
         f.world.projector.publishSetDeviceServices(emptyList())
         runCurrent()
         assertNull(f.service.localGateway.value)
+    }
+
+    @Test
+    fun registerAlertTarget_serverAccepts_publishesTheTargetItTried() = runTest {
+        val f = fixture()
+
+        val outcome = f.service.registerAlertTarget("https://push.example/KEY?title=YapYap")
+        runCurrent()
+
+        assertEquals(Outcome.Published, outcome)
+        val published = f.world.projector.publishedTargets.single() as PushTarget.UnifiedPush
+        assertTrue(published.alertsOnly)
+        assertEquals(listOf(published), f.alertEndpoints.tried)
+        assertEquals(LocalPushTargetView.UnifiedPush("push.example"), f.service.localTarget.value)
+    }
+
+    @Test
+    fun registerAlertTarget_sameEndpointTwice_triesTwice_andAppendsOneEvent() = runTest {
+        val f = fixture()
+
+        repeat(2) { assertEquals(Outcome.Published, f.service.registerAlertTarget("https://push.example/KEY")) }
+
+        assertEquals(2, f.alertEndpoints.tried.size)
+        assertEquals(1, f.world.projector.publishedTargets.size)
+    }
+
+    @Test
+    fun registerAlertTarget_serverDoesNotAccept_publishesNothing() = runTest {
+        val f = fixture()
+        val expected = mapOf(
+            AlertEndpointAnswer.REFUSED to AlertTargetRefusal.EndpointRefused,
+            AlertEndpointAnswer.UNKNOWN to AlertTargetRefusal.EndpointNotReached,
+        )
+
+        for ((answer, refusal) in expected) {
+            f.alertEndpoints.answer = answer
+            assertEquals(Outcome.Refused(refusal), f.service.registerAlertTarget("https://push.example/KEY"))
+        }
+
+        assertTrue(f.world.projector.publishedTargets.isEmpty())
+    }
+
+    @Test
+    fun registerAlertTarget_notAnHttpsAddress_isRefusedWithoutATrial() = runTest {
+        val f = fixture()
+
+        for (endpoint in listOf("http://push.example/KEY", "", "https://push.example/KEY#part")) {
+            assertEquals(Outcome.Refused(AlertTargetRefusal.InvalidEndpoint), f.service.registerAlertTarget(endpoint))
+        }
+
+        assertTrue(f.alertEndpoints.tried.isEmpty())
+    }
+
+    @Test
+    fun registerAlertTarget_deviceNotConfirmed_isRefusedWithoutATrial() = runTest {
+        val f = fixture(confirmed = false)
+
+        val outcome = f.service.registerAlertTarget("https://push.example/KEY")
+
+        assertEquals(Outcome.Refused(AlertTargetRefusal.NotPublished(GlobalEventRefusal.NotReady)), outcome)
+        assertTrue(f.alertEndpoints.tried.isEmpty())
     }
 }

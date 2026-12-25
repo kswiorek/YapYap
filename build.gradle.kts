@@ -8,6 +8,8 @@ plugins {
     alias(libs.plugins.composeCompiler) apply false
     alias(libs.plugins.kotlinMultiplatform) apply false
     alias(libs.plugins.kotlinJvm) apply false
+    // Puts LibTor.xcframework, which iosApp embeds, into build/kmp-tor-resource.
+    alias(libs.plugins.kmpTorResourceFrameworks)
 }
 
 // JNI/JNA natives loaded by Skiko and SQLite JDBC use System.load; JDK 25 warns unless native access is enabled.

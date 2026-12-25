@@ -1099,6 +1099,11 @@ internal class TrackingPacketOutbox : PacketOutbox {
             .forEach { it.pushWake = PushWakeMark.WANTED }
     }
 
+    override suspend fun clearOwedWakes(target: PeerId) = synchronized(lock) {
+        entries.values.filter { it.envelope.target == target && it.pushWake == PushWakeMark.OWED }
+            .forEach { it.pushWake = PushWakeMark.NONE }
+    }
+
     override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = synchronized(lock) {
         entries.values.any { it.envelope.target == target && it.pushWake == PushWakeMark.OWED && it.expiresAt > now }
     }

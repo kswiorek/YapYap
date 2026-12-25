@@ -115,4 +115,14 @@ class WebPushEncryptionTest {
             encryption.encrypt(plaintext, ByteArray(65), authSecret)
         }
     }
+
+    @Test
+    fun newReceiverKeys_areFreshEachTime_andTakeAnEncryptedBody() = runTest {
+        val first = encryption.newReceiverKeys()
+        val second = encryption.newReceiverKeys()
+
+        assertFalse(first.publicKey.contentEquals(second.publicKey))
+        assertFalse(first.authSecret.contentEquals(second.authSecret))
+        encryption.encrypt(plaintext, first.publicKey, first.authSecret)
+    }
 }

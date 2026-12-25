@@ -133,6 +133,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.push.PushService",
         "org.yapyap.orchestrator.runtime.push.PushGatewayView",
         "org.yapyap.orchestrator.runtime.push.LocalPushTargetView",
+        "org.yapyap.orchestrator.runtime.push.AlertTargetRefusal",
         "org.yapyap.orchestrator.runtime.hosting.HostingService",
         "org.yapyap.orchestrator.runtime.hosting.HostedServicesView",
         "org.yapyap.orchestrator.runtime.hosting.HostedIceServer",

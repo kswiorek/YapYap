@@ -52,6 +52,9 @@ internal interface PacketOutbox {
     /** [target] was heard from: its owed wakes are only wanted again, for the next time delivery looks doubtful. */
     suspend fun resetOwedWakes(target: PeerId)
 
+    /** [target]'s user was told: its owed wakes are wanted no more. */
+    suspend fun clearOwedWakes(target: PeerId)
+
     /** Whether a row to [target], not expired at [now], owes it a wake. */
     suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean
 

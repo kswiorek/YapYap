@@ -61,6 +61,14 @@ public interface PushService {
         authSecret: ByteArray,
     ): Outcome<GlobalEventRefusal>
 
+    /**
+     * Have the UnifiedPush endpoint [endpointUrl] tell the user of this device about waiting messages, for a system that
+     * lets no push of ours wake YapYap. The endpoint shows a notification for any request posted to it and ignores the
+     * body and unknown query parameters. A trial notification is sent first; without one nothing is published. A wake
+     * for such a target ends once its push is accepted.
+     */
+    public suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal>
+
     /** Stop waking this device by push; it still gets its messages by sync. */
     public suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>
 

@@ -473,6 +473,7 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun markWakeOwed(packetId: Uuid): Boolean = false
     override suspend fun clearWakes(tag: OutboxTag, targets: Collection<PeerId>) = Unit
     override suspend fun resetOwedWakes(target: PeerId) = Unit
+    override suspend fun clearOwedWakes(target: PeerId) = Unit
     override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = false
     override suspend fun targetsOwedWakes(): List<PeerId> = emptyList()
 

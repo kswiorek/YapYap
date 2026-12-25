@@ -89,4 +89,23 @@
     <string name="push_wake_battery_desc">Lets every push wake start YapYap right away. Without it, Android may put some of them off.</string>
     <string name="push_wake_battery_allow">Allow</string>
     <string name="push_wake_battery_failed">This phone opened no battery settings</string>
+
+    <string name="push_alert_off">Off: this phone hears of new messages only while YapYap runs.</string>
+    <string name="push_alert_on">Bark tells you when messages wait, through %1$s. Open YapYap to get them.</string>
+    <string name="push_alert_app">Notifications through Bark</string>
+    <string name="push_alert_app_desc">Bark is a free app that shows a notification when new messages wait. It never says who wrote or what.</string>
+    <string name="push_alert_set_up">Set up</string>
+    <string name="push_alert_change">Change</string>
+    <string name="push_alert_turn_off">Turn off</string>
+    <string name="push_alert_turn_off_desc">Withdraws the Bark address from your network.</string>
+    <string name="push_alert_form_title">Set up Bark</string>
+    <string name="push_alert_form_help">Install Bark from the App Store, open it and copy the address it shows. YapYap sends one test notification.</string>
+    <string name="push_alert_form_address">Address from Bark</string>
+    <string name="push_alert_form_malformed">This isn't an address from Bark. It looks like https://api.day.app/KEY.</string>
+    <string name="push_alert_form_note">Your network gets this address, and a desktop or relay in it notifies you there. The server must be on the public internet.</string>
+    <string name="push_alert_form_confirm">Test and save</string>
+    <string name="push_alert_notification_title">YapYap</string>
+    <string name="push_alert_notification_body">Open to see what's new</string>
+    <string name="push_alert_toast_on">Bark got the test notification, and the address is saved</string>
+    <string name="push_alert_toast_off">Notifications through Bark are off</string>
 </resources>

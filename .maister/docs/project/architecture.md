@@ -36,7 +36,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Location**: `composeApp/src/commonMain/kotlin/org/yapyap/gui/`
 - **Purpose**: Compose Multiplatform app — screens (shell, setup, settings, createroom, quickswitcher, reset),
   session/CLI-args/data-dir handling, markdown + mentions rendering, theme from `docs/modules/gui/` design tokens
-- **Platform entry points**: the desktop `main.kt` and iOS `MainViewController` live in `composeApp`; the Android app
+- **Platform entry points**: the desktop `main.kt` and iOS's `IosApp` (the session, its lifecycle) and `MainViewController` live in `composeApp`; the Android app
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
   modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
@@ -51,7 +51,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   `BackgroundPlatform` (the service, WorkManager, the process). `AndroidPushManager` (P6 of `docs/modules/mobile/push-notifications.md`)
   keeps this device's push target in step with `OrchestratorRuntime.push.gateways`, the push prefs and what FCM and
   the distributor gave the app. Its settings (P8) are the Notifications pane's `PushWakeRows`, an `expect`
-  composable whose Android actual reads the manager (the desktop and iOS draw nothing); what a desktop
+  composable whose Android actual reads the manager (iOS draws the common `AlertPushRows`, which set up another app to alert the user; the desktop draws nothing); what a desktop
   hosts is Settings → Services (`ServicesPane`, `ServicesController`, in common code), each gated on
   `Capabilities` (`pushNotifications`, `hostsServices`). `YapYapApplication` is abstract: each of `androidApp`'s `play` and `foss` flavors
   subclasses it as `FlavorApplication` with its FCM bridge (`PlayFcmBridge` and `YapFirebaseMessagingService` in
@@ -201,8 +201,8 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   MSI, and macOS and
   Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
-  the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
-  behaviors incomplete (`docs/guide.md` §8; plan in `docs/modules/mobile/plan.md`)
+  the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything) and is
+  built for iOS (Keychain, SQLCipher, Tor in the process; `docs/greenfield/ios.md`); mobile behaviors incomplete (`docs/guide.md` §8; plan in `docs/modules/mobile/plan.md`)
 
 ---
 **Quality note (owner)**: the whole core, file code included, was reviewed and cleaned up by November 2026 and is the

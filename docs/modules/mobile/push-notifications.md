@@ -179,6 +179,9 @@ the phone connects. The answer:
 *Rejected:* test pushes, stored test results, a second score. *Kept (Agreed):* one validate-only send when the volunteer
 saves the setup, since otherwise nobody tells them the key is wrong.
 
+*Exception (approved 2026-12-25):* a target that only alerts its user (§2.2). The phone shows up when its user opens the
+app, so an accepted push ends the wake, and the provider is not judged by it.
+
 **D8. Only text messages and ringing calls wake a phone.** *Owner.* Asked "Should friend requests and space invitations
 wake the phone?":
 
@@ -577,6 +580,21 @@ URL.
   resolve to a public address, and follows no redirects. The WebPush client checks this where it connects, since only
   there is the address known. The URL itself stays in the phone's push target.
 
+**Endpoints that only alert.** iOS lets only Apple's push wake an app, and that needs a paid developer account. There an
+app such as [Bark](https://github.com/Finb/Bark) tells the user instead: it shows a notification for whatever is posted to
+its address, and a tap opens YapYap. Such an address is a UnifiedPush endpoint like any other, so every provider can post
+to it, older ones included.
+
+- `PushService.registerAlertTarget` marks the endpoint with the query parameter `yapyap=alert`
+  (`PushTarget.UnifiedPush.alertsOnly`), sends one trial through the same WebPush sender, and publishes it once that is
+  accepted. It makes the encryption keys itself and keeps no private one: nobody reads the body.
+- **One accepted push ends the wake** (`DefaultPushWakes`) and clears the rows' wake markers, so a message alerts once and
+  the next message alerts again. A sender without this version goes on to the next provider after
+  `pushWakeMessageArrivalWait`, so its messages alert once per linked provider.
+- The core knows nothing of Bark. The GUI builds the endpoint from the address the user pastes (`BarkAddress`), with the
+  fixed text in its query, and a fixed id by which a notification replaces the last.
+- The iPhone's user installs Bark and pastes its address, an exception to D2 that a paid account would end.
+
 ### 2.3 What a push carries
 
 Nothing but a version. The message/call marker goes, and both kinds use the same priority and expiry, so the push
@@ -868,6 +886,7 @@ Purely visual numbers may stay beside their screens.
 |----------------------|-----------------------------------------------------------------------------------------------------------------|
 | Google               | A phone on this project was woken, when, and by which provider. Not by whom, for what, or whether it was a call |
 | A UnifiedPush server | The endpoint, the time and the provider's address                                                               |
+| A Bark server, Apple | As above, and that the phone uses YapYap: the notification's fixed text says so                                 |
 | A provider           | Which member asked to wake which phone, and when                                                                |
 | Relays               | That a device sent something to another of the same account, often when its user leaves                         |
 | Other members        | Every phone's token or endpoint, from the chain, as today. Not whether anyone is active                         |
@@ -1198,7 +1217,8 @@ see sizes. iOS would need it. The owner decides from the matrix.
 ### iOS
 
 Later, on a Mac. Apple ties push keys to the developer account that signed the app, so for an official build only its
-publisher could run a provider. `PushTarget` can gain an APNs kind.
+publisher could run a provider. `PushTarget` can gain an APNs kind. Until then another app alerts the user
+([§2.2](#22-unifiedpush)).
 
 ---
 

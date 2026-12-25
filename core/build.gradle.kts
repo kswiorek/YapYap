@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -71,6 +72,19 @@ abstract class GenerateBuildInfo : DefaultTask() {
     }
 }
 
+/** The frameworks the Xcode project links into the app (iosApp/NativeFrameworks), fetched for the iOS test binaries. */
+val iosPackages = rootDir.resolve("iosApp/build/spm")
+val fetchIosPackages = tasks.register<Exec>("fetchIosPackages") {
+    workingDir = rootDir
+    commandLine(
+        "xcodebuild", "-resolvePackageDependencies",
+        "-project", "iosApp/iosApp.xcodeproj",
+        "-clonedSourcePackagesDirPath", iosPackages.path,
+    )
+    inputs.file(rootDir.resolve("iosApp/NativeFrameworks/Package.swift"))
+    outputs.dir(iosPackages.resolve("artifacts"))
+}
+
 val generateBuildInfo = tasks.register<GenerateBuildInfo>("generateBuildInfo") {
     appVersion = providers.gradleProperty("appVersion")
     updateCheck = providers.gradleProperty("updateCheck").map(String::toBooleanStrict)
@@ -102,12 +116,19 @@ kotlin {
         }
     }
 
-    listOf(
-        iosArm64(),
-        iosSimulatorArm64(),
-    ).forEach { iosTarget ->
-        iosTarget.binaries.all {
-            linkerOpts("-lsqlite3")
+    iosArm64()
+    // iosX64 is for the tests on an Intel Mac's simulator: the GUI has a dependency without it.
+    listOf(iosSimulatorArm64(), iosX64()).forEach { simulator ->
+        simulator.binaries.withType<TestExecutable>().configureEach {
+            // The app gets both frameworks from Xcode, a test binary from here. Never the system's SQLite, which
+            // ignores the database's key without an error.
+            listOf("WebRTC", "SQLCipher").forEach { framework ->
+                val slice = iosPackages.resolve(
+                    "artifacts/nativeframeworks/$framework/$framework.xcframework/ios-arm64_x86_64-simulator",
+                )
+                linkerOpts("-F$slice", "-framework", framework, "-rpath", slice.path)
+            }
+            linkTaskProvider.configure { dependsOn(fetchIosPackages) }
         }
     }
 
@@ -205,6 +226,8 @@ kotlin {
 }
 
 sqldelight {
+    // On iOS the app links SQLCipher; the system's SQLite beside it could be the one that answers.
+    linkSqlite.set(false)
     databases {
         create("YapYapDatabase") {
             packageName.set("org.yapyap.persistence")

@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.push
 
+import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FcmClientConfig
@@ -16,6 +17,21 @@ public data class PushGatewayView(
     val ownerDisplayName: String,
     val fcm: FcmClientConfig,
 )
+
+/** Why this device was not registered with an endpoint that alerts its user ([PushService.registerAlertTarget]). */
+public sealed interface AlertTargetRefusal {
+    /** Not an `https` address, or too long. */
+    public data object InvalidEndpoint : AlertTargetRefusal
+
+    /** The endpoint's server refused the trial notification, such as for a device it does not know. */
+    public data object EndpointRefused : AlertTargetRefusal
+
+    /** The endpoint's server didn't answer or couldn't push; try again. */
+    public data object EndpointNotReached : AlertTargetRefusal
+
+    /** The endpoint works, but this device can't publish it now. */
+    public data class NotPublished(val reason: GlobalEventRefusal) : AlertTargetRefusal
+}
 
 /** Where this device is woken, from its committed push target. It never shows the token or the endpoint's path. */
 public sealed interface LocalPushTargetView {
