@@ -6,9 +6,9 @@ Start with [`guide.md`](guide.md): what YapYap is, its layers and the rules new 
 |-----------------------------------------------|---|
 | understand or change something that is built   | [`modules/`](#module-docs), listed below |
 | see it drawn                                  | [`diagrams/`](diagrams/README.md) |
-| build something that needs a design first      | [`greenfield/`](greenfield/README.md) |
-| build something that fits what is there       | [`brownfield/`](brownfield/README.md) |
-| know why something is not planned             | [`parked/`](parked/README.md) |
+| build something that needs a design first      | the [`greenfield`](https://github.com/kswiorek/YapYap/issues?q=is%3Aopen%20label%3Agreenfield) issues; designs are in [`greenfield/`](greenfield/README.md) |
+| build something that fits what is there       | the [`brownfield`](https://github.com/kswiorek/YapYap/issues?q=is%3Aopen%20label%3Abrownfield) and [`bug`](https://github.com/kswiorek/YapYap/issues?q=is%3Aopen%20label%3Abug) issues |
+| know why something is not planned             | the closed [`parked`](https://github.com/kswiorek/YapYap/issues?q=is%3Aissue%20label%3Aparked) issues |
 | know how a decision came about                | [`history/`](history/README.md) |
 
 Coding standards are in [`.maister/docs`](../.maister/docs/INDEX.md).
@@ -19,8 +19,10 @@ Think of a puzzle. A greenfield feature is a new piece, attached on one side per
 edges are already there on three or four sides.
 
 **A feature is greenfield if it needs a new rule that other devices must follow, or a new way for the app to run.**
-It gets an iterative design before any code. If the interfaces around it exist, it is brownfield: a table row says
-enough to start. A brownfield item that turns out to need such a rule moves to greenfield.
+It gets an iterative design before any code. If the interfaces around it exist, it is brownfield: an issue
+says enough to start. A brownfield issue that turns out to need such a rule is relabelled greenfield.
+
+The [board](https://github.com/users/kswiorek/projects/2) holds the order and how far each issue is.
 
 ## Module docs
 
@@ -50,6 +52,7 @@ plans of `mobile` and `headless` are still open, so they stay with their module.
 ## Rules
 
 - A change that moves a rule or a mechanism updates its doc in the same change.
-- Unfinished work is listed once, in greenfield or brownfield. Other docs link there.
+- Unfinished work is listed once, as a GitHub issue. Docs link to the issue instead of repeating it.
+- An idea that is not planned is an issue labelled `parked`, closed as not planned with the reason.
 - When a feature lands, its design moves to `modules/` and its plan moves to `history/`.
 - Nothing in `history/` describes the current code. Don't update it.

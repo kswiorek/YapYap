@@ -38,8 +38,7 @@ The rules of the code — layering, data ownership, delivery contract, writing-n
 
 ## Goals
 
-Kept in `docs/greenfield/README.md` (features to design, in order) and `docs/brownfield/README.md` (work that fits what
-exists).
+Kept in the GitHub issues, labelled `greenfield` (features to design) and `brownfield` (work that fits what exists).
 
 ## Evolution
 

@@ -533,8 +533,8 @@ Working:
   is future work.
 - Compose desktop GUI.
 
-Not done yet. What to build next is listed in [`greenfield/`](greenfield/README.md) (needs a design first) and
-[`brownfield/`](brownfield/README.md) (fits what exists); this list is the state of what is partly built:
+Not done yet. What to build next is in the [GitHub issues](https://github.com/kswiorek/YapYap/issues), labelled `greenfield` (needs a design
+first) or `brownfield` (fits what exists); this list is the state of what is partly built:
 
 - Editing and deleting messages: the menu entries only say that they are coming.
 - GUI file actions on iOS (open, save, pick): the desktop and Android have them ([

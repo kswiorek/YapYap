@@ -94,8 +94,8 @@ Steps:
    each a message both ways and a large file from desktop, timed from logs.
 5. Passive soak (a day): use normally in always-on; desktop sends every hour or so; note notification times,
    lateness, service survival, vendor battery kills.
-6. Write all results/failures; add follow-up work to [`brownfield/`](../../brownfield/README.md); check its reliability rows about
-   WebRTC/Tor flapping.
+6. Write all results/failures; open an [issue](https://github.com/kswiorek/YapYap/issues) for follow-up work; check the ones labelled `area: transport`
+   about WebRTC/Tor flapping.
 
 **Exit:** call items judged and recorded; each soak case recovers without restart; failures fixed in a follow-up
 or backlogged by owner.
@@ -334,7 +334,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - **WebRTC gaps fixed (finish A/B):** `answerTimeout = 40 s` (under `sessionAwaitTimeout = 45 s`, measured from
   Tor logs: normal 0.1–5 s, slow first/restart 9.4–22.8 s, outliers 55.8/60.6 s due dial); session-tagged signals
   `WebRtcSessionId` UUIDv7 + `REFUSAL` kind; late stale signals dropped/refused; peer restart/reinstall cases
-  recover without half-open links; residual Tor transport gaps listed in [`brownfield/`](../../brownfield/README.md) (described in
+  recover without half-open links; residual Tor transport gaps are issues [6](https://github.com/kswiorek/YapYap/issues/6), [7](https://github.com/kswiorek/YapYap/issues/7) and [8](https://github.com/kswiorek/YapYap/issues/8) (described in
   Phase B outcome below).
 - **One owner for Android call audio (M3, 2026-12-16):** mode/focus/proximity/routing in `AndroidMediaNative`,
   entered on first mic/playout start, left on last stop; `AndroidCallSink` only ringing/Telecom/service state.

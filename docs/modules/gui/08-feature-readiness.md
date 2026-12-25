@@ -1,6 +1,6 @@
 # 08 — Feature readiness: ready, stub, out
 
-What to build next is listed in [`../greenfield/`](../../greenfield/README.md) and [`../brownfield/`](../../brownfield/README.md).
+What to build next is in the [GitHub issues](https://github.com/kswiorek/YapYap/issues?q=is%3Aopen%20label%3A%22area%3A%20gui%22), label `area: gui`.
 
 YapYap is **early alpha** for a product whose target is "Discord, self-hosted". Almost every Discord
 feature is going to exist eventually. So the GUI is not allowed to simply omit them — an app that

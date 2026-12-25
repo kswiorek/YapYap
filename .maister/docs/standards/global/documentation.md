@@ -35,17 +35,20 @@ Sources: docs (file/design.md intro) · confidence 92.
 ### Where docs live
 
 docs/README.md is the map. Module docs (docs/modules/) describe what is built: the design, how it was built, known issues. A feature that
-needs a new rule other devices must follow, or a new way for the app to run, is greenfield: it gets a stub in
-docs/greenfield/ and no code before the owner approves its design. Work that fits existing interfaces is a row in
-docs/brownfield/README.md. Ideas not planned go to docs/parked/ with the reason. Finished plans and reviews move to
-docs/history/, which never describes the current code and is not updated. Unfinished work is listed once.
+needs a new rule other devices must follow, or a new way for the app to run, is greenfield: it gets no
+code before the owner approves its design in docs/greenfield/. Finished plans and reviews move to
+docs/history/, which never describes the current code and is not updated.
 
-Sources: owner decision (2026-12-24) · confidence 95.
+Unfinished work is listed once, as a GitHub issue labelled `greenfield`, `brownfield`, `bug` or `check`. An idea that is not
+planned is an issue labelled `parked`, closed as not planned with the reason. A commit that finishes an issue says
+`Fixes #<number>` in its body.
+
+Sources: owner decision (2026-12-24, 2026-12-25) · confidence 95.
 
 ### Check feature status before assuming a surface exists
 
 guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface.
-docs/greenfield/ and docs/brownfield/ list what is still to build.
+The GitHub issues list what is still to build.
 
 Sources: docs (guide.md §8) · confidence 92.
 

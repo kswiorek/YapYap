@@ -1,16 +1,9 @@
-# Greenfield
+# Greenfield designs
 
-Features that need a proper design before any code ([why](../README.md#greenfield-or-brownfield)), roughly in order.
-These are stubs: each says what the feature is, and none has been designed. The owner designs them, or asks for it.
+Designs in progress for features that need one before any code ([why](../README.md#greenfield-or-brownfield)). The
+features themselves are the [`greenfield`](https://github.com/kswiorek/YapYap/issues?q=is%3Aopen%20label%3Agreenfield) issues. None has a design yet.
 
-| Feature                                        | When                                                        |
-|------------------------------------------------|-------------------------------------------------------------|
-| [Edit and delete](edit-delete.md)              | next, in a version after 0.4.1 once that is tested for reliability |
-| [Message storage](message-storage.md)          | after edit and delete                                       |
-| [Self room](self-room.md)                      | open                                                        |
-| [Custom emoji and stickers](custom-emoji.md)   | open                                                        |
-| [iOS](ios.md)                                  | open; can run alongside the others                          |
-| [Multiple networks](multiple-networks.md)      | last: around the full release or after it, once the app is perfectly usable |
-
-A stub grows into a design here. Once the owner approves it, it gets a plan and is built; then the design becomes a
-module doc, the plan moves to [`history/`](../history/README.md) and the row goes.
+1. The issue says what the feature is. On the [board](https://github.com/users/kswiorek/projects/2) it moves to Designing.
+2. The design is written here as `<feature>.md`, over as many rounds as it takes, and linked from the issue.
+3. Once the owner approves it, the issue moves to Approved and the steps to build it become its sub-issues.
+4. When it is built, the design moves to [`modules/`](../README.md#module-docs) as the module's doc.

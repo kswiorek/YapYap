@@ -20,13 +20,13 @@ Coding standards, conventions, and best practices organized by domain.
 
 Located in `.maister/docs/project/`
 
-These four documents describe YapYap as it is; read the ones relevant to your task. How each module works, and what is
-left to build, is in `docs/`: start at `docs/README.md`.
+These four documents describe YapYap as it is; read the ones relevant to your task. How each module works is in
+`docs/` (start at `docs/README.md`); what is left to build is in the GitHub issues.
 
 - **Module docs** (`docs/guide.md` and `docs/modules/`): the design, how it was built, known issues.
-- **`docs/greenfield/`**: features that need an approved design before any code. Don't implement one that has none.
-- **`docs/brownfield/`**: work that fits what exists; a table row is enough to start.
-- **`docs/parked/`**: ideas not planned, with the reason.
+- **GitHub issues** (`gh issue list -R kswiorek/YapYap`): everything left to build. `greenfield` needs an approved design
+  in `docs/greenfield/` before any code: don't implement one that has none. `brownfield` and `bug` can be started from
+  the issue. `check` needs a real device or a test run. `parked` ideas are closed with the reason.
 - **`docs/history/`**: finished plans, reviews and early planning. Never a description of the current code.
 
 ### Vision (`project/vision.md`)
@@ -36,7 +36,7 @@ the state of each platform, the goals and how the project evolved.
 
 ### Roadmap (`project/roadmap.md`)
 
-A pointer: what is next lives in `docs/greenfield/` and `docs/brownfield/`, not in a list of its own.
+A pointer: what is next lives in the GitHub issues and their board, not in a list of its own.
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -214,7 +214,7 @@ before commit, unused code is debt.
 
 guide.md is the rules-of-the-code (code/doc disagreement is a bug), same-change rule for doc updates,
 envelope-redesign.md and file/design.md as designs of record for envelope and files, where docs live (module docs,
-greenfield, brownfield, parked, history), check the §8 not-done list before assuming a surface exists, AI assistants ground in .maister docs and run maister workflows via the skill tool.
+greenfield designs, history; unfinished work in GitHub issues), check the §8 not-done list before assuming a surface exists, AI assistants ground in .maister docs and run maister workflows via the skill tool.
 
 #### Design Constraints (`standards/global/design-constraints.md`)
 
