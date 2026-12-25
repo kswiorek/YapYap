@@ -351,6 +351,9 @@ internal class DefaultWebRtcBackend(
 
     override fun hasSession(target: PeerId): Boolean = sessions.value[target]?.envelopeIsOpen() == true
 
+    override fun isInDoubt(target: PeerId): Boolean =
+        sessions.value[target]?.let { it.envelopeIsOpen() && !it.isConnected() } == true
+
     override fun isCurrent(signal: WebRtcSignal): Boolean =
         signal.kind == WebRtcSignalKind.REFUSAL ||
             sessions.value[signal.target]?.let { it.localId == signal.sourceSession && !it.disposed.value } == true
@@ -1543,7 +1546,9 @@ internal class DefaultWebRtcBackend(
          * connected peer connection, and not in an ICE restart.
          */
         fun canCarrySignals(): Boolean =
-            envelopeIsOpen() && !iceRestarting && peerConnection.state.value == WebRtc.ConnectionState.CONNECTED
+            envelopeIsOpen() && !iceRestarting && isConnected()
+
+        fun isConnected(): Boolean = peerConnection.state.value == WebRtc.ConnectionState.CONNECTED
 
         fun track(rtc: WebRtcDataChannel, label: String): Tracked =
             Tracked(rtc, label).also { tracked -> known.update { it + (rtc to tracked) } }

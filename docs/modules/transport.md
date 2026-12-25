@@ -16,8 +16,10 @@ kept open in the background, and sends only use connections that are already ope
   re-keyed by device id in `TorPeerSessions`, which owns the endpoint bindings (resolved from the routes
   table, or proven by authenticated traffic) and is also where sends resolve a device's endpoint. Transport choice
   (`OutboundPolicy`)
-  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor); each retry takes the next open one in turn, since a dead link can
-  look open for minutes. With no link, outbox
+  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor). A link in doubt
+  (`SessionTransport.isInDoubt`: WebRTC lost its connection, which shows 5–7 s after the peer is gone and some 15 s
+  before the session fails) is passed over while another is open. Among the rest each retry takes the next one in turn,
+  since nothing confirmed what the last one was given. With no link, outbox
   entries wait (deferred without counting an attempt) and relay deposits plus the pull path cover delivery;
   system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries, also one
   that replaces a link still looking open (`SessionStatus.connection`; the peer started again without a goodbye).

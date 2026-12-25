@@ -542,7 +542,7 @@ internal class OutboxProcessor(
         val envelope = entry.envelope
         val outbound = transportPolicy.resolve(
             target = envelope.target,
-            links = ctx.peerLinks.linksOf(envelope.target),
+            links = ctx.peerLinks.linksToSendOn(envelope.target),
             retries = entry.attempts,
         )
         val transport = outbound.transport

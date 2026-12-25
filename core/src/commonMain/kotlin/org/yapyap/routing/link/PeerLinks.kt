@@ -34,6 +34,12 @@ internal class PeerLinks(
     fun linksOf(peer: PeerId): Set<RouterTransport> =
         transports.filterTo(mutableMapOf()) { (_, sessions) -> sessions.hasSession(peer) }.keys
 
+    /** The links to send to [peer] on: those not in doubt, or every usable one when all are. */
+    fun linksToSendOn(peer: PeerId): Set<RouterTransport> {
+        val links = linksOf(peer)
+        return links.filterNotTo(mutableSetOf()) { sessions(it).isInDoubt(peer) }.ifEmpty { links }
+    }
+
     /** Whether a link to any peer is usable. */
     val linked: Flow<Boolean> = combine(transports.values.map { it.sessionStates }) { perTransport ->
         perTransport.any { states -> states.values.any { it.phase == SessionPhase.CONNECTED } }
