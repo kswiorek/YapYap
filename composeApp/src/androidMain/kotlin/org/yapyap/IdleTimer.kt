@@ -12,9 +12,15 @@ import kotlin.time.TimeSource
  *
  * @property idle without traffic a user would miss, counted from the first link.
  * @property giveUp without a link, or without such traffic while something still holds the node open.
+ * @property settle without a further packet before a push wake's messages count as in, and its foreground service ends.
  */
-data class IdleTimes(val idle: Duration = 30.seconds, val giveUp: Duration = 3.minutes) {
+data class IdleTimes(
+    val idle: Duration = 30.seconds,
+    val giveUp: Duration = 3.minutes,
+    val settle: Duration = 2.seconds,
+) {
     init {
+        require(settle >= Duration.ZERO) { "settle must be >= 0" }
         require(idle > Duration.ZERO) { "idle must be > 0" }
         require(giveUp >= idle) { "giveUp must be at least idle" }
     }

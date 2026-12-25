@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -40,7 +41,9 @@ import kotlin.time.TimeSource
  *   app leaves the screen is a worker's too ([LingerWorker]). The node stops when the last run ends while the app is
  *   off screen. A call runs [NodeService] and holds the node until it ends; the node then goes on as after the app
  *   leaves the screen.
- * - **Push:** as periodic, and a push wake ([onPushWake]) starts a run ([PushWakeWorker]) too.
+ * - **Push:** as periodic, and a push wake ([onPushWake]) starts a run ([PushWakeWorker]) too. [NodeService] runs
+ *   until its messages are in, since some phones freeze an app that has only a job seconds after the push, before Tor
+ *   connects.
  *
  * In every mode [NodeService] follows the call itself, recording through it. When the push gateway's Firebase project
  * changed ([restartPending]), the process ends once the node has stopped with nothing else to do, since Firebase
@@ -74,6 +77,12 @@ class BackgroundRunner(
 
     /** A [PushWakeWorker] was asked for and hasn't started. Under [lock]. */
     private var wakeAsked = false
+
+    /** A push wake wants [NodeService]: its messages are not in, and neither is its run over nor its worker overdue. Under [lock]. */
+    private var wakeWantsService = false
+
+    /** Counted up each time a wake starts [NodeService], so that what an earlier one waited for doesn't end it. Changed under [lock]. */
+    private val serviceWakes = MutableStateFlow(0)
 
     private val mode: BackgroundMode get() = prefs.value.notifications.background
 
@@ -116,11 +125,56 @@ class BackgroundRunner(
         node.setWokenByPush(true)
         synchronized(lock) {
             restarts.value++
+            serviceForWake()
             if (wakeRuns.count > 0) return PushWakeHandling.EXTENDED
             wakeAsked = true
             platform.scheduleWake()
+            stopServiceIfWorkerIsOverdue(serviceWakes.value)
         }
         return PushWakeHandling.SCHEDULED
+    }
+
+    /** Now, while the push still lets the app start a service from the background. Under [lock]. */
+    private fun serviceForWake() {
+        wakeWantsService = true
+        serviceWakes.value++
+        platform.startNodeService()
+    }
+
+    /** Ends the service of [wake], unless another wake wants it since. */
+    private fun endServiceFor(wake: Int) {
+        synchronized(lock) {
+            if (serviceWakes.value != wake) return
+            wakeWantsService = false
+            stopServiceUnlessWanted()
+        }
+    }
+
+    /**
+     * Ends each wake's service once something came after it, nothing more is on its way and nothing rings; the run goes
+     * on without it until the node is idle. Runs until cancelled.
+     */
+    private suspend fun endServiceOnceFetched() {
+        serviceWakes.collectLatest { wake ->
+            val before = node.activity.first().lastPacketAt
+            combine(node.activity, ringing) { now, call ->
+                val packetAt = now.lastPacketAt.takeIf { it != before }
+                packetAt?.takeUnless { now.syncing || now.delivering || call != null }
+            }.distinctUntilChanged().mapLatest { packetAt ->
+                if (packetAt != null) delay(times.settle)
+                packetAt != null
+            }.first { it }
+            endServiceFor(wake)
+        }
+    }
+
+    /** A worker that waits long, for a network or for quota, doesn't keep the service meanwhile. */
+    private fun stopServiceIfWorkerIsOverdue(wake: Int) {
+        scope.launch {
+            delay(times.giveUp)
+            // The worker counts as another wake once it runs.
+            endServiceFor(wake)
+        }
     }
 
     /** The node runs on after this wake's run, so the wake is taken back when a run of its own would have ended. */
@@ -145,10 +199,23 @@ class BackgroundRunner(
      * WorkManager starts late (it waited for a network) or again (it was stopped, or the process died) still syncs.
      */
     suspend fun wakeRun() {
-        synchronized(lock) { wakeAsked = false }
-        countedRun(wakeRuns) {
-            // Said again: this may be a new process, or a node that stopped since the wake.
-            node.startIfStopped(wokenByPush = true)
+        synchronized(lock) {
+            wakeAsked = false
+            // Again: this may be a new process, or a worker that came late.
+            serviceForWake()
+        }
+        try {
+            coroutineScope {
+                val fetching = launch { endServiceOnceFetched() }
+                countedRun(wakeRuns) {
+                    // Said again: this may be a new process, or a node that stopped since the wake.
+                    node.startIfStopped(wokenByPush = true)
+                }
+                fetching.cancel()
+            }
+        } finally {
+            synchronized(lock) { if (!wakeAsked && wakeRuns.count == 0) wakeWantsService = false }
+            stopServiceUnlessWanted()
         }
     }
 
@@ -194,8 +261,9 @@ class BackgroundRunner(
         }
     }
 
-    /** Whether [NodeService] has something to run for: the always-on mode, or a call. */
-    fun serviceWanted(): Boolean = mode == BackgroundMode.ALWAYS_ON || calls.value != null
+    /** Whether [NodeService] has something to run for: the always-on mode, a call, or a push wake whose messages are not in. */
+    fun serviceWanted(): Boolean =
+        mode == BackgroundMode.ALWAYS_ON || calls.value != null || synchronized(lock) { wakeWantsService }
 
     /** Whether Android should start [NodeService] again after the process dies: only in the always-on mode. */
     fun serviceSticky(): Boolean = mode == BackgroundMode.ALWAYS_ON
@@ -258,8 +326,9 @@ class BackgroundRunner(
         }
     }
 
+    /** Under the lock, so that it never stops the service a push wake just started. */
     private fun stopServiceUnlessWanted() {
-        if (!serviceWanted()) platform.stopNodeService()
+        synchronized(lock) { if (!serviceWanted()) platform.stopNodeService() }
     }
 
     private fun lingerFromNow() {

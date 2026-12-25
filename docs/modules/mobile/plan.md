@@ -229,7 +229,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   battery-optimization exemption through `PermissionRequests` queue.
 - `YapSession` owns one `MessageNotifier` and one `CallNotifier` per running node. `BackgroundRunner` implements:
   - **Push** (default for a new install since push P7; a saved file keeps its mode): periodic, plus push wakes. A
-    wake runs an expedited `PushWakeWorker` (network constraint, no notification) until the node is idle. Only this mode
+    wake runs an expedited `PushWakeWorker` (network constraint), with `NodeService` beside it, until the node is idle. Only this mode
     registers for push (`UiPreferences.activePush()`).
   - **Periodic:** no resident node service; unique `PeriodicWorkRequest` (15 min, network constraint) + `SyncWorker`
     and `LingerWorker` (after app pauses), each until the node is idle (`IdleTimer`: 30 s without real traffic, 3 min
