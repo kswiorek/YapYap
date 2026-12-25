@@ -1,10 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -27,8 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,11 +43,11 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.streamResolutionLabel
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.prefs.StreamFrameRate
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.session.runGuarded
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.media.AudioApp
@@ -222,21 +215,11 @@ private fun AudioFromSection(apps: List<AudioApp>?, selected: AudioAppId?, onSel
 private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boolean, onChange: (StreamQuality) -> Unit) {
     val colors = yapColors
     var expanded by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     val heavy = quality.frameRate == StreamFrameRate.FPS_60 || quality.resolution == StreamResolution.SOURCE
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
         Row(
             Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(if (hovered) colors.modHover else Color.Transparent)
-                .hoverable(interaction)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = { expanded = !expanded },
-                )
+                .yapClickable(role = Role.Button) { expanded = !expanded }
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -287,20 +270,9 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
 @Composable
 private fun AudioAppRow(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = yapColors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(
-                when {
-                    selected -> colors.modActive
-                    hovered -> colors.modHover
-                    else -> Color.Transparent
-                },
-            )
-            .hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.RadioButton, onClick = onClick)
+            .yapClickable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -324,8 +296,6 @@ private fun AudioAppRow(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun PickerRow(device: MediaDevice, icon: ImageVector, onClick: () -> Unit) {
     val colors = yapColors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     val isScreen = device.kind == MediaDeviceKind.SCREEN
     val label = when {
         device.systemPicker && isScreen -> stringResource(Res.string.call_share_choose_screen)
@@ -336,10 +306,7 @@ private fun PickerRow(device: MediaDevice, icon: ImageVector, onClick: () -> Uni
     }
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(if (hovered) colors.modHover else Color.Transparent)
-            .hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .yapClickable(role = Role.Button, onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

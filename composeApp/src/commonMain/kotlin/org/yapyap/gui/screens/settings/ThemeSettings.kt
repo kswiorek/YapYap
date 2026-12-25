@@ -2,7 +2,6 @@ package org.yapyap.gui.screens.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapColourPicker
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.prefs.AppearancePrefs
 import org.yapyap.gui.prefs.ThemeMode
@@ -157,7 +157,7 @@ private fun ThemeSwatch(name: String, palette: YapColors, selected: Boolean, onC
     val colors = yapColors
     val shape = RoundedCornerShape(YapRadius.sm)
     Column(
-        Modifier.width(SWATCH_WIDTH).selectable(selected, role = Role.RadioButton, onClick = onClick),
+        Modifier.width(SWATCH_WIDTH).clip(shape).selectable(selected, role = Role.RadioButton, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
@@ -255,9 +255,8 @@ private fun PaletteEditor(
 private fun ColourRow(name: String, colour: Color, selected: Boolean, onClick: () -> Unit) {
     val colors = yapColors
     Row(
-        Modifier.fillMaxWidth().yapTouchTarget().clip(RoundedCornerShape(YapRadius.sm))
-            .background(if (selected) colors.modActive else Color.Transparent)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+        Modifier.fillMaxWidth().yapTouchTarget()
+            .yapClickable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

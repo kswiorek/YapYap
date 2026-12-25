@@ -81,7 +81,7 @@ internal fun MessageFrame(
 
             MessageDisplay.COMPACT -> {
                 DisableSelection {
-                    Box(Modifier.width(GUTTER)) {
+                    Box(Modifier.width(GUTTER).padding(start = 4.dp)) {
                         YapTooltip(groupStampText(item.timestamp, context.timestamps24h)) {
                             GutterTime(item.timestamp, context.timestamps24h)
                         }

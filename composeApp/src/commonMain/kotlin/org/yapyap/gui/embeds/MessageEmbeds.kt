@@ -1,6 +1,5 @@
 package org.yapyap.gui.embeds
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -16,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.prefs.EmbedPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.theme.yapColors
@@ -92,7 +93,7 @@ fun MessageEmbeds(messageId: MessageId, text: String, modifier: Modifier = Modif
             BasicText(
                 stringResource(Res.string.embed_more, selection.hiddenCount),
                 style = yapType.bodySmMedium.copy(color = yapColors.textBrand),
-                modifier = Modifier.clickable { expanded = true }.padding(vertical = 4.dp),
+                modifier = Modifier.yapClickable(YapLinkShape) { expanded = true }.padding(vertical = 4.dp),
             )
         }
     }

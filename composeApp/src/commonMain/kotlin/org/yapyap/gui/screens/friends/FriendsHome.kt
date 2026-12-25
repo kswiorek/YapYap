@@ -61,6 +61,7 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTab
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.screens.shell.AccountActions
@@ -404,17 +405,13 @@ private fun Person(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val online = account.availability.label == AvailabilityLabel.ONLINE
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     AccountMenuArea(account.accountId) {
         // The hover highlight is a rounded card around the row's content, like the room list's rows.
         PersonRow(
             account.accountId,
             account.displayName,
             modifier = Modifier.heightIn(min = TOUCH_TARGET)
-                .clip(RoundedCornerShape(YapRadius.md))
-                .background(if (hovered) yapColors.modHover else Color.Transparent)
-                .clickable(interactionSource = interaction, indication = null) { onProfile(account.accountId) }
+                .yapClickable(RoundedCornerShape(YapRadius.md)) { onProfile(account.accountId) }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             avatarSize = 36.dp,
             subtitle = subtitle ?: AccountText.availability(account.availability.label),

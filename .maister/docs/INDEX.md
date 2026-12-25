@@ -269,7 +269,7 @@ Single responsibility, reusability, composability, clear interface, encapsulatio
 minimal props, documentation, Yap-prefixed design system with variant enums (YapButton/YapTheme/yapColors; variants as
 small enums, not boolean flags), back through BackPressHandler (Android's back and the desktop's unconsumed Esc; the
 last composed, enabled handler wins; ScrimOverlay registers one), covering layers swallow taps (the empty-clickable
-idiom), action menus built once as ContextMenuItem lists: a YapContextMenu popup for a pointer, a YapActionList sheet
+idiom), hover, pressed and selected highlights through `yapClickable` (never square corners), action menus built once as ContextMenuItem lists: a YapContextMenu popup for a pointer, a YapActionList sheet
 through the shell's LocalOpenSheet for touch.
 
 #### State (`standards/frontend/state.md`)

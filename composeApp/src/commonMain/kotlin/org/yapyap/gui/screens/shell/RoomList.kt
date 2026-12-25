@@ -2,7 +2,6 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
@@ -130,8 +130,6 @@ fun RoomList(
     val colors = yapColors
     val compact = LocalWidthClass.current == WidthClass.Compact
     val other = viewText(view)
-    val findInteraction = remember { MutableInteractionSource() }
-    val findHovered by findInteraction.collectIsHoveredAsState()
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
         modifier.fillMaxSize().background(colors.bgApp),
@@ -142,10 +140,7 @@ fun RoomList(
                 .fillMaxWidth()
                 .height(if (compact) COMPACT_FIND_HEIGHT else FIND_HEIGHT)
                 .padding(8.dp)
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(if (findHovered) colors.modHover else colors.modSubtle)
-                .hoverable(findInteraction)
-                .clickable(role = Role.Button) { onFind() },
+                .yapClickable(role = Role.Button, resting = colors.modSubtle) { onFind() },
             contentAlignment = Alignment.Center,
         ) {
             BasicText(

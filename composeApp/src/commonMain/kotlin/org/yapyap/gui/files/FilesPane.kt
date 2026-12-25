@@ -1,7 +1,6 @@
 package org.yapyap.gui.files
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +45,8 @@ import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.mediaKind
 import org.yapyap.gui.screens.settings.SettingsDialog
@@ -284,7 +285,9 @@ private fun StoredFileRow(
                 BasicText(
                     originLine,
                     style = yapType.bodyXs.copy(color = if (onOpenOrigin != null) colors.textLink else colors.textMuted),
-                    modifier = if (onOpenOrigin != null) Modifier.clickable(onClick = onOpenOrigin) else Modifier,
+                    modifier = if (onOpenOrigin == null) Modifier else {
+                        Modifier.yapClickable(YapLinkShape, onClick = onOpenOrigin)
+                    },
                 )
                 stateText(state)?.let {
                     BasicText(it, style = yapType.bodyXs.copy(color = colors.textSubtle))

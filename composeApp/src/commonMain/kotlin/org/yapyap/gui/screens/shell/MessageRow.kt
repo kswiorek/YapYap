@@ -70,6 +70,7 @@ import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapRowShape
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.onTouchLongPress
 import org.yapyap.gui.composer.EmojiPicker
@@ -244,9 +245,14 @@ internal fun MessageRow(
 
     Box(
         Modifier.fillMaxWidth().heightIn(min = 28.dp)
-            .background(background)
+            .background(background, YapRowShape)
             .hoverable(hover)
-            .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
+            .then(
+                if (surface != MessageSurface.Search) Modifier else {
+                    // The row's own background is its highlight.
+                    Modifier.clickable(interactionSource = null, indication = null) { callbacks.onOpen(item) }
+                },
+            )
             .onSizeChanged { width = it.width }
             .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
             .then(if (touchInput()) Modifier.onTouchLongPress(
