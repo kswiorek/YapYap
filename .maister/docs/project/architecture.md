@@ -165,8 +165,8 @@ no content and only boots a sleeping phone to pull, so a lost wake is made up by
 
 - **Tor network** (embedded kmp-tor) — default transport for all traffic incl. WebRTC signaling
 - **WebRTC** (ktor-client-webrtc; webrtc-java on the JVM) — low-latency messaging and large file transfers
-- **OS keyring** (java-keyring on the desktop; on Android an AES-256-GCM key in AndroidKeyStore sealing each entry) —
-  DB master key and key store
+- **OS keyring** (java-keyring on Linux and Windows; one Keychain item for all keys on macOS; on Android an AES-256-GCM
+  key in AndroidKeyStore sealing each entry) — DB master key and key store
 - **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
   encrypted at-rest storage
 - **Push services** (optional, `docs/modules/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push

@@ -6,6 +6,15 @@ import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.crypto.store.keyringServiceName
 import org.yapyap.crypto.store.validateKeyringNamespace
 
+/** This desktop's keyring, its entries under [keyringNamespace] when that is set. */
+internal fun desktopKeyringSessionFactory(keyringNamespace: String? = null): KeyringSessionFactory =
+    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+        MacKeychainKeyringSessionFactory(keyringNamespace)
+    } else {
+        JavaKeyringSessionFactory(keyringNamespace)
+    }
+
+/** The keyring of Linux (Secret Service) and Windows (Credential Manager), one entry per secret. */
 internal class JavaKeyringSessionFactory(
     private val keyringNamespace: String? = null,
 ) : KeyringSessionFactory {

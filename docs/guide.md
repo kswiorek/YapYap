@@ -485,6 +485,8 @@ desktop of the account says its user is active.
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
   them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`; one a
   relay does by itself also keeps the owner's `userSettings.toml` and `services.toml`.
+- On macOS all keys share one Keychain item (`MacKeychainKeyringSessionFactory`): an ad-hoc signed build is a new app to
+  macOS, which asks the user about every item again after each update.
 - The database is encrypted with the keyring-held master key.
 - A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
   also outside the data directory: whoever has the whole disk has its keys.

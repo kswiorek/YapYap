@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
-import org.yapyap.crypto.JavaKeyringSessionFactory
+import org.yapyap.crypto.desktopKeyringSessionFactory
 import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.wiring.LoopbackTransport
 import org.yapyap.wiring.OrchestratorFactory
@@ -58,7 +58,7 @@ class OrchestratorLoopbackBootTest {
             println("STATE TIMELINE:\n" + timeline.joinToString("\n"))
             watcher.cancel()
             runCatching { orch.stop() }
-            runCatching { DefaultKeyStore(JavaKeyringSessionFactory(ns)).deleteAll() }
+            runCatching { DefaultKeyStore(desktopKeyringSessionFactory(ns)).deleteAll() }
             runCatching { deleteRecursively(dir) }
         }
     }

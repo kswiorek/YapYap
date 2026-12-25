@@ -1,7 +1,7 @@
 package org.yapyap.crypto.store
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.JavaKeyringSessionFactory
+import org.yapyap.crypto.desktopKeyringSessionFactory
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.protocol.identity.SignedPreKeyId
 import java.util.*
@@ -11,7 +11,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertNull
 
 /**
- * Exercises [org.yapyap.crypto.store.DefaultKeyStore] with [JavaKeyringSessionFactory] against the host OS credential store
+ * Exercises [org.yapyap.crypto.store.DefaultKeyStore] with [desktopKeyringSessionFactory] against the host OS credential store
  * (Windows Credential Manager, macOS Keychain, Freedesktop Secret Service, …).
  *
  * Opt-in: `./gradlew :composeApp:jvmTest -PintegrationTests=true`
@@ -33,7 +33,7 @@ class DefaultKeyStoreJavaKeyringIntegrationTest {
         val keyRef = KeySlot.SignedPreKeyPrivate(SignedPreKeyId("integration-${UUID.randomUUID()}"))
         val activeStore = DefaultKeyStore(
             serviceName = "yapyap.it.keyring.${UUID.randomUUID()}",
-            sessionFactory = JavaKeyringSessionFactory(),
+            sessionFactory = desktopKeyringSessionFactory(),
         )
         store = activeStore
         ref = keyRef

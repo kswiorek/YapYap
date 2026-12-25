@@ -24,9 +24,9 @@
 # java-keyring picks its platform backend by reflectively constructing KeyringStorageType's class object.
 -keep class com.github.javakeyring.** { *; }
 
-# On macOS java-keyring's backend calls the jkeychain JNI library (osxkeychain.so), which binds
-# pt.davidafsilva.apple.OSXKeychain's native methods by class and method name. Without this rule the JNI
-# binding fails and the modern Keychain backend is unavailable (java-keyring falls back or setup fails).
+# On macOS the keyring (MacKeychainKeyringSessionFactory) calls the jkeychain JNI library (osxkeychain.so, brought in
+# by java-keyring), which binds pt.davidafsilva.apple.OSXKeychain's native methods by class and method name. Without
+# this rule the JNI binding fails and no key can be read or stored.
 -keep class pt.davidafsilva.apple.** { *; }
 
 # dbus-java discovers its unix-socket transport through ServiceLoader and reflects over DBusInterface proxies, their
