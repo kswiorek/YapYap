@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -40,9 +41,27 @@ import yapyap.composeapp.generated.resources.time_pm
 import kotlin.time.Instant
 
 private val GUTTER = 56.dp
+private val AVATAR = 40.dp
+
+/** The space around the avatar inside its row's highlight: the same on the left, above and, for one line, below. */
+private val AVATAR_INSET = (GUTTER - AVATAR) / 2
+
+/**
+ * Above and below the name and text of a message with an avatar. With one line of text, 47 dp with the space markdown
+ * keeps around a block, the highlight comes out as tall as the avatar and an inset on both sides.
+ */
+private val HEADER_TOP = 5.dp
+private val HEADER_BOTTOM = 4.dp
 
 /** The most of a compact line the author's name takes, so the text beside it keeps its room on a phone. */
 private val COMPACT_NAME_MAX = 120.dp
+
+/** The space inside a message's highlight, above and below its content. */
+internal fun messagePadding(showHeader: Boolean, display: MessageDisplay): PaddingValues = when {
+    display == MessageDisplay.COZY && showHeader -> PaddingValues(top = HEADER_TOP, bottom = HEADER_BOTTOM)
+    showHeader -> PaddingValues(top = 2.dp, bottom = 1.dp)
+    else -> PaddingValues(vertical = 1.dp)
+}
 
 /**
  * Who wrote [item] and when, around its [body]. Cozy: an avatar in the gutter and a header line on the first message of
@@ -100,8 +119,8 @@ internal fun MessageFrame(
 private fun AuthorAvatar(accountId: AccountId, name: String, context: MessageContext) {
     val online = context.availability[accountId]?.let { it == AvailabilityLabel.ONLINE }
     AccountMenuArea(accountId) {
-        Box {
-            YapAvatar(accountId, name, size = 40.dp)
+        Box(Modifier.padding(top = AVATAR_INSET - HEADER_TOP)) {
+            YapAvatar(accountId, name, size = AVATAR)
             StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
         }
     }

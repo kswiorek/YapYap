@@ -265,7 +265,7 @@ internal fun MessageRow(
     ) {
         // The text and the attachments record what a touch press lands on, for the long-press sheet.
         CompositionLocalProvider(LocalPressedTarget provides pressed) {
-            Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
+            Column(Modifier.fillMaxWidth().padding(messagePadding(showHeader, context.display))) {
                 item.replyTo?.let { quoted ->
                     DisableSelection {
                         ReplyPreview(

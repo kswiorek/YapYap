@@ -16,7 +16,7 @@ internal fun UnreadableRow(
     context: MessageContext,
     callbacks: MessageCallbacks,
 ) {
-    Box(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
+    Box(Modifier.fillMaxWidth().padding(messagePadding(showHeader, context.display))) {
         MessageFrame(item, showHeader, active = false, context, callbacks) {
             MessageBody(
                 item, context.names, callbacks.onRoomRef, callbacks.onError,

@@ -42,13 +42,13 @@ values*, not fixed widths.
 Vertical rhythm of a message (cozy layout, the default):
 
 ```
-row padding      2px  top/bottom
-left gutter     72px  (16 edge + 40 avatar + 16 gap)
-right padding   24px
-avatar          40px, aligned to the top of the first line
-name line       16px medium + 12px timestamp, baseline aligned
-body            16px / 20px line-height
-row gap between groups  16px
+highlight        8px around the avatar on the left and above, and below too with one line of text
+left gutter      56px (8 + 40 avatar + 8), inside the highlight
+right padding    24px
+avatar           40px, centred on the name and the first line of text
+name line        16px medium + 12px timestamp, centred on each other
+body             16px / 20px line-height
+row gap between groups  2px between highlights
 ```
 
 Compact layout (Settings → Appearance → Chat message display): every message is one line of its time (in the 56 px

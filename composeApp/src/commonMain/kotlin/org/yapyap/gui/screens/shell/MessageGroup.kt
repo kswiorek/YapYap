@@ -96,11 +96,7 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
         )
         return
     }
-    val space = when (context.display) {
-        MessageDisplay.COZY -> 8.dp
-        MessageDisplay.COMPACT -> 2.dp
-    }
-    Column(Modifier.fillMaxWidth().padding(top = space)) {
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
         if (row.startsUnread) NewDivider()
         val messages = @Composable {
             Column {
