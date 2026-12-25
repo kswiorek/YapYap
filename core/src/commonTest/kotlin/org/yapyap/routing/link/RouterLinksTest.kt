@@ -27,7 +27,6 @@ import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.tor.TorLinkId
-import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,8 +105,8 @@ class RouterLinksTest {
         }
     }
 
-    /** How often lookups are refreshed once an open to [remotePeer] failed for [reason]. */
-    private fun refreshesAfterFailedOpen(reason: String, online: Boolean): Int = runBlocking {
+    /** How often lookups are refreshed once an open to [remotePeer] failed. */
+    private fun refreshesAfterFailedOpen(lookupMayBeStale: Boolean, online: Boolean): Int = runBlocking {
         val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
         tor.unlinkedEndpoints += remoteTor
         val router = router(tor)
@@ -121,7 +120,7 @@ class RouterLinksTest {
             // An open counts as failed only once it was seen under way.
             tor.setSessionState(remoteTor, SessionPhase.NEGOTIATING)
             delay(100.milliseconds)
-            tor.setSessionState(remoteTor, SessionPhase.FAILED, reason)
+            tor.setSessionState(remoteTor, SessionPhase.FAILED, "dial failed", lookupMayBeStale = lookupMayBeStale)
             withTimeoutOrNull(500.milliseconds) { while (tor.refreshOnionLookupsCalls == 0) yield() }
             tor.refreshOnionLookupsCalls
         } finally {
@@ -131,14 +130,13 @@ class RouterLinksTest {
 
     @Test
     fun failedOpen_toAnOnlinePeer_refreshesTheLookup() {
-        assertEquals(1, refreshesAfterFailedOpen(TorSessionState.REASON_ONION_NOT_FOUND, online = true))
-        assertEquals(1, refreshesAfterFailedOpen(TorSessionState.REASON_DIAL_TIMED_OUT, online = true))
+        assertEquals(1, refreshesAfterFailedOpen(lookupMayBeStale = true, online = true))
     }
 
     @Test
     fun failedOpen_toAPeerNotKnownOnline_orForAnotherReason_keepsTheLookup() {
-        assertEquals(0, refreshesAfterFailedOpen(TorSessionState.REASON_DIAL_TIMED_OUT, online = false))
-        assertEquals(0, refreshesAfterFailedOpen("relay overloaded", online = true))
+        assertEquals(0, refreshesAfterFailedOpen(lookupMayBeStale = true, online = false))
+        assertEquals(0, refreshesAfterFailedOpen(lookupMayBeStale = false, online = true))
     }
 
     @Test

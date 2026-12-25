@@ -121,8 +121,9 @@ kept open in the background, and sends only use connections that are already ope
   fetches per onion (`DescriptorFetchTracker`) and ends a send attempt or self-probe stuck on one for
   `descriptorFetchStallTimeout` (20 s). SOCKS code 4 surfaces as `TorException.OnionNotFound`, a dial
   that ran out its budget as `DialTimedOut`: after a peer changes network Tor still tries the relays of its old
-  descriptor. When a Tor link open fails either way for a peer the availability registry says is online, the router
-  asks `TorTransport.refreshOnionLookups()` to drop the cached lookup and retries after `onionRefreshRetryDelay`.
+  descriptor. When a dial fails either way (`lookupMayBeStale`) for a peer the availability registry says is online, the
+  router's `StaleLookups` asks `TorTransport.refreshOnionLookups()` to drop the cached lookup and the dial is repeated
+  after `onionRefreshRetryDelay`. Once per sign of life from that peer: one that just vanished fails the same way.
   NEWNYM is global (it also discards warm circuits to every other peer), so refreshes requested from outside
   the backend's own recovery are throttled (`onionLookupRefreshMinInterval`, 30 s).
 

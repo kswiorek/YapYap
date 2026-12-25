@@ -19,6 +19,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
@@ -145,6 +146,7 @@ class OutboxConcurrencyTest {
                 config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
                 clock = clock,
             ),
+            staleLookups = StaleLookups(ctx, registry),
             relaySelection = NoRelaySelection,
         )
         if (startLoop) processor.runIn(backgroundScope)

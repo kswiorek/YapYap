@@ -26,6 +26,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
@@ -290,6 +291,7 @@ internal fun buildSyncRoutingStack(
         maxIdlePoll = MutableStateFlow(60.seconds),
         peerAvailabilityRegistry = availabilityRegistry,
         linkKeeper = torLinkKeeper,
+        staleLookups = StaleLookups(ctx, availabilityRegistry),
         relaySelection = NoRelaySelection,
     )
     val pushWakes = RecordingPushWakes()

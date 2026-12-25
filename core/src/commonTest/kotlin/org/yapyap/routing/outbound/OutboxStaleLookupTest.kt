@@ -14,6 +14,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
@@ -126,6 +127,7 @@ class OutboxStaleLookupTest {
                 config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
                 clock = clock,
             ),
+            staleLookups = StaleLookups(ctx, registry),
             relaySelection = NoRelaySelection,
         )
         return Setup(tor, outbox, processor, registry, clock)
@@ -156,21 +158,52 @@ class OutboxStaleLookupTest {
     }
 
     @Test
-    fun notFound_forOfflinePeer_waits_thenRefreshesWhenItComesOnline() = runBlocking {
-        var online = false
-        val s = setup(peerOnline = { online })
+    fun dialsKeepTimingOut_refreshesOncePerSignOfLife() = runBlocking {
+        val s = setup(peerOnline = { true })
+        suspend fun timeOut() {
+            s.enqueueDue()
+            s.tor.nextSendError = TransportException.TorException.DialTimedOut("peer.onion")
+            s.processor.processDue()
+        }
+
+        timeOut()
+        timeOut()
+        assertEquals(1, s.tor.refreshOnionLookupsCalls, "a peer that just vanished times out as well")
+        assertEquals(1, s.outbox.setDueForTargetCalls.size, "the second time the normal backoff stays")
+
+        s.clock.advanceBy(60.seconds)
+        s.registry.markReachable(remotePeer, s.clock.now())
+        timeOut()
+        assertEquals(2, s.tor.refreshOnionLookupsCalls)
+    }
+
+    @Test
+    fun notFound_forOfflinePeer_refreshesOnlyOnceItIsOnline() = runBlocking {
+        val s = setup(peerOnline = { false })
         s.enqueueDue()
         s.failNextWithNotFound()
-
         s.processor.processDue()
         assertEquals(0, s.tor.refreshOnionLookupsCalls, "offline peer: 'not found' is expected, nothing is stale")
         assertEquals(emptyList(), s.outbox.setDueForTargetCalls)
 
-        online = true
+        s.registry.markReachable(remotePeer, s.clock.now())
+        s.enqueueDue()
+        s.failNextWithNotFound()
+        s.processor.processDue()
+        assertEquals(1, s.tor.refreshOnionLookupsCalls)
+    }
+
+    @Test
+    fun peerComesOnlineAfterAFailedDial_keepsTheLookupsOfEverybody() = runBlocking {
+        val s = setup(peerOnline = { false })
+        s.enqueueDue()
+        s.failNextWithNotFound()
+        s.processor.processDue()
+
+        // It may well have dialed us: only a dial that fails again shows that the lookup is stale.
         s.registry.markReachable(remotePeer, s.clock.now())
         s.processor.onPeerOnline(remotePeer)
-        assertEquals(1, s.tor.refreshOnionLookupsCalls)
-        assertEquals(listOf(remotePeer to now), s.outbox.setDueForTargetCalls)
+        assertEquals(0, s.tor.refreshOnionLookupsCalls)
     }
 
     @Test
@@ -184,20 +217,6 @@ class OutboxStaleLookupTest {
 
         assertEquals(1, s.tor.refreshOnionLookupsCalls)
         assertEquals(emptyList(), s.outbox.setDueForTargetCalls)
-    }
-
-    @Test
-    fun successfulSend_forgetsTheMiss() = runBlocking {
-        val s = setup(peerOnline = { false })
-        s.enqueueDue()
-        s.failNextWithNotFound()
-        s.processor.processDue()
-
-        s.enqueueDue()
-        s.processor.processDue()
-        s.processor.onPeerOnline(remotePeer)
-
-        assertEquals(0, s.tor.refreshOnionLookupsCalls)
     }
 
     @Test

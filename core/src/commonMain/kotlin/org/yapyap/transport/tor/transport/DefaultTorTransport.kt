@@ -377,12 +377,7 @@ internal class DefaultTorTransport(
             throw e
         } catch (e: Exception) {
             link?.let { closeLink(it, "dial failed") }
-            val reason = when (e) {
-                is TransportException.TorException.OnionNotFound -> TorSessionState.REASON_ONION_NOT_FOUND
-                is TransportException.TorException.DialTimedOut -> TorSessionState.REASON_DIAL_TIMED_OUT
-                else -> e.message ?: e::class.simpleName ?: "dial failed"
-            }
-            markDialFailed(target, reason, e)
+            markDialFailed(target, e.message ?: e::class.simpleName ?: "dial failed", e)
         } finally {
             val self = currentCoroutineContext()[Job]
             synchronized(lock) { if (dialing[target] === self) dialing.remove(target) }
@@ -631,7 +626,10 @@ internal class DefaultTorTransport(
     private fun markDialFailed(target: TorEndpoint, reason: String, error: Exception) {
         synchronized(lock) {
             dialFailures[target] = error
-            if (sessionLinkLocked(target) == null) setStateLocked(target, SessionPhase.FAILED, reason)
+            if (sessionLinkLocked(target) == null) {
+                val lookupMayBeStale = (error as? TransportException.TorException)?.lookupMayBeStale == true
+                setStateLocked(target, SessionPhase.FAILED, reason, lookupMayBeStale = lookupMayBeStale)
+            }
         }
         AppLog.debug(
             component = LogComponent.TOR_TRANSPORT,
@@ -641,10 +639,18 @@ internal class DefaultTorTransport(
         )
     }
 
-    private fun setStateLocked(endpoint: TorEndpoint, phase: SessionPhase, reason: String?, link: TorLinkId? = null) {
+    private fun setStateLocked(
+        endpoint: TorEndpoint,
+        phase: SessionPhase,
+        reason: String?,
+        link: TorLinkId? = null,
+        lookupMayBeStale: Boolean = false,
+    ) {
         if (!started) return
         val current = _sessionStates.value[endpoint]
-        val state = TorSessionState(endpoint, phase, reason, connection = link?.value ?: current?.connection ?: 0)
+        val state = TorSessionState(
+            endpoint, phase, reason, connection = link?.value ?: current?.connection ?: 0, lookupMayBeStale,
+        )
         if (state != current) _sessionStates.value += endpoint to state
     }
 

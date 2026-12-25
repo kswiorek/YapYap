@@ -81,6 +81,7 @@ import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.port.SyncPayloadProvider
@@ -1562,6 +1563,7 @@ internal fun outboxProcessorUnderTest(
         maxIdlePoll = MutableStateFlow(routerConfig.retryLoopMaxIdlePoll),
         peerAvailabilityRegistry = peerAvailabilityRegistry,
         linkKeeper = linkKeeper,
+        staleLookups = StaleLookups(ctx, peerAvailabilityRegistry),
         relaySelection = relaySelection,
     )
 }
