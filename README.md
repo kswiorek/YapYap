@@ -62,6 +62,13 @@ To build the Android APKs yourself: `./gradlew :androidApp:assembleRelease -Pena
 SDK in `ANDROID_HOME`; they come out unsigned (`androidApp/build/outputs/apk/release/`) unless a release key is
 configured as below.
 
+### Trying a build without a release
+
+The `Installer - desktop` run configurations in IntelliJ build this machine's installer as the release workflow does
+(`tools/release/build-local.sh`): the `.rpm` on Linux, the `.dmg` on a Mac. The one that installs also puts it over the
+installed YapYap, which keeps its data (on a Mac it opens the `.dmg`). The version is picked for you: the beta after the
+newest release tag, or the tag's own on an unchanged tagged commit.
+
 ### Releasing
 
 1. Tag the commit `v<major>.<minor>.<patch>`, or `v<major>.<minor>.<patch>-beta<n>` for a beta, and push the tag. The
@@ -69,8 +76,8 @@ configured as below.
    follows from it. A beta is offered to nobody, and whoever installs it is offered the release of the same number
    ([docs/modules/updates.md](docs/modules/updates.md) §4.1). Any other tag fails the release.
 2. `desktop-release.yml` builds the desktop packages and `android-release.yml` the signed APKs; both attach them to
-   the tag's release. `appVersion` in `gradle.properties` is only for local builds and runs without a tag; keep it
-   near the latest release.
+   the tag's release. `appVersion` in `gradle.properties` is only for runs without a tag and builds that don't
+   go through `build-local.sh`; keep it near the latest release.
 3. The release's text is written by `tools/release/notes.sh`: up to ten commit subjects since the release before, and
    which file is for what (`tools/release/downloads.md`; change it with the packages). For a summary above them, tag
    with a message (`git tag -a`). A rerun writes the text again, over any edit made on GitHub.
