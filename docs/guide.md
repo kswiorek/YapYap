@@ -343,7 +343,7 @@ A wake is owed once a message could not be handed to the phone directly, unless 
 it (`outbox.push_wake`, so it survives a restart). It ends when the phone links. Until then the gateways that can reach
 the phone are asked in turn: one that declines, stays silent, or whose push brought no phone in time makes way for the
 next, and one whose push the service took is not asked again until something new is owed. While no gateway that reaches
-the phone is linked, the account shows in `Push.unwakeableAccounts`, and the GUI says so in its DM.
+the phone was linked for a minute, the account shows in `Push.unwakeableAccounts`, and the GUI says so in its DM.
 
 A desktop that confirms a message takes responsibility for it, so nobody wakes the account's phones for it. When its
 user is away, or leaves with the message unread, the desktop has the phones woken itself, by the user's "Notify my
@@ -555,7 +555,7 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The session
   lives in the `Application`, and messages raise notifications that open their room. The user picks the background mode:
   push (the default for a new install: periodic, and a push wake boots the node too, in an expedited WorkManager job
-  without a notification), periodic (off screen the node runs only until it is idle: 30 seconds without traffic a user
+  with the node service beside it), periodic (off screen the node runs only until it is idle: 30 seconds without traffic a user
   would miss, by the runtime's `activity`; WorkManager boots it again every 15 to 45 minutes) or always on (while the
   node is Running a foreground service, `specialUse`, keeps the process alive, also in Doze, and starts it again after a
   reboot or an update). Only the push mode registers for push. Phones don't relay for others unless their user turns it

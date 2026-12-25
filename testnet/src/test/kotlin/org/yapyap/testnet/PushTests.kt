@@ -105,7 +105,7 @@ class PushTests {
         bob.freeze()
         alice.send(BOB, "frozen")
 
-        // relayBackupAfter (30 s) makes the delivery doubtful, and the desktop then has pushDesktopAckWait (10 s).
+        // relayBackupAfter (10 s) makes the delivery doubtful, and the desktop then has pushDesktopAckWait (10 s).
         awaitPush(75.seconds)
         bob.restartFrozen()
     }
@@ -178,7 +178,8 @@ class PushTests {
         bob.close()
         inParallel({ aliceRelay.close() }, { bobRelay.close() })
         alice.send(BOB, "no provider")
-        await("Alice told that nobody can wake Bob", 1.minutes) { alice.command("unwakeable") == "bob" }
+        // unwakeableAfter (1 min) passes first.
+        await("Alice told that nobody can wake Bob", 2.minutes) { alice.command("unwakeable") == "bob" }
         assertEquals(pushesBefore, pushes.count(TOKEN))
 
         aliceRelay.start()
