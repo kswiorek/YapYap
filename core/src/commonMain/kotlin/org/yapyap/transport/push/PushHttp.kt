@@ -17,17 +17,11 @@ import kotlinx.serialization.json.JsonObject
 internal expect fun pushHttpClient(): HttpClient
 
 /**
- * [pushHttpClient] for WebPush endpoints, which are URLs that members supply: it connects to public addresses only
- * ([isPublicAddress]), checked on the address it really connects to, and follows no redirect. A request to any other
+ * [pushHttpClient] for the endpoints of [WebPushClient], which are URLs that members supply: it connects to public
+ * addresses only ([isPublicAddress]) and follows no redirect. A request to any other
  * address fails with [NonPublicAddressException].
  */
 internal expect fun webPushHttpClient(): HttpClient
-
-/**
- * [pushHttpClient] for trying out an endpoint of this device's own: it refuses what a forwarding device's
- * [webPushHttpClient] would, so an endpoint that passes here is one the others reach too.
- */
-internal expect fun ownEndpointHttpClient(): HttpClient
 
 /** The host has no address on the public internet ([isPublicAddress]), so nothing was connected to. */
 internal class NonPublicAddressException : IOException("the host has no public address")

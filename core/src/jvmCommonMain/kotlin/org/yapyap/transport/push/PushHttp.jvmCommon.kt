@@ -12,9 +12,8 @@ import javax.net.SocketFactory
 
 internal actual fun pushHttpClient(): HttpClient = HttpClient(OkHttp)
 
+/** Checks the address on the socket, so on the one it really connects to. */
 internal actual fun webPushHttpClient(): HttpClient = webPushHttpClient { isPublicAddress(it.address) }
-
-internal actual fun ownEndpointHttpClient(): HttpClient = webPushHttpClient()
 
 /** [webPushHttpClient] connecting to the addresses [mayConnect] allows. */
 internal fun webPushHttpClient(mayConnect: (InetAddress) -> Boolean): HttpClient = HttpClient(OkHttp) {

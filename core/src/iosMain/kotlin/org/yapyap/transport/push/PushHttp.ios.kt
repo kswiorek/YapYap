@@ -24,18 +24,12 @@ import platform.posix.getaddrinfo
 internal actual fun pushHttpClient(): HttpClient = HttpClient(Darwin)
 
 /**
- * Refuses every request: an iPhone forwards for nobody, and Darwin's client offers no check of the address it connects
- * to.
+ * Looks the host up before the request, since Darwin's client offers no check of the address it connects to. Darwin looks
+ * it up again to connect, so a hostile name server could answer that with a private address. That is accepted here: an
+ * iPhone forwards for others only if its user turns `forwardUnifiedPush` on, and the private host would still need a
+ * certificate for the endpoint's name.
  */
 internal actual fun webPushHttpClient(): HttpClient = HttpClient(Darwin) {
-    install(createClientPlugin("NoForwarding") { onRequest { _, _ -> throw NonPublicAddressException() } })
-}
-
-/**
- * Looks the host up before the request. Darwin looks it up again to connect, which is good enough for an endpoint the
- * user chose, but not for one a member supplies ([webPushHttpClient]).
- */
-internal actual fun ownEndpointHttpClient(): HttpClient = HttpClient(Darwin) {
     followRedirects = false
     install(
         createClientPlugin("PublicHostOnly") {

@@ -13,9 +13,9 @@ import org.yapyap.routing.router.PushGatewayStats
  * this device as a provider.
  *
  * A phone publishes where it is woken, never by whom: a Firebase project and its token there, or a UnifiedPush
- * endpoint. Any provider that can reach that pushes to it. A device becomes a provider for FCM through
- * [org.yapyap.orchestrator.runtime.hosting.HostingService]; forwarding UnifiedPush needs no setup, only the
- * `forwardUnifiedPush` setting.
+ * endpoint, or an endpoint that alerts its user. Any provider that can reach that pushes to it. A device becomes a
+ * provider for FCM through [org.yapyap.orchestrator.runtime.hosting.HostingService]; forwarding UnifiedPush needs no
+ * setup, only the `forwardUnifiedPush` setting.
  *
  * Every mutator checks before it writes and returns a refusal as a value; infrastructure failures throw. A call that
  * would publish what the chain already holds publishes nothing and returns `Published`.
@@ -62,10 +62,9 @@ public interface PushService {
     ): Outcome<GlobalEventRefusal>
 
     /**
-     * Have the UnifiedPush endpoint [endpointUrl] tell the user of this device about waiting messages, for a system that
-     * lets no push of ours wake YapYap. The endpoint shows a notification for any request posted to it and ignores the
-     * body and unknown query parameters. A trial notification is sent first; without one nothing is published. A wake
-     * for such a target ends once its push is accepted.
+     * Have [endpointUrl] tell the user of this device about waiting messages, for a system that lets no push of ours wake
+     * YapYap. The endpoint shows a notification for any request posted to it. A trial notification is sent first;
+     * without one nothing is published. A wake for such a target ends once its push is accepted.
      */
     public suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal>
 

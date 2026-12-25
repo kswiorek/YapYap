@@ -53,7 +53,7 @@ internal class DefaultPushGatewayService(
 
     private suspend fun serves(target: PushTarget): Boolean = when (target) {
         is PushTarget.Fcm -> ctx.localDeviceId in ctx.devices.getPushProviders(target)
-        is PushTarget.UnifiedPush -> ctx.routerConfig.value.forwardUnifiedPush
+        is PushTarget.UnifiedPush, is PushTarget.Alert -> ctx.routerConfig.value.forwardUnifiedPush
         is PushTarget.Unknown -> false
     }
 
@@ -85,6 +85,7 @@ internal class DefaultPushGatewayService(
             // Offered without a key: the services file can't be read since start, or the entry is about to be withdrawn.
             is PushTarget.Fcm -> credentials.fcmServiceAccount()?.let { fcm.sendWake(it, target, ttl) } ?: PushSendResult.AuthFailed
             is PushTarget.UnifiedPush -> webPush.sendWake(target, ttl)
+            is PushTarget.Alert -> webPush.sendAlert(target)
             is PushTarget.Unknown -> error("serves() refuses a target of an unknown kind")
         }
     }

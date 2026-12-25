@@ -102,7 +102,6 @@ import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.push.DefaultFcmClient
 import org.yapyap.transport.push.DefaultWebPushClient
-import org.yapyap.transport.push.ownEndpointHttpClient
 import org.yapyap.transport.push.pushHttpClient
 import org.yapyap.transport.push.webPushHttpClient
 import org.yapyap.transport.tor.backend.TorHealth
@@ -267,14 +266,14 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
-    // Push senders (docs/modules/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
+    // Push senders (docs/modules/mobile/push-notifications.md §2), closed on stop. Endpoints are URLs members supply, so
     // they get a client of their own, which connects to public addresses only.
     private val pushHttp = pushHttpClient()
     private val webPushHttp = webPushHttpClient()
     private val fcm = DefaultFcmClient(pushHttp, clock)
     private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
-    private val ownEndpointHttp = ownEndpointHttpClient()
-    private val alertEndpoints = DefaultAlertEndpoints(DefaultWebPushClient(ownEndpointHttp))
+    private val webPush = DefaultWebPushClient(webPushHttp)
+    private val alertEndpoints = DefaultAlertEndpoints(webPush)
 
     // What this device hosts for the network (docs/modules/headless/plan.md §9.2).
     private val hostedServices =
@@ -346,7 +345,7 @@ internal class NodeGraph(
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = filePullAttemptStore,
         fcm = fcm,
-        webPush = DefaultWebPushClient(webPushHttp),
+        webPush = webPush,
         pushGatewayCredentials = HostedPushGatewayCredentials(hostedServices),
     )
 
@@ -677,7 +676,6 @@ internal class NodeGraph(
             // After the router too, which has ended every push under way.
             pushHttp.close()
             webPushHttp.close()
-            ownEndpointHttp.close()
         }
     }
 }

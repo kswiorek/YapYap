@@ -45,4 +45,7 @@ public sealed interface LocalPushTargetView {
 
     /** [endpointHost] is the distributor's host, such as `ntfy.sh`; the path that addresses the device stays hidden. */
     public data class UnifiedPush(val endpointHost: String) : LocalPushTargetView
+
+    /** Not woken: the server at [endpointHost] tells the user that messages wait. */
+    public data class Alert(val endpointHost: String) : LocalPushTargetView
 }

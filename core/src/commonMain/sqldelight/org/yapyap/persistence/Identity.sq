@@ -60,9 +60,9 @@ CREATE TABLE signed_prekeys (
     FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
--- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token or the
--- WebPush endpoint, by `target_kind` (the PushTarget kind byte); `project_id` is set only for FCM, the WebPush keys
--- only for UnifiedPush.
+-- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token, the
+-- WebPush endpoint or the alert endpoint, by `target_kind` (the PushTarget kind byte); `project_id` is set only for
+-- FCM, the WebPush keys only for UnifiedPush.
 CREATE TABLE device_push_targets (
     device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
     target_kind INTEGER NOT NULL,

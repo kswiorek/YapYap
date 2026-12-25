@@ -107,9 +107,7 @@ internal class DefaultPushService(
 
     override suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal> {
         val target = try {
-            val marked = PushTarget.UnifiedPush.alertsOnlyEndpoint(endpointUrl)
-            // The committed target keeps its keys, so the same endpoint again publishes nothing.
-            committedTarget(marked) ?: alertEndpoints.targetFor(marked)
+            PushTarget.Alert(endpointUrl)
         } catch (_: IllegalArgumentException) {
             return Outcome.Refused(AlertTargetRefusal.InvalidEndpoint)
         }
@@ -124,11 +122,6 @@ internal class DefaultPushService(
             }
         }
     }
-
-    /** This device's committed UnifiedPush target if it is at [endpointUrl]. */
-    private suspend fun committedTarget(endpointUrl: String): PushTarget.UnifiedPush? =
-        (identityReader.getPushTarget(localIdentity.getLocalDeviceId()) as? PushTarget.UnifiedPush)
-            ?.takeIf { it.endpointUrl == endpointUrl }
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> {
         publishRefusal()?.let { return Outcome.Refused(it) }
@@ -195,6 +188,7 @@ internal class DefaultPushService(
         null -> LocalPushTargetView.None
         is PushTarget.Fcm -> LocalPushTargetView.Fcm(target.projectId)
         is PushTarget.UnifiedPush -> LocalPushTargetView.UnifiedPush(hostOf(target.endpointUrl))
+        is PushTarget.Alert -> LocalPushTargetView.Alert(hostOf(target.endpointUrl))
         // Never committed: the store keeps no target of a kind this version can't use.
         is PushTarget.Unknown -> LocalPushTargetView.None
     }

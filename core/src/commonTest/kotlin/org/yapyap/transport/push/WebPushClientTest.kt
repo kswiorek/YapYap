@@ -6,12 +6,15 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.envelopes.PushTarget
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -58,6 +61,19 @@ class WebPushClientTest {
         assertNull(request.headers[HttpHeaders.Authorization])
         assertEquals(ContentType.Application.OctetStream, request.body.contentType)
         assertEquals("""{"v":"1"}""", receiver.decrypt(requestBody(request)).decodeToString())
+    }
+
+    @Test
+    fun sendAlert_postsToTheEndpointWithoutABody() = runTest {
+        val alert = "https://push.example/KEY?title=YapYap&body=New"
+
+        assertEquals(PushSendResult.Delivered, client.sendAlert(PushTarget.Alert(alert)))
+
+        val request = requests.single()
+        assertEquals(HttpMethod.Post, request.method)
+        assertEquals(alert, request.url.toString())
+        assertIs<OutgoingContent.NoContent>(request.body)
+        assertNull(request.headers[HttpHeaders.ContentEncoding])
     }
 
     @Test

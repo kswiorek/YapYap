@@ -115,12 +115,19 @@ internal class WebPushWake(
     val ttl: Duration,
 )
 
-/** WebPush sender that records each wake and answers what [answer] returns (accepted by default). */
+/** WebPush sender that records each wake and alert, and answers what [answer] returns and [alertAnswer] (accepted by default). */
 internal class RecordingWebPushClient(
     var answer: suspend (WebPushWake) -> PushSendResult = { PushSendResult.Delivered },
 ) : WebPushClient {
     private val lock = SynchronizedObject()
     private val recorded = mutableListOf<WebPushWake>()
+
+    private val recordedAlerts = mutableListOf<PushTarget.Alert>()
+
+    var alertAnswer: PushSendResult = PushSendResult.Delivered
+
+    /** Every alert sent, in order. */
+    val alerts: List<PushTarget.Alert> get() = synchronized(lock) { recordedAlerts.toList() }
 
     /** Every wake sent, in order, recorded before [answer] runs. */
     val wakes: List<WebPushWake> get() = synchronized(lock) { recorded.toList() }
@@ -132,6 +139,11 @@ internal class RecordingWebPushClient(
         val wake = WebPushWake(target, ttl)
         synchronized(lock) { recorded += wake }
         return answer(wake)
+    }
+
+    override suspend fun sendAlert(target: PushTarget.Alert): PushSendResult {
+        synchronized(lock) { recordedAlerts += target }
+        return alertAnswer
     }
 }
 

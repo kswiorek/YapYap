@@ -67,7 +67,7 @@ import kotlin.uuid.Uuid
  * What no row holds, a message whose session is not ready or one this device received, is owed in memory.
  *
  * **Until when:** the phone is heard from, the message is delivered, confirmed by a desktop or expired, or the
- * ringing ends. For a target that only alerts its user ([PushTarget.UnifiedPush.alertsOnly]) also once a push is
+ * ringing ends. For a target whose push doesn't wake the phone ([PushTarget.wakesDevice]) also once one is
  * accepted: the phone shows up when its user opens the app, and another push would alert them again for the same thing.
  *
  * **Which provider:** a linked one, the most reliable first. One that accepted a push without the phone showing up
@@ -463,7 +463,7 @@ internal class DefaultPushWakes(
             fields = mapOf("phone" to key.phone, "kind" to key.kind, "provider" to provider, "answer" to answer),
         )
         if (answer != WakeAnswer.ACCEPTED) return answer
-        if ((ctx.devices.getPushTarget(key.phone) as? PushTarget.UnifiedPush)?.alertsOnly == true) {
+        if (ctx.devices.getPushTarget(key.phone)?.wakesDevice == false) {
             onAlerted(key)
             return answer
         }

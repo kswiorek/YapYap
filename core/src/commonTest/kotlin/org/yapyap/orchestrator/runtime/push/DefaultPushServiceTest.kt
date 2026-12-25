@@ -286,10 +286,10 @@ class DefaultPushServiceTest {
         runCurrent()
 
         assertEquals(Outcome.Published, outcome)
-        val published = f.world.projector.publishedTargets.single() as PushTarget.UnifiedPush
-        assertTrue(published.alertsOnly)
-        assertEquals(listOf(published), f.alertEndpoints.tried)
-        assertEquals(LocalPushTargetView.UnifiedPush("push.example"), f.service.localTarget.value)
+        val target = PushTarget.Alert("https://push.example/KEY?title=YapYap")
+        assertEquals(listOf<PushTarget?>(target), f.world.projector.publishedTargets)
+        assertEquals(listOf(target), f.alertEndpoints.tried)
+        assertEquals(LocalPushTargetView.Alert("push.example"), f.service.localTarget.value)
     }
 
     @Test
@@ -322,7 +322,7 @@ class DefaultPushServiceTest {
     fun registerAlertTarget_notAnHttpsAddress_isRefusedWithoutATrial() = runTest {
         val f = fixture()
 
-        for (endpoint in listOf("http://push.example/KEY", "", "https://push.example/KEY#part")) {
+        for (endpoint in listOf("http://push.example/KEY", "")) {
             assertEquals(Outcome.Refused(AlertTargetRefusal.InvalidEndpoint), f.service.registerAlertTarget(endpoint))
         }
 

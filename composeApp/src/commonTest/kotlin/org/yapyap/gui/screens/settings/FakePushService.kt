@@ -71,7 +71,7 @@ class FakePushService(gateways: List<PushGatewayView>? = emptyList()) : PushServ
 
     override suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal> {
         alertRefusal?.let { return Outcome.Refused(it) }
-        val view = LocalPushTargetView.UnifiedPush("push.example")
+        val view = LocalPushTargetView.Alert("push.example")
         return when (val outcome = publish(PublishedTarget.Alert(endpointUrl), view)) {
             Outcome.Published -> Outcome.Published
             is Outcome.Refused -> Outcome.Refused(AlertTargetRefusal.NotPublished(outcome.reason))

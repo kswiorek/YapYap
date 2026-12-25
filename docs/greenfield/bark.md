@@ -17,48 +17,50 @@ fetches the messages.
 - **It says neither who wrote nor what,** nor whether it was a call.
 - **It needs a desktop or relay that is online** and linked to the sender, as UnifiedPush does.
 
-## Design: a Bark address is a UnifiedPush endpoint
+## Design: a target that only alerts
 
-Every desktop and relay already forwards UnifiedPush: it posts a small encrypted body to the `https` address a phone
-published, and looks only at the status. Bark takes its whole notification from the address and ignores such a body. So the
-phone publishes its Bark address as a UnifiedPush target:
+The phone publishes its Bark address as a push target of its own kind, `PushTarget.Alert`. The desktops and relays that
+forward UnifiedPush post to it, and look only at the status. Bark takes its whole notification from the address:
 
 `https://api.day.app/KEY?title=YapYap&body=Open to see what's new&id=yapyap&group=YapYap&isArchive=0&url=yapyap://open`
 (encoded)
 
-- **The existing providers work without an update.** No new target kind, packet, client, setting or migration.
+- **It is sent as every other push:** the same triggers, loop, providers, `PushWake` packet, setting and HTTP client. No
+  migration: the target's table holds any kind.
 - **Nothing in the core is about Bark or iOS:** it has endpoints that only alert. Bark's address is read in the common GUI,
   as the Firebase files are; iOS adds the settings hook and the URL scheme.
 - **On the phone:** in Settings, Notifications, the user pastes the address Bark shows. The core sends one trial through the
-  WebPush sender the providers use, and publishes the target once Bark's server took it
+  sender the providers use, and publishes the target once Bark's server took it
   (`PushService.registerAlertTarget`). A second button turns it off (`clearPushTarget`).
-- **The encryption keys** a UnifiedPush target needs are made for the target and not kept: nobody reads the body, which
-  holds only a version.
+- **No body and no keys:** the address says everything, and nobody would read a body.
 - **The fixed `id`** makes a new notification replace the last. It needs Bark 1.5.2 and bark-server 2.2.5; older ones stack.
 - **Opening:** the `yapyap` URL scheme in `Info.plist` only opens the app and carries nothing, since any app can open it.
 - **An unknown key** is answered with 400, which counts as a temporary failure, so providers go on trying it. Harmless.
 
 Checked 2026-12-25: Bark's public server read a request of this shape correctly and refused only its made-up key. The same
-day a real key gave notifications on an iPhone.
+day a real key gave notifications on an iPhone, with the encrypted body of the first version. The server's code reads a
+request without a body the same way; that is not tried with a real key yet.
 
-*Rejected:* a push target kind of its own for Bark. Everybody who sends or forwards would have to update first.
+*Rejected:* publishing the address as a UnifiedPush target with a mark in its query, which the first version did. Versions
+without this change could push to it, but alerted at least twice per message. The mark also went to Bark's server, and the
+target needed encryption keys that nobody held. **The cost:** senders and providers have to update before they can alert an
+iPhone, and an iPhone set up with the first version has to set Bark up again.
 
-## The one change for senders
+## When a wake ends
 
 A wake is judged by whether the phone shows up (D7): after a minute without it, the next provider is asked, or the only one
 pushes a second time (`pushWakeMinPushes`). An Android phone shows up by itself. A Bark phone waits for its user, so
 **the same message is posted by each provider linked to the sender, and at least twice, about a minute apart, and each post
 alerts again.**
 
-The fix is in `DefaultPushWakes`: for an endpoint that only notifies, one accepted push ends the wake, and the provider is
-not doubted for it. The phone marks such an endpoint with a parameter in its address that Bark ignores. Only senders need
-this update. Messages from others alert repeatedly until they have it.
+So a kind of target says whether a push wakes its device (`PushTarget.wakesDevice`). Where it doesn't, one accepted push
+ends the wake, and the provider is not doubted for it (`DefaultPushWakes`).
 
 ## Decisions (approved 2026-12-25)
 
-1. **An exception to D2,** which says that no ordinary user is asked for a key or an account. The iPhone's user installs Bark
+1. **An exception to D2** (Owner), which says that no ordinary user is asked for a key or an account. The iPhone's user installs Bark
    and pastes an address. There is no way around it without a paid Apple account. It stays optional.
-2. **An exception to D7** for such endpoints, as above.
+2. **An exception to D7** (Owner) for such endpoints, as above: they would go on alerting otherwise.
 3. **It alerts once per new message,** replacing the last notification.
 
 ## Who learns what
@@ -78,9 +80,9 @@ does not say what its public server keeps.
 - [x] **1 Code:** the core, the settings and the senders' change, with tests; described in
   [`push-notifications.md` §2.2](../modules/mobile/push-notifications.md#22-unifiedpush).
 - [ ] **2 Real phone, in the test network:**
-  - [x] a real address is accepted in Settings and published
+  - [ ] a real address is accepted in Settings and published (seen with the first version's encrypted body)
   - [ ] a wrong key is refused
-  - [x] a message with YapYap closed notifies once, with one provider online
+  - [ ] a message with YapYap closed notifies once, with one provider online (seen with the first version)
   - [ ] the same with two providers online
   - [x] tapping it opens YapYap, which gets the message
   - [ ] a second message replaces the first notification
