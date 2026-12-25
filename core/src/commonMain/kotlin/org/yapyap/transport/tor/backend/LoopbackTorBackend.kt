@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.yapyap.logging.AppLog
@@ -167,9 +166,8 @@ internal class LoopbackTorBackend(
         }
     }
 
-    private suspend fun acceptInboundConnections(listener: ServerSocket) {
-        while (scope?.isActive == true) {
-            val client = runCatching { listener.accept() }.getOrElse { break }
+    private suspend fun acceptInboundConnections(listener: ServerSocket) =
+        acceptConnections(listener, config.value.acceptRetryDelay) { client ->
             scope?.launch {
                 handleTorConnection(
                     client,
@@ -180,7 +178,6 @@ internal class LoopbackTorBackend(
                 )
             }
         }
-    }
 
     companion object {
         const val LOOPBACK_HOST: String = "127.0.0.1"

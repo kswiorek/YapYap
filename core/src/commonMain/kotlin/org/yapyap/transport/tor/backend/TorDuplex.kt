@@ -3,6 +3,9 @@ package org.yapyap.transport.tor.backend
 import io.ktor.network.sockets.*
 import io.ktor.utils.io.*
 import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -10,6 +13,7 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.transport.tor.TorIncomingFrame
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 
 /**
  * One open, bidirectional connection through Tor (or loopback): the raw byte channels of a
@@ -38,6 +42,33 @@ internal class SocketTorDuplex(
 ) : TorDuplex {
     override fun close() {
         runCatching { socket.close() }
+    }
+}
+
+/**
+ * Accepts connections on [listener] and passes each to [onClient] until the listener is closed. A failed accept (too
+ * many open files, a connection gone before it was taken) ends nothing: without this loop no peer reaches the device
+ * until the app starts again. It goes on after [retryDelay], since the cause may last.
+ */
+internal suspend fun acceptConnections(listener: ServerSocket, retryDelay: Duration, onClient: (Socket) -> Unit) {
+    while (true) {
+        val client = try {
+            listener.accept()
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            return // The listener's own cancellation: it was closed.
+        } catch (e: Exception) {
+            if (listener.isClosed) return
+            AppLog.warn(
+                component = LogComponent.TOR_BACKEND,
+                event = LogEvent.SESSION_FAILED,
+                message = "Accepting a connection failed; going on",
+                fields = mapOf("error" to e.toString()),
+            )
+            delay(retryDelay)
+            continue
+        }
+        onClient(client)
     }
 }
 

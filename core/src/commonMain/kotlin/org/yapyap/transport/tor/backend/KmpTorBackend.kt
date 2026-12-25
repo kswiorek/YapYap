@@ -1440,13 +1440,9 @@ internal class KmpTorBackend(
         socksPortFromListeners(runtime.executeAsync(TorCmd.Info.Get(SOCKS_LISTENERS_KEY))[SOCKS_LISTENERS_KEY])
     }.getOrNull()
 
-    private suspend fun acceptInboundConnections(listener: ServerSocket) {
-        while (scope?.isActive == true) {
-            val client = runCatching { listener.accept() }.getOrElse { break }
-            worksSinceRefresh.value = true
-            scope?.launch {
-                handleInboundConnection(client)
-            }
+    private suspend fun acceptInboundConnections(listener: ServerSocket) =
+        acceptConnections(listener, config.value.acceptRetryDelay) { client ->
+            scope?.launch { handleInboundConnection(client) }
         }
     }
 

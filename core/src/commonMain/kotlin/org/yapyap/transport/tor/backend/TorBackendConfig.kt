@@ -179,6 +179,8 @@ internal data class TorBackendConfig(
     val sessionLivenessChecksPerInterval: Int = 4,
     /** Sessions: a send tries this many usable links to its target before failing (each write failure closes one). */
     val sessionSendAttempts: Int = 2,
+    /** How long to wait after a failed accept of an inbound connection before accepting again. */
+    val acceptRetryDelay: Duration = 1.seconds,
     /** Accepted streams waiting for the transport to take them; further ones are refused. */
     val inboundStreamQueue: Int = 64,
     /** Sessions: inbound streams not (yet) adopted, held at once; the cheap thing for a stranger to hoard. */
@@ -216,6 +218,7 @@ internal data class TorBackendConfig(
         require(transientLinkIdleTimeout > Duration.ZERO) { "transientLinkIdleTimeout must be > 0" }
         require(sessionLivenessChecksPerInterval > 0) { "sessionLivenessChecksPerInterval must be > 0" }
         require(sessionSendAttempts > 0) { "sessionSendAttempts must be > 0" }
+        require(acceptRetryDelay > Duration.ZERO) { "acceptRetryDelay must be > 0" }
         require(inboundStreamQueue > 0) { "inboundStreamQueue must be > 0" }
         require(maxUnadoptedInbound in 1..maxInboundSessions) { "maxUnadoptedInbound must be in 1..maxInboundSessions" }
         require(uploadGracePeriod > 0L.milliseconds) { "uploadGracePeriodMillis must be > 0" }
