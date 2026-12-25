@@ -74,6 +74,7 @@ class LinkKeeperTest {
         val targets: MutableList<PeerId>,
         val opened: MutableList<PeerId>,
         val failed: MutableList<PeerId>,
+        val worksAgain: MutableStateFlow<Int>,
     )
 
     private val config = LinkKeeperConfig(
@@ -96,6 +97,7 @@ class LinkKeeperTest {
     ): Harness {
         val sessions = FakeSessions(backgroundScope).also { it.reachable += reachable }
         val readyFlow = MutableStateFlow(ready)
+        val worksAgain = MutableStateFlow(0)
         val targetList = targets.toMutableList()
         val opened = mutableListOf<PeerId>()
         val failed = mutableListOf<PeerId>()
@@ -107,6 +109,7 @@ class LinkKeeperTest {
             sessions = sessions,
             targets = { targetList.toList() },
             ready = readyFlow,
+            worksAgain = worksAgain,
             config = MutableStateFlow(keeperConfig),
             clock = clock,
             onOpened = { opened += it },
@@ -115,7 +118,7 @@ class LinkKeeperTest {
         )
         keeper.runIn(backgroundScope)
         runCurrent()
-        return Harness(sessions, keeper, readyFlow, targetList, opened, failed)
+        return Harness(sessions, keeper, readyFlow, targetList, opened, failed, worksAgain)
     }
 
     @Test
@@ -281,5 +284,35 @@ class LinkKeeperTest {
         h.ready.value = true
         runCurrent()
         assertEquals(2, h.sessions.opens.size, "network back: try now")
+    }
+
+    @Test
+    fun worksAgain_clearsTheBackoff() = runTest {
+        val h = harness(listOf(bob), reachable = emptySet())
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size)
+
+        h.sessions.reachable += bob
+        h.worksAgain.value++
+        runCurrent()
+        assertEquals(2, h.sessions.opens.size, "it failed while nothing could work")
+    }
+
+    @Test
+    fun openThatBeganBeforeItWorkedAgain_failsWithoutABackoff() = runTest {
+        val h = harness(listOf(bob), reachable = emptySet())
+        h.sessions.openTime = 5.seconds
+        h.keeper.nudge(bob, resetBackoff = true)
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        val before = h.sessions.opens.size
+
+        h.worksAgain.value++
+        h.sessions.reachable += bob
+        h.sessions.set(bob, SessionPhase.FAILED)
+        runCurrent()
+
+        assertEquals(before + 1, h.sessions.opens.size, "it began while nothing could work")
     }
 }

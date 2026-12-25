@@ -201,7 +201,8 @@ internal data class RouterConfig(
     val maxInFlightChunks: Int = 16,
     /**
      * Flat retry delay for FILE chunk rows (design §6.2), outside the message
-     * `fastRetryBudget` / `standbyRetryDelay` policy.
+     * `fastRetryBudget` / `standbyRetryDelay` policy. It runs from the last sign that the chunk's
+     * link still carries it, not from its send.
      */
     val fileChunkRetryDelay: Duration = 10.seconds,
     /**

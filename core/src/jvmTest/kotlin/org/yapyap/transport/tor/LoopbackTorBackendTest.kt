@@ -7,6 +7,7 @@ import io.ktor.utils.io.*
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,6 +26,7 @@ import org.yapyap.transport.tor.backend.readExact
 import org.yapyap.transport.tor.backend.writeTorProbe
 import org.yapyap.transport.tor.backend.writeTorTransportFrame
 import org.yapyap.transport.tor.transport.DefaultTorTransport
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -32,6 +34,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -119,6 +122,45 @@ class LoopbackTorBackendTest {
             runCatching { backend.stop() }
         }
     }
+
+    /** Sends [start] and nothing more, then expects a closed connection, no uncaught error and a backend that goes on. */
+    private fun brokenConnection_leavesTheBackendAccepting(start: ByteArray) = runBlocking {
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> uncaught += error }
+        val backend = backendUnderTest()
+        try {
+            val endpoint = backend.start()
+            val nonce = ByteArray(TOR_PROBE_NONCE_SIZE) { it.toByte() }
+            withTimeout(10.seconds) {
+                rawConnection(endpoint) { input, output ->
+                    output.writeFully(start)
+                    output.flushAndClose()
+                    assertTrue(input.readBuffer().exhausted())
+                }
+                val echoed = rawConnection(endpoint) { input, output ->
+                    writeTorProbe(output, nonce)
+                    output.flush()
+                    input.readExact(TOR_PROBE_NONCE_SIZE)
+                }
+                assertContentEquals(nonce, echoed)
+            }
+            // An uncaught error arrives just after the connection is closed.
+            delay(200.milliseconds)
+            assertEquals(emptyList(), uncaught.toList())
+        } finally {
+            runCatching { backend.stop() }
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    @Test
+    fun connectionCutOffEarly_leavesTheBackendAccepting() =
+        brokenConnection_leavesTheBackendAccepting(byteArrayOf(0, 1))
+
+    @Test
+    fun connectionWithUnknownStart_leavesTheBackendAccepting() =
+        brokenConnection_leavesTheBackendAccepting(byteArrayOf(0x7e, 0x7e, 0x7e, 0x7e))
 
     @Test
     fun transportsOverLoopback_decodeBinaryEnvelope() = runBlocking {

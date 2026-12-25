@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -66,6 +67,7 @@ import org.yapyap.transport.push.FcmClient
 import org.yapyap.transport.push.WebPushClient
 import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
+import org.yapyap.transport.tor.backend.TorPublishState
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 
@@ -129,6 +131,13 @@ internal class DefaultRouter(
      */
     private val torReady: Flow<Boolean> = ctx.torTransport.health.map { it == TorHealth.Ready }
 
+    /**
+     * Tor reached our own onion: on start, and again after every network change or wake-up, when [torReady] can stay
+     * true all the while. For both keepers, as [torReady].
+     */
+    private val torWorksAgain: Flow<TorPublishState> =
+        ctx.torTransport.publishState.filter { it == TorPublishState.PUBLISHED }
+
     private val envelopeDispatcher = EnvelopeDispatcher(ctx)
     private val systemSender = SystemSender(ctx, transportPolicy, envelopeDispatcher, packetDeduplicator)
 
@@ -159,6 +168,7 @@ internal class DefaultRouter(
         config = ctx.routerConfig
             .map { it.torLinkKeeperConfig }
             .stateIn(scope, SharingStarted.Eagerly, ctx.routerConfig.value.torLinkKeeperConfig),
+        worksAgain = torWorksAgain,
         clock = ctx.clock,
         onOpened = { peer ->
             // Their app accepted our stream: they're up. The ping carries our frontiers
@@ -205,6 +215,7 @@ internal class DefaultRouter(
         config = ctx.routerConfig
             .map { it.webrtcLinkKeeperConfig }
             .stateIn(scope, SharingStarted.Eagerly, ctx.routerConfig.value.webrtcLinkKeeperConfig),
+        worksAgain = torWorksAgain,
         clock = ctx.clock,
     )
     private val relaySelectionPolicy = DefaultRelaySelectionPolicy(

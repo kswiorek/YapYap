@@ -34,6 +34,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.PeerLinkUp
 import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
@@ -42,6 +43,7 @@ import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RouterTransport
 import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.OutboxEntry
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PacketOutbox
@@ -115,6 +117,8 @@ internal class OutboxProcessor(
      */
     private val unconfirmedBackups = MutableStateFlow<Map<Uuid, Map<Uuid, PeerId>>>(emptyMap())
 
+    private val sentChunks = SentChunks()
+
     /**
      * Dispatches in progress (packet id → target). There is no processing round
      * to wait for: each due entry is claimed and sent on its own, so one slow
@@ -155,7 +159,7 @@ internal class OutboxProcessor(
         dispatchScope = CoroutineScope(scope.coroutineContext + dispatchJob)
         // The outbox subscribes to its own inputs: a link coming up on either transport, or a
         // peer proving it is online, releases that peer's waiting entries.
-        groupScope.launch { ctx.peerLinks.linkUps.collect { up -> onPeerOnline(up.peer) } }
+        groupScope.launch { ctx.peerLinks.linkUps.collect { onLinkUp(it) } }
         groupScope.launch { peerAvailabilityRegistry.onlineEvents.collect { onPeerOnline(it) } }
         retryLoop.runIn(groupScope)
         group.invokeOnCompletion {
@@ -188,6 +192,7 @@ internal class OutboxProcessor(
      */
     suspend fun onDisposition(packetId: Uuid, nackReason: PacketNackReason? = null) {
         firstAcks.update { it - packetId }
+        sentChunks.confirmed(packetId, ctx.clock.now())
         noteLeftOutbox(packetId, confirmed = nackReason == null)
         packetOutbox.remove(packetId)?.let { entry ->
             if (entry.isRelayCopy && nackReason == null) noteRelayDelivered(entry.envelope)
@@ -211,6 +216,12 @@ internal class OutboxProcessor(
             confirmed || backups.getValue(message).size == 1 -> backups - message
             else -> backups + (message to backups.getValue(message) - packetId)
         }
+    }
+
+    /** Drops what is still queued for [tag], unreported: whoever waited on it ended it. */
+    suspend fun dropTagged(tag: OutboxTag) {
+        packetOutbox.deleteByTag(tag)
+        sentChunks.forgetTagged(tag)
     }
 
     private suspend fun report(entry: OutboxEntry, outcome: (OutboxTag, PeerId) -> OutboxOutcome) {
@@ -350,7 +361,16 @@ internal class OutboxProcessor(
             )
         }
 
-    /** [peerId] proved it is up (inbound traffic) or a link to it opened: its entries go now. */
+    /** A link opened, perhaps in place of one that still looked open: the peer's entries go now. */
+    suspend fun onLinkUp(up: PeerLinkUp) {
+        sentChunks.linkReplaced(up.peer, up.transport)
+        onPeerOnline(up.peer)
+    }
+
+    /**
+     * [peerId] proved it is up (inbound traffic) or a link to it opened: its entries go now, except the file chunks an
+     * open link still carries.
+     */
     suspend fun onPeerOnline(peerId: PeerId) {
         val now = ctx.clock.now()
         // The peer just proved it's up; a miss Tor cached while it was down is now stale.
@@ -386,6 +406,7 @@ internal class OutboxProcessor(
         val pruned = packetOutbox.pruneExpired(now)
         pruned.forEach { entry ->
             noteLeftOutbox(entry.packetId, confirmed = false)
+            sentChunks.forget(entry.packetId)
             report(entry) { tag, target ->
                 OutboxOutcome.Expired(
                     tag,
@@ -407,7 +428,7 @@ internal class OutboxProcessor(
             nonFileLimit = config.outboxMaxInFlight * 2,
             fileLimit = config.outboxMaxInFlight * 4,
             excludeTargets = busyTargets,
-        )
+        ).filterNot { waitsOnItsLink(it, now) }
         val started = inFlightLock.withLock {
             buildList {
                 for (due in dueIds) {
@@ -453,6 +474,19 @@ internal class OutboxProcessor(
         } else {
             coroutineScope { claimed.map { dispatch -> async { send(dispatch) } }.awaitAll() }
         }
+        return true
+    }
+
+    /** Whether [due] is a chunk its link still carries ([SentChunks]); it is looked at again when that may have changed. */
+    private suspend fun waitsOnItsLink(due: DueOutboxRow, now: Instant): Boolean {
+        if (due.retryClass != RetryClass.FLAT) return false
+        val until = sentChunks.onItsWayUntil(
+            packetId = due.packetId,
+            links = ctx.peerLinks.linksOf(due.target),
+            patience = ctx.routerConfig.value.fileChunkRetryDelay,
+            now = now,
+        ) ?: return false
+        packetOutbox.deferRetry(due.packetId, until)
         return true
     }
 
@@ -560,10 +594,17 @@ internal class OutboxProcessor(
 
     private suspend fun send(dispatch: ClaimedDispatch) {
         val envelope = dispatch.entry.envelope
+        val isChunk = dispatch.entry.retryClass == RetryClass.FLAT
+        if (isChunk) {
+            sentChunks.sending(
+                envelope.packetId, envelope.target, dispatch.transport, dispatch.entry.tag, ctx.clock.now(),
+            )
+        }
         try {
             runCatching {
                 dispatcher.dispatch(envelope, dispatch.transport, dispatch.entry.targetEndpoint)
             }.onSuccess {
+                if (isChunk) sentChunks.sent(envelope.packetId, ctx.clock.now())
                 if (dispatch.transport == RouterTransport.TOR) notFoundPeers.update { it - envelope.target }
                 countTraffic(dispatch.entry)
                 awaitAck(dispatch.entry)
@@ -581,6 +622,7 @@ internal class OutboxProcessor(
                     ),
                 )
             }.onFailure { error ->
+                if (isChunk) sentChunks.forget(envelope.packetId)
                 if (error is CancellationException) throw error
                 // Retryable by design (offline peer, stale endpoint): the entry stays
                 // queued with backoff and expiry prunes it. WARN, not ERROR — a stack

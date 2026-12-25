@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -18,15 +17,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import org.yapyap.gui.components.YapScrollbar
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.yapColors
@@ -92,41 +90,6 @@ internal fun MessagePane(
     }
 }
 
-/**
- * Scrolls a message list to its very end. Scrolling to the last row alone shows that row's top, and the newest
- * group can be taller than the list: a run of messages from one author, or any group once the soft keyboard has
- * made the list short.
- */
-internal suspend fun LazyListState.scrollToEnd() {
-    runGuarded {
-        scrollToItem(maxOf(0, layoutInfo.totalItemsCount - 1))
-        val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@runGuarded
-        val hidden = last.offset + last.size - layoutInfo.viewportEndOffset
-        if (hidden > 0) scrollBy(hidden.toFloat())
-    }
-}
-
-/**
- * A message list that showed its end keeps showing it when it gets shorter: the soft keyboard opening, the window
- * shrinking. The list keeps its first row otherwise, which hides the newest messages. [followsEnd] is asked on each
- * size change: whether the list showed its end before, and that end is the present.
- */
-@Composable
-internal fun KeepEndOnResize(listState: LazyListState, followsEnd: () -> Boolean) {
-    val follows by rememberUpdatedState(followsEnd)
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { if (follows()) listState.scrollToEnd() }
-    }
-}
-
-/** Whether a message list is pinned to its end; the view sets it true when it jumps to the present. */
-internal class PinnedToEndState {
-    var pinnedToEnd by mutableStateOf(true)
-}
-
-@Composable
-internal fun rememberPinnedToEndState(key: Any? = Unit): PinnedToEndState = remember(key) { PinnedToEndState() }
-
 private data class WindowScrollSnapshot(
     val first: Int,
     val last: Int?,
@@ -135,9 +98,9 @@ private data class WindowScrollSnapshot(
 )
 
 /**
- * The shared scroll/paging effects of a message window (chat and threads): keep the end in view when
- * pinned and at the present, report the pinned state, load pages near either edge, scroll to a jump
- * target once its row exists, and keep the end on resize.
+ * The shared scroll/paging effects of a message window (chat and threads): bring a new message into view when the
+ * list is near its end, keep the end in view while its content grows or the list gets shorter, load pages near
+ * either edge, and scroll to a jump target once its row exists.
  */
 @Composable
 internal fun MessageWindowScrollEffects(
@@ -145,7 +108,7 @@ internal fun MessageWindowScrollEffects(
     rows: List<ChatGroup>,
     atPresent: Boolean,
     scrollTarget: MessageId?,
-    pinned: PinnedToEndState,
+    end: EndFollowState,
     followKey: Any?,
     onLoadOlder: () -> Unit,
     onLoadNewer: () -> Unit,
@@ -158,7 +121,23 @@ internal fun MessageWindowScrollEffects(
 ) {
     // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
     LaunchedEffect(followKey, atPresent) {
-        if (pinned.pinnedToEnd && atPresent && scrollTarget == null && followable) listState.scrollToEnd()
+        if (!atPresent || scrollTarget != null || !followable) return@LaunchedEffect
+        if (end.nearEnd) {
+            end.scrollToEnd(listState)
+        } else {
+            // The last page of newer messages may have just landed: see where that leaves the view once it is laid out.
+            withFrameNanos { }
+            end.measure(listState, atPresent = true)
+        }
+    }
+    val currentAtPresent by rememberUpdatedState(atPresent)
+    val currentTarget by rememberUpdatedState(scrollTarget)
+    LaunchedEffect(listState, end) {
+        snapshotFlow { listState.layoutInfo }.collect { layout ->
+            val outgrown = end.onLayout(layout, listState.canScrollForward, currentAtPresent)
+            // In a job of its own: a drag by the user cancels the scroll, not the collection.
+            if (outgrown && currentTarget == null) launch { end.scrollToEnd(listState) }
+        }
     }
     LaunchedEffect(listState, key) {
         snapshotFlow {
@@ -170,19 +149,18 @@ internal fun MessageWindowScrollEffects(
                 canScrollForward = listState.canScrollForward,
             )
         }.collectLatest { snapshot ->
-            pinned.pinnedToEnd = !snapshot.canScrollForward
             if (snapshot.first < LOAD_MORE_THRESHOLD) onLoadOlder()
-            if (pinned.pinnedToEnd || (snapshot.last != null && snapshot.last >= snapshot.total - LOAD_MORE_THRESHOLD)) {
+            if (!snapshot.canScrollForward || (snapshot.last != null && snapshot.last >= snapshot.total - LOAD_MORE_THRESHOLD)) {
                 onLoadNewer()
             }
         }
     }
-    KeepEndOnResize(listState) { pinned.pinnedToEnd && atPresent }
     // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
     LaunchedEffect(scrollTarget, rows) {
         val target = scrollTarget ?: return@LaunchedEffect
         val row = targetRow(rows, target) ?: return@LaunchedEffect
         runGuarded { listState.scrollToItem(row) }
+        end.measure(listState, atPresent)
         onScrolled()
     }
 }

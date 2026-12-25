@@ -387,7 +387,8 @@ desktop of the account says its user is active.
   a tag; it does not add another callback path. The due query loads only ids, targets, tags and retry classes (never
   blobs), claims non-file rows first, hides targets already at their per-target in-flight cap, and
   FILE chunk rows retry at their own flat delay (`FLAT`) instead of the message
-  backoff (`STANDARD` for OFFERs and REQUESTs, which keep the message schedule).
+  backoff (`STANDARD` for OFFERs and REQUESTs, which keep the message schedule), and never while the link that took
+  them still confirms the ones before them (docs/modules/file/design.md §6.2).
 - Relay backup is a message mechanism: a message row owing one (`RelayBackup.PENDING`) gets the same
   routing header and content in a new envelope to each relay the reliability policy returns — no link at
   claim time, a retry, no ACK within `relayBackupAfter`, or the router stopping — once, and the copy keeps the

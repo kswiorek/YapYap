@@ -10,7 +10,18 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** A home's network, which reaches the others only through its router. */
-internal class Home(val network: String)
+internal class Home(val network: String, private val router: String) {
+
+    /** The router carries nothing any more, while the devices still look connected. */
+    fun cutOff() {
+        podman("exec", router, "iptables", "-I", "FORWARD", "-j", "DROP")
+    }
+
+    /** After [cutOff]. */
+    fun reconnect() {
+        podman("exec", router, "iptables", "-D", "FORWARD", "-j", "DROP")
+    }
+}
 
 /**
  * One private network (docs/modules/testnet.md): a Tor network of its own and the devices added to it, on a podman network
@@ -110,8 +121,9 @@ internal class Sandbox(label: String) : AutoCloseable {
         val (_, second, third) = prefix.split('.').map { it.toInt() }
         val home = "10.$second.${(third + homes.size) % 256}"
         podman("network", "create", "--internal", "--subnet", "$home.0/24", "--route", "0.0.0.0/0,$home.2", network)
-        homes += Home(network)
         val router = "$network-router"
+        val added = Home(network, router)
+        homes += added
         podman(
             "run", "--detach", "--name", router, "--cap-add", "NET_ADMIN", "--sysctl", "net.ipv4.ip_forward=1",
             "--network", id, "--network", "$network:ip=$home.2", "--entrypoint", "home-router",
@@ -119,7 +131,7 @@ internal class Sandbox(label: String) : AutoCloseable {
         )
         servers += router
         await("$name's router", 10.seconds) { "routing" in podman("logs", router) }
-        return Home(network)
+        return added
     }
 
     /** Takes [device] off its network, as Wi-Fi switched off does. */

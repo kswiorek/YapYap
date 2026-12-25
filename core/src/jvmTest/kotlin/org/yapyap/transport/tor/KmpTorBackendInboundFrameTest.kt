@@ -14,15 +14,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
-import org.yapyap.transport.TransportException
 import org.yapyap.transport.tor.backend.KmpTorBackend
+import org.yapyap.transport.tor.backend.TOR_PROBE_NONCE_SIZE
 import org.yapyap.transport.tor.backend.TOR_TRANSPORT_FRAME_MAGIC
 import org.yapyap.transport.tor.backend.TorBackendConfig
+import org.yapyap.transport.tor.backend.writeTorProbe
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -31,9 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * started, so these run in the default suite (unlike `*TorRealBackendTransportIntegrationTest`).
  *
  * Covers the teardown race where an in-flight frame read is cancelled by backend shutdown:
- * cancellation must propagate as [CancellationException], never surface as a
- * [TransportException.TorException.TransportFrameError] ("Failed to parse transport frame:
- * Job was cancelled") uncaught failure that poisons later tests in the worker.
+ * cancellation must propagate as [CancellationException]. Any other failure ends only that
+ * connection: nothing above the handler catches it, and on Android it would end the app.
  */
 class KmpTorBackendInboundFrameTest {
 
@@ -66,7 +65,7 @@ class KmpTorBackendInboundFrameTest {
     }
 
     @Test
-    fun cancelledMidFrameRead_rethrowsCancellationInsteadOfFrameError() = runBlocking {
+    fun cancelledMidFrameRead_rethrowsCancellation() = runBlocking {
         val backend = backendUnderTest()
         withLoopbackPair { serverSide, peerOut ->
             // Push the reader past the channel open into a blocked mid-frame read.
@@ -75,8 +74,6 @@ class KmpTorBackendInboundFrameTest {
             val reader = async(Dispatchers.IO) { backend.handleInboundConnection(serverSide) }
             delay(500.milliseconds)
             reader.cancel()
-            // await() rethrows the child's failure untouched: raw cancellation passes
-            // through, while a wrapped TransportFrameError would surface here instead.
             assertFailsWith<CancellationException> { reader.await() }
         }
     }
@@ -111,16 +108,46 @@ class KmpTorBackendInboundFrameTest {
     }
 
     @Test
-    fun corruptFrame_throwsTransportFrameError() = runBlocking {
+    fun connectionCutOffEarly_isClosedWithoutAnError() = runBlocking {
+        val backend = backendUnderTest()
+        withLoopbackPair { serverSide, peerOut ->
+            peerOut.writeShort(1)
+            peerOut.flushAndClose()
+
+            withTimeout(10.seconds) {
+                backend.handleInboundConnection(serverSide)
+                serverSide.awaitClosed()
+            }
+        }
+    }
+
+    @Test
+    fun unknownStart_isClosedWithoutAnError() = runBlocking {
         val backend = backendUnderTest()
         withLoopbackPair { serverSide, peerOut ->
             peerOut.writeInt(0xDEADBEEF.toInt())
             peerOut.flush()
 
-            val failure = assertFailsWith<TransportException.TorException.TransportFrameError> {
-                withTimeout(10.seconds) { backend.handleInboundConnection(serverSide) }
+            withTimeout(10.seconds) {
+                backend.handleInboundConnection(serverSide)
+                serverSide.awaitClosed()
             }
-            assertTrue(failure.message.orEmpty().startsWith("Failed to parse transport frame:"))
+        }
+    }
+
+    @Test
+    fun probeThatCannotBeAnswered_isClosedWithoutAnError() = runBlocking {
+        val backend = backendUnderTest()
+        withLoopbackPair { serverSide, peerOut ->
+            // A socket hands its write channel out once, so the answer fails.
+            serverSide.openWriteChannel()
+            writeTorProbe(peerOut, ByteArray(TOR_PROBE_NONCE_SIZE))
+            peerOut.flush()
+
+            withTimeout(10.seconds) {
+                backend.handleInboundConnection(serverSide)
+                serverSide.awaitClosed()
+            }
         }
     }
 
