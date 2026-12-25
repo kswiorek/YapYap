@@ -242,14 +242,19 @@ private fun ThreadView(
     val rows = remember(open.items) { groupItems(open.items) }
     val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
     val rowHeights = remember(open.rootId) { RowHeights() }
-    val pinned = rememberPinnedToEndState(open.rootId)
+    val end = rememberEndFollowState(open.rootId)
 
+    // The jump pill, and a message of one's own: whoever sends it wants to see it, however far up they were.
+    val toPresent: () -> Unit = {
+        end.follow()
+        if (atPresent) scope.launch { end.scrollToEnd(listState) } else controller.jumpToPresent()
+    }
     MessageWindowScrollEffects(
         listState = listState,
         rows = rows,
         atPresent = atPresent,
         scrollTarget = open.scrollTarget,
-        pinned = pinned,
+        end = end,
         key = open.rootId,
         followKey = Pair(open.rootId, open.items.lastOrNull()?.messageId),
         onLoadOlder = controller::loadOlder,
@@ -300,11 +305,8 @@ private fun ThreadView(
         callbacks = callbacks,
         listState = listState,
         rowHeights = rowHeights,
-        showJumpToPresent = !pinned.pinnedToEnd || !atPresent,
-        onJumpToPresent = {
-            pinned.pinnedToEnd = true
-            if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
-        },
+        showJumpToPresent = !end.nearEnd || !atPresent,
+        onJumpToPresent = toPresent,
         header = {
             Row(
                 Modifier.fillMaxWidth().height(49.dp).padding(start = 4.dp, end = 8.dp),
@@ -370,6 +372,7 @@ private fun ThreadView(
                         controller.send(sent, maxBytes, replyTarget?.messageId) {
                             if (composer == sent) composer = ""
                             replyTarget = null
+                            toPresent()
                         }
                     },
                     reply = replyTarget,

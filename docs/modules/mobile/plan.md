@@ -263,7 +263,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   Compact: top bar, room list, bottom nav (Chats, Friends, Inbox, You), chat as pushed screen, drawer for rail,
   bottom sheets for You/members/profiles; Medium rail+list+chat stack; Expanded/Wide desktop layouts. Back via
   `components/BackPressHandler.kt`; overlays/sheets/settings pop in order. Insets edge-to-edge +
-  `AppRoot` safeDrawing; `adjustResize`; `KeepEndOnResize` keeps newest message visible with keyboard.
+  `AppRoot` safeDrawing; `adjustResize`; `EndFollowState` keeps newest message visible with keyboard.
 - Touch behaviour asks `touchInput()` (`gui/platform/TouchInput.kt`, true Android/iOS), layout asks width class.
   `Modifier.yapTouchTarget()` (`components/YapTouchTarget.kt`) gives ≥48 dp touch targets on `YapIconButton`,
   `YapButton`, `YapSwitch`, `YapChip`, `YapTextField` and the screen-level search pill, space header profile row,

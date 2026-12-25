@@ -136,7 +136,7 @@ threads, pinned and leaving), and the settings nav rows are 48 dp. Behaviour fol
   sheet on Compact and the popup elsewhere. Mention and room autocomplete sit above the composer, so above the keyboard.
 - Insets: the activity is edge-to-edge with `adjustResize`, and `AppRoot` pads by `WindowInsets.safeDrawing`, which
   includes the keyboard, so the whole shell shrinks above it. A message list that showed its newest message keeps
-  showing it when the keyboard opens (`KeepEndOnResize` in `MessagePane.kt`).
+  showing it when the keyboard opens (`EndFollowState.kt`).
 - Settings hide Keybinds, "Send with Enter" and push-to-talk. A sheet is at most 640 dp wide and centred on a tablet.
 
 ---
@@ -194,7 +194,10 @@ See `06-yapyap-mapping.md` §"Rail" for the reasoning.
 ## 6. Scrolling
 
 - Each pane owns its scroll state; only the message list auto-sticks to the bottom.
-- Show a floating "Jump to present" pill when scrolled up and new messages arrive.
+- A message list at its very end stays there whatever makes its content grow or the list shorter: a new message, a
+  picture that loads, the soft keyboard. Within half its height of the end, a new message brings it down. Further up
+  the reader keeps their place and a floating "Jump to present" pill shows (`EndFollowState.kt`; chat and threads).
+- One's own message always brings the list to the present.
 - Scrollbars: 8 px wide, thumb `#7d7e87`, track transparent, only visible while scrolling on
   touch, always visible on desktop when hovered.
 - Message list uses reverse layout or a sticky-bottom list so prepending history doesn't jump.

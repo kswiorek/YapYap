@@ -84,8 +84,8 @@ The concrete rule is in §8: **a stub always has the finished layout and never f
   is `#97979f` @ 12 %.
 - **New-messages divider** **[L]**: red/brand line + 12 px semibold label, inserted at the first
   message that was unread when the room opened (`MessagingService.unread`).
-- **Jump to present**: pill bottom-right of the scroller when the user is scrolled up and new
-  messages arrive; click scrolls to bottom and clears unread.
+- **Jump to present**: pill bottom-right of the scroller once the user is scrolled up so far that
+  a new message does not bring the list down (02-layout-and-adaptive.md §6); click scrolls to bottom and clears unread.
 
 ### 1.6 Sending **[Y]**
 
