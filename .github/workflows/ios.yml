@@ -15,7 +15,7 @@ env:
 jobs:
   # Proves that the app still builds. It is not signed, so it installs on no phone and nothing is uploaded.
   app:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
@@ -52,7 +52,7 @@ jobs:
 
   # The core on the iOS simulator: the Keychain, the encrypted database, files, Tor's fetches and everything common.
   test:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
