@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -25,11 +26,16 @@ import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
 import org.yapyap.transport.session.connectedKeys
 import org.yapyap.transport.tor.backend.LoopbackTorBackend
+import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import org.yapyap.transport.tor.backend.TorBackendConfig
+import org.yapyap.transport.tor.backend.TorDuplex
+import org.yapyap.transport.tor.backend.TorStreamRecord
 import org.yapyap.transport.tor.backend.TorStreamRecordType
+import org.yapyap.transport.tor.backend.readTorStreamRecord
 import org.yapyap.transport.tor.backend.writeTorStreamRecord
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
@@ -185,6 +191,93 @@ class TorSessionLoopbackTest {
             dialAndBeAdopted()
             withTimeout(10.seconds) { assertEquals(endpointA, ups.receive()) }
             collecting.cancel()
+        } finally {
+            stopAll(b)
+            farEnd.stop()
+        }
+    }
+
+    /** Dials [target] as this backend's device does and has [by] adopt the stream, as the router does after a ping. */
+    private suspend fun LoopbackTorBackend.dialAndBeAdopted(
+        target: TorEndpoint,
+        by: DefaultTorTransport,
+        self: TorEndpoint,
+    ): TorDuplex = coroutineScope {
+        val hello = envelope()
+        val arrived = async(start = CoroutineStart.UNDISPATCHED) {
+            by.incoming.first { it.envelope.packetId == hello.packetId }
+        }
+        val stream = openStream(target, budget = null)
+        writeTorStreamRecord(stream.output, TorStreamRecordType.DATA, hello.encode())
+        stream.output.flush()
+        assertTrue(by.adoptInbound(arrived.await().link!!, self))
+        stream
+    }
+
+    private suspend fun TorDuplex.awaitRecord(type: TorStreamRecordType): TorStreamRecord {
+        while (true) readTorStreamRecord(input, TOR_MAX_PAYLOAD_BYTES).let { if (it.type == type) return it }
+    }
+
+    /** A started backend whose onion sorts higher than [than]: the link [than] dials is the one the pair keeps. */
+    private suspend fun startedBackendAbove(than: TorEndpoint): LoopbackTorBackend {
+        repeat(200) {
+            val backend = LoopbackTorBackend(config)
+            if (backend.start().onionAddress > than.onionAddress) return backend
+            backend.stop()
+        }
+        fail("no port sorts above ${than.onionAddress}")
+    }
+
+    @Test
+    fun farEndStartedAgain_itsOldStreamSilent_sendsTakeTheNewOne(): Unit = runBlocking {
+        val b = transport()
+        val endpointB = b.start()
+        val farEnd = startedBackendAbove(endpointB)
+        try {
+            val endpointA = farEnd.publishedLocalEndpoint!!
+            withTimeout(10.seconds) {
+                b.openSession(endpointA)
+                val old = farEnd.incomingStreams.first().duplex
+                writeTorStreamRecord(old.output, TorStreamRecordType.ACCEPT)
+                old.output.flush()
+                b.awaitPhase(endpointA, SessionPhase.CONNECTED)
+
+                val fresh = farEnd.dialAndBeAdopted(endpointB, by = b, self = endpointA)
+                val sent = envelope(5)
+                b.send(endpointA, sent)
+                assertContentEquals(sent.encode(), fresh.awaitRecord(TorStreamRecordType.DATA).payload)
+            }
+        } finally {
+            stopAll(b)
+            farEnd.stop()
+        }
+    }
+
+    @Test
+    fun bothStreamsAlive_theOneDialedByTheLowerOnionIsKept(): Unit = runBlocking {
+        val b = transport()
+        val endpointB = b.start()
+        val farEnd = startedBackendAbove(endpointB)
+        try {
+            val endpointA = farEnd.publishedLocalEndpoint!!
+            withTimeout(10.seconds) {
+                b.openSession(endpointA)
+                val ours = farEnd.incomingStreams.first().duplex
+                writeTorStreamRecord(ours.output, TorStreamRecordType.ACCEPT)
+                ours.output.flush()
+                val connected = b.awaitPhase(endpointA, SessionPhase.CONNECTED)
+
+                farEnd.dialAndBeAdopted(endpointB, by = b, self = endpointA)
+                // Asked whether it still lives, our stream answers and is the session again.
+                ours.awaitRecord(TorStreamRecordType.ECHO)
+                writeTorStreamRecord(ours.output, TorStreamRecordType.KEEPALIVE)
+                ours.output.flush()
+                b.sessionStatesOf(endpointA).first { it.connection == connected.connection }
+
+                val sent = envelope(6)
+                b.send(endpointA, sent)
+                assertContentEquals(sent.encode(), ours.awaitRecord(TorStreamRecordType.DATA).payload)
+            }
         } finally {
             stopAll(b)
             farEnd.stop()

@@ -62,7 +62,8 @@ kept open in the background, and sends only use connections that are already ope
   carries replies (ACK/NACK go back on the stream the packet arrived on) until the router adopts it. It adopts
   a stream once an authenticated ping from the claimed device arrives on it: pings are never relayed, so this
   proves who dialed. When both sides dial each other, the side with the higher onion closes its own dialed
-  stream after adopting the other.
+  stream after adopting the other. The other side keeps its own, unless that stream brought nothing since the far end
+  dialed: the far end may have started again, so sends take the new stream until the old one answers an `ECHO`.
 - Idle streams exchange keepalives, and a stream with nothing received for `sessionIdleTimeout` is closed:
   Tor gives no timely signal when the far end disappears. A stream carrying our envelopes is held to the much
   shorter `sessionResponseTimeout`: each burst of envelopes ends with an `ECHO` record the far end answers at

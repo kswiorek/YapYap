@@ -70,6 +70,10 @@ import kotlin.time.TimeSource
  * When both sides dial each other, both links stay usable; the side whose onion sorts higher
  * closes its own dialed link once it has adopted the other one, so the pair converges on the
  * link dialed by the lower onion without either side ever being left without a session.
+ *
+ * A far end that dials us although our dialed link looks open may have started again, which Tor
+ * doesn't tell us. That link is then in doubt: it is asked for an answer, and the new link is
+ * the session until it gives one.
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class DefaultTorTransport(
@@ -124,6 +128,7 @@ internal class DefaultTorTransport(
     ) {
         val writeLock = Mutex()
         val accepted = CompletableDeferred<Unit>()
+        val openedAt: TimeMark = TimeSource.Monotonic.markNow()
 
         @Volatile
         var lastReceived: TimeMark = TimeSource.Monotonic.markNow()
@@ -141,6 +146,10 @@ internal class DefaultTorTransport(
 
         @Volatile
         var closed = false
+
+        /** The far end dialed us anew and nothing came on this link since: only used when there is no other. */
+        @Volatile
+        var inDoubt = false
 
         /** The endpoint this link is a session to; null while it only carries replies. */
         @Volatile
@@ -292,6 +301,7 @@ internal class DefaultTorTransport(
 
     override fun adoptInbound(link: TorLinkId, endpoint: TorEndpoint): Boolean {
         val superseded = mutableListOf<Link>()
+        val doubted = mutableListOf<Link>()
         val adopted = synchronized(lock) {
             val candidate = links[link] ?: return false
             if (candidate.closed) return false
@@ -308,9 +318,15 @@ internal class DefaultTorTransport(
             superseded += links.values.filter { !it.outbound && it.sessionKey == endpoint }
             candidate.sessionKey = endpoint
             superseded += duplicatesToDropLocked(endpoint)
+            doubted += links.values.filter {
+                it.outbound && it.isUsableFor(endpoint) && it !in superseded &&
+                        it.lastReceived.elapsedNow() > candidate.openedAt.elapsedNow()
+            }
+            doubted.forEach { it.inDoubt = true }
             refreshStateLocked(endpoint, null)
             candidate
         }
+        doubted.forEach { link -> scope?.launch { runCatching { requestAnswer(link) } } }
         superseded.forEach { closeLink(it, "superseded") }
         AppLog.info(
             component = LogComponent.TOR_TRANSPORT,
@@ -417,6 +433,7 @@ internal class DefaultTorTransport(
             val record = readTorStreamRecord(link.duplex.input, TOR_MAX_PAYLOAD_BYTES)
             link.lastReceived = TimeSource.Monotonic.markNow()
             link.unansweredSince = null
+            if (link.inDoubt) clearDoubt(link)
             when (record.type) {
                 TorStreamRecordType.ACCEPT -> if (link.outbound && !link.accepted.isCompleted) onAccepted(link)
                 TorStreamRecordType.DATA -> {
@@ -427,6 +444,11 @@ internal class DefaultTorTransport(
                 TorStreamRecordType.KEEPALIVE, null -> Unit
             }
         }
+    }
+
+    private fun clearDoubt(link: Link) = synchronized(lock) {
+        link.inDoubt = false
+        link.sessionKey?.let { refreshStateLocked(it, null) }
     }
 
     /** Off the read loop, so a slow write never stalls reading. */
@@ -494,7 +516,9 @@ internal class DefaultTorTransport(
 
     private fun sessionLinkLocked(endpoint: TorEndpoint): Link? =
         links.values.filter { it.isUsableFor(endpoint) }
-            .sortedWith(compareByDescending<Link> { it.dialedByLower }.thenByDescending { it.id.value })
+            .sortedWith(
+                compareBy<Link> { it.inDoubt }.thenByDescending { it.dialedByLower }.thenByDescending { it.id.value },
+            )
             .firstOrNull()
 
     private fun linkOrNull(id: TorLinkId): Link? = synchronized(lock) { links[id]?.takeIf { !it.closed } }
@@ -513,16 +537,22 @@ internal class DefaultTorTransport(
         return try {
             writeRecord(link, TorStreamRecordType.DATA, payload)
             link.lastData = TimeSource.Monotonic.markNow()
-            // Ask the far end to answer, once per burst: Tor won't say if it vanished, and
-            // silence after our own send is the quickest evidence there is.
-            if (link.unansweredSince == null) {
-                link.unansweredSince = TimeSource.Monotonic.markNow()
-                writeRecord(link, TorStreamRecordType.ECHO)
-            }
+            requestAnswer(link)
             true
         } catch (e: TransportException.TorException.SessionClosed) {
             false
         }
+    }
+
+    /**
+     * Asks the far end to answer, once per burst: Tor won't say if it vanished, and silence
+     * after we asked is the quickest evidence there is. Without an answer the link closes after
+     * `sessionResponseTimeout`.
+     */
+    private suspend fun requestAnswer(link: Link) {
+        if (link.unansweredSince != null) return
+        link.unansweredSince = TimeSource.Monotonic.markNow()
+        writeRecord(link, TorStreamRecordType.ECHO)
     }
 
     /** Writes one record; a failed or stalled write closes the link and throws [TransportException.TorException.SessionClosed]. */
