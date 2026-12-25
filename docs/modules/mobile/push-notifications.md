@@ -587,7 +587,8 @@ to it, older ones included.
 
 - `PushService.registerAlertTarget` marks the endpoint with the query parameter `yapyap=alert`
   (`PushTarget.UnifiedPush.alertsOnly`), sends one trial through the same WebPush sender, and publishes it once that is
-  accepted. It makes the encryption keys itself and keeps no private one: nobody reads the body.
+  accepted. It makes the encryption keys itself and keeps no private one: nobody reads the body. The trial refuses a
+  server without a public address (`ownEndpointHttpClient`), since no provider would push there.
 - **One accepted push ends the wake** (`DefaultPushWakes`) and clears the rows' wake markers, so a message alerts once and
   the next message alerts again. A sender without this version goes on to the next provider after
   `pushWakeMessageArrivalWait`, so its messages alert once per linked provider.

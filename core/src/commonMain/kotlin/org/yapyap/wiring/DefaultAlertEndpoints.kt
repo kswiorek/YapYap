@@ -9,8 +9,7 @@ import org.yapyap.transport.push.WebPushEncryption
 import kotlin.time.Duration
 
 /**
- * Tries endpoints out through [webPush], the sender the forwarding devices use. Its HTTP client may be one that also
- * reaches private addresses, since the endpoint is this device's own.
+ * Tries endpoints out through [webPush], the sender the forwarding devices use, on an `ownEndpointHttpClient`.
  */
 internal class DefaultAlertEndpoints(
     private val webPush: WebPushClient,

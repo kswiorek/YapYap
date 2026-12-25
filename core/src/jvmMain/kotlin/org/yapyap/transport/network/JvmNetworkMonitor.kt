@@ -16,6 +16,6 @@ internal object JvmNetworkMonitor : NetworkMonitor by PollingNetworkMonitor(
 private fun usableInterfaceKeys(): Set<String>? = runCatching {
     NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .filter { it.isUp && !it.isLoopback }
-        .flatMap { nif -> nif.inetAddresses.toList().mapNotNull { networkKey(nif.name, it) } }
+        .flatMap { nif -> nif.inetAddresses.toList().mapNotNull { networkKey(nif.name, it.address) } }
         .toSet()
 }.getOrNull()

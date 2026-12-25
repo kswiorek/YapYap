@@ -9,7 +9,8 @@ import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.IosKeychainKeyringSessionFactory
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
-import org.yapyap.logging.IosAppLogger
+import org.yapyap.logging.FileAppLogger
+import org.yapyap.logging.systemLog
 import org.yapyap.media.IosMediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.media.MediaNative
@@ -50,14 +51,14 @@ public actual class OrchestratorFactory(private val dataDirectory: Path) {
 internal class IosPlatform : Platform {
     override val keyringSessionFactory: KeyringSessionFactory = IosKeychainKeyringSessionFactory()
 
-    override val networkMonitor: NetworkMonitor = IosNetworkMonitor.shared
+    override val networkMonitor: NetworkMonitor = IosNetworkMonitor
 
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         IosEncryptedDriverFactory(databaseFile, masterKey)
 
     override fun mediaNative(config: MediaConfig): MediaNative = IosMediaNative()
 
-    override fun logger(logDirectory: Path): AppLogger = IosAppLogger(logDirectory)
+    override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory) { _, line -> systemLog(line) }
 
     // Nobody edits the settings file by hand on a phone; the GUI's changes apply without a watcher.
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp

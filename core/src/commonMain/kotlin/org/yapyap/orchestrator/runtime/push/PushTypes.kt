@@ -23,7 +23,10 @@ public sealed interface AlertTargetRefusal {
     /** Not an `https` address, or too long. */
     public data object InvalidEndpoint : AlertTargetRefusal
 
-    /** The endpoint's server refused the trial notification, such as for a device it does not know. */
+    /**
+     * The endpoint's server refused the trial notification, such as for a device it does not know, or has no public
+     * address, where no other device would push to it.
+     */
     public data object EndpointRefused : AlertTargetRefusal
 
     /** The endpoint's server didn't answer or couldn't push; try again. */

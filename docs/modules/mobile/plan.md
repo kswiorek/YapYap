@@ -194,8 +194,8 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
 ### Core platform
 
 - `JvmPlatform`/`AndroidPlatform` implement the platform primitives. Shared both JVMs: `core/src/jvmCommonMain`
-  (`NioFileAccess`/`ChannelPositionedHandle`, `FileAppLogger`, `networkKey`) and
-  `PollingNetworkMonitor` (commonMain, 2 s polls with settle and sleep clock).
+  (`NioFileAccess`/`ChannelPositionedHandle`). Shared by every platform, in commonMain: `FileAppLogger`, `networkKey` and
+  `PollingNetworkMonitor` (2 s polls with settle and sleep clock).
 - Android core: `AndroidKeystoreKeyringSessionFactory` (per-entry AES-256-GCM KeyStore key, AAD service/account,
   `AtomicFile` under `noBackupFilesDir/keyring`), `AndroidEncryptedDriverFactory` (SQLCipher for Android 4.21.0
   under `AndroidSqliteDriver`, WAL after open, one connection, no delete on corruption), `AndroidNetworkMonitor`
@@ -420,8 +420,8 @@ Core:
 - Android primitives: `core/src/androidMain/kotlin/org/yapyap/{crypto/AndroidKeystoreKeyringSessionFactory.kt,
   persistence/AndroidEncryptedDriverFactory.kt,transport/network/AndroidNetworkMonitor.kt,
   media/AndroidMediaNative.kt,media/CallAudioTracker.kt,orchestrator/file/io/AndroidFileAccess.kt,logging/Logcat.kt}`
-  and shared `core/src/jvmCommonMain/kotlin/org/yapyap/{orchestrator/file/io/{NioFileAccess,ChannelPositionedHandle},
-  logging/FileAppLogger,transport/network/NetworkKeys}.kt`, `core/src/commonMain/.../PollingNetworkMonitor`.
+  and shared `core/src/jvmCommonMain/kotlin/org/yapyap/orchestrator/file/io/{NioFileAccess,ChannelPositionedHandle}.kt`,
+  `core/src/commonMain/kotlin/org/yapyap/{logging/FileAppLogger,transport/network/{NetworkKeys,PollingNetworkMonitor}}.kt`.
 - Platform interfaces: `core/src/commonMain/kotlin/org/yapyap/{crypto/store/KeyringSession.kt,
   transport/network/NetworkMonitor.kt,persistence/DatabaseFactory.kt,persistence/DatabaseInitializer.kt,
   logging/AppLogger.kt,config/ConfigFileWatcher.kt,orchestrator/file/io/FileAccess.kt,

@@ -17,12 +17,8 @@ import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.file.FileSource
 import platform.PhotosUI.PHPickerResult
 import platform.UniformTypeIdentifiers.UTType
-import platform.UniformTypeIdentifiers.UTTypeGIF
 import platform.UniformTypeIdentifiers.UTTypeItem
-import platform.UniformTypeIdentifiers.UTTypeJPEG
 import platform.UniformTypeIdentifiers.UTTypeMovie
-import platform.UniformTypeIdentifiers.UTTypePNG
-import platform.UniformTypeIdentifiers.UTTypeWebP
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.pick_source_files
@@ -64,7 +60,7 @@ actual suspend fun pickTextFile(title: String, filterName: String, extensions: L
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 
-private val PICKABLE_IMAGE_TYPES = listOf(UTTypePNG, UTTypeJPEG, UTTypeGIF, UTTypeWebP)
+private val PICKABLE_IMAGE_TYPES = PICKABLE_IMAGE_EXTENSIONS.mapNotNull { UTType.typeWithFilenameExtension(it) }
 
 /** Whether the user picks from Photos (true) or Files; null when they cancel. */
 private suspend fun choosePhotos(): Boolean? {

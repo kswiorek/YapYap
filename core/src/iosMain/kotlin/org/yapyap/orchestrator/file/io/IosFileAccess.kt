@@ -24,6 +24,8 @@ import platform.posix.O_CREAT
 import platform.posix.O_RDONLY
 import platform.posix.O_RDWR
 import platform.posix.SEEK_END
+import platform.posix.S_IRUSR
+import platform.posix.S_IWUSR
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
@@ -166,27 +168,18 @@ private class DescriptorPositionedHandle(
             "bufOffset ($bufOffset) + length ($length) exceeds size ${buf.size}"
         }
         if (length == 0) return@io 0
-        buf.usePinned { pinned ->
-            while (true) {
-                val read = pread(descriptor, pinned.addressOf(bufOffset), length.convert(), startOffset + offset)
-                if (read > 0) return@usePinned read.toInt()
-                if (read == 0L) return@usePinned -1
-                if (errno != EINTR) fail("read")
-            }
-            @Suppress("UNREACHABLE_CODE")
-            -1
+        val read = buf.usePinned { pinned ->
+            var result: Long
+            do {
+                result = pread(descriptor, pinned.addressOf(bufOffset), length.convert(), startOffset + offset)
+            } while (result < 0 && errno == EINTR)
+            result
         }
-    }
-
-    override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
-        require(length >= 0 && length <= buf.size) { "length ($length) exceeds buffer size ${buf.size}" }
-        var got = 0
-        while (got < length) {
-            val n = readAt(offset + got, buf, got, length - got)
-            if (n <= 0) break
-            got += n
+        when {
+            read < 0 -> fail("read")
+            read == 0L -> -1
+            else -> read.toInt()
         }
-        return got
     }
 
     override fun close() {
@@ -198,8 +191,9 @@ private class DescriptorPositionedHandle(
 
 private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
+/** A file made here is readable and writable by the app only. */
 private fun openDescriptor(path: Path, flags: Int): Int {
-    val descriptor = open(path.toString(), flags, 0x180)
+    val descriptor = open(path.toString(), flags, S_IRUSR or S_IWUSR)
     if (descriptor >= 0) return descriptor
     if (!SystemFileSystem.exists(path)) throw FileNotFoundException("No such file: $path")
     fail("open")

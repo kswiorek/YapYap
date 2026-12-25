@@ -74,7 +74,7 @@ object SystemScreens {
                 picker.delegate = PhotoPicker { picked ->
                     delegate = null
                     picker.dismissViewControllerAnimated(true, completion = null)
-                    waiting.resumeOrElse(picked) {}
+                    waiting.resumeOrElse(picked)
                 }.also { delegate = it }
                 present(picker)
             }
@@ -86,7 +86,7 @@ object SystemScreens {
             val picker = UIDocumentPickerViewController(forExportingURLs = listOf(file.toUrl()), asCopy = true)
             picker.delegate = DocumentPicker(take = { it }) { placed ->
                 delegate = null
-                waiting.resumeOrElse(placed.isNotEmpty()) {}
+                waiting.resumeOrElse(placed.isNotEmpty())
             }.also { delegate = it }
             present(picker)
         }
@@ -98,7 +98,7 @@ object SystemScreens {
             val screen = QLPreviewController()
             val source = Preview(file.toUrl()) {
                 delegate = null
-                waiting.resumeOrElse(Unit) {}
+                waiting.resumeOrElse(Unit)
             }.also { delegate = it }
             screen.dataSource = source
             screen.delegate = source
@@ -112,11 +112,11 @@ object SystemScreens {
             val alert = UIAlertController.alertControllerWithTitle(title, null, UIAlertControllerStyleAlert)
             options.forEachIndexed { index, option ->
                 alert.addAction(
-                    UIAlertAction.actionWithTitle(option, UIAlertActionStyleDefault) { waiting.resumeOrElse(index) {} },
+                    UIAlertAction.actionWithTitle(option, UIAlertActionStyleDefault) { waiting.resumeOrElse(index) },
                 )
             }
             alert.addAction(
-                UIAlertAction.actionWithTitle(cancel, UIAlertActionStyleCancel) { waiting.resumeOrElse(null) {} },
+                UIAlertAction.actionWithTitle(cancel, UIAlertActionStyleCancel) { waiting.resumeOrElse(null) },
             )
             present(alert)
         }
@@ -134,7 +134,7 @@ object SystemScreens {
 }
 
 /** Hands [value] to the waiting caller, or to [unclaimed] when it is gone. */
-internal fun <T> CancellableContinuation<T>.resumeOrElse(value: T, unclaimed: () -> Unit) {
+internal fun <T> CancellableContinuation<T>.resumeOrElse(value: T, unclaimed: () -> Unit = {}) {
     if (isActive) resume(value) else unclaimed()
 }
 
