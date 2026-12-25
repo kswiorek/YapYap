@@ -43,23 +43,23 @@ actual fun scanQr(): QrScanner? = QrScanner(::scanWithCamera)
 
 private suspend fun scanWithCamera(): QrScanResult {
     val allowed = suspendCancellableCoroutine { waiting ->
-        AVCaptureDevice.requestAccessForMediaType(AVMediaTypeVideo) { granted -> waiting.resumeOrElse(granted) {} }
+        AVCaptureDevice.requestAccessForMediaType(AVMediaTypeVideo) { granted -> waiting.resumeOrElse(granted) }
     }
     if (!allowed) return QrScanResult.PermissionDenied
     val cancel = getString(Res.string.common_cancel)
     return withContext(Dispatchers.Main) {
         val camera = QrCamera()
+        var screen: QrScanScreen? = null
         try {
             val text = suspendCancellableCoroutine { waiting ->
-                val screen = QrScanScreen(camera, cancel) { waiting.resumeOrElse(null) {} }
-                camera.onText = { waiting.resumeOrElse(it) {} }
-                waiting.invokeOnCancellation { screen.close() }
-                camera.screen = screen
-                SystemScreens.present(screen)
+                camera.onText = { waiting.resumeOrElse(it) }
+                val shown = QrScanScreen(camera, cancel) { waiting.resumeOrElse(null) }
+                screen = shown
+                SystemScreens.present(shown)
             }
             if (text == null) QrScanResult.Cancelled else QrScanResult.Scanned(text)
         } finally {
-            camera.screen?.close()
+            screen?.close()
         }
     }
 }
@@ -68,7 +68,6 @@ private suspend fun scanWithCamera(): QrScanResult {
 private class QrCamera : NSObject(), AVCaptureMetadataOutputObjectsDelegateProtocol {
     val session = AVCaptureSession()
     var onText: (String) -> Unit = {}
-    var screen: QrScanScreen? = null
 
     init {
         val device = AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) ?: throw IOException("No camera")
@@ -136,7 +135,7 @@ private class QrScanScreen(
         preview.setFrame(view.bounds)
     }
 
-    /** Turns the camera off and closes the screen; again does nothing. */
+    /** Turns the camera off and closes the screen. */
     fun close() {
         val session = camera.session
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED.convert(), 0u)) { session.stopRunning() }

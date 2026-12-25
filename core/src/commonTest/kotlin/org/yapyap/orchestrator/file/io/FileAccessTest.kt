@@ -2,10 +2,10 @@ package org.yapyap.orchestrator.file.io
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
-import kotlinx.io.files.FileNotFoundException
 import kotlinx.io.files.Path
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.testfixtures.TempDirs
+import org.yapyap.testfixtures.testFileAccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -15,10 +15,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** iOS's file boundary keeps the semantics of the other platforms' `NioFileAccess`. */
-class IosFileAccessTest {
+/** What every platform's [FileAccess] keeps to. */
+class FileAccessTest {
     private val tempDirs = TempDirs()
-    private val access = IosFileAccess()
+    private val access = testFileAccess()
 
     @AfterTest
     fun deleteTempDirs() = tempDirs.deleteAll()
@@ -46,6 +46,42 @@ class IosFileAccessTest {
         }
 
         assertContentEquals(ByteArray(40) { it.toByte() } + byteArrayOf(8, 7), read(path))
+    }
+
+    @Test
+    fun truncate_openWriter_cutsTheEndAndAppendsThere() = runTest {
+        val path = tempPath("cut.bin")
+        access.openAppendWriter(path, null).use {
+            it.write(ByteArray(100) { byte -> byte.toByte() })
+            it.truncate(40L)
+            assertEquals(40L, it.size())
+            it.write(byteArrayOf(9))
+            it.flushAndSync()
+        }
+
+        assertContentEquals(ByteArray(40) { it.toByte() } + byteArrayOf(9), read(path))
+    }
+
+    @Test
+    fun readAt_farIntoASparseFile_readsThereAndZerosInTheHole() = runTest {
+        val path = tempPath("sparse.bin")
+        val markerOffset = 9L * 1024L * 1024L + 123L
+        val marker = ByteArray(4096) { (it * 7).toByte() }
+        access.openAppendWriter(path, null).use {
+            it.truncate(markerOffset)
+            it.write(marker)
+            it.flushAndSync()
+        }
+
+        access.openPositionedReader(path).use { reader ->
+            assertEquals(markerOffset + marker.size, reader.size())
+            val read = ByteArray(marker.size)
+            assertEquals(marker.size, reader.readFully(markerOffset, read, read.size))
+            assertContentEquals(marker, read)
+            val hole = ByteArray(16) { 1 }
+            assertEquals(hole.size, reader.readFully(1024L, hole, hole.size))
+            assertContentEquals(ByteArray(16), hole)
+        }
     }
 
     @Test
@@ -94,8 +130,8 @@ class IosFileAccessTest {
         val missing = tempPath("missing.bin")
 
         assertNull(access.fileSize(missing))
-        assertFailsWith<FileNotFoundException> { access.openPositionedReader(missing) }
-        assertFailsWith<FileNotFoundException> { access.delete(missing, mustExist = true) }
+        assertFailsWith<IOException> { access.openPositionedReader(missing) }
+        assertFailsWith<IOException> { access.delete(missing, mustExist = true) }
         access.delete(missing, mustExist = false)
     }
 

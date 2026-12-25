@@ -15,7 +15,7 @@ import kotlin.time.TimeSource
  */
 internal actual fun torFetcher(): TorFetcher = TorFetcher { url, socksPort, maxBytes, timeout ->
     runInterruptible(Dispatchers.IO) {
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
+        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress(TOR_SOCKS_HOST, socksPort))
         val connection = try {
             URI(url).toURL().openConnection(proxy) as HttpURLConnection
         } catch (e: Exception) {
@@ -27,8 +27,7 @@ internal actual fun torFetcher(): TorFetcher = TorFetcher { url, socksPort, maxB
             connection.connectTimeout = millis
             connection.readTimeout = millis
             connection.useCaches = false
-            // Android's own names the phone's model and build.
-            connection.setRequestProperty("User-Agent", "YapYap")
+            connection.setRequestProperty("User-Agent", TOR_FETCH_USER_AGENT)
             connection.instanceFollowRedirects = true
             val status = connection.responseCode
             if (status != HttpURLConnection.HTTP_OK) return@runInterruptible TorFetch.Failed("HTTP $status")

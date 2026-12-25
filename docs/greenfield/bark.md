@@ -68,9 +68,9 @@ this update. Messages from others alert repeatedly until they have it.
 | Apple | That Bark notified this phone, when, and the same fixed text |
 | Other members | The phone's Bark address and key, from the chain, as with the other targets. A key lets its holder notify that phone |
 
-Only public `https` servers work, as for every UnifiedPush endpoint, so not one on a home network. Bark can encrypt a
-notification's text; that is left out, since the text is always the same. Bark's documentation does not say what its public
-server keeps.
+Only public `https` servers work, as for every UnifiedPush endpoint, so not one on a home network; the trial refuses
+those. Bark can encrypt a notification's text; that is left out, since the text is always the same. Bark's documentation
+does not say what its public server keeps.
 
 ## Build order
 

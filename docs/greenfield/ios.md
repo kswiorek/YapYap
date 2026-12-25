@@ -36,7 +36,7 @@ Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, animated GIFs
 | `DriverFactory` | SQLCipher under SQLDelight's native driver, the master key's hex as passphrase like the other platforms, WAL, one connection |
 | `FileAccess` | POSIX calls, with the semantics of `NioFileAccess` |
 | `NetworkMonitor` | `PollingNetworkMonitor` over `getifaddrs`, with a clock that counts sleep, so a suspension shows as `WOKE` |
-| `AppLogger` | A rotating file, as on the other platforms, and the system log |
+| `AppLogger` | `FileAppLogger`, as on the other platforms, with the system log as its console |
 | `MediaNative` | Ktor's iOS engine for data channels only; it lists no devices and opens no media |
 | `ConfigFileWatcher` | None: nobody edits the settings file by hand on a phone |
 | `torFetcher` | The system's HTTP client through Tor's SOCKS port. When it cannot, the fetch fails; it never connects outside Tor |

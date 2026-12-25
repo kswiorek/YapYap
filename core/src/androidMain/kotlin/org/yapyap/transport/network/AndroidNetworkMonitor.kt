@@ -40,7 +40,7 @@ internal class AndroidNetworkMonitor private constructor(connectivity: Connectiv
     }
 
     private fun keysOf(linkProperties: LinkProperties): Set<String> =
-        linkProperties.linkAddresses.mapNotNull { networkKey(linkProperties.interfaceName.orEmpty(), it.address) }
+        linkProperties.linkAddresses.mapNotNull { networkKey(linkProperties.interfaceName.orEmpty(), it.address.address) }
             .toSet()
 
     companion object {

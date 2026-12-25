@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-class IosNetworkMonitorTest {
+class NetworkKeysTest {
     private fun ipv6(vararg bytes: Int) = ByteArray(16) { (bytes.getOrNull(it) ?: 0).toByte() }
 
     @Test

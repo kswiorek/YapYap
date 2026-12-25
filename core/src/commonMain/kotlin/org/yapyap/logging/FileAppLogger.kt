@@ -1,14 +1,17 @@
+@file:OptIn(InternalCoroutinesApi::class)
+
 package org.yapyap.logging
 
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.internal.SynchronizedObject
+import kotlinx.coroutines.internal.synchronized
+import kotlinx.io.IOException
+import kotlinx.io.Sink
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.io.OutputStream
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
+import kotlinx.io.files.SystemFileSystem
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * How a [FileAppLogger] writes: lines below [minLevel] are dropped; [toFile] and [toConsole] pick the outputs (a relay
@@ -31,24 +34,20 @@ internal data class LogConfig(
 
 /**
  * Writes each line, timestamped in UTC, to `yapyap.log` in [logDirectory] and to the platform's [console]
- * (standard output on the desktop, logcat on Android), as [config] says. The file stays open between lines; each line
+ * (standard output on the desktop, logcat on Android, the system log on iOS), as [config] says. The file stays open between lines; each line
  * is flushed to the OS at once (no fsync: the page cache batches the disk writes) so nothing is lost on a crash.
  * [close] releases the file; [AppLog] closes the logger it replaces.
  */
 internal class FileAppLogger(
-    logDirectory: Path,
+    private val logDirectory: Path,
     private val config: LogConfig = LogConfig(),
     private val console: (LogLevel, String) -> Unit,
 ) : AppLogger {
 
-    private val directory = File(logDirectory.toString())
-    private val logFile = File(directory, FILE_NAME)
-    private val writeLock = Any()
-    private var out: OutputStream? = null
+    private val logFile = Path(logDirectory, FILE_NAME)
+    private val writeLock = SynchronizedObject()
+    private var out: Sink? = null
     private var fileBytes = 0L
-
-    private val timestampFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSX").withZone(ZoneOffset.UTC)
 
     override fun debug(component: LogComponent, event: LogEvent, message: String, fields: Map<String, Any?>) {
         log(LogLevel.DEBUG, component, event, message, null, fields)
@@ -86,7 +85,7 @@ internal class FileAppLogger(
     ) {
         if (level < config.minLevel) return
 
-        val ts = timestampFormatter.format(Instant.now())
+        val ts = logTimestamp(Clock.System.now())
         val tags = "[$component][$level][$event]"
         val fieldsPart = formatFields(fields)
         val line = if (fieldsPart.isEmpty()) "$ts $tags $message" else "$ts $tags $message | $fieldsPart"
@@ -99,12 +98,12 @@ internal class FileAppLogger(
     }
 
     private fun writeToFile(output: String) {
-        val bytes = (output + "\n").toByteArray(Charsets.UTF_8)
+        val bytes = (output + "\n").encodeToByteArray()
         try {
             if (out != null && fileBytes + bytes.size > config.maxFileBytes) rotate()
-            val stream = out ?: open()
-            stream.write(bytes)
-            stream.flush()
+            val sink = out ?: open()
+            sink.write(bytes)
+            sink.flush()
             fileBytes += bytes.size
         } catch (e: IOException) {
             // Logging never fails the app. The next line reopens the file (the directory may have been wiped).
@@ -113,26 +112,30 @@ internal class FileAppLogger(
         }
     }
 
-    private fun open(): OutputStream {
-        directory.mkdirs()
-        fileBytes = logFile.length()
-        return BufferedOutputStream(FileOutputStream(logFile, true)).also { out = it }
+    private fun open(): Sink {
+        SystemFileSystem.createDirectories(logDirectory)
+        fileBytes = SystemFileSystem.metadataOrNull(logFile)?.size ?: 0
+        return SystemFileSystem.sink(logFile, append = true).buffered().also { out = it }
     }
 
-    /** `yapyap.log.(n-1)` is deleted, every other file moves up one number, and a new `yapyap.log` follows. */
+    /**
+     * `yapyap.log.(n-1)` is deleted, every other file moves up one number, and a new `yapyap.log` follows. When the
+     * system refuses (Windows, for a file another program has open), the current file is written on.
+     */
     private fun rotate() {
         closeFile()
-        val last = config.fileCount - 1
-        if (last == 0) {
-            logFile.delete()
-            return
+        try {
+            val last = config.fileCount - 1
+            SystemFileSystem.delete(numbered(last), mustExist = false)
+            for (n in last - 1 downTo 0) {
+                if (SystemFileSystem.exists(numbered(n))) SystemFileSystem.atomicMove(numbered(n), numbered(n + 1))
+            }
+        } catch (e: IOException) {
+            if (config.toConsole) console(LogLevel.WARN, "[FileAppLogger] log not rotated: ${e.message}")
         }
-        rotated(last).delete()
-        for (n in last - 1 downTo 1) rotated(n).renameTo(rotated(n + 1))
-        logFile.renameTo(rotated(1))
     }
 
-    private fun rotated(n: Int) = File(directory, "$FILE_NAME.$n")
+    private fun numbered(n: Int) = if (n == 0) logFile else Path(logDirectory, "$FILE_NAME.$n")
 
     private fun closeFile() {
         runCatching { out?.close() }
@@ -148,4 +151,10 @@ internal class FileAppLogger(
     private companion object {
         const val FILE_NAME = "yapyap.log"
     }
+}
+
+/** [instant] in UTC with exactly three fraction digits, which `Instant.toString` leaves out when they are zero. */
+internal fun logTimestamp(instant: Instant): String {
+    val text = Instant.fromEpochMilliseconds(instant.toEpochMilliseconds()).toString()
+    return if ('.' in text) text else text.removeSuffix("Z") + ".000Z"
 }

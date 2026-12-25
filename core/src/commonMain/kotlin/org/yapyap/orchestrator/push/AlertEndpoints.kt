@@ -23,7 +23,7 @@ internal interface AlertEndpoints {
 internal enum class AlertEndpointAnswer {
     ACCEPTED,
 
-    /** Its server refused the push: it knows no such device, or takes no such request. */
+    /** Its server refused the push: it knows no such device, or takes no such request; or it is not on the public internet. */
     REFUSED,
 
     /** Its server didn't answer, or can't push now, so nothing is known. */

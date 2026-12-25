@@ -23,6 +23,12 @@ internal expect fun pushHttpClient(): HttpClient
  */
 internal expect fun webPushHttpClient(): HttpClient
 
+/**
+ * [pushHttpClient] for trying out an endpoint of this device's own: it refuses what a forwarding device's
+ * [webPushHttpClient] would, so an endpoint that passes here is one the others reach too.
+ */
+internal expect fun ownEndpointHttpClient(): HttpClient
+
 /** The host has no address on the public internet ([isPublicAddress]), so nothing was connected to. */
 internal class NonPublicAddressException : IOException("the host has no public address")
 

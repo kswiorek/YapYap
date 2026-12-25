@@ -30,7 +30,7 @@ import kotlin.time.DurationUnit
  */
 internal actual fun torFetcher(): TorFetcher = TorFetcher { url, socksPort, maxBytes, timeout ->
     val address = NSURL.URLWithString(url) ?: return@TorFetcher TorFetch.Failed("bad url")
-    val endpoint = nw_endpoint_create_host("127.0.0.1", socksPort.toString())
+    val endpoint = nw_endpoint_create_host(TOR_SOCKS_HOST, socksPort.toString())
     val proxy = nw_proxy_config_create_socksv5(endpoint)
         ?: return@TorFetcher TorFetch.Failed("no SOCKS proxy on port $socksPort")
     nw_proxy_config_set_failover_allowed(proxy, false)
@@ -43,8 +43,7 @@ private fun sessionConfiguration(proxy: Any, timeout: Duration): NSURLSessionCon
         setProxyConfigurations(listOf(proxy))
         timeoutIntervalForRequest = seconds
         timeoutIntervalForResource = seconds
-        // The system's own names the phone's OS version.
-        HTTPAdditionalHeaders = mapOf<Any?, Any?>("User-Agent" to "YapYap")
+        HTTPAdditionalHeaders = mapOf<Any?, Any?>("User-Agent" to TOR_FETCH_USER_AGENT)
     }
 }
 

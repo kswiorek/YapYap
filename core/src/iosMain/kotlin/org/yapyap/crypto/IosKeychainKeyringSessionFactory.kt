@@ -10,8 +10,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import org.yapyap.crypto.store.KeyringSession
 import org.yapyap.crypto.store.KeyringSessionFactory
-import org.yapyap.crypto.store.keyringServiceName
-import org.yapyap.crypto.store.validateKeyringNamespace
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFMutableDictionaryRef
@@ -53,13 +51,7 @@ import platform.darwin.OSStatus
  *
  * Like the other keyrings, reading an entry that is not there throws; deleting one is a no-op.
  */
-internal class IosKeychainKeyringSessionFactory(
-    private val keyringNamespace: String? = null,
-) : KeyringSessionFactory {
-    init {
-        validateKeyringNamespace(keyringNamespace)
-    }
-
+internal class IosKeychainKeyringSessionFactory : KeyringSessionFactory {
     override fun open(): KeyringSession = object : KeyringSession {
         override fun setPassword(serviceName: String, accountName: String, secret: String) {
             val data = nsString(secret).dataUsingEncoding(NSUTF8StringEncoding)
@@ -106,7 +98,7 @@ internal class IosKeychainKeyringSessionFactory(
         block: (CFMutableDictionaryRef?) -> OSStatus,
     ): OSStatus = withDictionary { entry ->
         CFDictionaryAddValue(entry, kSecClass, kSecClassGenericPassword)
-        entry.put(kSecAttrService, nsString(keyringServiceName(serviceName, keyringNamespace)))
+        entry.put(kSecAttrService, nsString(serviceName))
         entry.put(kSecAttrAccount, nsString(accountName))
         block(entry)
     }
