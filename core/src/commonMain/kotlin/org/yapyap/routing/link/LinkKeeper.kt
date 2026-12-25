@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -72,7 +73,7 @@ internal sealed interface SessionOutcome {
  * drops sooner counts as one more failed open (a flapping peer backs off instead of being
  * re-opened every few seconds), and being connected does not clear failures until the link has
  * been up that long. Nothing is attempted while [ready] is false; becoming ready (e.g. the
- * network came back) and a nudge with `resetBackoff` clear backoff. Transport-agnostic: the
+ * network came back), [worksAgain] and a nudge with `resetBackoff` clear backoff. Transport-agnostic: the
  * transport-specific reactions go in [onOpened] / [onFailed].
  *
  * The whole policy is the wiring. The router runs one instance for Tor (every active peer) and
@@ -87,6 +88,11 @@ internal class LinkKeeper(
     private val targets: suspend () -> Collection<PeerId>,
     private val ready: Flow<Boolean>,
     private val config: StateFlow<LinkKeeperConfig>,
+    /**
+     * What opens depend on was just shown to work: failures from before say nothing about the peers, also those of
+     * opens still under way.
+     */
+    private val worksAgain: Flow<*> = emptyFlow<Unit>(),
     private val clock: Clock = Clock.System,
     /** After an open we started succeeded. */
     private val onOpened: suspend (PeerId) -> Unit = {},
@@ -132,6 +138,9 @@ internal class LinkKeeper(
     private val peers = mutableMapOf<PeerId, PeerState>()
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
 
+    /** How often [worksAgain] fired; guarded by [lock]. */
+    private var proofs = 0L
+
     @Volatile
     private var isReady = false
     private var job: Job? = null
@@ -142,6 +151,12 @@ internal class LinkKeeper(
                 ready.distinctUntilChanged().collect { nowReady ->
                     isReady = nowReady
                     if (nowReady) nudgeAll(resetBackoff = true)
+                }
+            }
+            launch {
+                worksAgain.collect {
+                    lock.withLock { proofs++ }
+                    nudgeAll(resetBackoff = true)
                 }
             }
             launch {
@@ -304,6 +319,7 @@ internal class LinkKeeper(
             }
             return
         }
+        val proofsBefore = lock.withLock { proofs }
         var outcome: SessionStatus? = null
         val connected = try {
             coroutineScope {
@@ -341,9 +357,13 @@ internal class LinkKeeper(
             val override = runCatchingNonCancellation { onFailed(peer, outcome) }
             val delay = lock.withLock {
                 val state = peers[peer] ?: return@withLock null
+                state.opening = false
+                if (proofs != proofsBefore) {
+                    state.clearBackoff()
+                    return@withLock Duration.ZERO
+                }
                 val wait = override ?: backoff(state.failures + 1)
                 state.recordFailure(wait, clock.now())
-                state.opening = false
                 wait
             }
             AppLog.debug(

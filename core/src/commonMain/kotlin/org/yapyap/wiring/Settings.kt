@@ -561,7 +561,7 @@ internal val FIELDS: List<Field> = listOf(
     PeriodField(
         id = "fileChunkRetryDelay",
         title = "Chunk retry delay",
-        description = "Wait before a file chunk is resent.",
+        description = "A file chunk is resent when its connection confirms nothing for this long.",
         group = "Files",
         source = FieldSource.NETWORK,
         readValue = { it.router.fileChunkRetryDelay },

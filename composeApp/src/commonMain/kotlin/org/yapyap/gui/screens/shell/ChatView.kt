@@ -200,7 +200,7 @@ fun ChatView(
     var composer by remember(roomId) { mutableStateOf(initialDraft) }
     val listState = rememberLazyListState()
     val rowHeights = remember(roomId) { RowHeights() }
-    val pinned = rememberPinnedToEndState(roomId)
+    val end = rememberEndFollowState(roomId)
     // While newer messages are not loaded the list ends before the present, so it never follows the end.
     val atPresent = !ui.hasMoreNewer
 
@@ -235,7 +235,7 @@ fun ChatView(
     val seen = seesNewest(
         inView = inView,
         atPresent = atPresent,
-        pinnedToEnd = pinned.pinnedToEnd,
+        pinnedToEnd = end.pinnedToEnd,
         laidOut = ui.items.isNotEmpty(),
         // The view knows of a jump before the controller does.
         jumping = jumping || startedJump != jumpTo,
@@ -253,12 +253,17 @@ fun ChatView(
         if (callLines) CallLogReader.read(ui.calls, localId, callLive) else emptyMap()
     }
     val rows = remember(ui.items, firstUnread, calls) { groupItems(ui.items, firstUnread, calls) }
+    // The jump pill, and a message of one's own: whoever sends it wants to see it, however far up they were.
+    val toPresent: () -> Unit = {
+        end.follow()
+        if (atPresent) scope.launch { end.scrollToEnd(listState) } else controller.jumpToPresent()
+    }
     MessageWindowScrollEffects(
         listState = listState,
         rows = rows,
         atPresent = atPresent,
         scrollTarget = ui.scrollTarget,
-        pinned = pinned,
+        end = end,
         key = roomId,
         followKey = Triple(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size),
         followable = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty(),
@@ -314,11 +319,8 @@ fun ChatView(
             callbacks = messageCallbacks,
             listState = listState,
             rowHeights = rowHeights,
-            showJumpToPresent = !pinned.pinnedToEnd || !atPresent,
-            onJumpToPresent = {
-                pinned.pinnedToEnd = true
-                if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
-            },
+            showJumpToPresent = !end.nearEnd || !atPresent,
+            onJumpToPresent = toPresent,
             header = {
                 Column {
                     ChatHeader(
@@ -412,6 +414,7 @@ fun ChatView(
                             controller.send(sent, maxBytes, replyTarget?.messageId) {
                                 if (composer == sent) composer = ""
                                 replyTarget = null
+                                toPresent()
                             }
                         },
                         reply = replyTarget,

@@ -103,6 +103,9 @@ internal class KmpTorBackend(
     private val _publishState = MutableStateFlow(TorPublishState.PUBLISHING)
     override val publishState: StateFlow<TorPublishState> = _publishState.asStateFlow()
 
+    /** Whether anything went through Tor since its network was last refreshed: a dial, a peer's stream, our own probe. */
+    private val worksSinceRefresh = MutableStateFlow(false)
+
     private val _health = MutableStateFlow<TorHealth>(TorHealth.Stopped)
     override val health: StateFlow<TorHealth> = _health.asStateFlow()
 
@@ -462,6 +465,15 @@ internal class KmpTorBackend(
         // Cached descriptor lookups and our intro circuits belong to the old network.
         signalNewNym()
         restartPublishVerification(probeWhenReady = true)
+        refreshUntilWorking(worksSinceRefresh, config.value) {
+            AppLog.info(
+                component = LogComponent.TOR_BACKEND,
+                event = LogEvent.TOR_DAEMON_NOTICE,
+                message = "Tor reaches nothing since the network changed; refreshing it again",
+                fields = mapOf("change" to state.change, "generation" to state.generation),
+            )
+            perform(TorRecoveryStep.CYCLE_NETWORK)
+        }
     }
 
     /**
@@ -472,6 +484,7 @@ internal class KmpTorBackend(
      */
     private suspend fun cycleNetwork(runtime: TorRuntime, monitor: NetworkMonitor? = networkMonitor) {
         setNetworkDisabled(runtime, true)
+        worksSinceRefresh.value = false
         // Re-check: if the device went offline meanwhile, leave it disabled
         // (kmp-tor's own Disconnected may have landed before our write).
         if (monitor != null && !monitor.state.value.online) return
@@ -543,7 +556,7 @@ internal class KmpTorBackend(
         val configSnapshot = config.value
         return withDialRetries(target, budget, configSnapshot, discard = { it.close() }) {
             openStreamOnce(target, configSnapshot)
-        }
+        }.also { worksSinceRefresh.value = true }
     }
 
     /**
@@ -632,6 +645,10 @@ internal class KmpTorBackend(
                 attempts++
                 refreshAfterStalledFetch(target, stall.hsDir)
                 retryTransientOrThrow(stall, "fetch-stalled", attempts, deadline, configSnapshot, target)
+            } catch (_: SocksListenerClosedException) {
+                // Tor's network is being cycled: the listener is back, on a new port, within moments.
+                attempts++
+                delay(configSnapshot.socksReopenPoll)
             } catch (moved: SocksPortMovedException) {
                 // Not a Tor failure: retry on the new port at once (still within the budget).
                 attempts++
@@ -691,7 +708,8 @@ internal class KmpTorBackend(
      * Connects to Tor's local SOCKS port. Tor closes its SOCKS listener whenever
      * DisableNetwork is set (going offline, or our own cycle on a network switch) and
      * reopens it on a new auto port; a failed connect re-reads the port and reports
-     * [SocksPortMovedException] so the caller retries at once.
+     * [SocksPortMovedException] so the caller retries at once, or [SocksListenerClosedException]
+     * while there is none.
      */
     private suspend fun connectToSocks(socketTimeout: Duration?): Socket {
         val localSocksPort = requireNotNull(socksPort) { "Tor socks port is not ready" }
@@ -703,8 +721,9 @@ internal class KmpTorBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val current = torRuntime?.let { querySocksPort(it) }
-            if (current != null && current != localSocksPort) {
+            val runtime = torRuntime ?: throw e
+            val current = querySocksPort(runtime) ?: throw SocksListenerClosedException()
+            if (current != localSocksPort) {
                 socksPort = current
                 throw SocksPortMovedException(localSocksPort, current)
             }
@@ -1032,6 +1051,7 @@ internal class KmpTorBackend(
             while (isActive) {
                 val outcome = checkSelfReachability()
                 if (outcome == ProbeOutcome.REACHABLE) {
+                    worksSinceRefresh.value = true
                     if (_publishState.value != TorPublishState.PUBLISHED) {
                         _publishState.value = TorPublishState.PUBLISHED
                         AppLog.info(
@@ -1423,6 +1443,7 @@ internal class KmpTorBackend(
     private suspend fun acceptInboundConnections(listener: ServerSocket) {
         while (scope?.isActive == true) {
             val client = runCatching { listener.accept() }.getOrElse { break }
+            worksSinceRefresh.value = true
             scope?.launch {
                 handleInboundConnection(client)
             }
@@ -1431,13 +1452,7 @@ internal class KmpTorBackend(
 
     /**
      * Hands an accepted session stream to [incomingStreams], answers a self-probe, or
-     * emits an older build's one-shot frame; see [handleTorConnection]. Genuine parse
-     * failures surface as [TransportException.TorException.TransportFrameError].
-     * Cancellation is rethrown untouched — both cancellation hierarchies (the
-     * `kotlin.coroutines` one and the kotlinx one carrying `JobCancellationException` from
-     * structured-concurrency teardown). Wrapping either — e.g. when in-flight reads are
-     * cancelled at backend shutdown — would turn an orderly stop into a spurious child
-     * failure and an uncaught exception.
+     * emits an older build's one-shot frame; see [handleTorConnection].
      */
     internal suspend fun handleInboundConnection(client: Socket) {
         handleTorConnection(client, TOR_MAX_PAYLOAD_BYTES, inboundFlow, inboundStreams, backendName = "Tor")
@@ -1495,6 +1510,8 @@ internal class KmpTorBackend(
     }
 
     private class SocksConnectException(val code: Int) : RuntimeException()
+
+    private class SocksListenerClosedException : RuntimeException("Tor's SOCKS listener is closed")
 
     private class SocksPortMovedException(val from: Int, val to: Int) : RuntimeException()
 

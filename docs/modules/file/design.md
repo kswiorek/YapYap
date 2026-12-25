@@ -489,7 +489,7 @@ the transfer already owns (§17).
 
 ### 6.2 The outbox under chunk traffic
 
-The outbox was built for message-sized rows. Three things changed so it can carry chunks:
+The outbox was built for message-sized rows. Four things changed so it can carry chunks:
 
 - **The due query loads no blobs.** It returns ids, targets, tags and retry classes, ordered and limited, and a
   row's envelope is loaded only when the row is claimed. Targets already at their per-target in-flight cap are
@@ -501,6 +501,17 @@ The outbox was built for message-sized rows. Three things changed so it can carr
   burn through that in about three minutes and then sleep for an hour. Chunk rows instead retry at a flat
   `fileChunkRetryDelay` for as long as their transfer lives; the transfer's TTL and the gone signals bound them,
   not an attempt count. OFFERs and REQUESTs keep the message schedule.
+- **A chunk its link still carries is not sent again** (`SentChunks`). A link delivers in order, so behind a full
+  window on a slow link a chunk waits longer than `fileChunkRetryDelay` for its ACK, and a second copy only makes the
+  link slower. An unACKed chunk goes out again
+    - at once, when its link was replaced;
+    - `fileChunkRetryDelay` after a chunk sent later on the same link was ACKed: it was lost, or answered with a silent
+      DEFER;
+    - `fileChunkRetryDelay` after the link last ACKed any chunk, or after it was written to a link that ACKed none
+      since.
+
+  A peer showing up, or a link to it on the other transport, makes its other rows due but not these. It is kept in
+  memory: after a restart every link is new.
 
 `outboxMaxInFlightPerTarget` stays at 2. The ordering guarantee (messages before chunks) is covered by tests, but
 no real-network chunk stress run has set a higher number yet, so no FILE-only cap exists. Revisit once multi-MB

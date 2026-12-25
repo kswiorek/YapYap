@@ -130,6 +130,14 @@ internal data class TorBackendConfig(
     val reachabilityRecheckInterval: Duration = 15.minutes,
     /** Probes per periodic reachability re-check before declaring DEGRADED. */
     val reachabilityRecheckAttempts: Int = 3,
+    /**
+     * After a network switch or a wake-up Tor is refreshed at once, but the network may carry nothing yet although it
+     * counts as connected (Wi-Fi coming back). Without a sign that Tor works, it is refreshed again after this long,
+     * and then after twice as long each time. Longer than Tor needs to connect, since a refresh starts that over.
+     */
+    val networkRefreshRetryDelay: Duration = 20.seconds,
+    /** Further refreshes per network change; after them it is left to Tor's own retries. */
+    val networkRefreshRetries: Int = 3,
     /** How long to wait for Tor's SOCKS listener to reopen, on a new port, after its network was re-enabled. */
     val socksReopenTimeout: Duration = 10.seconds,
     /** How often the reopened SOCKS listener's port is asked for within [socksReopenTimeout]. */
@@ -191,6 +199,8 @@ internal data class TorBackendConfig(
         require(probeTimeoutsBeforeRefresh > 0) { "probeTimeoutsBeforeRefresh must be > 0" }
         require(descriptorFetchStallPoll > Duration.ZERO) { "descriptorFetchStallPoll must be > 0" }
         require(reachabilityRecheckAttempts > 0) { "reachabilityRecheckAttempts must be > 0" }
+        require(networkRefreshRetryDelay > Duration.ZERO) { "networkRefreshRetryDelay must be > 0" }
+        require(networkRefreshRetries >= 0) { "networkRefreshRetries must be >= 0" }
         require(socksReopenTimeout > Duration.ZERO) { "socksReopenTimeout must be > 0" }
         require(socksReopenPoll > Duration.ZERO) { "socksReopenPoll must be > 0" }
         require(probeBudget > 0L.milliseconds) { "probeBudgetMillis must be > 0" }

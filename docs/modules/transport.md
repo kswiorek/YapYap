@@ -16,7 +16,8 @@ kept open in the background, and sends only use connections that are already ope
   re-keyed by device id in `TorPeerSessions`, which owns the endpoint bindings (resolved from the routes
   table, or proven by authenticated traffic) and is also where sends resolve a device's endpoint. Transport choice
   (`OutboundPolicy`)
-  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor). With no link, outbox
+  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor); each retry takes the next open one in turn, since a dead link can
+  look open for minutes. With no link, outbox
   entries wait (deferred without counting an attempt) and relay deposits plus the pull path cover delivery;
   system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries, also one
   that replaces a link still looking open (`SessionStatus.connection`; the peer started again without a goodbye).
@@ -33,7 +34,9 @@ kept open in the background, and sends only use connections that are already ope
   traffic within the freshness window — sure-online and expected traffic; its opens cost Tor signaling
   round-trips and ICE). A caller that explicitly needs a WebRTC link (a large fetch, a call) uses
   `LinkKeeper.await`, which bypasses the target set and backoff for that peer. Links are never closed by a
-  keeper: each transport owns its sessions' lifetime.
+  keeper: each transport owns its sessions' lifetime. When Tor reaches our own onion again (`publishState` turns
+  PUBLISHED, after a start, a network change or a wake-up), both keepers forget earlier failures, also of opens still
+  under way: `TorHealth` stays `Ready` through a sleep, so the readiness gate alone would leave every peer to its backoff.
 - Pings go only to linked peers. A successful link open pings the peer, which exchanges frontiers on connect.
   A failed open counts as an unanswered probe for availability scoring.
 
@@ -47,6 +50,8 @@ kept open in the background, and sends only use connections that are already ope
   listener echoes back. One-shot frames (`TOR_TRANSPORT_FRAME_MAGIC`: one frame, then close) are no longer
   sent but still accepted from older builds; receiving them can be dropped once no such builds remain. Older
   builds can't accept streams, so to them mixed-version devices rely on relays and the pull path.
+- An accepted connection that breaks off early or starts with something unknown is logged and closed, and the
+  listener goes on: a network change on either side cuts connections at any point (`handleTorConnection`).
 
 ### Streams
 
@@ -81,7 +86,12 @@ kept open in the background, and sends only use connections that are already ope
   (`TorNetworkObserver`, process-wide) as `DisableNetwork`. A switch or wake-up keeps the device online, so
   `KmpTorBackend` cycles `DisableNetwork` itself, drops cached onion lookups and re-verifies publication.
   Setting `DisableNetwork` closes Tor's SOCKS listener and re-enabling reopens it on a new port; the backend
-  re-reads the port (`GETINFO net/listeners/socks`) when a local SOCKS connect fails.
+  re-reads the port (`GETINFO net/listeners/socks`) when a local SOCKS connect fails, and a dial waits, within its
+  budget, while there is none.
+- A computer that wakes up counts as online before its Wi-Fi carries anything, and a refresh made then is wasted: Tor
+  retries only after its own backoff. While nothing goes through Tor after a refresh (no dial, no peer's stream, no
+  self-probe), the backend repeats it after `networkRefreshRetryDelay` (20 s), doubling, up to
+  `networkRefreshRetries` (3) times (`refreshUntilWorking`).
 - The transport publishes its own onion endpoint as `localTorEndpoint` (null before `start`, cleared on
   `stop`); the router's `Presence.localTorEndpoint()` reads it there instead of caching a second copy.
 - Status path to the GUI: `TorHealth` (incl. `NoNetwork` from the monitor), `TorPublishState` and the current

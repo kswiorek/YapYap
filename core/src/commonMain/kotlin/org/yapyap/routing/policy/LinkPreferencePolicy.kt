@@ -5,7 +5,10 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RouterTransport
 
-/** Uses the most preferred open link (`RouterConfig.linkPreference`). */
+/**
+ * Uses the most preferred open link (`RouterConfig.linkPreference`). Each retry takes the next one: a link can look open
+ * after it died, and nothing confirmed what it was given last.
+ */
 internal class LinkPreferencePolicy(
     private val config: StateFlow<RouterConfig>,
 ) : OutboundPolicy {
@@ -16,7 +19,8 @@ internal class LinkPreferencePolicy(
         forced: RouterTransport?
     ): ResolvedOutbound {
         val configSnapshot = config.value
-        val transport = forced ?: configSnapshot.linkPreference.firstOrNull { it in links }
+        val open = configSnapshot.linkPreference.filter { it in links }
+        val transport = forced ?: if (open.isEmpty()) null else open[(retries % open.size).toInt()]
 
         var retryDelay = configSnapshot.standbyRetryDelay
 

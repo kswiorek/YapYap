@@ -49,7 +49,8 @@ attempt, `FILE_TRANSFER` for every transfer we send and relays forward alike, `F
 entry leaves the outbox — ACK, terminal NACK, expiry — the outcome is reported once, by tag, to whoever waits on it. New
 outbox traffic that needs its outcome gets a tag; it does not add another callback path. The due query loads only ids,
 targets, tags and retry classes (never blobs), claims non-file rows first, hides targets already at their per-target
-in-flight cap, and FILE chunk rows retry at their own flat delay (`FLAT`) instead of the message backoff (`STANDARD`).
+in-flight cap, and FILE chunk rows retry at their own flat delay (`FLAT`) instead of the message backoff (`STANDARD`),
+and never while the link that took them still confirms the ones before them (docs/modules/file/design.md §6.2).
 
 Sources: docs (guide.md §6; envelope-redesign.md §5.8) · confidence 90.
 Evidence:

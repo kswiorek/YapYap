@@ -8,7 +8,6 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.transport.TransportException
 import org.yapyap.transport.tor.TorIncomingFrame
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -46,9 +45,9 @@ internal class SocketTorDuplex(
  * Accept-side handling shared by every socket backend: reads the connection's first int and
  * either hands the open stream to [streams] (session), answers our own reachability probe
  * (echoes its nonce), or reads one frame from an older build and emits it to [frames]. Closes
- * the socket unless a stream was handed off. A malformed connection surfaces as
- * [org.yapyap.transport.TransportException.TorException.TransportFrameError]; cancellation
- * (both hierarchies) is rethrown untouched so backend shutdown never becomes a child failure.
+ * the socket unless a stream was handed off. A connection that is malformed or breaks off is
+ * logged and closed, never thrown: any peer or network change can cause one, and nothing above
+ * catches it. Cancellation is rethrown, so stopping the backend stays an ordinary stop.
  */
 internal suspend fun handleTorConnection(
     client: Socket,
@@ -60,50 +59,40 @@ internal suspend fun handleTorConnection(
     var handedOff = false
     try {
         val input = client.openReadChannel()
-        val received: Any = try {
-            when (val magic = input.readInt()) {
-                TOR_STREAM_MAGIC -> TorInboundStream(readTorStreamHelloBody(input), SocketTorDuplex(client, input))
-                TOR_PROBE_MAGIC -> ProbeNonce(input.readExact(TOR_PROBE_NONCE_SIZE))
-                TOR_TRANSPORT_FRAME_MAGIC -> readTorTransportFrameBody(input, maxPayloadBytes)
-                else -> throw IllegalArgumentException("Invalid Tor transport magic 0x${magic.toUInt().toString(16)}")
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (error: Exception) {
-            AppLog.warn(
-                component = LogComponent.TOR_BACKEND,
-                event = LogEvent.ENVELOPE_DECODE_FAILED,
-                message = "Failed to read inbound $backendName transport frame",
-                fields = mapOf("error" to error.toString()),
-            )
-            throw TransportException.TorException.TransportFrameError(error.message ?: "Unknown error")
-        }
-        when (received) {
-            is TorInboundStream -> {
-                handedOff = streams.trySend(received).isSuccess
+        when (val magic = input.readInt()) {
+            TOR_STREAM_MAGIC -> {
+                val stream = TorInboundStream(readTorStreamHelloBody(input), SocketTorDuplex(client, input))
+                handedOff = streams.trySend(stream).isSuccess
                 if (!handedOff) {
                     AppLog.warn(
                         component = LogComponent.TOR_BACKEND,
                         event = LogEvent.SESSION_FAILED,
                         message = "Inbound $backendName stream dropped: nobody is taking streams",
-                        fields = mapOf("source" to received.source.onionAddress),
+                        fields = mapOf("source" to stream.source.onionAddress),
                     )
                 }
             }
 
-            is ProbeNonce -> {
+            TOR_PROBE_MAGIC -> {
+                val nonce = input.readExact(TOR_PROBE_NONCE_SIZE)
                 val output = client.openWriteChannel(autoFlush = false)
-                output.writeFully(received.nonce)
+                output.writeFully(nonce)
                 output.flush()
             }
 
-            is TorIncomingFrame -> frames.emit(received)
+            TOR_TRANSPORT_FRAME_MAGIC -> frames.emit(readTorTransportFrameBody(input, maxPayloadBytes))
+            else -> throw IllegalArgumentException("Invalid Tor transport magic 0x${magic.toUInt().toString(16)}")
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (error: Exception) {
+        AppLog.warn(
+            component = LogComponent.TOR_BACKEND,
+            event = LogEvent.ENVELOPE_DECODE_FAILED,
+            message = "Inbound $backendName connection failed; closing it",
+            fields = mapOf("error" to error.toString()),
+        )
     } finally {
         if (!handedOff) runCatching { client.close() }
     }
 }
-
-private class ProbeNonce(val nonce: ByteArray)
