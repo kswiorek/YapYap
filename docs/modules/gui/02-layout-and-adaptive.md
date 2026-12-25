@@ -37,7 +37,7 @@ values*, not fixed widths.
 | 4 | **Message scroller**                                     | fills                                               | —         | always                                          |
 | 5 | **Right panel** — members (group rooms) or profile (1:1) | 264 (members) / 300 (profile)                       | 200–380   | toggleable; overlay below 1200                  |
 | 6 | **Composer**                                             | 56 min height, 8 px form padding                    | —         | always                                          |
-| 7 | **User panel**                                           | 56 high, avatar 32, name + status                   | no        | bottom nav on Compact                           |
+| 7 | **User panel**                                           | a 56 high card inset 8, avatar 32                   | no        | bottom nav on Compact                           |
 
 Vertical rhythm of a message (cozy layout, the default):
 

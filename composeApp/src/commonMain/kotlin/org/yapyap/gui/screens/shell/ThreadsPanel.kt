@@ -380,12 +380,12 @@ private fun ThreadView(
                     onAttach = {},
                     members = mentionMembers,
                     rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = BOTTOM_CARD_INSET, end = BOTTOM_CARD_INSET, bottom = BOTTOM_CARD_INSET, top = 8.dp),
                 )
             } else {
                 ReadOnlyNotice(
                     archived = access.archived,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                    modifier = Modifier.padding(start = BOTTOM_CARD_INSET, end = BOTTOM_CARD_INSET, bottom = BOTTOM_CARD_INSET, top = 8.dp),
                 )
             }
         },

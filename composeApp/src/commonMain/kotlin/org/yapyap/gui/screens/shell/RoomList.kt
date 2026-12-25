@@ -2,6 +2,7 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -83,7 +85,10 @@ import yapyap.composeapp.generated.resources.roomlist_sent_file
 import yapyap.composeapp.generated.resources.roomlist_unsupported
 
 private const val PREVIEW_MAX_CHARS = 80
-private const val SEARCH_FIELD_BG_ALPHA = 0.4f
+
+/** The find button with the space around it: as tall as the chat's header, so the lines under the two meet. */
+private val FIND_HEIGHT = 49.dp
+private val COMPACT_FIND_HEIGHT = 64.dp
 
 /** A room row on a Compact window (a phone): a touch-sized row with a larger avatar and text. */
 private val COMPACT_ROW_HEIGHT = 64.dp
@@ -125,26 +130,34 @@ fun RoomList(
     val colors = yapColors
     val compact = LocalWidthClass.current == WidthClass.Compact
     val other = viewText(view)
+    val findInteraction = remember { MutableInteractionSource() }
+    val findHovered by findInteraction.collectIsHoveredAsState()
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
-        modifier.fillMaxSize().background(colors.bgApp).padding(horizontal = 8.dp),
+        modifier.fillMaxSize().background(colors.bgApp),
     ) {
         // Opens the quick switcher.
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 8.dp)
+                .height(if (compact) COMPACT_FIND_HEIGHT else FIND_HEIGHT)
+                .padding(8.dp)
                 .clip(RoundedCornerShape(YapRadius.sm))
-                .background(colors.bgApp.copy(alpha = SEARCH_FIELD_BG_ALPHA))
-                .clickable { onFind() }
-                .padding(horizontal = 12.dp, vertical = if (compact) 14.dp else 9.dp),
+                .background(if (findHovered) colors.modHover else colors.modSubtle)
+                .hoverable(findInteraction)
+                .clickable(role = Role.Button) { onFind() },
+            contentAlignment = Alignment.Center,
         ) {
             BasicText(
                 stringResource(Res.string.roomlist_search_hint),
-                style = yapType.bodySm.copy(color = colors.textMuted),
+                style = yapType.bodySmMedium.copy(color = colors.textSubtle),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
             if (other == null) {
                 if (requestCount > 0) {
                     item(key = "entry-requests") {

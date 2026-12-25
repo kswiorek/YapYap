@@ -67,7 +67,6 @@ import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.seesNewest
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -382,11 +381,8 @@ fun ChatView(
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 if (placement == RoomPlacement.MAIN) TypingIndicator(ui.typingNames)
-                val bottomPadding = if (compact) {
-                    Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 4.dp)
-                } else {
-                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp)
-                }
+                val bottomPadding =
+                    Modifier.padding(start = BOTTOM_CARD_INSET, end = BOTTOM_CARD_INSET, bottom = BOTTOM_CARD_INSET, top = 4.dp)
                 if (blockedAccount != null) {
                     UnblockNotice(onUnblock = { onUnblock(blockedAccount) }, modifier = bottomPadding)
                 } else if (access.canWrite) {
@@ -395,7 +391,7 @@ fun ChatView(
                             ui.tray,
                             onKeepCopyChange = controller::setKeepCopy,
                             onRemove = controller::removeAttached,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = BOTTOM_CARD_INSET, vertical = 4.dp),
                         )
                     }
                     ChatComposer(
@@ -475,10 +471,7 @@ internal fun JumpToPresent(onClick: () -> Unit, modifier: Modifier = Modifier) {
 private fun UnblockNotice(onUnblock: () -> Unit, modifier: Modifier = Modifier) {
     val colors = yapColors
     Row(
-        modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(colors.bgSurface)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier.bottomCard(colors.bgSurface).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(

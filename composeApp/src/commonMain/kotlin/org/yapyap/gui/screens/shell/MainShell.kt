@@ -108,7 +108,6 @@ import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
@@ -840,14 +839,15 @@ private fun ShellContent(
                     onSponsor = { dialog = ShellDialog.Sponsor },
                 )
             }
-            val roomPane: @Composable (Modifier) -> Unit = { paneModifier ->
-                RoomPane(
+            val leftPanes: @Composable (Modifier) -> Unit = { panesModifier ->
+                LeftPanes(
+                    rail = rail,
                     roomList = roomList,
                     local = local,
                     onSettings = { dialog = ShellDialog.Settings },
                     onEditProfile = { dialog = ShellDialog.EditProfile },
                     callBar = callBar,
-                    modifier = paneModifier,
+                    modifier = panesModifier,
                 )
             }
             // [onBack] returns to the room list from a stacked chat. The marks are the selected room's.
@@ -1052,30 +1052,41 @@ private fun ShellContent(
                     }
 
                     WidthClass.Medium -> Row(Modifier.weight(1f).fillMaxWidth()) {
-                        rail()
-                        when {
-                            destination == RailDestination.Friends -> friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            chatItem == null || marks == null -> roomPane(Modifier.weight(1f))
-                            else -> Box(Modifier.weight(1f).fillMaxHeight()) { chat(chatItem, marks) { select(null) } }
+                        val beside = Modifier.weight(1f).fillMaxHeight().paneOutline(corner = true)
+                        if (destination == RailDestination.Friends) {
+                            rail()
+                            friendsPage(beside)
+                        } else if (chatItem == null || marks == null) {
+                            leftPanes(Modifier.weight(1f))
+                        } else {
+                            rail()
+                            Box(beside) { chat(chatItem, marks) { select(null) } }
                         }
                     }
 
                     WidthClass.Expanded, WidthClass.Wide -> Row(Modifier.weight(1f).fillMaxWidth()) {
-                        rail()
+                        leftPanes(Modifier.width(RAIL_WIDTH + ROOM_PANE_WIDTH))
                         when (destination) {
                             // Friends opens where the chat goes, beside Home's room list, as on Discord.
-                            RailDestination.Friends -> {
-                                roomPane(Modifier.width(ROOM_PANE_WIDTH))
-                                friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            }
+                            RailDestination.Friends ->
+                                friendsPage(Modifier.weight(1f).fillMaxHeight().paneOutline())
 
                             RailDestination.Home, is RailDestination.Space -> {
-                                roomPane(Modifier.width(ROOM_PANE_WIDTH))
-                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                Box(Modifier.weight(1f).fillMaxHeight().paneOutline()) {
                                     if (chatItem == null || marks == null) {
+                                        val newRoom = if (openSpace == null) {
+                                            ShellDialog.CreateRoom
+                                        } else {
+                                            ShellDialog.CreateSpaceRoom(openSpace.details.spaceId)
+                                                .takeIf { openSpace.canCreateRooms }
+                                        }
                                         NoRoomSelected(
-                                            openSpace?.let { listOf(it.details.name) }
-                                                ?: items.take(RECENT_ROOMS_SHOWN).map { it.title },
+                                            recent = (openSpace?.rooms ?: items).recent(RECENT_ROOMS_SHOWN),
+                                            localId = localId,
+                                            availability = availability,
+                                            onOpen = ::select,
+                                            onFind = { dialog = ShellDialog.QuickSwitcher },
+                                            onNewRoom = newRoom?.takeIf { !readOnly }?.let { { dialog = it } },
                                         )
                                     } else {
                                         chat(chatItem, marks, null)
@@ -1094,6 +1105,7 @@ private fun ShellContent(
                                                 )
                                             }
                                         },
+                                        modifier = Modifier.paneOutline(),
                                     ) { rightPanel(chatItem.details, Modifier) }
                                 }
                             }
@@ -1277,28 +1289,11 @@ private fun ShellContent(
     }
 }
 
-/** The left pane: [roomList] (the Home room list or a space's rooms) with the call bar and the local user's panel below. */
-@Composable
-private fun RoomPane(
-    roomList: @Composable (Modifier) -> Unit,
-    local: AccountView?,
-    onSettings: () -> Unit,
-    onEditProfile: () -> Unit,
-    /** The call this device is in, above the user panel; null when not in one. */
-    callBar: (@Composable () -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val colors = yapColors
-    Column(modifier.fillMaxHeight().background(colors.bgApp)) {
-        roomList(Modifier.weight(1f).fillMaxWidth())
-        callBar?.let {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-            it()
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-        UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)
-    }
-}
+/** The [count] rooms with the newest messages that can be opened from here. */
+private fun List<RoomListItem>.recent(count: Int): List<RoomListItem> =
+    filter { it.openable && !it.hidden && it.preview != null }
+        .sortedByDescending { it.preview?.timestamp }
+        .take(count)
 
 /** A message to show once [roomId] is selected; [panel] is the side panel to keep open next to the chat. */
 private class MessageToOpen(val roomId: RoomId, val item: MessageDisplayItem.Text, val panel: SidePanelKind?)

@@ -37,6 +37,7 @@
     <string name="chat_empty_body">This is the beginning of your conversation.</string>
 
     <!-- Shell: rail destinations, home, banners -->
+    <string name="shell_no_room_find">Find a conversation</string>
     <string name="shell_no_room_title">Pick up where you left off</string>
     <string name="newcomer_waiting_sponsor">Waiting for a sponsor… share your invite code so they can paste it.</string>
     <string name="newcomer_tap_to_view">Tap to view your invite code.</string>

@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +43,7 @@ fun UserPanel(
     val colors = yapColors
     // Fixed-height footer row: avatar fixed, names flex, the one settings gear.
     Row(
-        modifier.background(colors.bgRaised).fillMaxWidth().height(56.dp)
+        modifier.fillMaxWidth().height(56.dp)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

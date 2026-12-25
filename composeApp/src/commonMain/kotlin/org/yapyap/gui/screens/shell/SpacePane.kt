@@ -46,7 +46,6 @@ import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.BoxOpen
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronRight
-import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.EllipsisH
 import compose.icons.fontawesomeicons.solid.Eye
 import compose.icons.fontawesomeicons.solid.EyeSlash
@@ -136,7 +135,7 @@ private sealed interface PaneDialog {
 }
 
 private val ROOM_INDENT = 12.dp
-private val HEADER_HEIGHT = 48.dp
+private val HEADER_HEIGHT = 49.dp
 
 /**
  * The left pane of an open space: its name (opening the space's profile), an invite button for whoever may invite,
