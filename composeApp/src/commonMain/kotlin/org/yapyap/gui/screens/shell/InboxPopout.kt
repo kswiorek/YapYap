@@ -129,9 +129,9 @@ private enum class InboxTab(
 /** The invitations still waiting for an answer: the ones the local account has not accepted yet. */
 fun pendingInvitationCount(offers: List<SpaceOfferView>): Int = offers.count { !it.joining }
 
-/** The count on the bell: the invitations waiting for an answer and the [audibleRooms] that mention you. */
-fun inboxBadgeCount(offers: List<SpaceOfferView>, items: List<RoomListItem>): Int =
-    pendingInvitationCount(offers) + audibleRooms(items).count { it.mentionDot }
+/** The count on the bell: the invitations waiting for an answer and, [withMentions], the [audibleRooms]' unread mentions. */
+fun inboxBadgeCount(offers: List<SpaceOfferView>, items: List<RoomListItem>, withMentions: Boolean): Int =
+    pendingInvitationCount(offers) + if (withMentions) audibleRooms(items).sumOf { it.mentions } else 0
 
 /**
  * W28: the inbox as a 480 x 600 popout beside the rail bell. A transparent layer behind the card
@@ -193,7 +193,7 @@ fun InboxPage(
     val colors = yapColors
     val listed = remember(rooms.items) { audibleRooms(rooms.items) }
     val unread = remember(listed) { listed.filter { it.unread } }
-    val mentions = remember(listed) { listed.filter { it.mentionDot } }
+    val mentions = remember(listed) { listed.filter { it.mentions > 0 } }
     var tab by remember { mutableStateOf(InboxTab.Invitations) }
     Column(modifier) {
         Row(

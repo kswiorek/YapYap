@@ -223,10 +223,10 @@ class OutgoingAttachmentsTest {
         return Rig(db, storeDir, work, store, descriptors, messages, DefaultRoomRepository(db), svc)
     }
 
-    private suspend fun writeSource(dir: Path, name: String, size: Int): Path {
+    private suspend fun writeSource(dir: Path, name: String, size: Int, seed: Int = 0): Path {
         val p = Path(dir.toString(), name)
         files.openAppendWriter(p, null).use {
-            it.write(ByteArray(size) { i -> (i % 251).toByte() })
+            it.write(ByteArray(size) { i -> ((i + seed) % 251).toByte() })
             it.flushAndSync()
         }
         return p
@@ -688,19 +688,37 @@ class OutgoingAttachmentsTest {
 
     @Test
     fun prepare_runsAtMostMaxConcurrentImportsAtATime() = runTest {
-        // TODO [Finishing touches]: the six sources have identical contents, so they share one
-        //  fileId and the two concurrent imports race on the same final store path — one refuses
-        //  (SendFailed) under load. Give them distinct contents, or let importCopy treat a lost
-        //  move as another import of the same bytes winning.
         val probe = ConcurrencyProbe(files)
         val r = rig(access = probe, config = OrchestratorConfig(maxConcurrentImports = 2))
-        val sources = (0 until 6).map { writeSource(r.work, "f$it.bin", 200_000) }
+        val sources = (0 until 6).map { writeSource(r.work, "f$it.bin", 200_000, seed = it) }
 
         val results = r.svc.prepare(sources.map { picked(it) }) { _, _, _ -> }
 
         assertEquals(6, results.prepared().size)
         assertEquals(2, probe.maxActive, "the default cap: two imports at once, never more")
         assertEquals(0, probe.active, "every reader is closed")
+    }
+
+    /** A [FileAccess] that, as Windows may, refuses to move a file onto one that is there or being moved there. */
+    private class RefusingMoveAccess(private val delegate: FileAccess) : FileAccess by delegate {
+        private val targets = mutableSetOf<Path>()
+
+        override suspend fun move(source: Path, target: Path) {
+            if (!targets.add(target)) throw IOException("Access denied: $target")
+            delay(1)
+            delegate.move(source, target)
+        }
+    }
+
+    @Test
+    fun prepare_sameBytesPickedTwice_bothArePrepared() = runTest {
+        val r = rig(access = RefusingMoveAccess(files), config = OrchestratorConfig(maxConcurrentImports = 2))
+        val sources = listOf("a.bin", "b.bin").map { writeSource(r.work, it, 200_000) }
+
+        val results = r.svc.prepare(sources.map { picked(it) }) { _, _, _ -> }
+
+        assertEquals(2, results.prepared().size)
+        assertEquals(1, storeFileNames(r.storeDir).size, "one copy, and nothing partial left behind")
     }
 
     @Test

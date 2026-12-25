@@ -8,7 +8,6 @@ import org.yapyap.config.SettingGroups
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
-import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.prefs.AlertFor
@@ -99,7 +98,15 @@ fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     SettingsRow(
         stringResource(Res.string.settings_badges),
         stringResource(Res.string.settings_badges_desc)
-    ) { SoonChip() }
+    ) {
+        YapSwitch(
+            checked = notifications.showMentionBadges,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(notifications = it.notifications.copy(showMentionBadges = v)) }
+            },
+            label = stringResource(Res.string.settings_badges),
+        )
+    }
     val update: ((NotificationPrefs) -> NotificationPrefs) -> Unit = { change ->
         session.prefsController.update { it.copy(notifications = change(it.notifications)) }
     }

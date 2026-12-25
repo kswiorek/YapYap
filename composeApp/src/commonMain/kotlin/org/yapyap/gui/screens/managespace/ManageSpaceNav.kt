@@ -33,7 +33,7 @@ import org.yapyap.gui.components.ReorderDrag
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.state.RoleDraft
 import org.yapyap.gui.state.SpaceDraft
-import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.protocol.RoleId
 import yapyap.composeapp.generated.resources.Res
@@ -176,7 +176,7 @@ private fun RoleNavItem(
         { onSelect(ManageSelection.Role(role.roleId)) },
         modifier = modifier,
         leading = {
-            val colour = SpaceRoles.parseColour(role.colour)
+            val colour = parseHexColour(role.colour)
             Box(
                 Modifier.size(DOT_SIZE).background(colour ?: colors.borderStrong, CircleShape)
                     .border(1.dp, colors.borderStrong, CircleShape),

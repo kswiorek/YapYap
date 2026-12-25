@@ -150,6 +150,7 @@ private fun InlineMedia(
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val boxed = Modifier.widthIn(max = InlineImageMaxWidth).heightIn(max = InlineImageMaxHeight)
+        .clip(RoundedCornerShape(YapRadius.sm))
     val density = LocalDensity.current.density
     val knownSize = attachment.mediaSize ?: decodedImageSize(source)
     val reserved = knownSize?.let { size ->

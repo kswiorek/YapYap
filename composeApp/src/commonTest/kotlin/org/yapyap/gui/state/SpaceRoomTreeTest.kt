@@ -47,7 +47,7 @@ class SpaceRoomTreeTest {
         muted = false,
         hidden = spec.hidden,
         unread = false,
-        mentionDot = false,
+        mentions = 0,
         title = "r",
         placement = RoomPlacement.MAIN,
     )

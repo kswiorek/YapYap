@@ -37,6 +37,7 @@
     <string name="chat_empty_body">This is the beginning of your conversation.</string>
 
     <!-- Shell: rail destinations, home, banners -->
+    <string name="shell_no_room_find">Find a conversation</string>
     <string name="shell_no_room_title">Pick up where you left off</string>
     <string name="newcomer_waiting_sponsor">Waiting for a sponsor… share your invite code so they can paste it.</string>
     <string name="newcomer_tap_to_view">Tap to view your invite code.</string>
@@ -46,6 +47,7 @@
     <string name="newcomer_delivered">Your other device received the request — finishing setup…</string>
     <string name="newcomer_syncing">Sponsor found — syncing your account…</string>
     <string name="newcomer_read_only">Waiting for the network to confirm this device — read-only until then.</string>
+    <string name="composer_preview">Preview</string>
     <string name="composer_read_only">Read-only until the network confirms this device.</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_done">Done</string>
@@ -251,30 +253,38 @@
     <string name="settings_peer_id">Peer ID</string>
     <string name="settings_onion">Onion</string>
     <string name="settings_theme">Theme</string>
-    <string name="settings_theme_desc">Dark, light, or system</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_light">Light</string>
-    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_custom_dark">Custom dark</string>
+    <string name="settings_theme_custom_light">Custom light</string>
+    <string name="settings_theme_system">Follow the system</string>
+    <string name="settings_theme_system_desc">Switches between dark and light with the system; between the custom ones when those are chosen</string>
+    <string name="palette_sidebar">Sidebar</string>
+    <string name="palette_chat">Chat</string>
+    <string name="palette_boxes">Boxes and cards</string>
+    <string name="palette_code">Code blocks</string>
+    <string name="palette_text">Text</string>
+    <string name="palette_text_muted">Secondary text</string>
+    <string name="palette_accent">Accent</string>
+    <string name="palette_reset">Reset to default</string>
+    <string name="desc_colour_shade">Shade</string>
+    <string name="desc_colour_hue">Hue</string>
     <string name="settings_msg_display">Chat message display</string>
-    <string name="settings_msg_display_desc">Cozy or compact</string>
-    <string name="settings_sidebar">Sidebar width</string>
-    <string name="settings_sidebar_range">240–360</string>
-    <string name="settings_accent">Custom accent</string>
-    <string name="settings_accent_desc">Yap pink for now</string>
+    <string name="settings_msg_display_desc">Compact puts the time, name and text on one line, without pictures</string>
+    <string name="settings_msg_display_cozy">Cozy</string>
+    <string name="settings_msg_display_compact">Compact</string>
     <string name="settings_zoom">Interface zoom</string>
     <string name="settings_zoom_desc">Scales the whole app</string>
     <string name="settings_send_enter">Send with Enter</string>
     <string name="settings_send_enter_desc">Off = Ctrl/Cmd+Enter</string>
     <string name="settings_char_count">Show character count</string>
     <string name="settings_char_count_desc">Byte budget in the composer</string>
-    <string name="settings_preview_typing">Preview while typing</string>
-    <string name="settings_preview_typing_desc">Markdown live preview</string>
     <string name="settings_desktop_notif">Desktop notifications</string>
     <string name="settings_desktop_notif_desc">Show new messages while the window is not in focus</string>
     <string name="settings_sound">Notification sound</string>
     <string name="settings_sound_desc">Bundled sound</string>
     <string name="settings_badges">Show mention badges</string>
-    <string name="settings_badges_desc">Red pills in the room list</string>
+    <string name="settings_badges_desc">Count the unread mentions of you on rooms, spaces and the inbox</string>
     <string name="settings_background">In the background</string>
     <string name="settings_background_desc">Push: a push wakes YapYap when a message or a call comes, once your network has a push gateway or this phone a UnifiedPush app, and it checks as Periodic does too. Periodic: checks for messages every 15 to 45 minutes, less often while the phone sleeps. Always on: messages arrive at once, at a cost in battery.</string>
     <string name="settings_background_push">Push</string>

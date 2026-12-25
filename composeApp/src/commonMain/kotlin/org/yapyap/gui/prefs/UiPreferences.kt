@@ -118,7 +118,14 @@ enum class MessageDisplay {
 @Serializable
 data class AppearancePrefs(
     val theme: ThemeMode = ThemeMode.DARK,
+    /** Whether [customDark] and [customLight] are used in place of the palettes the app ships; [theme] picks the half. */
+    val customColours: Boolean = false,
+    /** The colours changed from the shipped dark palette, `#RRGGBB` by `PaletteColour.key`. */
+    val customDark: Map<String, String> = emptyMap(),
+    /** As [customDark], for the light palette. */
+    val customLight: Map<String, String> = emptyMap(),
     val messageDisplay: MessageDisplay = MessageDisplay.COZY,
+    /** Width in dp of the room list; the user drags its edge to change it. */
     val sidebarWidth: Int = 300,
     /** Width in dp of the search, pinned and threads panels; the user drags the gutter beside them to change it. */
     val sidePanelWidth: Int = 340,
@@ -254,6 +261,8 @@ data class ChatPrefs(
     val sendWithEnter: Boolean = true,
     val showCharCount: Boolean = true,
     val timestamps24h: Boolean = true,
+    /** Whether the composer shows formatted text as the chat will; its checkbox shows only while there is formatting. */
+    val previewFormatting: Boolean = false,
     /** Minutes a chat says that it is still fetching its newest messages; the fetching goes on. No setting shows it. */
     val catchUpHintMinutes: Int = 2,
 ) {

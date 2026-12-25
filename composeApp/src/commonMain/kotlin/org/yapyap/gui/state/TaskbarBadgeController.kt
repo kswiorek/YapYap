@@ -9,14 +9,14 @@ import org.yapyap.gui.session.TaskbarBadge
 import org.yapyap.gui.session.TaskbarBadgeState
 
 /**
- * The badge for the unified room list: rooms with a mention win (count of them), otherwise any unread room shows a
+ * The badge for the unified room list: unread mentions win (count of them), otherwise any unread room shows a
  * dot. Only the [audibleRooms] count.
  */
 fun taskbarBadgeFor(items: List<RoomListItem>): TaskbarBadgeState {
     val audible = audibleRooms(items)
-    val mentioned = audible.count { it.mentionDot }
+    val mentions = audible.sumOf { it.mentions }
     return when {
-        mentioned > 0 -> TaskbarBadgeState.Count(mentioned)
+        mentions > 0 -> TaskbarBadgeState.Count(mentions)
         audible.any { it.unread } -> TaskbarBadgeState.Dot
         else -> TaskbarBadgeState.None
     }

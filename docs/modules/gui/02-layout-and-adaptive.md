@@ -32,24 +32,28 @@ values*, not fixed widths.
 |---|----------------------------------------------------------|-----------------------------------------------------|-----------|-------------------------------------------------|
 | 0 | Title bar                                                | 32 high                                             | —         | desktop only                                    |
 | 1 | **Rail** — networks/accounts + primary destinations      | 72 wide; 40 px icons, 8 px gaps, 16 px side padding | no        | becomes a drawer below 600                      |
-| 2 | **Room list** — search, sections, rooms, user panel      | 300 wide (measured 302 incl. 1 px divider)          | 240–360   | becomes the *only* pane in Compact              |
+| 2 | **Room list** — search, sections, rooms, user panel      | 300 wide (measured 302 incl. 1 px divider)          | 240–360, dragged by its right edge and remembered | becomes the *only* pane in Compact |
 | 3 | **Room header** — title, topic, actions, search          | 49 high, 8 px padding                               | no        | shrinks actions into an overflow menu below 720 |
 | 4 | **Message scroller**                                     | fills                                               | —         | always                                          |
 | 5 | **Right panel** — members (group rooms) or profile (1:1) | 264 (members) / 300 (profile)                       | 200–380   | toggleable; overlay below 1200                  |
 | 6 | **Composer**                                             | 56 min height, 8 px form padding                    | —         | always                                          |
-| 7 | **User panel**                                           | 56 high, avatar 32, name + status                   | no        | bottom nav on Compact                           |
+| 7 | **User panel**                                           | a 56 high card inset 8, avatar 32                   | no        | bottom nav on Compact                           |
 
 Vertical rhythm of a message (cozy layout, the default):
 
 ```
-row padding      2px  top/bottom
-left gutter     72px  (16 edge + 40 avatar + 16 gap)
-right padding   24px
-avatar          40px, aligned to the top of the first line
-name line       16px medium + 12px timestamp, baseline aligned
-body            16px / 20px line-height
-row gap between groups  16px
+highlight        8px around the avatar on the left and above, and below too with one line of text
+left gutter      56px (8 + 40 avatar + 8), inside the highlight
+right padding    24px
+avatar           40px, centred on the name and the first line of text
+name line        16px medium + 12px timestamp, centred on each other
+body             16px / 20px line-height
+row gap between groups  2px between highlights
 ```
+
+Compact layout (Settings → Appearance → Chat message display): every message is one line of its time (in the 56 px
+gutter; the full stamp is its tooltip), the author's name (120 px at most) and the text, without avatars, and groups sit
+2 px apart. `MessageFrame` draws both layouts; search results and pins stay cozy.
 
 ---
 

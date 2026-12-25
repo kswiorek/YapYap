@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,12 +63,12 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.swallowTaps
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.roomKey
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -155,7 +154,7 @@ fun CompactNavBar(
             val tint = if (isSelected) colors.textStrong else colors.iconMuted
             Column(
                 Modifier.weight(1f).fillMaxHeight()
-                    .clickable(role = Role.Tab, onClick = { onSelect(tab) }),
+                    .yapClickable(role = Role.Tab) { onSelect(tab) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -504,9 +503,7 @@ private fun DrawerRow(
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth().height(ROW_HEIGHT)
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(if (selected) colors.modActive else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick)
+            .yapClickable(selected = selected, role = Role.Button, onClick = onClick)
             .padding(start = 12.dp + indent, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

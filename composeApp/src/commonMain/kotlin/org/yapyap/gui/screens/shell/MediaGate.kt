@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -13,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -43,7 +44,9 @@ fun MediaGate(messageId: MessageId, hasMedia: @Composable () -> Boolean, content
         BasicText(
             stringResource(Res.string.chat_load_media),
             style = yapType.bodySmMedium.copy(color = yapColors.textBrand),
-            modifier = Modifier.clickable(role = Role.Button) { loaded = true }.padding(vertical = 8.dp),
+            modifier = Modifier
+                .yapClickable(YapLinkShape, role = Role.Button) { loaded = true }
+                .padding(vertical = 8.dp),
         )
     }
 }

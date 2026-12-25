@@ -1,7 +1,6 @@
 package org.yapyap.gui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -26,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -172,9 +170,7 @@ fun NavItem(
     Row(
         modifier.fillMaxWidth()
             .heightIn(min = if (LocalWidthClass.current == WidthClass.Compact) COMPACT_NAV_ROW else 0.dp)
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(if (selected) colors.modActive else Color.Transparent)
-            .clickable(onClick = onClick)
+            .yapClickable(selected = selected, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

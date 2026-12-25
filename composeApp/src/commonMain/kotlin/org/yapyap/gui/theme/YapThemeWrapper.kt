@@ -4,17 +4,18 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import org.yapyap.gui.prefs.AppearancePrefs
 import org.yapyap.gui.prefs.ThemeMode
 
-/** Composition root for YapYap theming. */
+/** Composition root for YapYap theming: the palette [appearance] asks for, the system's until the preferences are read. */
 @Composable
 fun YapTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    appearance: AppearancePrefs = AppearancePrefs(theme = ThemeMode.SYSTEM),
     content: @Composable () -> Unit,
 ) {
-    // Accent ramp is theme-independent (YapAccent); only surfaces/text differ per
-    // palette, so a new theme is a new YapColors instance reusing YapAccent.
-    val colors = if (darkTheme) YapDarkColors else YapLightColors
+    val dark = resolveDarkTheme(appearance.theme)
+    val colors = remember(appearance, dark) { paletteOf(appearance, dark) }
     CompositionLocalProvider(
         LocalYapColors provides colors,
         LocalYapType provides YapTypeScale,

@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -46,7 +45,6 @@ import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.BoxOpen
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronRight
-import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.EllipsisH
 import compose.icons.fontawesomeicons.solid.Eye
 import compose.icons.fontawesomeicons.solid.EyeSlash
@@ -64,6 +62,7 @@ import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ReorderDrag
 import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMoveTargets
@@ -84,7 +83,6 @@ import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.desc_new_space_room
 import yapyap.composeapp.generated.resources.desc_room_menu
 import yapyap.composeapp.generated.resources.desc_space_invite
-import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.space_archived
 import yapyap.composeapp.generated.resources.space_category_options
 import yapyap.composeapp.generated.resources.space_category_rename
@@ -137,7 +135,7 @@ private sealed interface PaneDialog {
 }
 
 private val ROOM_INDENT = 12.dp
-private val HEADER_HEIGHT = 48.dp
+private val HEADER_HEIGHT = 49.dp
 
 /**
  * The left pane of an open space: its name (opening the space's profile), an invite button for whoever may invite,
@@ -293,7 +291,7 @@ fun SpacePane(
                         else stringResource(Res.string.space_show_hidden, hiddenCount),
                         style = yapType.bodyXs.copy(color = colors.textMuted),
                         modifier = Modifier.fillMaxWidth().yapTouchTarget()
-                            .clickable {
+                            .yapClickable {
                                 state.revealed = if (revealed) state.revealed - spaceId else state.revealed + spaceId
                             }
                             .padding(start = ROOM_INDENT, top = 8.dp, bottom = 4.dp),
@@ -335,8 +333,6 @@ private fun swapped(rows: List<SpaceTreeRow>, key: String, step: Int): List<Spac
 @Composable
 private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
     val colors = yapColors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
     Row(
         Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -344,10 +340,7 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
         Row(
             Modifier.weight(1f).yapTouchTarget()
                 .padding(end = 4.dp)
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(if (hovered) colors.modHover else Color.Transparent)
-                .hoverable(interaction)
-                .clickable(interactionSource = interaction, indication = null) {
+                .yapClickable {
                     actions.onOpenProfile(space.details.spaceId)
                 }
                 .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -510,11 +503,6 @@ private fun SpaceRoomRow(
     val roomId = item.details.roomId
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val bg = when {
-        selected -> colors.modActive
-        hovered -> colors.modHover
-        else -> Color.Transparent
-    }
     val voice = item.details.type == RoomType.VOICE_CHANNEL
     val moveItems = moveUpDownItems(onMoveUp, onMoveDown, enabled = moveEnabled)
     val menuItems = buildList {
@@ -563,10 +551,7 @@ private fun SpaceRoomRow(
         Row(
             Modifier.fillMaxWidth()
                 .yapTouchTarget()
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(bg)
-                .hoverable(interaction)
-                .clickable(interactionSource = interaction, indication = null, enabled = item.openable) {
+                .yapClickable(selected = selected, enabled = item.openable) {
                     actions.onSelect(roomId)
                 }
                 .padding(start = ROOM_INDENT, end = 4.dp, top = 5.dp, bottom = 5.dp),
@@ -614,14 +599,7 @@ private fun SpaceRoomRow(
                     colors.positive,
                 )
             }
-            if (item.mentionDot && !item.muted) {
-                Box(Modifier.clip(CircleShape).background(colors.danger).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                    BasicText(
-                        stringResource(Res.string.roomlist_mention_badge),
-                        style = yapType.bodyXs.copy(color = colors.textStrong),
-                    )
-                }
-            }
+            if (!item.muted) MentionBadge(item.mentions, Modifier.padding(horizontal = 4.dp))
             if (hovered || selected || touch) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.EllipsisH,

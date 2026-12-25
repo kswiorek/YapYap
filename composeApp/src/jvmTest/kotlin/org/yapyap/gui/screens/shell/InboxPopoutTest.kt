@@ -31,7 +31,7 @@ class InboxPopoutTest {
     }
 
     private fun mentioning(placement: RoomPlacement = RoomPlacement.MAIN, muted: Boolean = false) =
-        RoomFixtures.item(RoomFixtures.group(AccountId("bob")), placement).copy(mentionDot = true, muted = muted)
+        RoomFixtures.item(RoomFixtures.group(AccountId("bob")), placement).copy(mentions = 1, muted = muted)
 
     @Test
     fun inboxBadgeCount_addsAudibleMentionRoomsToPendingOffers() {
@@ -41,6 +41,7 @@ class InboxPopoutTest {
             mentioning(RoomPlacement.OTHERS),
             RoomFixtures.item(RoomFixtures.group(AccountId("carol"))).copy(unread = true),
         )
-        assertEquals(2, inboxBadgeCount(listOf(offer(false), offer(true)), rooms))
+        assertEquals(2, inboxBadgeCount(listOf(offer(false), offer(true)), rooms, withMentions = true))
+        assertEquals(1, inboxBadgeCount(listOf(offer(false), offer(true)), rooms, withMentions = false))
     }
 }
