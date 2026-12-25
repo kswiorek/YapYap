@@ -82,6 +82,7 @@ internal class DatabaseFactory(
                     last_seen_timestampAdapter = InstantEpochSecondsAdapter,
                 ),
                 dedupAdapter = Dedup.Adapter(
+                    content_idAdapter = ContentIdAdapter(),
                     nack_reasonAdapter = EnumColumnAdapter(),
                     packet_idAdapter = UuidAdapter(),
                     received_atAdapter = InstantEpochSecondsAdapter,

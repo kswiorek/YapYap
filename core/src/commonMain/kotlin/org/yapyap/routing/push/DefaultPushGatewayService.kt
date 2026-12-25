@@ -95,7 +95,7 @@ internal class DefaultPushGatewayService(
             PushSendResult.Delivered -> {
                 slot.acceptedAt = ctx.clock.now()
                 statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
-                AppLog.debug(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push accepted by its service", fields)
+                AppLog.info(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push accepted by its service", fields)
                 return WakeAnswer.ACCEPTED
             }
 
@@ -114,7 +114,7 @@ internal class DefaultPushGatewayService(
     }
 
     private fun decline(source: PeerId, phone: PeerId, reason: String): WakeAnswer {
-        AppLog.debug(
+        AppLog.info(
             component = LogComponent.ROUTER,
             event = LogEvent.PUSH_WAKE_DROPPED,
             message = "Push declined: $reason",

@@ -9,6 +9,7 @@ import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -150,6 +151,25 @@ class PersistenceContractsJvmTest {
         dedup.markNacked(packetId, source, PacketNackReason.DECODE_FAILED)
         assertEquals(PacketNackReason.DECODE_FAILED, dedup.getNackReason(packetId, source))
         assertTrue(!dedup.firstSeen(packetId, source, receivedAt = epochSeconds(11L)))
+    }
+
+    @Test
+    fun packetDeduplicator_markOpened_knowsTheContentUntilItsPacketGoes() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val dedup = DefaultPacketDeduplicator(db)
+        val packetId = Uuid.random()
+        val source = FixtureDevicePeerId
+        val content = ContentId(ByteArray(32) { 1 })
+        assertTrue(dedup.firstSeen(packetId, source, receivedAt = epochSeconds(10L)))
+        assertTrue(!dedup.wasOpened(content))
+
+        dedup.markOpened(packetId, source, content)
+
+        assertTrue(dedup.wasOpened(ContentId(ByteArray(32) { 1 })))
+        assertTrue(!dedup.wasOpened(ContentId(ByteArray(32) { 2 })))
+        dedup.prune(receivedBefore = epochSeconds(15L))
+        assertTrue(!dedup.wasOpened(content))
     }
 
     @Test

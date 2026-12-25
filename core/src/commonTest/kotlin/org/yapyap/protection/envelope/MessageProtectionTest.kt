@@ -1,6 +1,7 @@
 package org.yapyap.protection.envelope
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protection.ProtectionDisposition
 import org.yapyap.protection.ProtectionException
@@ -11,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class MessageProtectionTest {
@@ -49,6 +51,30 @@ class MessageProtectionTest {
         }
         assertEquals(ProtectionDisposition.PERMANENT, duplicate.disposition)
         assertEquals(ProtectionReason.DUPLICATE, duplicate.reason)
+    }
+
+    /** The ratchet can't tell this from a session gone wrong: routing knows the content by its id. */
+    @Test
+    fun open_sameContentAgainAfterTheRatchetMovedOn_isDeferredAsNotOpenable() = runTest {
+        val pair = sampleMessageProtectionPair(crypto)
+        val payload = sampleTextPayload()
+        suspend fun fromSender() = pair.sender.seal(payload, pair.targetPeer)
+            .also { assertEquals(payload, pair.receiver.open(it, pair.sourcePeer)) }
+
+        suspend fun fromReceiver() = pair.receiver.seal(payload, pair.sourcePeer)
+            .also { assertEquals(payload, pair.sender.open(it, pair.targetPeer)) }
+
+        fromSender()
+        fromReceiver()
+        // Sent after a reply, so it carries no handshake any more.
+        val content = fromSender()
+        fromReceiver()
+        fromSender()
+
+        val failure = assertFailsWith<ProtectionException.SessionNotReady> {
+            pair.receiver.open(content, pair.sourcePeer)
+        }
+        assertIs<CryptoSessionException.SessionCannotOpen>(failure.cause)
     }
 
     @Test

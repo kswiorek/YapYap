@@ -218,7 +218,12 @@ internal class DefaultCryptoSessionManager(
             persist(remoteDeviceId, loaded.session, loaded.meta, canonical = record.canonical)
             return inner
         }
-        throw CryptoSessionException.NoSession(remoteDeviceId)
+        if (records.isEmpty()) throw CryptoSessionException.NoSession(remoteDeviceId)
+        throw CryptoSessionException.SessionCannotOpen(
+            remoteDeviceId,
+            frame.sessionGeneration,
+            frame.ratchet.messageNumber,
+        )
     }
 
     private suspend fun tryDecryptRatchet(

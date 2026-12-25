@@ -417,17 +417,17 @@ internal class DefaultPushWakes(
         } else {
             request(provider, key.phone, until)
         }
+        AppLog.info(
+            component = LogComponent.ROUTER,
+            event = if (answer == WakeAnswer.ACCEPTED) LogEvent.PUSH_WAKE_SENT else LogEvent.PUSH_WAKE_FAILED,
+            message = "A provider was asked to push",
+            fields = mapOf("phone" to key.phone, "kind" to key.kind, "provider" to provider, "answer" to answer),
+        )
         when (answer) {
             WakeAnswer.DECLINED -> return CallOutcome.Declined
             WakeAnswer.UNAVAILABLE -> return CallOutcome.Unanswered
             WakeAnswer.ACCEPTED -> Unit
         }
-        AppLog.debug(
-            component = LogComponent.ROUTER,
-            event = LogEvent.PUSH_WAKE_SENT,
-            message = "Push accepted; waiting for the phone",
-            fields = mapOf("phone" to key.phone, "kind" to key.kind, "provider" to provider),
-        )
         arriving.update { it + (key to provider) }
         try {
             delay(arrivalWait)

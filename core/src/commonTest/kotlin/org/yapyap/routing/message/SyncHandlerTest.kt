@@ -16,6 +16,7 @@ import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
@@ -79,6 +80,7 @@ class SyncHandlerTest {
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
             pushWakes = RecordingPushWakes(),
+            packetDeduplicator = InMemoryPacketDeduplicator(),
         )
     }
 
@@ -154,6 +156,7 @@ class SyncHandlerTest {
             local.ctx,
             MutableSharedFlow(),
             svc,
+            InMemoryPacketDeduplicator(),
         )
 
         val envelope = remote.outboundMessenger.buildEnvelope(localDevice, syncRequest(), 90.seconds)
@@ -175,6 +178,7 @@ class SyncHandlerTest {
             local.ctx,
             MutableSharedFlow(),
             svc,
+            InMemoryPacketDeduplicator(),
         )
 
         val envelope = remote.outboundMessenger.buildEnvelope(localDevice, syncRequest(), 90.seconds)

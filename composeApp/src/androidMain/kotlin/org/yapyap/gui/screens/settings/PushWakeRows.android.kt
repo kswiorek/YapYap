@@ -108,7 +108,7 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
         exempt = batteryExempt(context)
         manager.recheck()
     }
-    val settings = PushWakeSettings.of(prefs.push, status, gateways, installed, manager.hasFcm, exempt)
+    val settings = PushWakeSettings.of(prefs.push, status, gateways.orEmpty(), installed, manager.hasFcm, exempt)
     fun updatePush(change: (PushPrefs) -> PushPrefs) {
         session.prefsController.update { it.copy(push = change(it.push)) }
     }
@@ -119,7 +119,11 @@ actual fun PushWakeRows(session: YapSession, runtime: OrchestratorRuntime) {
         statusText(settings.status, installed, endpointHost),
     ) {}
     if (settings.methods.isNotEmpty()) {
-        SettingsRow(stringResource(Res.string.push_wake_method), stringResource(Res.string.push_wake_method_desc)) {
+        SettingsRow(
+            stringResource(Res.string.push_wake_method),
+            stringResource(Res.string.push_wake_method_desc),
+            stackOnCompact = true,
+        ) {
             YapChipChoice(
                 options = settings.methods.map { methodLabel(it) to it },
                 selected = settings.method,

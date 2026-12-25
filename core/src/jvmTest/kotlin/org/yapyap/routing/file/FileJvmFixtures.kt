@@ -60,6 +60,7 @@ import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRole
@@ -92,7 +93,6 @@ import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.Audience
 
 /**
  * Self-contained doubles for file/routing jvmTests on the sealed-seal engine. They depend
@@ -295,6 +295,7 @@ internal class ScriptablePlaintext(
 internal class MapPacketDeduplicator : PacketDeduplicator {
     private val seen = mutableSetOf<Pair<Uuid, PeerId>>()
     private val nacks = mutableMapOf<Pair<Uuid, PeerId>, PacketNackReason>()
+    private val opened = mutableMapOf<Pair<Uuid, PeerId>, ContentId>()
     private val lock = Mutex()
 
     override suspend fun firstSeen(
@@ -304,7 +305,10 @@ internal class MapPacketDeduplicator : PacketDeduplicator {
     ): Boolean = lock.withLock { seen.add(packetId to sourceDeviceId) }
 
     override suspend fun clearPacket(packetId: Uuid, sourceDeviceId: PeerId) {
-        lock.withLock { seen.remove(packetId to sourceDeviceId) }
+        lock.withLock {
+            seen.remove(packetId to sourceDeviceId)
+            opened.remove(packetId to sourceDeviceId)
+        }
     }
 
     override suspend fun markNacked(packetId: Uuid, sourceDeviceId: PeerId, nackReason: PacketNackReason) {
@@ -313,6 +317,12 @@ internal class MapPacketDeduplicator : PacketDeduplicator {
 
     override suspend fun getNackReason(packetId: Uuid, sourceDeviceId: PeerId): PacketNackReason? =
         lock.withLock { nacks[packetId to sourceDeviceId] }
+
+    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) {
+        lock.withLock { opened[packetId to sourceDeviceId] = contentId }
+    }
+
+    override suspend fun wasOpened(contentId: ContentId): Boolean = lock.withLock { contentId in opened.values }
 
     override suspend fun prune(receivedBefore: kotlin.time.Instant) = Unit
 }

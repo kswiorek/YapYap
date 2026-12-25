@@ -34,6 +34,7 @@ import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
@@ -180,6 +181,7 @@ class SyncIntegrationTest {
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
             pushWakes = RecordingPushWakes(),
+            packetDeduplicator = InMemoryPacketDeduplicator(),
         )
     }
 

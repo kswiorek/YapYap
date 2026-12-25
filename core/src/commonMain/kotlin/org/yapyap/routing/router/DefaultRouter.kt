@@ -254,6 +254,7 @@ internal class DefaultRouter(
         webRtcLinkKeeper = webRtcLinkKeeper,
         frontiers = pingProvider.frontiers,
         pushWakes = pushWakes,
+        packetDeduplicator = packetDeduplicator,
     )
 
     private val bootstrapService = BootstrapService(

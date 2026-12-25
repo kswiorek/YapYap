@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.unifiedpush.android.connector.FailedReason
@@ -17,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AndroidPushManagerTest {
@@ -425,6 +427,58 @@ class AndroidPushManagerTest {
         run(manager, push)
 
         assertEquals(AndroidPushStatus.PublishRefused(GlobalEventRefusal.NotReady), manager.status.value)
+    }
+
+    @Test
+    fun reconcile_registeredPhoneStarts_beforeGatewaysAreRead_keepsTokenAndTarget() = runTest {
+        unifiedPush.installed = emptyList()
+        unifiedPush.default = null
+        store.stored = PushRegistration(fcmConfig = PROJECT_A)
+        val fcm = FakeFcmBridge()
+        val push = FakePushService(gateways = null)
+        push.registerFcmTarget("project-a", "token-1")
+        val manager = manager(fcm).also { it.initOnColdStart() }
+
+        run(manager, push)
+        push.gateways.value = listOf(gateway("g1", fcm = PROJECT_A))
+        runCurrent()
+
+        assertEquals(0, fcm.deletes)
+        assertEquals(listOf<PublishedTarget>(PublishedTarget.Fcm("project-a", "token-1")), push.published)
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
+    }
+
+    @Test
+    fun reconcile_fcmTokenFails_isTriedAgainWhileTheNodeRuns() = runTest {
+        val fcm = FakeFcmBridge(token = FcmToken.Failed)
+        val push = FakePushService(listOf(gateway("g1", fcm = PROJECT_A)))
+        val manager = manager(fcm)
+        run(manager, push)
+        assertEquals(AndroidPushStatus.Failed, manager.status.value)
+
+        advanceTimeBy(1.hours)
+        assertTrue(fcm.tokenRequests in 3..20, "tried ${fcm.tokenRequests} times in an hour")
+        fcm.token = FcmToken.Issued("token-1")
+        advanceTimeBy(1.hours)
+
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
+        assertEquals(PublishedTarget.Fcm("project-a", "token-1"), push.target)
+        val requests = fcm.tokenRequests
+        advanceTimeBy(1.hours)
+        assertEquals(requests, fcm.tokenRequests, "a registered phone asks no more")
+    }
+
+    @Test
+    fun reconcile_publishRefusedWhileSyncing_isTriedAgain() = runTest {
+        val push = FakePushService(listOf(gateway("g1", fcm = PROJECT_A)))
+        push.refusal = GlobalEventRefusal.NotReady
+        val manager = manager(FakeFcmBridge())
+        run(manager, push)
+
+        push.refusal = null
+        advanceTimeBy(1.hours)
+
+        assertEquals(AndroidPushStatus.Fcm("project-a"), manager.status.value)
     }
 
     @Test

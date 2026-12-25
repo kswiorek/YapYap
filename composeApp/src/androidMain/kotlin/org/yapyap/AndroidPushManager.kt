@@ -1,6 +1,9 @@
 package org.yapyap
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +26,19 @@ import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.protocol.envelopes.FcmClientConfig
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** How long a failed push registration waits to be tried again: [first], twice as long each time, [longest] at most. */
+data class PushRetry(val first: Duration = 30.seconds, val longest: Duration = 15.minutes) {
+    fun after(failures: Int): Duration = minOf(first * (1 shl failures.coerceAtMost(MAX_DOUBLINGS)), longest)
+
+    private companion object {
+        /** Keeps the shift within an Int. */
+        const val MAX_DOUBLINGS = 20
+    }
+}
 
 /**
  * Keeps this device's push target (docs/modules/mobile/push-notifications.md) in step with the user's [PushPrefs], the push
@@ -30,7 +46,8 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
  * runs: when it reaches Running, when the gateways or the prefs change, when a token or a distributor's answer
  * arrives ([onFcmTokenRefreshed] and the `onUnifiedPush*` calls, from the platform services), and when the settings
  * ask ([recheck], [onDistributorPicked]). One pass at a time, on the latest of these. Publishing is idempotent in the
- * core, so a pass that changes nothing publishes nothing.
+ * core, so a pass that changes nothing publishes nothing. Until the node has read the gateways nothing is touched, and a
+ * pass that failed or was refused is tried again after a while ([PushRetry]).
  *
  * - **FCM** ([fcm] is null in the foss flavor, which so never reaches Firebase): the Firebase project the user picked,
  *   else the one this device is registered with, kept while any gateway offers it, else the one most gateways offer.
@@ -49,6 +66,7 @@ class AndroidPushManager(
     private val unifiedPush: UnifiedPushBridge,
     private val store: PushRegistrationStore,
     private val prefs: Flow<PushPrefs>,
+    private val retry: PushRetry = PushRetry(),
 ) {
     private val lock = Any()
     private val registration = MutableStateFlow(store.read())
@@ -109,12 +127,26 @@ class AndroidPushManager(
     }
 
     /** Reconciles [push]'s target until cancelled, when the node leaves Running. */
-    suspend fun reconcileWhileRunning(push: PushService) {
+    suspend fun reconcileWhileRunning(push: PushService) = coroutineScope {
+        val retries = this
         resendUnanswered = true
-        combine(push.gateways, prefs, news) { gateways, prefs, _ -> gateways to prefs }
+        var failures = 0
+        var nextTry: Job? = null
+        combine(push.gateways.filterNotNull(), prefs, news) { gateways, prefs, _ -> gateways to prefs }
             .conflate()
             .collect { (gateways, prefs) ->
-                _status.value = runGuarded { reconcile(push, prefs, gateways) }.getOrDefault(AndroidPushStatus.Failed)
+                nextTry?.cancel()
+                val result = runGuarded { reconcile(push, prefs, gateways) }.getOrDefault(AndroidPushStatus.Failed)
+                _status.value = result
+                if (result == AndroidPushStatus.Failed || result is AndroidPushStatus.PublishRefused) {
+                    val wait = retry.after(failures++)
+                    nextTry = retries.launch {
+                        delay(wait)
+                        news.update { it + 1 }
+                    }
+                } else {
+                    failures = 0
+                }
             }
     }
 

@@ -1,5 +1,6 @@
 import kotlin.uuid.Uuid;
 import kotlin.time.Instant;
+import org.yapyap.protocol.ContentId;
 import org.yapyap.protocol.envelopes.PacketNackReason;
 
 -- Dedup tracking for packets from not-yet-known peers (bootstrap): source_device_id
@@ -11,6 +12,8 @@ CREATE TABLE dedup (
     source_device_id TEXT NOT NULL,
     received_at INTEGER AS Instant NOT NULL,
     nack_reason TEXT AS PacketNackReason,
+    -- The content this packet carried, once opened here (docs/envelope-redesign.md §3.3); null for every other packet.
+    content_id BLOB AS ContentId,
     PRIMARY KEY (source_device_id, packet_id)
 );
 
@@ -43,6 +46,15 @@ SELECT nack_reason
 FROM dedup
 WHERE source_device_id = ? AND packet_id = ?;
 
+updateContentId:
+UPDATE dedup
+SET
+    content_id = ?
+WHERE source_device_id = ? AND packet_id = ?;
+
+hasContentId:
+SELECT EXISTS(SELECT 1 FROM dedup WHERE content_id = ?);
+
 deleteDedupReceivedBefore:
 DELETE FROM dedup
 WHERE received_at < ?;
@@ -58,3 +70,5 @@ selectLastInsertChanges:
 SELECT changes();
 
 CREATE INDEX dedup_source_device_idx ON dedup(source_device_id);
+
+CREATE INDEX dedup_content_idx ON dedup(content_id) WHERE content_id IS NOT NULL;

@@ -12,8 +12,18 @@ internal sealed class CryptoSessionException(
     cause: Throwable? = null,
 ) : Exception(message, cause) {
 
+    /** We hold no session of the generation the frame names. */
     class NoSession(peerDeviceId: PeerId) :
         CryptoSessionException("No crypto session for peer=$peerDeviceId")
+
+    /**
+     * We hold sessions of the frame's generation, but none of them opens it: the peer's ratchet and ours disagree, or
+     * the key was used or dropped before.
+     */
+    class SessionCannotOpen(peerDeviceId: PeerId, sessionGeneration: Int, messageNumber: Int) :
+        CryptoSessionException(
+            "No stored session opens the frame of peer=$peerDeviceId (generation=$sessionGeneration, messageNumber=$messageNumber)",
+        )
 
     class HandshakeRequired(peerDeviceId: PeerId) :
         CryptoSessionException("Handshake required for peer=$peerDeviceId")

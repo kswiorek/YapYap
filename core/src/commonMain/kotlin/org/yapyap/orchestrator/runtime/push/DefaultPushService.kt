@@ -42,8 +42,8 @@ internal class DefaultPushService(
     private val phoneHandover: PhoneHandover,
 ) : PushService {
 
-    private val _gateways = MutableStateFlow<List<PushGatewayView>>(emptyList())
-    override val gateways: StateFlow<List<PushGatewayView>> = _gateways.asStateFlow()
+    private val _gateways = MutableStateFlow<List<PushGatewayView>?>(null)
+    override val gateways: StateFlow<List<PushGatewayView>?> = _gateways.asStateFlow()
 
     private val _localTarget = MutableStateFlow<LocalPushTargetView>(LocalPushTargetView.None)
     override val localTarget: StateFlow<LocalPushTargetView> = _localTarget.asStateFlow()
@@ -119,6 +119,12 @@ internal class DefaultPushService(
         if (identityReader.getPushTarget(localIdentity.getLocalDeviceId()) == target) return Outcome.Published
         return try {
             projector.publishSetPushTarget(target)
+            AppLog.info(
+                component = LogComponent.ORCHESTRATOR,
+                event = LogEvent.PUSH_TARGET_PUBLISHED,
+                message = if (target == null) "This device's push target was cleared" else "This device's push target was published",
+                fields = mapOf("target" to targetViewOf(target), "gatewaysOffered" to _gateways.value?.size),
+            )
             Outcome.Published
         } catch (e: DagException) {
             AppLog.warn(
@@ -136,6 +142,8 @@ internal class DefaultPushService(
         val services = identityReader.getActiveDeviceServices()
         val accounts = identityReader.getAllAccounts()
         val ownerOf = accounts.flatMap { account -> account.devices.map { it.deviceId to account } }.toMap()
+        // Before the gateways: who sees those decides by both.
+        _localTarget.value = targetViewOf(identityReader.getPushTarget(local))
         _gateways.value = services
             .mapNotNull { (device, offered) ->
                 val gateway = DeviceService.pushGatewayIn(offered)
@@ -152,7 +160,6 @@ internal class DefaultPushService(
                 }
             }
             .sortedWith(compareBy({ it.ownerDisplayName }, { it.ownerAccountId.id }, { it.deviceId.id }))
-        _localTarget.value = targetViewOf(identityReader.getPushTarget(local))
         offersGateway.value = DeviceService.pushGatewayIn(services[local].orEmpty()) != null
     }
 

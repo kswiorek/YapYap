@@ -31,6 +31,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         revertDeviceServices()
@@ -52,6 +53,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         revertDeviceServices()
@@ -74,6 +76,7 @@ class DatabaseInitializerJvmTest {
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
         exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
+        exec("CREATE TABLE dedup (packet_id TEXT NOT NULL PRIMARY KEY)")
         exec(
             "CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL, " +
                     "verification_state TEXT NOT NULL, is_orphaned INTEGER NOT NULL, ancestry_complete INTEGER NOT NULL)",
@@ -119,6 +122,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         revertDeviceServices()
@@ -148,6 +152,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         revertDeviceServices()
@@ -167,6 +172,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         revertDeviceServices()
@@ -187,6 +193,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         revertPushTargets()
         insertDevice()
@@ -206,6 +213,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeReadTips_countsEverythingHeldAsRead() {
         initializer.initialize(driver)
+        revertOpenedContent()
         revertReadTips()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('r', 'TEXT_CHANNEL', 'R')")
         for ((id, room, parents) in listOf(
@@ -237,6 +245,20 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeOpenedContent_keepsThePacketsHandled() {
+        initializer.initialize(driver)
+        revertOpenedContent()
+        exec("INSERT INTO dedup (packet_id, source_device_id, received_at) VALUES ('p', 'd', 1)")
+        exec("PRAGMA user_version = 11")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, count("SELECT count(*) FROM dedup WHERE packet_id = 'p' AND content_id IS NULL"))
+        assertEquals(1L, count("SELECT count(*) FROM pragma_index_list('dedup') WHERE name = 'dedup_content_idx'"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
@@ -253,6 +275,12 @@ class DatabaseInitializerJvmTest {
                     "signing_pub_key, encryption_pub_key, status) " +
                     "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
         )
+    }
+
+    /** Undoes migration 11 on a current store: the packets' content ids go. */
+    private fun revertOpenedContent() {
+        exec("DROP INDEX dedup_content_idx")
+        exec("ALTER TABLE dedup DROP COLUMN content_id")
     }
 
     /** Undoes migration 10 on a current store: the read tips go. */

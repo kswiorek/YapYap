@@ -74,6 +74,15 @@ class ProtectionExceptionTest {
     }
 
     @Test
+    fun mapCryptoSessionException_sessionCannotOpenIsDeferred() {
+        val mapped = ProtectionException.mapCryptoSessionException(
+            CryptoSessionException.SessionCannotOpen(PeerId("peer-a"), sessionGeneration = 2, messageNumber = 7),
+        )
+        assertIs<ProtectionException.SessionNotReady>(mapped)
+        assertEquals(ProtectionDisposition.DEFER, mapped.disposition)
+    }
+
+    @Test
     fun map_wrapsCryptoExceptionAsIdentityNotReady() {
         val mapped = ProtectionException.map(
             CryptoException.MissingDeviceRecord("peer-a"),

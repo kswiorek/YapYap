@@ -43,6 +43,7 @@ import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.SyncAttemptStore
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -72,6 +73,7 @@ internal class MessageService(
     webRtcLinkKeeper: LinkKeeper,
     override val frontiers: Flow<PingFrontiers>,
     private val pushWakes: PushWakes,
+    packetDeduplicator: PacketDeduplicator,
 ) : MessageCarrier, MessageInbound, OutcomeConsumer {
 
     override val outcomeTags: Set<OutboxTag.Kind> = setOf(OutboxTag.Kind.MESSAGE, OutboxTag.Kind.SYNC)
@@ -98,7 +100,7 @@ internal class MessageService(
     /** Whether a missing message is being asked for or waits to be ([NodeActivity.syncing]). */
     val syncing: Flow<Boolean> = pullProcessor.active
 
-    val inboundHandler = MessageInboundHandler(ctx, incomingMessageFlow, this)
+    val inboundHandler = MessageInboundHandler(ctx, incomingMessageFlow, this, packetDeduplicator)
 
     override val incomingMessages: Flow<DagPayload> = incomingMessageFlow.asSharedFlow()
     override val deliveries: Flow<MessageAck> = deliveryFlow.asSharedFlow()

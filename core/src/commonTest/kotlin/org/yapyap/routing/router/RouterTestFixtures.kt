@@ -814,6 +814,7 @@ internal class InMemoryFileIncomingStore : FileIncomingStore {
 internal class InMemoryPacketDeduplicator : PacketDeduplicator {
     private val seen = mutableSetOf<Pair<PeerId, Uuid>>()
     private val nackReasons = mutableMapOf<Pair<PeerId, Uuid>, PacketNackReason>()
+    private val opened = mutableMapOf<Pair<PeerId, Uuid>, ContentId>()
 
     override suspend fun firstSeen(packetId: Uuid, sourceDeviceId: PeerId, receivedAt: Instant): Boolean {
         val key = sourceDeviceId to packetId
@@ -825,6 +826,7 @@ internal class InMemoryPacketDeduplicator : PacketDeduplicator {
         sourceDeviceId: PeerId
     ) {
         seen.remove(sourceDeviceId to packetId)
+        opened.remove(sourceDeviceId to packetId)
     }
 
     override suspend fun markNacked(packetId: Uuid, sourceDeviceId: PeerId, nackReason: PacketNackReason) {
@@ -833,6 +835,12 @@ internal class InMemoryPacketDeduplicator : PacketDeduplicator {
 
     override suspend fun getNackReason(packetId: Uuid, sourceDeviceId: PeerId): PacketNackReason? =
         nackReasons[sourceDeviceId to packetId]
+
+    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) {
+        opened[sourceDeviceId to packetId] = contentId
+    }
+
+    override suspend fun wasOpened(contentId: ContentId): Boolean = contentId in opened.values
 
     override suspend fun prune(receivedBefore: Instant) {
         // No-op for router contract tests
@@ -869,6 +877,11 @@ internal class RecordingPacketDeduplicator(private val delegate: PacketDeduplica
 
     override suspend fun getNackReason(packetId: Uuid, sourceDeviceId: PeerId): PacketNackReason? =
         delegate.getNackReason(packetId, sourceDeviceId)
+
+    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) =
+        delegate.markOpened(packetId, sourceDeviceId, contentId)
+
+    override suspend fun wasOpened(contentId: ContentId): Boolean = delegate.wasOpened(contentId)
 
     override suspend fun prune(receivedBefore: Instant) {
         delegate.prune(receivedBefore)

@@ -19,6 +19,7 @@ import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SpaceOfferVerdict
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
@@ -69,6 +70,7 @@ class SpaceOfferInboundTest {
         webRtcLinkKeeper = local.webRtcLinkKeeper,
         frontiers = emptyFlow(),
         pushWakes = RecordingPushWakes(),
+        packetDeduplicator = InMemoryPacketDeduplicator(),
     )
 
     private class RecordingMessageInbound : MessageInbound {
@@ -91,7 +93,7 @@ class SpaceOfferInboundTest {
     @Test
     fun handle_offer_dispatchesToOnSpaceOfferAndAcks() = runTest {
         val inbound = RecordingMessageInbound()
-        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound)
+        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, InMemoryPacketDeduplicator())
         val sent = offer()
 
         val result = handler.handle(remote.outboundMessenger.buildEnvelope(localDevice, sent, 90.seconds))
@@ -103,7 +105,7 @@ class SpaceOfferInboundTest {
     @Test
     fun handle_unknownOfferType_isAckedAndDropped() = runTest {
         val inbound = RecordingMessageInbound()
-        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound)
+        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, InMemoryPacketDeduplicator())
         val unknown = SpaceOfferPayload.Unknown(byteArrayOf(MessagePayloadFamily.SPACE_OFFER.wireValue, 99, 5))
 
         val result = handler.handle(remote.outboundMessenger.buildEnvelope(localDevice, unknown, 90.seconds))
@@ -188,6 +190,7 @@ class SpaceOfferInboundTest {
         webRtcLinkKeeper = remote.webRtcLinkKeeper,
         frontiers = emptyFlow(),
         pushWakes = RecordingPushWakes(),
+        packetDeduplicator = InMemoryPacketDeduplicator(),
     )
 }
 

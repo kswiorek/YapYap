@@ -423,7 +423,8 @@ desktop of the account says its user is active.
   ACK the packet through the duplicate-replay path.
 - `ACK` means processed — never sent before a successful decrypt-and-handle. Content opened before (a
   ratchet replay: the same content by two routes) is `ProtectionException.Duplicate`, and is ACKed: it was
-  processed when it was first opened.
+  processed when it was first opened. The `dedup` row of a message keeps the id of the content it opened, which
+  recognises a copy that comes after the ratchet moved on.
 - Every envelope is signed by its hop's source. A known source's signature is checked before dedup and
   before any handler; a packet that fails it is dropped unanswered. Only BOOTSTRAP (its content carries its
   own authentication) and the bootstrap dispositions below get through from a source we have no key for.

@@ -84,7 +84,8 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
                 )
             )
 
-            "gateways" -> runtime.push.gateways.value.joinToString("\n") { "${it.ownerDisplayName} ${it.fcm.projectId}" }
+            "gateways" -> runtime.push.gateways.value.orEmpty()
+                .joinToString("\n") { "${it.ownerDisplayName} ${it.fcm.projectId}" }
             "wake-by-fcm" -> done(runtime.push.registerFcmTarget(projectId = lines[0], token = lines[1]))
             "wake-by-unified-push" -> registerUnifiedPush(runtime, lines.single())
             "push-target" -> runtime.push.localTarget.value.toString()

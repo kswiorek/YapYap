@@ -16,6 +16,7 @@ import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.port.ReadStateIntake
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
+import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
@@ -76,6 +77,7 @@ class ReadStateInboundTest {
         webRtcLinkKeeper = stack.webRtcLinkKeeper,
         frontiers = emptyFlow(),
         pushWakes = RecordingPushWakes(),
+        packetDeduplicator = InMemoryPacketDeduplicator(),
     )
 
     private fun link(device: PeerId) {
@@ -86,7 +88,8 @@ class ReadStateInboundTest {
     @Test
     fun handle_readStateFromAnOwnDevice_isStoredAndAcked() = runTest {
         val intake = RecordingIntake()
-        val handler = MessageInboundHandler(stack.ctx, MutableSharedFlow(), service(intake))
+        val handler =
+            MessageInboundHandler(stack.ctx, MutableSharedFlow(), service(intake), InMemoryPacketDeduplicator())
 
         val result = handler.handle(
             buildSyncRoutingStack(testDeviceIdentity(ownLaptop)).outboundMessenger.buildEnvelope(localDevice, state),

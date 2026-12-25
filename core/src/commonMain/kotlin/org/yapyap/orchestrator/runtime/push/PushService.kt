@@ -21,8 +21,11 @@ import org.yapyap.routing.router.PushGatewayStats
  * would publish what the chain already holds publishes nothing and returns `Published`.
  */
 public interface PushService {
-    /** Every FCM provider an active device offers, by owner and then device. */
-    public val gateways: StateFlow<List<PushGatewayView>>
+    /**
+     * Every FCM provider an active device offers, by owner and then device; null until they are first read, which says
+     * nothing about whether there are any. [localTarget] is read by then.
+     */
+    public val gateways: StateFlow<List<PushGatewayView>?>
 
     /** Where this device is woken. */
     public val localTarget: StateFlow<LocalPushTargetView>

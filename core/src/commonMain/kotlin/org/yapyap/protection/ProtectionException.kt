@@ -144,6 +144,7 @@ internal sealed class ProtectionException(
                     AuthenticationFailed(AuthenticationReason.DECRYPT_AUTH_FAILED, error)
 
                 is CryptoSessionException.NoSession,
+                is CryptoSessionException.SessionCannotOpen,
                 is CryptoSessionException.HandshakeRequired,
                 is CryptoSessionException.HandshakeMismatch,
                 is CryptoSessionException.MissingInitiatorEphemeral,

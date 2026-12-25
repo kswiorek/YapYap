@@ -92,7 +92,9 @@ Evidence:
 The same content can legitimately reach its target twice (direct + relay copy, two relay copies). A ratchet Replay means
 the frame was opened before; protection maps it to `ProtectionException.Duplicate` (reason DUPLICATE, disposition stays
 PERMANENT since these bytes can never be opened again) and the inbound processor answers it like a processed packet:
-ACK, logged at debug. Nothing is processed twice; a forged duplicate earns an ACK and nothing else.
+ACK, logged at debug. Nothing is processed twice; a forged duplicate earns an ACK and nothing else. Once the ratchet has
+moved on it can't tell a late copy, so message content is also recognised by its `contentId`, kept on the `dedup` row of
+the packet that opened it (`PacketDeduplicator.markOpened`/`wasOpened`).
 
 Sources: docs (envelope-redesign.md §3.3, §6; e2ee.md) · confidence 90.
 Evidence:

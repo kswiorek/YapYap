@@ -18,6 +18,7 @@ import org.yapyap.routing.inbound.inboundResultForProtectionFailure
 import org.yapyap.routing.inbound.logInboundProtectionFailure
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.store.PacketDeduplicator
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -31,6 +32,7 @@ internal class MessageInboundHandler(
     private val ctx: RoutingContext,
     private val incomingMessages: MutableSharedFlow<DagPayload>,
     private val inbound: MessageInbound,
+    private val packets: PacketDeduplicator,
 ) : InboundEnvelopeHandler {
     override suspend fun handle(env: BinaryEnvelope): InboundHandleResult {
         val header = runCatching { MessageHeader.decode(env.routingHeader) }.getOrNull() ?: run {
@@ -43,6 +45,19 @@ internal class MessageInboundHandler(
             return InboundHandleResult.Rejected(PacketNackReason.DECODE_FAILED)
         }
         if (header.finalTarget != ctx.localDeviceId) return relay(env, header)
+
+        // The ratchet can't always tell a second copy: once it has moved on, the frame just doesn't open
+        // (docs/envelope-redesign.md §3.3).
+        val contentId = ctx.envelopeProtections.hop.contentId(env.content)
+        if (packets.wasOpened(contentId)) {
+            AppLog.debug(
+                component = LogComponent.ROUTER,
+                event = LogEvent.PACKET_DUPLICATED,
+                message = "Message content opened before; acknowledged",
+                fields = mapOf("packetId" to env.packetId, "sourceDeviceId" to env.source),
+            )
+            return InboundHandleResult.Success()
+        }
 
         val content = try {
             ctx.envelopeProtections.message.open(env.content, header.origin)
@@ -57,6 +72,8 @@ internal class MessageInboundHandler(
             )
             return inboundResultForProtectionFailure(e)
         }
+
+        packets.markOpened(env.packetId, env.source, contentId)
 
         return when (content) {
             is DagPayload -> {

@@ -7,6 +7,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
+import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PacketNackReason
 import kotlin.time.Instant
@@ -71,6 +72,15 @@ internal class DefaultPacketDeduplicator(
                 .executeAsOneOrNull()
                 ?.nack_reason
         }
+
+    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) {
+        withContext(dbDispatcher) {
+            queries.updateContentId(contentId, sourceDeviceId.id, packetId)
+        }
+    }
+
+    override suspend fun wasOpened(contentId: ContentId): Boolean =
+        withContext(dbDispatcher) { queries.hasContentId(contentId).executeAsOne() }
 
     override suspend fun prune(receivedBefore: Instant) {
         withContext(dbDispatcher) {

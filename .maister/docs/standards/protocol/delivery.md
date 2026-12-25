@@ -136,7 +136,7 @@ Evidence:
 
 ACK is sent only after a successful decrypt-and-handle, never before. Content opened before (a ratchet replay — the same
 content by two routes) is `ProtectionException.Duplicate` and is ACKed: it was processed when it was first opened, so
-the ACK is honest.
+the ACK is honest. A message copy that comes after the ratchet moved on is recognised by its content id instead.
 
 Sources: docs (guide.md §6, §9) · confidence 92.
 Evidence:

@@ -26,7 +26,7 @@ sealed interface PublishedTarget {
  * A [PushService] that publishes like the core: a target equal to the committed one publishes nothing. [published]
  * records every change; [refusal], when set, refuses every target call.
  */
-class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushService {
+class FakePushService(gateways: List<PushGatewayView>? = emptyList()) : PushService {
     override val gateways = MutableStateFlow(gateways)
 
     private val _localTarget = MutableStateFlow<LocalPushTargetView>(LocalPushTargetView.None)

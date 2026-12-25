@@ -1,8 +1,12 @@
 package org.yapyap.orchestrator.runtime.push
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OnboardingState
@@ -225,6 +229,22 @@ class DefaultPushServiceTest {
     }
 
     @Test
+    fun gateways_untilFirstRead_areUnknown_andComeWithTheLocalTarget() = runTest {
+        val f = fixture(start = false)
+        f.service.registerFcmTarget(PROJECT_ID, "token-1")
+        assertNull(f.service.gateways.value)
+
+        val targetSeen = async(UnconfinedTestDispatcher(testScheduler)) {
+            f.service.gateways.filterNotNull().first()
+            f.service.localTarget.value
+        }
+        f.service.start(backgroundScope)
+        runCurrent()
+
+        assertEquals(LocalPushTargetView.Fcm(PROJECT_ID), targetSeen.await())
+    }
+
+    @Test
     fun gateways_onAFoldChange_followTheCommittedServices() = runTest {
         val f = fixture()
 
@@ -232,7 +252,7 @@ class DefaultPushServiceTest {
         f.world.projector.emit(IdentityStateChange.DeviceServicesChanged(GATEWAY_DEVICE))
         runCurrent()
 
-        assertEquals(listOf(OTHER_GATEWAY_DEVICE), f.service.gateways.value.map { it.deviceId })
+        assertEquals(listOf(OTHER_GATEWAY_DEVICE), f.service.gateways.value?.map { it.deviceId })
     }
 
     @Test
@@ -247,7 +267,7 @@ class DefaultPushServiceTest {
         runCurrent()
 
         assertEquals(stats, f.service.localGateway.value)
-        assertTrue(f.service.gateways.value.any { it.deviceId == LOCAL_DEVICE })
+        assertTrue(f.service.gateways.value.orEmpty().any { it.deviceId == LOCAL_DEVICE })
 
         f.world.projector.publishSetDeviceServices(emptyList())
         runCurrent()
