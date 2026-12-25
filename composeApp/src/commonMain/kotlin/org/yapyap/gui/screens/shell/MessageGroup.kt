@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.platform.touchInput
+import org.yapyap.gui.prefs.MessageDisplay
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
@@ -59,6 +60,7 @@ internal class MessageContext(
     val marks: MarkController? = null,
     /** What the local account may do in this room; the actions a surface offers follow it. */
     val access: RoomAccess = RoomAccess.NONE_SELECTED,
+    val display: MessageDisplay = MessageDisplay.COZY,
 )
 
 /** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */
@@ -94,7 +96,11 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
         )
         return
     }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    val space = when (context.display) {
+        MessageDisplay.COZY -> 8.dp
+        MessageDisplay.COMPACT -> 2.dp
+    }
+    Column(Modifier.fillMaxWidth().padding(top = space)) {
         if (row.startsUnread) NewDivider()
         val messages = @Composable {
             Column {

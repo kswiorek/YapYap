@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -44,6 +45,7 @@ import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.PanelResizeHandle
 import org.yapyap.gui.components.SheetContent
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapBottomSheet
@@ -130,7 +132,9 @@ import yapyap.composeapp.generated.resources.update_failed
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.days
 
-private val ROOM_PANE_WIDTH = 300.dp
+/** How far the room list can be dragged. */
+private val ROOM_PANE_MIN = 240.dp
+private val ROOM_PANE_MAX = 360.dp
 private val RAIL_WIDTH = 72.dp
 
 /** The chat keeps at least this much room beside a docked side panel the user widens. */
@@ -647,7 +651,10 @@ private fun ShellContent(
                 .focusable(),
         ) {
             val sidePanelWidth = prefs.appearance.sidePanelWidth.dp
-            val dockedPanelMax = maxWidth - RAIL_WIDTH - ROOM_PANE_WIDTH - CHAT_MIN_WIDTH
+            var draggedPane by remember { mutableStateOf<Dp?>(null) }
+            val roomPaneWidth =
+                (draggedPane ?: prefs.appearance.sidebarWidth.dp).coerceIn(ROOM_PANE_MIN, ROOM_PANE_MAX)
+            val dockedPanelMax = maxWidth - RAIL_WIDTH - roomPaneWidth - CHAT_MIN_WIDTH
             val overlaidPanelMax = maxWidth - RAIL_WIDTH
 
             val rightPanel: @Composable (RoomDetails, Modifier) -> Unit = { details, panelModifier ->
@@ -1065,7 +1072,26 @@ private fun ShellContent(
                     }
 
                     WidthClass.Expanded, WidthClass.Wide -> Row(Modifier.weight(1f).fillMaxWidth()) {
-                        leftPanes(Modifier.width(RAIL_WIDTH + ROOM_PANE_WIDTH))
+                        Box(Modifier.width(RAIL_WIDTH + roomPaneWidth).fillMaxHeight()) {
+                            leftPanes(Modifier.fillMaxWidth())
+                            PanelResizeHandle(
+                                onDrag = { delta ->
+                                    draggedPane = (roomPaneWidth + delta).coerceIn(ROOM_PANE_MIN, ROOM_PANE_MAX)
+                                },
+                                onDragStopped = {
+                                    draggedPane?.let { width ->
+                                        session.prefsController.update {
+                                            it.copy(
+                                                appearance = it.appearance.copy(sidebarWidth = width.value.roundToInt()),
+                                            )
+                                        }
+                                    }
+                                    draggedPane = null
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd),
+                                background = Color.Transparent,
+                            )
+                        }
                         when (destination) {
                             // Friends opens where the chat goes, beside Home's room list, as on Discord.
                             RailDestination.Friends ->

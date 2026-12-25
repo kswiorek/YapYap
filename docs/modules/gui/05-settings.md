@@ -57,7 +57,7 @@ Components read individual fields; only the settings screens write.
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
-| Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real;  |
+| Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
 | Advanced                                                       | **ready**                                           | Data dir, log level, reset.                                                                                |
@@ -134,7 +134,6 @@ Android):
 |----------------------|-------------------------------|------------|
 | Send with Enter      | switch (off = Ctrl/Cmd+Enter) | on         |
 | Show character count | switch                        | on         |
-| Message display      | segmented: Cozy / Compact     | Cozy       |
 | Font size            | slider 14–20 → `body` scale   | 16         |
 | UI zoom              | slider 80–150 %               | 100        |
 | Timestamps           | dropdown: 12h / 24h           | 24h        |
@@ -157,7 +156,7 @@ Android):
 | Enable high contrast                             | switch                                                 | off           | yes                                       |
 | Saturation                                       | slider 0–100 %                                         | 100           | yes                                       |
 | Show member list by default                      | switch (≥ 1024 dp only)                                | on for groups | yes                                       |
-| Sidebar width                                    | slider 240–360                                         | 300           | yes                                       |
+| Sidebar width                                    | no row: drag the room list's right edge, 240–360       | 300           | yes                                       |
 | Show user avatars                                | switch                                                 | on            | **gated** — avatars are generated for now |
 | Show emoji reactions                             | switch                                                 | on            | gated (no reactions yet)                  |
 | Show embeds and link previews                    | switch                                                 | on            | gated                                     |

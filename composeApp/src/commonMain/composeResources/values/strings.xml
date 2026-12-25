@@ -270,9 +270,9 @@
     <string name="desc_colour_shade">Shade</string>
     <string name="desc_colour_hue">Hue</string>
     <string name="settings_msg_display">Chat message display</string>
-    <string name="settings_msg_display_desc">Cozy or compact</string>
-    <string name="settings_sidebar">Sidebar width</string>
-    <string name="settings_sidebar_range">240–360</string>
+    <string name="settings_msg_display_desc">Compact puts the time, name and text on one line, without pictures</string>
+    <string name="settings_msg_display_cozy">Cozy</string>
+    <string name="settings_msg_display_compact">Compact</string>
     <string name="settings_zoom">Interface zoom</string>
     <string name="settings_zoom_desc">Scales the whole app</string>
     <string name="settings_send_enter">Send with Enter</string>

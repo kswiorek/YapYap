@@ -6,15 +6,15 @@ import androidx.compose.runtime.getValue
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
-import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapChipChoice
+import org.yapyap.gui.prefs.MessageDisplay
 import org.yapyap.gui.session.YapSession
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.settings_msg_display
+import yapyap.composeapp.generated.resources.settings_msg_display_compact
+import yapyap.composeapp.generated.resources.settings_msg_display_cozy
 import yapyap.composeapp.generated.resources.settings_msg_display_desc
 import yapyap.composeapp.generated.resources.settings_nav_appearance
-import yapyap.composeapp.generated.resources.settings_sidebar
-import yapyap.composeapp.generated.resources.settings_sidebar_range
 import yapyap.composeapp.generated.resources.settings_zoom
 import yapyap.composeapp.generated.resources.settings_zoom_desc
 
@@ -27,11 +27,21 @@ fun AppearancePane(session: YapSession) {
     ThemeSettings(prefs.appearance) { change ->
         session.prefsController.update { it.copy(appearance = change(it.appearance)) }
     }
-    SettingsRow(stringResource(Res.string.settings_msg_display), stringResource(Res.string.settings_msg_display_desc)) {
-        SoonChip()
-    }
-    SettingsRow(stringResource(Res.string.settings_sidebar), stringResource(Res.string.settings_sidebar_range)) {
-        SoonChip()
+    SettingsRow(
+        stringResource(Res.string.settings_msg_display),
+        stringResource(Res.string.settings_msg_display_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = listOf(
+                stringResource(Res.string.settings_msg_display_cozy) to MessageDisplay.COZY,
+                stringResource(Res.string.settings_msg_display_compact) to MessageDisplay.COMPACT,
+            ),
+            selected = prefs.appearance.messageDisplay,
+            onSelect = { display ->
+                session.prefsController.update { it.copy(appearance = it.appearance.copy(messageDisplay = display)) }
+            },
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_zoom),

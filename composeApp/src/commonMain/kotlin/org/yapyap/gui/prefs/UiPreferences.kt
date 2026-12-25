@@ -125,6 +125,7 @@ data class AppearancePrefs(
     /** As [customDark], for the light palette. */
     val customLight: Map<String, String> = emptyMap(),
     val messageDisplay: MessageDisplay = MessageDisplay.COZY,
+    /** Width in dp of the room list; the user drags its edge to change it. */
     val sidebarWidth: Int = 300,
     /** Width in dp of the search, pinned and threads panels; the user drags the gutter beside them to change it. */
     val sidePanelWidth: Int = 340,

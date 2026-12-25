@@ -59,6 +59,7 @@ import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
+import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
@@ -272,10 +273,11 @@ fun ChatView(
     )
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
+    val display = LocalUiPreferences.current.prefs.collectAsState().value.appearance.messageDisplay
     val quoteOf = rememberQuoteOf(quotes, ui.items)
     val messageContext = remember(
         names, nameColours, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls,
-        marks, access,
+        marks, access, display,
     ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
@@ -284,6 +286,7 @@ fun ChatView(
             calls = calls,
             marks = marks,
             access = access,
+            display = display,
         )
     }
     val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {
