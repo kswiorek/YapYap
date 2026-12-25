@@ -55,7 +55,8 @@ kept open in the background, and sends only use connections that are already ope
 
 ### Streams
 
-- A send with no session dials a stream on demand (bootstrap targets, system traffic to an unlinked peer).
+- A send with no session dials a stream on demand (bootstrap targets, system traffic to an unlinked peer). A stream
+  the peer opens meanwhile carries it as soon as it is adopted; the dial goes on by itself.
   Streams nobody asked to keep — dialed on demand, or inbound and not adopted — are transient: they close after
   `transientLinkIdleTimeout` without envelopes. Unadopted inbound streams have their own cap (`maxUnadoptedInbound`).
 - A stream we dialed is a session once the far end's app sends `ACCEPT`. A stream someone else dialed only

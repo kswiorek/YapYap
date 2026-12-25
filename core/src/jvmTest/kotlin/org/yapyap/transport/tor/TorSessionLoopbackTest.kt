@@ -285,6 +285,29 @@ class TorSessionLoopbackTest {
     }
 
     @Test
+    fun sendWaitingOnADial_leavesOnTheStreamThePeerOpenedMeanwhile(): Unit = runBlocking {
+        val b = transport()
+        val endpointB = b.start()
+        val farEnd = LoopbackTorBackend(config)
+        try {
+            val endpointA = farEnd.start()
+            withTimeout(10.seconds) {
+                val sent = envelope(9)
+                // Never accepted, so the dial stays under way.
+                val sending = async(start = CoroutineStart.UNDISPATCHED) { b.send(endpointA, sent) }
+                farEnd.incomingStreams.first()
+
+                val fresh = farEnd.dialAndBeAdopted(endpointB, by = b, self = endpointA)
+                assertContentEquals(sent.encode(), fresh.awaitRecord(TorStreamRecordType.DATA).payload)
+                sending.await()
+            }
+        } finally {
+            stopAll(b)
+            farEnd.stop()
+        }
+    }
+
+    @Test
     fun farEndStopping_closesTheSession() = runBlocking {
         val a = transport()
         val b = transport()

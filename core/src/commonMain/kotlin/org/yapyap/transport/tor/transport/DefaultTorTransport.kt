@@ -17,9 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -254,14 +256,24 @@ internal class DefaultTorTransport(
         )
     }
 
-    /** Dials [target] (or joins a dial already under way) and waits for it to connect or fail. */
+    /**
+     * Dials [target] (or joins a dial already under way) and waits for it to connect or fail, or for the far end's
+     * own stream to become the session meanwhile.
+     */
     private suspend fun dialAndAwait(target: TorEndpoint, budget: Duration?) {
         val job = synchronized(lock) {
             if (sessionLinkLocked(target) != null) return
             dialFailures.remove(target)
             startDialLocked(target, budget) ?: return
         }
-        job.join()
+        coroutineScope {
+            val connected = launch { sessionStatesOf(target).first { it.phase == SessionPhase.CONNECTED } }
+            select {
+                job.onJoin {}
+                connected.onJoin {}
+            }
+            connected.cancel()
+        }
     }
 
     /** Null when the transport is stopped. Must hold [lock]. */
