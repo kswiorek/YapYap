@@ -47,7 +47,10 @@ Router.sendMessage
 On receive, the path is reversed: verify the hop signature, decode `SessionWireFrame`, bootstrap session from
 `outerHandshake` if needed (with the origin's session), Double Ratchet decrypt, decode inner application bytes. A
 frame opened before (`CryptoSessionException.Replay`) is a duplicate — the same content by two routes — and is
-ACKed, not refused ([`envelope-redesign.md`](envelope-redesign.md) §3.3).
+ACKed, not refused ([`envelope-redesign.md`](envelope-redesign.md) §3.3). The ratchet recognises one only while it
+holds the frame's receive chain; the router knows a later message copy by its content id. A frame that none of the
+stored sessions of its generation opens is `SessionCannotOpen`, and `NoSession` means there is no such session; both
+defer.
 
 ### Layer responsibilities
 

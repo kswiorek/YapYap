@@ -555,6 +555,8 @@ sends to that token with a service-account key. The phone never sees the key and
 - **Choosing a project** is automatic. A phone keeps its project while any provider offers it. Otherwise it takes the
   one with the most providers, ties by lowest project ID. The user may pick one. A change restarts the idle process,
   since Firebase cannot switch projects in a running one.
+- **A phone withdraws only what it knows is unused.** Until its node has read the providers it leaves the token and the
+  target alone, and a registration that failed or was refused is tried again while the node runs (`PushRetry`).
 
 > **Not tried yet:** sending with another project's key is documented by Google but untested here. Test it with two real
 > projects before building the join flow. If it fails, providers of one project share a key, and the rest stands.
@@ -1164,9 +1166,12 @@ never dozes), screen off, 15 minutes still for deep idle, send, wait, then dump:
 `adb logcat -d -v time -v year -v UTC -b main -b events -s YapYapPush YapYap notification_enqueue device_idle am_proc_start > <case>.log`
 
 Keep the sender's, provider's and desktop's `yapyap.log` (UTC). Points to time: `MESSAGE_APPENDED` or `CALL_JOINED`
-(sent), `PUSH_WAKE_SENT` (sender, then provider), the `YapYapPush` line (woken), `MESSAGE_INGESTED` or
+(sent), `PUSH_WAKE_SENT` (provider, then sender with the answer), the `YapYapPush` line (woken), `MESSAGE_INGESTED` or
 `CALL_PRESENCE_RECEIVED`, `notification_enqueue` (alerted). Within one device the times are exact; across devices they
 rest on network time.
+
+When no wake comes: `PUSH_WAKE_DROPPED` in the provider's log says why it declined, `PUSH_WAKE_FAILED` in the sender's
+that a provider declined or didn't take it, and `PUSH_TARGET_PUBLISHED` in the phone's when its target was set or cleared.
 
 | Case                                                   | Phone and path    | Wake → ingested   | Wake → alert | End to end |
 |--------------------------------------------------------|-------------------|-------------------|--------------|------------|

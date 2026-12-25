@@ -118,10 +118,15 @@ BinaryEnvelope v2
       retry anyway, and the pull path covers it.
     - `Replay` is decided from the ratchet header before decryption, so a forged duplicate earns an ACK
       and nothing else: nothing is processed twice.
+- **A late message copy is known by its content.** Once the ratchet has moved on, a frame opened before may no longer
+  look like a `Replay`: its receive chain is gone, so it just doesn't open (`SessionCannotOpen`, a `DEFER`), and its
+  sender would repeat it until it expires. So the `dedup` row of a message packet for this device keeps the
+  `contentId` it carried, set once it opened, and a packet with the `contentId` of an opened one is ACKed before the
+  ratchet sees it. The id is computed here from the content, so a match means the very bytes opened before. It goes
+  with its row (`dedupRetention`, far longer than a content's lifetime).
 - **Accepted edge: a crash between opening a frame and handling it.** The ratchet has consumed the
   key, so every later copy is a `Replay`. Messages are recovered by the pull path (sync). Files are
-  recovered by the REQUEST path, which is why a serve always mints a fresh seal (§5.2). No table records
-  opened frames.
+  recovered by the REQUEST path, which is why a serve always mints a fresh seal (§5.2).
 - **`OpenedFrameCache` is deleted.** It kept the plaintext of recently opened file frames in memory so
   that a frame deferred *after* opening could be opened again on redelivery. Only file protection used
   it, for two frames:
@@ -375,7 +380,7 @@ original signature" rule (§3, §7.1 there); the rest stand.
    origin's signature.
 2. Relay traffic is admitted only from its origin; relays never accept from relays; one hop, ever.
 3. No hop extends a packet's `expiresAt`; content lifetime < `supersededSessionRetention`.
-4. A ratchet frame is decrypted at most once; a `Replay` is a duplicate and is ACKed.
+4. A ratchet frame is decrypted at most once; a `Replay`, or message content opened before, is a duplicate and is ACKed.
 5. A seal is made once per (file, target device) per push and carried unchanged by every transfer of
    that push; a serve always makes a new seal.
 6. The seal is the only carrier of the seal key; the key never leaves routing and protection.
