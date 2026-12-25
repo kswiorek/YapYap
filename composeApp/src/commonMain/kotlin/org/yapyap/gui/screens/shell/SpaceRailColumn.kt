@@ -57,7 +57,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.YapTooltip
-import org.yapyap.gui.components.YapCountBadge
+import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
@@ -391,13 +391,12 @@ private fun RailRow(
                 ) {
                     content(shape)
                     if (target) Box(Modifier.matchParentSize().border(2.dp, colors.brand, shape))
-                    if (badge.mentions > 0) {
-                        YapCountBadge(
-                            badge.mentions,
-                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
-                            ring = 3.dp,
-                        )
-                    }
+                    MentionBadge(
+                        badge.mentions,
+                        Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
+                        YapCountBadgeSize.Standard,
+                        ring = 3.dp,
+                    )
                 }
             }
         }

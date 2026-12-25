@@ -84,7 +84,6 @@ import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.desc_new_space_room
 import yapyap.composeapp.generated.resources.desc_room_menu
 import yapyap.composeapp.generated.resources.desc_space_invite
-import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.space_archived
 import yapyap.composeapp.generated.resources.space_category_options
 import yapyap.composeapp.generated.resources.space_category_rename
@@ -614,14 +613,7 @@ private fun SpaceRoomRow(
                     colors.positive,
                 )
             }
-            if (item.mentionDot && !item.muted) {
-                Box(Modifier.clip(CircleShape).background(colors.danger).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                    BasicText(
-                        stringResource(Res.string.roomlist_mention_badge),
-                        style = yapType.bodyXs.copy(color = colors.textStrong),
-                    )
-                }
-            }
+            if (!item.muted) MentionBadge(item.mentions, Modifier.padding(horizontal = 4.dp))
             if (hovered || selected || touch) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.EllipsisH,

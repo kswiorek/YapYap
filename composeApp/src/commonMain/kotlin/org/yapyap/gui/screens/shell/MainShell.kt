@@ -832,7 +832,7 @@ private fun ShellContent(
                     spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
-                    inboxBadge = inboxBadgeCount(offers, allItems),
+                    inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                     friendsBadge = unseenRequests,
                     onFriends = { openDestination(RailDestination.Friends) },
                     onInbox = { inboxOpen = !inboxOpen },
@@ -1025,7 +1025,7 @@ private fun ShellContent(
                         CompactNavBar(
                             local = local,
                             friendsBadge = unseenRequests,
-                            inboxBadge = inboxBadgeCount(offers, allItems),
+                            inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                             selected = when {
                                 inboxOpen -> CompactTab.Inbox
                                 destination == RailDestination.Friends -> CompactTab.Friends
@@ -1121,7 +1121,7 @@ private fun ShellContent(
             RailDrawer(
                 destination = destination,
                 inboxOpen = inboxOpen,
-                inboxBadge = inboxBadgeCount(offers, allItems),
+                inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                 friendsBadge = unseenRequests,
                 rail = rail,
                 spaces = spaces,

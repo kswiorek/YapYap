@@ -273,7 +273,7 @@
     <string name="settings_sound">Notification sound</string>
     <string name="settings_sound_desc">Bundled sound</string>
     <string name="settings_badges">Show mention badges</string>
-    <string name="settings_badges_desc">Red pills in the room list</string>
+    <string name="settings_badges_desc">Count the unread mentions of you on rooms, spaces and the inbox</string>
     <string name="settings_background">In the background</string>
     <string name="settings_background_desc">Push: a push wakes YapYap when a message or a call comes, once your network has a push gateway or this phone a UnifiedPush app, and it checks as Periodic does too. Periodic: checks for messages every 15 to 45 minutes, less often while the phone sleeps. Always on: messages arrive at once, at a cost in battery.</string>
     <string name="settings_background_push">Push</string>

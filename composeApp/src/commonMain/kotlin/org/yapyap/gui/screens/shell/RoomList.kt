@@ -75,7 +75,6 @@ import yapyap.composeapp.generated.resources.roomlist_empty_action
 import yapyap.composeapp.generated.resources.roomlist_empty_title
 import yapyap.composeapp.generated.resources.roomlist_gap_preview
 import yapyap.composeapp.generated.resources.roomlist_member_count
-import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.roomlist_requests
 import yapyap.composeapp.generated.resources.roomlist_requests_empty
 import yapyap.composeapp.generated.resources.roomlist_requests_hint
@@ -389,16 +388,7 @@ fun RoomRow(
                 colors.positive,
             )
         }
-        if (item.mentionDot) {
-            Box(
-                Modifier.clip(CircleShape).background(colors.danger).padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-                BasicText(
-                    stringResource(Res.string.roomlist_mention_badge),
-                    style = yapType.bodyXs.copy(color = colors.textStrong)
-                )
-            }
-        }
+        MentionBadge(item.mentions, Modifier.padding(start = 4.dp))
     }
 }
 

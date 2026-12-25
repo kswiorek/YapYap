@@ -85,7 +85,7 @@ No editable fields — changing identity is a network event, not a setting.
 | Desktop notifications             | switch  | on                                                  |
 | Notification sound                | switch  | on                                                  |
 | Show unread badges                | switch  | on                                                  |
-| Show mention badges               | switch  | on *(mentions aren't a backend feature — see note)* |
+| Show mention badges               | switch  | on; counts unread mentions on rooms, spaces, inbox  |
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
 | In the background                 | chips   | Push (Android only; Periodic, Always on the others) |
@@ -127,9 +127,6 @@ Android):
 | Firebase project    | radio list: Automatic + each project      | `PushPrefs.preferredProjectId`, `push.gateways`; FCM only       |
 | UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
 | Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
-
-> **Note:** YapYap has no mention system yet. Render the mention rows with the `Soon` chip rather
-> than hiding them, so the notification model stays visible as it fills in.
 
 ### 3.3 Chat
 
