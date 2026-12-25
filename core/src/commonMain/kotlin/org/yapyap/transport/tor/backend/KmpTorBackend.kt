@@ -103,8 +103,11 @@ internal class KmpTorBackend(
     private val _publishState = MutableStateFlow(TorPublishState.PUBLISHING)
     override val publishState: StateFlow<TorPublishState> = _publishState.asStateFlow()
 
-    /** Whether anything went through Tor since its network was last refreshed: a dial, a peer's stream, our own probe. */
-    private val worksSinceRefresh = MutableStateFlow(false)
+    /**
+     * Whether Tor connected to a relay since its network was last refreshed. The first sign that the network carries
+     * traffic, also while Tor is still starting up.
+     */
+    private val relayReached = MutableStateFlow(false)
 
     private val _health = MutableStateFlow<TorHealth>(TorHealth.Stopped)
     override val health: StateFlow<TorHealth> = _health.asStateFlow()
@@ -465,11 +468,11 @@ internal class KmpTorBackend(
         // Cached descriptor lookups and our intro circuits belong to the old network.
         signalNewNym()
         restartPublishVerification(probeWhenReady = true)
-        refreshUntilWorking(worksSinceRefresh, config.value) {
+        refreshUntilWorking(relayReached, config.value) {
             AppLog.info(
                 component = LogComponent.TOR_BACKEND,
                 event = LogEvent.TOR_DAEMON_NOTICE,
-                message = "Tor reaches nothing since the network changed; refreshing it again",
+                message = "Tor reaches no relay since the network changed; refreshing it again",
                 fields = mapOf("change" to state.change, "generation" to state.generation),
             )
             perform(TorRecoveryStep.CYCLE_NETWORK)
@@ -484,7 +487,7 @@ internal class KmpTorBackend(
      */
     private suspend fun cycleNetwork(runtime: TorRuntime, monitor: NetworkMonitor? = networkMonitor) {
         setNetworkDisabled(runtime, true)
-        worksSinceRefresh.value = false
+        relayReached.value = false
         // Re-check: if the device went offline meanwhile, leave it disabled
         // (kmp-tor's own Disconnected may have landed before our write).
         if (monitor != null && !monitor.state.value.online) return
@@ -556,7 +559,7 @@ internal class KmpTorBackend(
         val configSnapshot = config.value
         return withDialRetries(target, budget, configSnapshot, discard = { it.close() }) {
             openStreamOnce(target, configSnapshot)
-        }.also { worksSinceRefresh.value = true }
+        }
     }
 
     /**
@@ -849,6 +852,7 @@ internal class KmpTorBackend(
                 runCatching { onStatusGeneralEvent(data) }
             })
             required(TorEvent.NETWORK_LIVENESS)
+            required(TorEvent.ORCONN)
             required(TorEvent.WARN)
             observer(TorEvent.WARN.observer(HEALTH_OBSERVER_TAG, null) { data ->
                 runCatching {
@@ -901,6 +905,9 @@ internal class KmpTorBackend(
         },
         TorEvent.NETWORK_LIVENESS.observer(HEALTH_OBSERVER_TAG, null) { data ->
             runCatching { onNetworkLivenessEvent(data) }
+        },
+        TorEvent.ORCONN.observer(HEALTH_OBSERVER_TAG, null) { data ->
+            if (isRelayConnected(data)) relayReached.value = true
         },
     )
 
@@ -1051,7 +1058,6 @@ internal class KmpTorBackend(
             while (isActive) {
                 val outcome = checkSelfReachability()
                 if (outcome == ProbeOutcome.REACHABLE) {
-                    worksSinceRefresh.value = true
                     if (_publishState.value != TorPublishState.PUBLISHED) {
                         _publishState.value = TorPublishState.PUBLISHED
                         AppLog.info(
@@ -1444,7 +1450,6 @@ internal class KmpTorBackend(
         acceptConnections(listener, config.value.acceptRetryDelay) { client ->
             scope?.launch { handleInboundConnection(client) }
         }
-    }
 
     /**
      * Hands an accepted session stream to [incomingStreams], answers a self-probe, or

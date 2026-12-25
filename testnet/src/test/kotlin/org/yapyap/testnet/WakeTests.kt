@@ -50,12 +50,14 @@ abstract class WakeTests(private val label: String, private val networkBackAfter
 
         /** Longer than the gap by which the app notices that it slept (30 seconds). */
         val ASLEEP = 45.seconds
-        val SOON = 20.seconds
+
+        /** At worst Tor was refreshed just before the network came back: the wait for the next time, and connecting. */
+        val SOON = 30.seconds
     }
 }
 
 class WakeTest : WakeTests("wake", 0.seconds)
 
-class WakeBeforeNetworkTest : WakeTests("wake-network-later", 20.seconds)
+class WakeBeforeNetworkTest : WakeTests("wake-network-later", 25.seconds)
 
 class WakeLongBeforeNetworkTest : WakeTests("wake-network-much-later", 75.seconds)

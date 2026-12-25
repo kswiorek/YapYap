@@ -132,12 +132,12 @@ internal data class TorBackendConfig(
     val reachabilityRecheckAttempts: Int = 3,
     /**
      * After a network switch or a wake-up Tor is refreshed at once, but the network may carry nothing yet although it
-     * counts as connected (Wi-Fi coming back). Without a sign that Tor works, it is refreshed again after this long,
-     * and then after twice as long each time. Longer than Tor needs to connect, since a refresh starts that over.
+     * counts as connected (Wi-Fi coming back). Until Tor has a connection to a relay it is refreshed again each time
+     * this long has passed. Longer than Tor needs for that connection, since a refresh starts it over.
      */
-    val networkRefreshRetryDelay: Duration = 20.seconds,
+    val networkRefreshRetryDelay: Duration = 15.seconds,
     /** Further refreshes per network change; after them it is left to Tor's own retries. */
-    val networkRefreshRetries: Int = 3,
+    val networkRefreshRetries: Int = 12,
     /** How long to wait for Tor's SOCKS listener to reopen, on a new port, after its network was re-enabled. */
     val socksReopenTimeout: Duration = 10.seconds,
     /** How often the reopened SOCKS listener's port is asked for within [socksReopenTimeout]. */

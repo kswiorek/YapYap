@@ -37,10 +37,10 @@ class NetworkRefreshRetryTest {
     }
 
     @Test
-    fun torDoesNotWork_refreshesWithGrowingWaits_thenLeavesItToTor() = runTest {
+    fun torDoesNotWork_refreshesAtTheSamePace_thenLeavesItToTor() = runTest {
         val refreshes = refreshSeconds(MutableStateFlow(false))
         advanceTimeBy(1_000.seconds)
-        assertEquals(listOf(20L, 60L, 140L), refreshes)
+        assertEquals(listOf(20L, 40L, 60L), refreshes)
     }
 
     @Test

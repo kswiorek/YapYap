@@ -93,9 +93,10 @@ kept open in the background, and sends only use connections that are already ope
   re-reads the port (`GETINFO net/listeners/socks`) when a local SOCKS connect fails, and a dial waits, within its
   budget, while there is none.
 - A computer that wakes up counts as online before its Wi-Fi carries anything, and a refresh made then is wasted: Tor
-  retries only after its own backoff. While nothing goes through Tor after a refresh (no dial, no peer's stream, no
-  self-probe), the backend repeats it after `networkRefreshRetryDelay` (20 s), doubling, up to
-  `networkRefreshRetries` (3) times (`refreshUntilWorking`).
+  retries only after its own backoff. Until Tor connects to a relay after a refresh (`ORCONN … CONNECTED`), the backend
+  repeats it every `networkRefreshRetryDelay` (15 s), up to `networkRefreshRetries` (12) times
+  (`refreshUntilWorking`). The first relay connection comes early in the bootstrap, so a Tor that is starting up is left
+  alone.
 - The transport publishes its own onion endpoint as `localTorEndpoint` (null before `start`, cleared on
   `stop`); the router's `Presence.localTorEndpoint()` reads it there instead of caching a second copy.
 - Status path to the GUI: `TorHealth` (incl. `NoNetwork` from the monitor), `TorPublishState` and the current
