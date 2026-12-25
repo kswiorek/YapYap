@@ -12,7 +12,7 @@ CREATE TABLE dedup (
     source_device_id TEXT NOT NULL,
     received_at INTEGER AS Instant NOT NULL,
     nack_reason TEXT AS PacketNackReason,
-    -- The content this packet carried, once opened here (docs/envelope-redesign.md §3.3); null for every other packet.
+    -- The content this packet carried, once opened here (docs/modules/envelope-redesign.md §3.3); null for every other packet.
     content_id BLOB AS ContentId,
     PRIMARY KEY (source_device_id, packet_id)
 );

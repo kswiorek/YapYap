@@ -1,4 +1,4 @@
--- Late duplicates (docs/envelope-redesign.md §3.3): which content a handled packet carried, so that a copy that comes
+-- Late duplicates (docs/modules/envelope-redesign.md §3.3): which content a handled packet carried, so that a copy that comes
 -- by another route is recognised without the ratchet. Packets handled before the upgrade have none.
 
 ALTER TABLE dedup ADD COLUMN content_id BLOB;

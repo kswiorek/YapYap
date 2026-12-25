@@ -36,7 +36,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.hours
 
-/** Message content over real ratchets, reaching its target by more than one route (docs/envelope-redesign.md §3.3). */
+/** Message content over real ratchets, reaching its target by more than one route (docs/modules/envelope-redesign.md §3.3). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessageInboundHandlerTest {
     private val clock = FakeClock(epochSeconds(10_000L))

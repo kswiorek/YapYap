@@ -47,7 +47,7 @@ internal class MessageInboundHandler(
         if (header.finalTarget != ctx.localDeviceId) return relay(env, header)
 
         // The ratchet can't always tell a second copy: once it has moved on, the frame just doesn't open
-        // (docs/envelope-redesign.md §3.3).
+        // (docs/modules/envelope-redesign.md §3.3).
         val contentId = ctx.envelopeProtections.hop.contentId(env.content)
         if (packets.wasOpened(contentId)) {
             AppLog.debug(
