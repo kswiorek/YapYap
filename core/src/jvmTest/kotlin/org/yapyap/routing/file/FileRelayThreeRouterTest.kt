@@ -418,15 +418,15 @@ class FileRelayThreeRouterTest {
             // envelopes are held until the test brings it online after the deposit.
             // forwardedChunks counts relay-streamed CHUNKs per transfer, proving both
             // relays actually served bytes (not just that their rows were dropped).
-            // completeCounts counts COMPLETEs per transfer: exactly one per author proves
-            // the receiver reported READY once (a second Ready would find no rows to answer).
+            // completes holds the COMPLETE packets that reach the origin: exactly one proves the receiver
+            // reported READY once. A slow machine sends the same packet again before its ACK is in.
             var bobOffline = true
             // Mid-forward, after this many chunks, Bob goes away: from then on nothing reaches or leaves him.
             val chunksBeforeBobLeaves = 10
             var bobLeft = false
             var bobAway = false
             val forwardedChunks = mutableMapOf<TransferId, Int>()
-            var completeCount = 0
+            val completes = mutableSetOf<Uuid>()
             val heldForBob = ArrayDeque<Pair<TorEndpoint, BinaryEnvelope>>()
             val transports = listOf(aliceTor, relay1Tor, relay2Tor, bobTor)
             val byDevice: Map<PeerId, RecordingTorTransport> = mapOf(
@@ -471,7 +471,7 @@ class FileRelayThreeRouterTest {
                                     runCatching {
                                         val header = FileHeader.decode(env.routingHeader)
                                         if (header is FileHeader.Complete) {
-                                            completeCount += 1
+                                            completes += env.packetId
                                         }
                                     }
                                 }
@@ -527,8 +527,8 @@ class FileRelayThreeRouterTest {
                 }
                 val r1InboundId = relay1Store.relayHops().single().transfer.transferId
                 val r2InboundId = relay2Store.relayHops().single().transfer.transferId
-                val r1ForwardId = relay1TransferStore.bySourceTransfer(r1InboundId).single().transferId
-                val r2ForwardId = relay2TransferStore.bySourceTransfer(r2InboundId).single().transferId
+                val r1ForwardId = relay1TransferStore.awaitForwardOf(r1InboundId)
+                val r2ForwardId = relay2TransferStore.awaitForwardOf(r2InboundId)
 
                 // Target online: both relays forward; the target reaches READY once.
                 bobOffline = false
@@ -595,12 +595,12 @@ class FileRelayThreeRouterTest {
                 )
                 // The seal-level COMPLETE reaches the origin once; a second Ready answers nothing.
                 withTimeout(60.seconds) {
-                    while (completeCount < 1) {
+                    while (completes.isEmpty()) {
                         delay(100.milliseconds)
                     }
                 }
                 delay(2000.milliseconds)
-                assertEquals(1, completeCount, "exactly one COMPLETE for the seal")
+                assertEquals(1, completes.size, "exactly one COMPLETE for the seal")
                 // The sender's seal resolved DELIVERED on the target's confirmation.
                 withTimeout(60.seconds) {
                     while (
@@ -634,4 +634,11 @@ class FileRelayThreeRouterTest {
             runCatching { deleteRecursively(bobWork) }
         }
     }
+
+    /** The forward of whole hop [hopId]: it starts just after the hop's last chunk is stored. */
+    private suspend fun DefaultFileTransferStore.awaitForwardOf(hopId: TransferId): TransferId =
+        withTimeout(60.seconds) {
+            while (bySourceTransfer(hopId).isEmpty()) delay(20.milliseconds)
+            bySourceTransfer(hopId).single().transferId
+        }
 }
