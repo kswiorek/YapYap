@@ -468,11 +468,21 @@ private fun ShellContent(
         if (destination is RailDestination.Space && openSpace == null) openDestination(RailDestination.Home)
     }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
-    val accountActions = remember(localId, selectedSpaceId) {
+    // A room outside a space, whose admins manage its members from their profile; a space manages its own.
+    val profileRoomId = selectedId.takeIf { !inSpace && destination != RailDestination.Friends }
+    fun openProfile(account: AccountId) {
+        dialog = ShellDialog.UserProfile(account, selectedSpaceId, profileRoomId)
+    }
+    fun memberActions(roomId: RoomId) = RoomMemberActions(
+        onGrantAdmin = { members.grantAdmin(roomId, it) },
+        onRevokeAdmin = { members.revokeAdmin(roomId, it) },
+        onRemove = { dialog = ShellDialog.RemoveMember(roomId, it) },
+    )
+    val accountActions = remember(localId, selectedSpaceId, profileRoomId) {
         AccountActions(
             friends = friendsController,
             localId = localId,
-            onProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
+            onProfile = ::openProfile,
             onMessage = ::openDirect,
             onBlock = { dialog = ShellDialog.ConfirmBlock(it) },
         )
@@ -668,7 +678,7 @@ private fun ShellContent(
                             roles = spaceRoles,
                             accounts = accountMap,
                             localId = localId,
-                            onOpenProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
+                            onOpenProfile = ::openProfile,
                             onClose = closePanel,
                             modifier = panelModifier,
                         )
@@ -679,7 +689,8 @@ private fun ShellContent(
                             localId = localId,
                             onClose = closePanel,
                             onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
-                            onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
+                            onOpenProfile = ::openProfile,
+                            memberActions = memberActions(details.roomId),
                             onCopyRoomId = {
                                 copyToClipboard(details.roomId.value.toString())
                                 session.showToast(roomCopiedMsg, ToastKind.Success)
@@ -737,7 +748,7 @@ private fun ShellContent(
                             access = access,
                             mentionMembers = mentionMembers,
                             roomRefs = roomRefs,
-                            onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account, selectedSpaceId) },
+                            onAuthorClick = ::openProfile,
                             onRoomRef = ::select,
                             onError = { message -> session.showToast(message, ToastKind.Error) },
                             onNotice = { message -> session.showToast(message, ToastKind.Info) },
@@ -899,7 +910,7 @@ private fun ShellContent(
                     onOpenSearch = { togglePanel(SidePanelKind.Search) },
                     onLeave = if (!inSpace && !readOnly) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
                     onCloseView = { select(null) },
-                    onAuthorClick = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
+                    onAuthorClick = ::openProfile,
                     jumpTo = jump,
                     chatPrefs = prefs.chat,
                     mentionMembers = mentionMembers,
@@ -1286,6 +1297,7 @@ private fun ShellContent(
             session = session,
             runtime = runtime,
             members = members,
+            memberActions = ::memberActions,
             friends = friendsController,
             spacesController = spacesController,
             items = allItems,

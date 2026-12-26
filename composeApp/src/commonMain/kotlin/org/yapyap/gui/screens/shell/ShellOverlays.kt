@@ -62,11 +62,13 @@ sealed interface ShellDialog {
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
 
-    /** [spaceId] is the space the profile was opened from; its roles of the account are shown. */
-    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId? = null) : ShellDialog
+    /**
+     * [spaceId] is the space the profile was opened from; its roles of the account are shown. [roomId] is the group
+     * room outside a space it was opened from; the room's admins manage the member there.
+     */
+    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId?, val roomId: RoomId?) : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
-    data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class RemoveMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class LeaveRoom(val roomId: RoomId) : ShellDialog
 
@@ -85,6 +87,7 @@ fun ShellOverlays(
     session: YapSession,
     runtime: OrchestratorRuntime,
     members: RoomMembersController,
+    memberActions: (RoomId) -> RoomMemberActions,
     friends: FriendsController,
     spacesController: SpacesController,
     items: List<RoomListItem>,
@@ -278,9 +281,13 @@ fun ShellOverlays(
                     val held = details?.members?.firstOrNull { it.accountId == dialog.accountId }?.roles.orEmpty()
                     details?.let { SpaceRoles.held(held, SpaceRoles.custom(it)) }.orEmpty()
                 }
+                val room = items.firstOrNull { it.details.roomId == dialog.roomId }?.details
                 UserProfileModal(
                     account = account,
                     roles = roles,
+                    roomItems = room?.let {
+                        roomMemberItems(it, account.accountId, local?.accountId, memberActions(it.roomId))
+                    }.orEmpty(),
                     isLocal = account.accountId == local?.accountId,
                     onEdit = { onDialog(ShellDialog.EditProfile) },
                     onDismiss = close,
@@ -334,36 +341,6 @@ fun ShellOverlays(
                         close()
                         members.addMembers(dialog.roomId, picked)
                     },
-                )
-            }
-        }
-
-        is ShellDialog.ManageMember -> {
-            val details = items.firstOrNull { it.details.roomId == dialog.roomId }?.details
-            val member = details?.members?.firstOrNull { it.accountId == dialog.accountId }
-            if (member == null || member.accountId == local?.accountId) {
-                LaunchedEffect(dialog) { close() }
-            } else {
-                val isOwnerTarget = member.role == RoomMemberRole.OWNER
-                val isActive = member.status == RoomMemberStatus.ACTIVE
-                MemberActionDialog(
-                    displayName = accounts.firstOrNull { it.accountId == dialog.accountId }?.displayName
-                        ?: stringResource(Res.string.room_unknown_user),
-                    isOwnerTarget = isOwnerTarget,
-                    isActiveTarget = isActive,
-                    showGrant = isActive && member.role == RoomMemberRole.MEMBER,
-                    showRevoke = isActive && member.role == RoomMemberRole.ADMIN,
-                    showRemove = isActive && !isOwnerTarget,
-                    onGrant = {
-                        close()
-                        members.grantAdmin(dialog.roomId, dialog.accountId)
-                    },
-                    onRevoke = {
-                        close()
-                        members.revokeAdmin(dialog.roomId, dialog.accountId)
-                    },
-                    onRemove = { onDialog(ShellDialog.RemoveMember(dialog.roomId, dialog.accountId)) },
-                    onDismiss = close,
                 )
             }
         }

@@ -43,7 +43,7 @@ The shell and its dialogs read the window's class from `LocalWidthClass` (`gui/c
 never measures the window's width itself or keeps a width breakpoint of its own. Dialogs are built on `YapModal`: a
 card on a scrim on wider windows, the whole window on Compact. Use `ScrimOverlay` with `YapDialogCard` directly only
 for a short card that must stay a card on a phone: a confirmation or a few choices (the recovery key, the confirm
-dialog, a member's actions, leaving a room, an incoming call, the screen picker). A screen that needs more than that
+dialog, leaving a room, an incoming call, the screen picker). A screen that needs more than that
 switch reads `LocalWidthClass` too: create room and add members give their list the free height on Compact, the
 profile editor drops its height cap. Height stays a local measurement: settings also fill a window under 600 dp high.
 
@@ -56,7 +56,7 @@ Evidence:
 - `YapDialogFrame` (under `YapFormDialog`) is built on `YapModal`, so create room, add members, the profile editor,
   sponsor, the invite overlay and the spaces' form dialogs go full screen on Compact, as does the quick switcher;
   `NavPanel` (settings, manage space) fills the window there and pushes its pages;
-  `RecoveryKeyModal`, `ConfirmDialog`, `MemberActionDialog`, `LeaveRoomDialog`, `IncomingCallDialog` and
+  `RecoveryKeyModal`, `ConfirmDialog`, `LeaveRoomDialog`, `IncomingCallDialog` and
   `ScreenPickerDialog` use `YapDialogCard` directly.
 - `WidthClassTest` pins the class boundaries.
 

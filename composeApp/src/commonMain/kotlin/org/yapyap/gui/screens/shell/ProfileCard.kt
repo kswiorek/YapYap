@@ -3,6 +3,7 @@ package org.yapyap.gui.screens.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -35,12 +36,12 @@ import coil3.compose.AsyncImage
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.PROFILE_DIALOG_MAX_HEIGHT
 import org.yapyap.gui.components.PROFILE_DIALOG_WIDTH
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapAvatarImage
 import org.yapyap.gui.components.YapBottomSheet
@@ -61,27 +62,31 @@ import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close
-import yapyap.composeapp.generated.resources.member_device_count
 import yapyap.composeapp.generated.resources.profile_avatar_label
 import yapyap.composeapp.generated.resources.profile_banner_label
 import yapyap.composeapp.generated.resources.profile_bio
 import yapyap.composeapp.generated.resources.profile_image_file_name
 import yapyap.composeapp.generated.resources.profile_links
 
-private val BANNER_HEIGHT = 105.dp
-val PROFILE_ICON_SIZE = 80.dp
-val PROFILE_ICON_RING = 5.dp
-val PROFILE_CONTENT_INSET = 12.dp
+private val BANNER_HEIGHT = 120.dp
+val PROFILE_ICON_SIZE = 92.dp
+val PROFILE_ICON_RING = 6.dp
+val PROFILE_CONTENT_INSET = 16.dp
+private val STATUS_DOT_SIZE = 16.dp
+private val STATUS_DOT_RING = 5.dp
+private const val CLOSE_BACKDROP_ALPHA = 0.85f
 
 /**
  * A banner with an icon overlapping its bottom edge. The banner is [banner] over the [bannerBrush]; the [icon] (given
  * [PROFILE_ICON_SIZE]) sits in a [ringColor] ring of [ringShape] (the card's background) so it reads as a cut-out.
  * A click callback makes its image clickable. [bannerActions] are drawn in the banner's top-end corner,
- * [iconActions] beside the icon.
+ * [iconActions] beside the icon, [iconBadge] over the icon without its ring clipping it. A banner that fills the top
+ * of a card has a rectangular [bannerShape].
  */
 @Composable
 fun ProfileBanner(
@@ -91,15 +96,17 @@ fun ProfileBanner(
     icon: @Composable (size: Dp) -> Unit,
     modifier: Modifier = Modifier,
     ringShape: Shape = CircleShape,
+    bannerShape: Shape = RoundedCornerShape(YapRadius.sm),
     onBannerClick: (() -> Unit)? = null,
     bannerActions: @Composable RowScope.() -> Unit = {},
     iconActions: @Composable RowScope.() -> Unit = {},
+    iconBadge: @Composable BoxScope.() -> Unit = {},
 ) {
     val ringSize = PROFILE_ICON_SIZE + PROFILE_ICON_RING * 2
     Box(modifier.fillMaxWidth().height(BANNER_HEIGHT + ringSize / 2)) {
         Box(
             Modifier.fillMaxWidth().height(BANNER_HEIGHT).align(Alignment.TopCenter)
-                .clip(RoundedCornerShape(YapRadius.sm))
+                .clip(bannerShape)
                 .background(bannerBrush)
                 .clickableIf(onBannerClick),
         ) {
@@ -122,51 +129,66 @@ fun ProfileBanner(
         )
         Box(
             Modifier.align(Alignment.BottomStart).padding(start = PROFILE_CONTENT_INSET - PROFILE_ICON_RING)
-                .size(ringSize).clip(ringShape).background(ringColor).padding(PROFILE_ICON_RING),
+                .size(ringSize),
         ) {
-            icon(PROFILE_ICON_SIZE)
+            Box(Modifier.fillMaxSize().clip(ringShape).background(ringColor).padding(PROFILE_ICON_RING)) {
+                icon(PROFILE_ICON_SIZE)
+            }
+            iconBadge()
         }
     }
 }
 
 /**
  * The modal around a profile card: on Compact a [YapBottomSheet], elsewhere a [ScrimOverlay] of
- * [PROFILE_DIALOG_WIDTH] holding a [YapDialogCard]. Its scrolling [content] starts with a banner, so the close
- * button floats over its top-end corner instead of a title row.
+ * [PROFILE_DIALOG_WIDTH] holding a [YapDialogCard]. Its scrolling [content] starts with a banner that reaches the
+ * card's edges, so the close button floats over its top-end corner instead of a title row. [content] gets the
+ * background it is drawn on, for the ring around its icon.
  */
 @Composable
-fun ProfileModalFrame(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun ProfileModalFrame(onDismiss: () -> Unit, content: @Composable ColumnScope.(cardColor: Color) -> Unit) {
+    val colors = yapColors
     if (LocalWidthClass.current == WidthClass.Compact) {
-        YapBottomSheet(onDismiss) { ProfileModalContent(onDismiss, bottomPadding = 12.dp, content = content) }
+        YapBottomSheet(onDismiss) { ProfileModalContent(onDismiss) { content(colors.bgApp) } }
         return
     }
     ScrimOverlay(onDismiss = onDismiss, maxContentWidth = PROFILE_DIALOG_WIDTH) {
-        YapDialogCard(Modifier.heightIn(max = PROFILE_DIALOG_MAX_HEIGHT)) {
-            ProfileModalContent(onDismiss, content = content)
+        YapDialogCard(Modifier.heightIn(max = PROFILE_DIALOG_MAX_HEIGHT), contentPadding = 0.dp) {
+            ProfileModalContent(onDismiss) { content(colors.bgSurface) }
         }
     }
 }
 
 @Composable
-private fun ProfileModalContent(
-    onDismiss: () -> Unit,
-    bottomPadding: Dp = 0.dp,
-    content: @Composable ColumnScope.() -> Unit,
-) {
+private fun ProfileModalContent(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Box {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = bottomPadding), content = content)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(bottom = PROFILE_CONTENT_INSET),
+            content = content,
+        )
         YapIconButton(
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.desc_close),
             onDismiss,
-            Modifier.align(Alignment.TopEnd).padding(4.dp),
+            // A backdrop keeps it visible over any banner picture.
+            Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape)
+                .background(yapColors.bgSurface.copy(alpha = CLOSE_BACKDROP_ALPHA)),
+            size = 14.dp,
         )
     }
 }
 
-/** [ProfileBanner] of the committed profile of [account]; a click on a held image opens it in the lightbox. */
+/**
+ * [ProfileBanner] of the committed profile of [account], with their availability as a dot on the avatar; a click on a
+ * held image opens it in the lightbox.
+ */
 @Composable
-fun ProfileHeader(account: AccountView, ringColor: Color, modifier: Modifier = Modifier) {
+fun ProfileHeader(
+    account: AccountView,
+    ringColor: Color,
+    modifier: Modifier = Modifier,
+    bannerShape: Shape = RoundedCornerShape(YapRadius.sm),
+) {
     val view = rememberProfileView(account.accountId)
     val profile = view?.profile
     val name = profile?.displayName ?: account.displayName
@@ -195,47 +217,50 @@ fun ProfileHeader(account: AccountView, ringColor: Color, modifier: Modifier = M
             )
         },
         modifier = modifier,
+        bannerShape = bannerShape,
         onBannerClick = opener(bannerLabel, profile?.background, view?.background),
+        iconBadge = {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(STATUS_DOT_RING).clip(CircleShape).background(ringColor)
+                    .padding(STATUS_DOT_RING),
+            ) {
+                StatusDot(account.availability.label == AvailabilityLabel.ONLINE, size = STATUS_DOT_SIZE)
+            }
+        },
     )
 }
 
 /**
- * The profile text under the banner: name with an optional [trailing] slot, pronouns, availability,
- * device count, then about me, links and any other profile field, each only when it has text.
+ * The profile text under the banner: name with an optional [trailing] slot, pronouns and availability on one line,
+ * the [actions], then about me, links and any other profile field, each only when it has text.
  */
 @Composable
-fun ProfileDetails(account: AccountView, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+fun ProfileDetails(
+    account: AccountView,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {},
+    actions: @Composable () -> Unit = {},
+) {
     val profile = rememberProfileView(account.accountId)?.profile
+    val pronouns = profile?.fields?.get(PRONOUNS_FIELD)?.trim()?.takeIf { it.isNotEmpty() }
     val colors = yapColors
     Column(modifier.fillMaxWidth().padding(horizontal = PROFILE_CONTENT_INSET)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
                 profile?.displayName ?: account.displayName,
-                style = yapType.headingLg.copy(color = colors.textStrong),
+                style = yapType.headingXl.copy(color = colors.textStrong),
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             trailing()
         }
-        profile?.fields?.get(PRONOUNS_FIELD)?.takeIf { it.isNotBlank() }?.let {
-            BasicText(
-                it,
-                style = yapType.bodySm.copy(color = colors.textMuted),
-                modifier = Modifier.padding(top = 2.dp)
-            )
-        }
         BasicText(
-            AccountText.availability(account.availability.label),
-            style = yapType.bodySm.copy(color = colors.textDefault),
+            listOfNotNull(pronouns, AccountText.availability(account.availability.label)).joinToString(" · "),
+            style = yapType.bodySm.copy(color = colors.textSubtle),
             modifier = Modifier.padding(top = 2.dp),
         )
-        // Device inventory lives in Settings → Devices; here just the count.
-        BasicText(
-            pluralStringResource(Res.plurals.member_device_count, account.devices.size, account.devices.size),
-            style = yapType.bodySm.copy(color = colors.textMuted),
-            modifier = Modifier.padding(top = 2.dp),
-        )
+        actions()
         if (profile != null) ProfileSections(profile)
     }
 }
@@ -262,7 +287,7 @@ private fun ProfileSections(profile: AccountProfile) {
 
 @Composable
 private fun ProfileSection(label: String, text: String) {
-    Column(Modifier.padding(top = 12.dp)) {
+    Column(Modifier.padding(top = 16.dp)) {
         BasicText(label, style = yapType.headingXs.copy(color = yapColors.textMuted))
         BasicText(
             text,

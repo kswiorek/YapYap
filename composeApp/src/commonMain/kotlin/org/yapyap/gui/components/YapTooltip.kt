@@ -32,22 +32,24 @@ fun YapTooltip(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = {
-            Box(
-                Modifier.widthIn(max = 280.dp)
-                    .clip(RoundedCornerShape(YapRadius.xs))
-                    .background(yapColors.bgSurfaceHighest)
-                    .border(1.dp, yapColors.borderStrong, RoundedCornerShape(YapRadius.xs))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-            ) {
-                BasicText(text, style = yapType.bodyXs.copy(color = yapColors.textDefault))
-            }
-        },
-        state = rememberTooltipState(isPersistent = false),
-        modifier = modifier,
-    ) {
-        content()
+    // TooltipBox gives its modifier to a child of its own layout, where a parent's align or weight has no effect.
+    Box(modifier, propagateMinConstraints = true) {
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            tooltip = {
+                Box(
+                    Modifier.widthIn(max = 280.dp)
+                        .clip(RoundedCornerShape(YapRadius.xs))
+                        .background(yapColors.bgSurfaceHighest)
+                        .border(1.dp, yapColors.borderStrong, RoundedCornerShape(YapRadius.xs))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    BasicText(text, style = yapType.bodyXs.copy(color = yapColors.textDefault))
+                }
+            },
+            state = rememberTooltipState(isPersistent = false),
+        ) {
+            content()
+        }
     }
 }
