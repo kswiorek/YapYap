@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,12 +36,10 @@ import compose.icons.fontawesomeicons.solid.PlusCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapCountBadge
-import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.yapColors
-import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_friends
@@ -51,7 +47,6 @@ import yapyap.composeapp.generated.resources.desc_home
 import yapyap.composeapp.generated.resources.desc_inbox
 import yapyap.composeapp.generated.resources.desc_new_space
 import yapyap.composeapp.generated.resources.desc_sponsor
-import yapyap.composeapp.generated.resources.shell_no_room_title
 
 /** What the rail has open: Home, Friends or one space. */
 sealed interface RailDestination {
@@ -148,7 +143,7 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
                         Modifier.matchParentSize().clip(CircleShape)
                             .background(if (selected) colors.brand else if (hovered) colors.modHover else colors.bgRaised),
                     )
-                    Icon(icon, description, Modifier.size(20.dp), colors.textStrong)
+                    Icon(icon, description, Modifier.size(20.dp), if (selected) colors.onBrand else colors.textStrong)
                     if (badge > 0) {
                         YapCountBadge(
                             badge,
@@ -157,32 +152,6 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/** The empty chat pane: logo, title, and up to a few room [recent] names. */
-@Composable
-fun NoRoomSelected(recent: List<String>) {
-    val colors = yapColors
-    Box(
-        Modifier.fillMaxSize().background(colors.bgChat).padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            YapLogo(size = 56.dp)
-            BasicText(
-                stringResource(Res.string.shell_no_room_title),
-                style = yapType.headingLg.copy(color = colors.textStrong),
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            recent.forEach {
-                BasicText(
-                    it,
-                    style = yapType.bodySm.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
             }
         }
     }

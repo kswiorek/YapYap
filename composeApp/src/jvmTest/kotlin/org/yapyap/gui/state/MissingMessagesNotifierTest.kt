@@ -67,7 +67,7 @@ class MissingMessagesNotifierTest {
         muted = false,
         hidden = false,
         unread = false,
-        mentionDot = false,
+        mentions = 0,
         title = "Room",
         placement = RoomPlacement.MAIN,
     )

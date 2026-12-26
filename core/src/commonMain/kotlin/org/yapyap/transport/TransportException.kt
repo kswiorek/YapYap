@@ -16,13 +16,27 @@ internal sealed class TransportException(message: String) : Exception(message) {
     }
 
     sealed class TorException(message: String) : TransportException(message) {
+        /** Whether the dial may have failed only because Tor remembers an old lookup of an onion that is up. */
+        open val lookupMayBeStale: Boolean get() = false
+
         class SocksError(message: String) : TorException(message)
 
         /**
          * Tor found no descriptor for [onionAddress] (SOCKS code 4): the onion isn't
          * published — or Tor still remembers an earlier miss after it was.
          */
-        class OnionNotFound(val onionAddress: String) : TorException("Onion descriptor not found: $onionAddress")
+        class OnionNotFound(val onionAddress: String) : TorException("Onion descriptor not found: $onionAddress") {
+            override val lookupMayBeStale: Boolean get() = true
+        }
+
+        /**
+         * A dial to [onionAddress] ran out its budget. Tor may be trying where the onion was before its device
+         * changed network: the descriptor it remembers names relays that no longer lead there.
+         */
+        class DialTimedOut(val onionAddress: String) : TorException("Tor dial budget exhausted for $onionAddress") {
+            override val lookupMayBeStale: Boolean get() = true
+        }
+
         class SocksConnectionTimeout : TorException("Socks timeout")
         class TorRuntimeError(message: String) : TorException(message)
 

@@ -37,6 +37,7 @@ import org.yapyap.gui.state.RoleDraft
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceDraft
 import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccountId
@@ -156,7 +157,7 @@ private fun RoleDisplay(
 @Composable
 private fun Swatch(hex: String?, label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = yapColors
-    val fill: Color = SpaceRoles.parseColour(hex) ?: Color.Transparent
+    val fill: Color = parseHexColour(hex) ?: Color.Transparent
     Box(
         Modifier.size(SWATCH_SIZE).clip(CircleShape).background(fill)
             .border(if (selected) 2.dp else 1.dp, if (selected) colors.textStrong else colors.borderStrong, CircleShape)

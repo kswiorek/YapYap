@@ -6,8 +6,8 @@ import kotlin.time.Duration
 
 internal interface OutboundPolicy {
     /**
-     * Picks the transport for one send to [target], given the transports with a link open to
-     * it right now ([org.yapyap.routing.link.PeerLinks.linksOf]).
+     * Picks the transport for one send to [target], given the transports with a link to it to
+     * send on right now ([org.yapyap.routing.link.PeerLinks.linksToSendOn]).
      */
     fun resolve(
         target: PeerId,

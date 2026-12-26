@@ -8,16 +8,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TOR_PROBE_NONCE_SIZE
 import org.yapyap.transport.tor.backend.TOR_TRANSPORT_FRAME_MAGIC
 import org.yapyap.transport.tor.backend.TorBackendConfig
+import org.yapyap.transport.tor.backend.acceptConnections
 import org.yapyap.transport.tor.backend.writeTorProbe
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -155,5 +159,32 @@ class KmpTorBackendInboundFrameTest {
         /** Shared with [KmpTorBackend] via `TOR_TRANSPORT_FRAME_MAGIC`; kept here for readability. */
         @Suppress("unused")
         const val FRAME_MAGIC: Int = TOR_TRANSPORT_FRAME_MAGIC
+    }
+
+    @Test
+    fun failedAccept_goesOnUntilTheListenerIsClosed() = runBlocking {
+        val selector = SelectorManager(Dispatchers.IO)
+        val real = aSocket(selector).tcp().bind("127.0.0.1", 0)
+        try {
+            var failures = 0
+            val listener = object : ServerSocket by real {
+                override suspend fun accept(): Socket =
+                    if (failures++ == 0) throw IOException("Too many open files") else real.accept()
+            }
+            val accepted = Channel<Socket>(Channel.UNLIMITED)
+            val loop = launch(Dispatchers.IO) {
+                acceptConnections(listener, retryDelay = 10.milliseconds) { accepted.trySend(it) }
+            }
+            val port = (real.localAddress as InetSocketAddress).port
+            aSocket(selector).tcp().connect("127.0.0.1", port).use {
+                withTimeout(5.seconds) { accepted.receive() }.close()
+            }
+
+            real.close()
+            withTimeout(5.seconds) { loop.join() }
+        } finally {
+            real.close()
+            selector.close()
+        }
     }
 }

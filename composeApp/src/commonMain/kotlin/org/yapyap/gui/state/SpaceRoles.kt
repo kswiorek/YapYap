@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import androidx.compose.ui.graphics.Color
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import org.yapyap.orchestrator.runtime.space.SpaceRoleView
 import org.yapyap.protocol.AccountId
@@ -31,7 +32,7 @@ object SpaceRoles {
     fun name(role: SpaceRoleView): String? = role.metadata[SpaceMetadataKeys.NAME]?.takeIf { it.isNotBlank() }
 
     /** The role's colour; null when none is set or the value is not `#RRGGBB`. */
-    fun colour(role: SpaceRoleView): Color? = parseColour(role.metadata[SpaceMetadataKeys.COLOUR])
+    fun colour(role: SpaceRoleView): Color? = parseHexColour(role.metadata[SpaceMetadataKeys.COLOUR])
 
     fun hoisted(role: SpaceRoleView): Boolean = role.metadata[SpaceMetadataKeys.HOIST] == "true"
 
@@ -49,14 +50,5 @@ object SpaceRoles {
         return details.members.filter { it.status == RoomMemberStatus.ACTIVE }
             .mapNotNull { member -> nameColour(member.roles, ordered)?.let { member.accountId to it } }
             .toMap()
-    }
-
-    /** Parses `#RRGGBB` (any case) into an opaque colour. */
-    fun parseColour(hex: String?): Color? {
-        if (hex == null || hex.length != 7 || hex[0] != '#') return null
-        val digits = hex.substring(1)
-        if (!digits.all { it in "0123456789abcdefABCDEF" }) return null
-        val rgb = digits.toInt(16)
-        return Color(0xFF000000.toInt() or rgb)
     }
 }

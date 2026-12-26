@@ -65,6 +65,12 @@ internal interface SessionTransport<K> {
     /** True iff a session to [key] is CONNECTED and can carry data immediately. */
     fun hasSession(key: K): Boolean
 
+    /**
+     * Whether the open session to [key] shows signs of having lost its peer: it may recover, but what is sent on it now
+     * may be lost. Always false for a transport that ends such a session at once.
+     */
+    fun isInDoubt(key: K): Boolean = false
+
     suspend fun openSession(key: K)
 
     suspend fun closeSession(key: K)

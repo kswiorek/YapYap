@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +49,7 @@ import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
@@ -75,7 +77,6 @@ import yapyap.composeapp.generated.resources.roomlist_empty_action
 import yapyap.composeapp.generated.resources.roomlist_empty_title
 import yapyap.composeapp.generated.resources.roomlist_gap_preview
 import yapyap.composeapp.generated.resources.roomlist_member_count
-import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.roomlist_requests
 import yapyap.composeapp.generated.resources.roomlist_requests_empty
 import yapyap.composeapp.generated.resources.roomlist_requests_hint
@@ -84,7 +85,10 @@ import yapyap.composeapp.generated.resources.roomlist_sent_file
 import yapyap.composeapp.generated.resources.roomlist_unsupported
 
 private const val PREVIEW_MAX_CHARS = 80
-private const val SEARCH_FIELD_BG_ALPHA = 0.4f
+
+/** The find button with the space around it: as tall as the chat's header, so the lines under the two meet. */
+private val FIND_HEIGHT = 49.dp
+private val COMPACT_FIND_HEIGHT = 64.dp
 
 /** A room row on a Compact window (a phone): a touch-sized row with a larger avatar and text. */
 private val COMPACT_ROW_HEIGHT = 64.dp
@@ -128,24 +132,27 @@ fun RoomList(
     val other = viewText(view)
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
-        modifier.fillMaxSize().background(colors.bgApp).padding(horizontal = 8.dp),
+        modifier.fillMaxSize().background(colors.bgApp),
     ) {
         // Opens the quick switcher.
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 8.dp)
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(colors.bgApp.copy(alpha = SEARCH_FIELD_BG_ALPHA))
-                .clickable { onFind() }
-                .padding(horizontal = 12.dp, vertical = if (compact) 14.dp else 9.dp),
+                .height(if (compact) COMPACT_FIND_HEIGHT else FIND_HEIGHT)
+                .padding(8.dp)
+                .yapClickable(role = Role.Button, resting = colors.modSubtle) { onFind() },
+            contentAlignment = Alignment.Center,
         ) {
             BasicText(
                 stringResource(Res.string.roomlist_search_hint),
-                style = yapType.bodySm.copy(color = colors.textMuted),
+                style = yapType.bodySmMedium.copy(color = colors.textSubtle),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
             if (other == null) {
                 if (requestCount > 0) {
                     item(key = "entry-requests") {
@@ -389,16 +396,7 @@ fun RoomRow(
                 colors.positive,
             )
         }
-        if (item.mentionDot) {
-            Box(
-                Modifier.clip(CircleShape).background(colors.danger).padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-                BasicText(
-                    stringResource(Res.string.roomlist_mention_badge),
-                    style = yapType.bodyXs.copy(color = colors.textStrong)
-                )
-            }
-        }
+        MentionBadge(item.mentions, Modifier.padding(start = 4.dp))
     }
 }
 

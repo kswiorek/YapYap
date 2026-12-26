@@ -43,6 +43,8 @@ import org.yapyap.gui.files.InlineImageMaxHeight
 import org.yapyap.gui.files.InlineImageMaxWidth
 import org.yapyap.gui.media.WebImage
 import org.yapyap.gui.screens.shell.openUrl
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -167,7 +169,7 @@ private fun PageCard(page: PagePreview) {
                     ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.hoverable(titleHover).clickable { openUrl(page.url) },
+                    modifier = Modifier.yapClickable(YapLinkShape, interactionSource = titleHover) { openUrl(page.url) },
                 )
             }
             page.description?.let {

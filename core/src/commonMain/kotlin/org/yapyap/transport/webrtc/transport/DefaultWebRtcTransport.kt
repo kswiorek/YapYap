@@ -296,6 +296,8 @@ internal class DefaultWebRtcTransport(
         return backend.hasSession(key)
     }
 
+    override fun isInDoubt(key: PeerId): Boolean = backend.isInDoubt(key)
+
     override fun isCurrent(signal: WebRtcSignal): Boolean = backend.isCurrent(signal)
 
     private suspend fun handleIncomingFrame(frame: WebRtcEnvelopeFrame) {

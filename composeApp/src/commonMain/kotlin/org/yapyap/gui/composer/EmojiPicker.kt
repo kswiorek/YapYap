@@ -1,8 +1,6 @@
 package org.yapyap.gui.composer
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -60,8 +57,10 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.YapLinkShape
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.popupProperties
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -249,10 +248,8 @@ private fun CategoryTabs(onSelect: (EmojiCategory) -> Unit) {
             val title = stringResource(categoryTitle(category))
             YapTooltip(title) {
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(YapRadius.xs))
-                        .background(if (hover) colors.modHover else Color.Transparent)
-                        .hoverable(source)
-                        .clickable(role = Role.Button) { onSelect(category) },
+                    Modifier.size(34.dp)
+                        .yapClickable(YapLinkShape, role = Role.Button, interactionSource = source) { onSelect(category) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -274,10 +271,8 @@ private fun EmojiCell(emoji: Emoji, onHover: () -> Unit, onClick: () -> Unit) {
     val hover by source.collectIsHoveredAsState()
     LaunchedEffect(hover) { if (hover) onHover() }
     Box(
-        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(YapRadius.xs))
-            .background(if (hover) colors.modActive else Color.Transparent)
-            .hoverable(source)
-            .clickable(role = Role.Button, onClick = onClick),
+        Modifier.fillMaxWidth().aspectRatio(1f)
+            .yapClickable(YapLinkShape, role = Role.Button, interactionSource = source, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(emoji.char, style = yapType.bodyMd.copy(fontSize = 24.sp))

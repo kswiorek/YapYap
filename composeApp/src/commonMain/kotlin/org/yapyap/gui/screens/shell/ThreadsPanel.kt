@@ -47,6 +47,7 @@ import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.prefs.ChatPrefs
+import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.OpenThreadState
 import org.yapyap.gui.state.QuoteCache
@@ -272,13 +273,15 @@ private fun ThreadView(
         },
     )
 
+    val display = LocalUiPreferences.current.prefs.collectAsState().value.appearance.messageDisplay
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
     val context = remember(
         names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted, marks, access,
+        display,
     ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, access = access,
+            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, access = access, display = display,
         )
     }
     val callbacks = remember(open.rootId, controller, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat) {
@@ -380,12 +383,12 @@ private fun ThreadView(
                     onAttach = {},
                     members = mentionMembers,
                     rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = BOTTOM_CARD_INSET, end = BOTTOM_CARD_INSET, bottom = BOTTOM_CARD_INSET, top = 8.dp),
                 )
             } else {
                 ReadOnlyNotice(
                     archived = access.archived,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                    modifier = Modifier.padding(start = BOTTOM_CARD_INSET, end = BOTTOM_CARD_INSET, bottom = BOTTOM_CARD_INSET, top = 8.dp),
                 )
             }
         },

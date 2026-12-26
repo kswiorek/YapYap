@@ -17,9 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -70,6 +72,10 @@ import kotlin.time.TimeSource
  * When both sides dial each other, both links stay usable; the side whose onion sorts higher
  * closes its own dialed link once it has adopted the other one, so the pair converges on the
  * link dialed by the lower onion without either side ever being left without a session.
+ *
+ * A far end that dials us although our dialed link looks open may have started again, which Tor
+ * doesn't tell us. That link is then in doubt: it is asked for an answer, and the new link is
+ * the session until it gives one.
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class DefaultTorTransport(
@@ -124,6 +130,7 @@ internal class DefaultTorTransport(
     ) {
         val writeLock = Mutex()
         val accepted = CompletableDeferred<Unit>()
+        val openedAt: TimeMark = TimeSource.Monotonic.markNow()
 
         @Volatile
         var lastReceived: TimeMark = TimeSource.Monotonic.markNow()
@@ -141,6 +148,10 @@ internal class DefaultTorTransport(
 
         @Volatile
         var closed = false
+
+        /** The far end dialed us anew and nothing came on this link since: only used when there is no other. */
+        @Volatile
+        var inDoubt = false
 
         /** The endpoint this link is a session to; null while it only carries replies. */
         @Volatile
@@ -245,14 +256,24 @@ internal class DefaultTorTransport(
         )
     }
 
-    /** Dials [target] (or joins a dial already under way) and waits for it to connect or fail. */
+    /**
+     * Dials [target] (or joins a dial already under way) and waits for it to connect or fail, or for the far end's
+     * own stream to become the session meanwhile.
+     */
     private suspend fun dialAndAwait(target: TorEndpoint, budget: Duration?) {
         val job = synchronized(lock) {
             if (sessionLinkLocked(target) != null) return
             dialFailures.remove(target)
             startDialLocked(target, budget) ?: return
         }
-        job.join()
+        coroutineScope {
+            val connected = launch { sessionStatesOf(target).first { it.phase == SessionPhase.CONNECTED } }
+            select {
+                job.onJoin {}
+                connected.onJoin {}
+            }
+            connected.cancel()
+        }
     }
 
     /** Null when the transport is stopped. Must hold [lock]. */
@@ -292,6 +313,7 @@ internal class DefaultTorTransport(
 
     override fun adoptInbound(link: TorLinkId, endpoint: TorEndpoint): Boolean {
         val superseded = mutableListOf<Link>()
+        val doubted = mutableListOf<Link>()
         val adopted = synchronized(lock) {
             val candidate = links[link] ?: return false
             if (candidate.closed) return false
@@ -308,9 +330,15 @@ internal class DefaultTorTransport(
             superseded += links.values.filter { !it.outbound && it.sessionKey == endpoint }
             candidate.sessionKey = endpoint
             superseded += duplicatesToDropLocked(endpoint)
+            doubted += links.values.filter {
+                it.outbound && it.isUsableFor(endpoint) && it !in superseded &&
+                        it.lastReceived.elapsedNow() > candidate.openedAt.elapsedNow()
+            }
+            doubted.forEach { it.inDoubt = true }
             refreshStateLocked(endpoint, null)
             candidate
         }
+        doubted.forEach { link -> scope?.launch { runCatching { requestAnswer(link) } } }
         superseded.forEach { closeLink(it, "superseded") }
         AppLog.info(
             component = LogComponent.TOR_TRANSPORT,
@@ -349,11 +377,7 @@ internal class DefaultTorTransport(
             throw e
         } catch (e: Exception) {
             link?.let { closeLink(it, "dial failed") }
-            val reason = when (e) {
-                is TransportException.TorException.OnionNotFound -> TorSessionState.REASON_ONION_NOT_FOUND
-                else -> e.message ?: e::class.simpleName ?: "dial failed"
-            }
-            markDialFailed(target, reason, e)
+            markDialFailed(target, e.message ?: e::class.simpleName ?: "dial failed", e)
         } finally {
             val self = currentCoroutineContext()[Job]
             synchronized(lock) { if (dialing[target] === self) dialing.remove(target) }
@@ -416,6 +440,7 @@ internal class DefaultTorTransport(
             val record = readTorStreamRecord(link.duplex.input, TOR_MAX_PAYLOAD_BYTES)
             link.lastReceived = TimeSource.Monotonic.markNow()
             link.unansweredSince = null
+            if (link.inDoubt) clearDoubt(link)
             when (record.type) {
                 TorStreamRecordType.ACCEPT -> if (link.outbound && !link.accepted.isCompleted) onAccepted(link)
                 TorStreamRecordType.DATA -> {
@@ -426,6 +451,11 @@ internal class DefaultTorTransport(
                 TorStreamRecordType.KEEPALIVE, null -> Unit
             }
         }
+    }
+
+    private fun clearDoubt(link: Link) = synchronized(lock) {
+        link.inDoubt = false
+        link.sessionKey?.let { refreshStateLocked(it, null) }
     }
 
     /** Off the read loop, so a slow write never stalls reading. */
@@ -493,7 +523,9 @@ internal class DefaultTorTransport(
 
     private fun sessionLinkLocked(endpoint: TorEndpoint): Link? =
         links.values.filter { it.isUsableFor(endpoint) }
-            .sortedWith(compareByDescending<Link> { it.dialedByLower }.thenByDescending { it.id.value })
+            .sortedWith(
+                compareBy<Link> { it.inDoubt }.thenByDescending { it.dialedByLower }.thenByDescending { it.id.value },
+            )
             .firstOrNull()
 
     private fun linkOrNull(id: TorLinkId): Link? = synchronized(lock) { links[id]?.takeIf { !it.closed } }
@@ -512,16 +544,22 @@ internal class DefaultTorTransport(
         return try {
             writeRecord(link, TorStreamRecordType.DATA, payload)
             link.lastData = TimeSource.Monotonic.markNow()
-            // Ask the far end to answer, once per burst: Tor won't say if it vanished, and
-            // silence after our own send is the quickest evidence there is.
-            if (link.unansweredSince == null) {
-                link.unansweredSince = TimeSource.Monotonic.markNow()
-                writeRecord(link, TorStreamRecordType.ECHO)
-            }
+            requestAnswer(link)
             true
         } catch (e: TransportException.TorException.SessionClosed) {
             false
         }
+    }
+
+    /**
+     * Asks the far end to answer, once per burst: Tor won't say if it vanished, and silence
+     * after we asked is the quickest evidence there is. Without an answer the link closes after
+     * `sessionResponseTimeout`.
+     */
+    private suspend fun requestAnswer(link: Link) {
+        if (link.unansweredSince != null) return
+        link.unansweredSince = TimeSource.Monotonic.markNow()
+        writeRecord(link, TorStreamRecordType.ECHO)
     }
 
     /** Writes one record; a failed or stalled write closes the link and throws [TransportException.TorException.SessionClosed]. */
@@ -588,7 +626,10 @@ internal class DefaultTorTransport(
     private fun markDialFailed(target: TorEndpoint, reason: String, error: Exception) {
         synchronized(lock) {
             dialFailures[target] = error
-            if (sessionLinkLocked(target) == null) setStateLocked(target, SessionPhase.FAILED, reason)
+            if (sessionLinkLocked(target) == null) {
+                val lookupMayBeStale = (error as? TransportException.TorException)?.lookupMayBeStale == true
+                setStateLocked(target, SessionPhase.FAILED, reason, lookupMayBeStale = lookupMayBeStale)
+            }
         }
         AppLog.debug(
             component = LogComponent.TOR_TRANSPORT,
@@ -598,10 +639,18 @@ internal class DefaultTorTransport(
         )
     }
 
-    private fun setStateLocked(endpoint: TorEndpoint, phase: SessionPhase, reason: String?, link: TorLinkId? = null) {
+    private fun setStateLocked(
+        endpoint: TorEndpoint,
+        phase: SessionPhase,
+        reason: String?,
+        link: TorLinkId? = null,
+        lookupMayBeStale: Boolean = false,
+    ) {
         if (!started) return
         val current = _sessionStates.value[endpoint]
-        val state = TorSessionState(endpoint, phase, reason, connection = link?.value ?: current?.connection ?: 0)
+        val state = TorSessionState(
+            endpoint, phase, reason, connection = link?.value ?: current?.connection ?: 0, lookupMayBeStale,
+        )
         if (state != current) _sessionStates.value += endpoint to state
     }
 

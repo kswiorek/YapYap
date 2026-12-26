@@ -53,7 +53,6 @@ import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapTheme
-import org.yapyap.gui.theme.resolveDarkTheme
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.BootPhase
@@ -88,7 +87,7 @@ fun App(session: YapSession?) {
         return
     }
     val prefs by session.prefsController.prefs.collectAsState()
-    YapTheme(darkTheme = resolveDarkTheme(prefs.appearance.theme)) {
+    YapTheme(prefs.appearance) {
         MeasuredWindow {
             CompositionLocalProvider(
                 LocalCapabilities provides platformCapabilities(),

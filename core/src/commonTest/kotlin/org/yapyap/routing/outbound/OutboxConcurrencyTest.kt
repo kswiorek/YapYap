@@ -19,6 +19,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
@@ -145,6 +146,7 @@ class OutboxConcurrencyTest {
                 config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
                 clock = clock,
             ),
+            staleLookups = StaleLookups(ctx, registry),
             relaySelection = NoRelaySelection,
         )
         if (startLoop) processor.runIn(backgroundScope)
@@ -252,7 +254,7 @@ class OutboxConcurrencyTest {
 
         assertEquals(0, h.sendsTo(slowTor), "no link: the outbox must not dial")
         assertEquals(1, h.sendsTo(fastTor), "a linked peer is unaffected")
-        // The parked entry reports its peer through LinkKeeper.nudge (concrete class:
+        // The parked entry knocks at LinkKeeper.nudge (concrete class:
         // not capturable here — LinkKeeperTest covers nudge-driven opens); the park
         // itself is proven by the no-dial, no-attempt and recheck-delay asserts below.
         val parked = h.outbox.delegate.listAllForTarget(slowPeer).single()

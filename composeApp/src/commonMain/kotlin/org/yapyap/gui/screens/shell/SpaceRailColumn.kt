@@ -57,14 +57,14 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.YapTooltip
-import org.yapyap.gui.components.YapCountBadge
+import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.SpaceId
@@ -84,7 +84,7 @@ private val FOLDER_NAME_MAX_WIDTH = 36.dp
 /** The folder's own colour, else the brand colour, at the rail's tint. */
 @Composable
 private fun folderTint(folder: SpaceRailEntry.Folder): Color =
-    (SpaceRoles.parseColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
+    (parseHexColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
 
 /** What the space part of the rail asks of the shell. */
 class SpaceRailActions(
@@ -391,13 +391,12 @@ private fun RailRow(
                 ) {
                     content(shape)
                     if (target) Box(Modifier.matchParentSize().border(2.dp, colors.brand, shape))
-                    if (badge.mentions > 0) {
-                        YapCountBadge(
-                            badge.mentions,
-                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
-                            ring = 3.dp,
-                        )
-                    }
+                    MentionBadge(
+                        badge.mentions,
+                        Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
+                        YapCountBadgeSize.Standard,
+                        ring = 3.dp,
+                    )
                 }
             }
         }

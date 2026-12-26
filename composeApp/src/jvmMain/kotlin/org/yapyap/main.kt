@@ -345,7 +345,7 @@ private fun WindowContent(
     // outside App's YapTheme, so it gets its own wrapper here).
     val uiPrefs by session.prefsController.prefs.collectAsState()
     val dark = resolveDarkTheme(uiPrefs.appearance.theme)
-    YapTheme(darkTheme = dark) {
+    YapTheme(uiPrefs.appearance) {
         val streamWindows = remember { JvmStreamWindows() }
         val pushToTalkHook = remember { desktopPushToTalkHook() }
         CompositionLocalProvider(

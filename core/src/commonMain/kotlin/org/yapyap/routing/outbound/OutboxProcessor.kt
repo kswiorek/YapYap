@@ -35,6 +35,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.PeerLinkUp
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
@@ -64,8 +65,7 @@ internal class OutboxProcessor(
     private val packetOutbox: PacketOutbox,
     maxIdlePoll: StateFlow<Duration>,
     /**
-     * Peer-level presence: evidence a "not found" onion is stale, and the link/online events
-     * that release a peer's waiting entries ([runIn] subscribes to them).
+     * Peer-level presence: the online events that release a peer's waiting entries ([runIn] subscribes to them).
      */
     private val peerAvailabilityRegistry: PeerAvailabilityRegistry,
     /**
@@ -73,16 +73,10 @@ internal class OutboxProcessor(
      * may want to try that peer now.
      */
     private val linkKeeper: LinkKeeper,
+    private val staleLookups: StaleLookups,
     /** Picks the relays a message's store-and-forward copies go to (see [backUpToRelays]). */
     private val relaySelection: RelaySelectionPolicy,
 ) {
-    /**
-     * Peers whose last Tor dispatch failed with [TransportException.TorException.OnionNotFound].
-     * Tor remembers such misses for minutes, so once the peer is known to be online again
-     * the cached miss must be dropped or its messages keep failing instantly.
-     */
-    private val notFoundPeers = MutableStateFlow<Set<PeerId>>(emptySet())
-
     private val outcomeFlow = MutableSharedFlow<OutboxOutcome>(extraBufferCapacity = 64)
 
     /**
@@ -373,8 +367,6 @@ internal class OutboxProcessor(
      */
     suspend fun onPeerOnline(peerId: PeerId) {
         val now = ctx.clock.now()
-        // The peer just proved it's up; a miss Tor cached while it was down is now stale.
-        if (peerId in notFoundPeers.value) refreshStaleLookup(peerId, reason = "peer came online")
         packetOutbox.setDueForTarget(peerId, now)
         wake()
         AppLog.info(
@@ -550,7 +542,7 @@ internal class OutboxProcessor(
         val envelope = entry.envelope
         val outbound = transportPolicy.resolve(
             target = envelope.target,
-            links = ctx.peerLinks.linksOf(envelope.target),
+            links = ctx.peerLinks.linksToSendOn(envelope.target),
             retries = entry.attempts,
         )
         val transport = outbound.transport
@@ -589,7 +581,7 @@ internal class OutboxProcessor(
             message = "No open link; outbox entries wait for one",
             fields = mapOf("count" to entries.size, "peers" to peers.size, "recheckAt" to until),
         )
-        peers.forEach { peer -> runCatching { linkKeeper.nudge(peer) } }
+        linkKeeper.nudge()
     }
 
     private suspend fun send(dispatch: ClaimedDispatch) {
@@ -605,7 +597,6 @@ internal class OutboxProcessor(
                 dispatcher.dispatch(envelope, dispatch.transport, dispatch.entry.targetEndpoint)
             }.onSuccess {
                 if (isChunk) sentChunks.sent(envelope.packetId, ctx.clock.now())
-                if (dispatch.transport == RouterTransport.TOR) notFoundPeers.update { it - envelope.target }
                 countTraffic(dispatch.entry)
                 awaitAck(dispatch.entry)
                 AppLog.debug(
@@ -640,17 +631,9 @@ internal class OutboxProcessor(
                         "error" to error.toString(),
                     ),
                 )
-                if (error is TransportException.TorException.OnionNotFound) {
-                    notFoundPeers.update { it + envelope.target }
-                    // Not found, yet the peer is online (it pinged us recently): Tor's miss is
-                    // stale. Refresh and retry soon instead of after the normal backoff.
-                    if (peerAvailabilityRegistry.isOnline(envelope.target) &&
-                        refreshStaleLookup(envelope.target, reason = "online peer not found")
-                    ) {
-                        packetOutbox.setDueForTarget(
-                            envelope.target,
-                            dispatch.now + ctx.routerConfig.value.onionRefreshRetryDelay,
-                        )
+                if (error is TransportException.TorException && error.lookupMayBeStale) {
+                    staleLookups.retryAfterFailedDial(envelope.target)?.let { soon ->
+                        packetOutbox.setDueForTarget(envelope.target, dispatch.now + soon)
                     }
                 }
             }
@@ -688,18 +671,6 @@ internal class OutboxProcessor(
     private fun countTraffic(entry: OutboxEntry) {
         if (entry.attempts > 0) return
         if (entry.tag is OutboxTag.Message || entry.envelope.packetType == PacketType.FILE) ctx.userTraffic.mark()
-    }
-
-    /** Asks the transport to drop Tor's cached lookups (throttled there); true when it did. */
-    private suspend fun refreshStaleLookup(peerId: PeerId, reason: String): Boolean {
-        val refreshed = runCatching { ctx.torTransport.refreshOnionLookups() }.getOrDefault(false)
-        AppLog.info(
-            component = LogComponent.ROUTER,
-            event = LogEvent.OUTBOX_ONLINE_DUE_SET,
-            message = if (refreshed) "Refreshed stale Tor lookup for peer" else "Stale Tor lookup for peer; refreshed recently, not again",
-            fields = mapOf("peerId" to peerId, "reason" to reason),
-        )
-        return refreshed
     }
 }
 

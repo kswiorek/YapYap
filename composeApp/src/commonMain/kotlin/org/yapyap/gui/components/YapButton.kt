@@ -78,7 +78,8 @@ fun YapButton(
         }
     }
     val fg = when (variant) {
-        YapButtonVariant.Primary, YapButtonVariant.Secondary, YapButtonVariant.Danger -> colors.textStrong
+        YapButtonVariant.Primary -> colors.onBrand
+        YapButtonVariant.Secondary, YapButtonVariant.Danger -> colors.textStrong
         YapButtonVariant.Ghost -> colors.textSubtle
     }.let { if (enabled) it else it.copy(alpha = it.alpha / 2) }
     Box(

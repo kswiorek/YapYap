@@ -2,7 +2,6 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -40,11 +39,13 @@ import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.onEnterConfirm
 import org.yapyap.gui.components.onSecondaryPress
 import org.yapyap.gui.components.popupProperties
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.platform.touchInput
 import androidx.compose.ui.unit.IntOffset
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.space_folder_colour_default
@@ -130,12 +131,12 @@ private fun ColourSwatches(selected: String?, onPick: (String) -> Unit) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { hex ->
-                    val colour = SpaceRoles.parseColour(hex) ?: return@forEach
+                    val colour = parseHexColour(hex) ?: return@forEach
                     val label = stringResource(Res.string.space_folder_colour_option, hex)
                     Box(
                         Modifier.yapTouchTarget()
                             .semantics { contentDescription = label }
-                            .clickable(role = Role.Button) { onPick(hex) },
+                            .yapClickable(CircleShape, role = Role.Button) { onPick(hex) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(

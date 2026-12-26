@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
@@ -99,6 +101,12 @@ internal class DefaultFileStore(
     private val storeDirectory: Path,
     private val clock: Clock = Clock.System,
 ) : FileStore {
+    /**
+     * Held from the look at a file's descriptor to the write of it, with the move of its bytes in between: imports of
+     * the same bytes under way at once then find the first one's copy instead of moving onto it, which Windows refuses.
+     */
+    private val placing = Mutex()
+
     override suspend fun import(
         source: FileSource,
         fileName: String,
@@ -152,24 +160,21 @@ internal class DefaultFileStore(
         try {
             val hashes = hashSource(picked, writeTo = tmp) ?: return ImportResult.SourceUnreadable
             val fileId = FileIds.fileIdForBlocks(crypto, picked.totalBytes, picked.blockSize, hashes)
-            val now = clock.now()
-            val existing = descriptors.findById(fileId)
-            if (existing?.storage == FileStorage.COPY && existing.status == FileDescriptorStatus.HELD) {
-                return ImportResult.Imported(existing)
-            }
-            val final = finalPath(fileId)
-            files.move(tmp, final)
-            moved = true
-            files.syncDirectory(final)
-            val copy = picked.descriptor(
-                fileId, hashes, FileStorage.COPY, FileSource.LocalPath(final), existing, now,
-            )
-            if (existing == null) {
-                descriptors.upsert(copy)
+            placing.withLock {
+                val existing = descriptors.findById(fileId)
+                if (existing?.storage == FileStorage.COPY && existing.status == FileDescriptorStatus.HELD) {
+                    return ImportResult.Imported(existing)
+                }
+                val final = finalPath(fileId)
+                files.move(tmp, final)
+                moved = true
+                files.syncDirectory(final)
+                val copy = picked.descriptor(
+                    fileId, hashes, FileStorage.COPY, FileSource.LocalPath(final), existing, clock.now(),
+                )
+                if (existing == null) descriptors.upsert(copy) else descriptors.markHeld(copy)
                 return ImportResult.Imported(copy)
             }
-            descriptors.markHeld(copy)
-            return ImportResult.Imported(copy)
         } finally {
             if (!moved) withContext(NonCancellable) { files.delete(tmp) }
         }

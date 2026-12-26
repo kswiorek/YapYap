@@ -122,7 +122,7 @@ internal class SystemSender(
         target: PeerId,
         payload: SystemPayload.TypingIndicator,
     ) {
-        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: return
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: return
         sendSystemEnvelope(payload, target, transport)
         AppLog.debug(
             component = LogComponent.ROUTER,
@@ -145,7 +145,7 @@ internal class SystemSender(
         target: PeerId,
         payload: SystemPayload.CallPresence,
     ) {
-        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: return
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: return
         sendSystemEnvelope(payload, target, transport)
         AppLog.debug(
             component = LogComponent.ROUTER,
@@ -187,11 +187,11 @@ internal class SystemSender(
      * forget system traffic is never parked waiting for a link.
      */
     private fun transportFor(target: PeerId): RouterTransport =
-        transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: RouterTransport.TOR
+        transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: RouterTransport.TOR
 
     /** Tells [target], another device of this account, [payload] over the preferred open link, like [sendCallPresence]. */
     suspend fun sendOwnDeviceState(target: PeerId, payload: SystemPayload.OwnDeviceState) {
-        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: return
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: return
         sendSystemEnvelope(payload, target, transport)
         AppLog.debug(
             component = LogComponent.ROUTER,

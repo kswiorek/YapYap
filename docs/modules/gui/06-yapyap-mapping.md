@@ -83,7 +83,7 @@ Rules for A:
 
 - 40 px round items, 8 px gaps, 16 px padding, 32 dp between the top group and the pins.
 - 4 px white pill on the left edge for the selected item; 8 px white dot for unread.
-- Tooltip on hover, anchored right; no badges on the rail except a mention dot.
+- Tooltip on hover, anchored right; no badges on the rail except the count of unread mentions.
 - `Friends` and `Inbox` are **stub destinations** — they switch the content pane to W24 / W28, and
   both carry the `Soon` chip. Do not omit them: Discord users reach for that second circle by
   reflex, and an empty slot there reads as a bug.

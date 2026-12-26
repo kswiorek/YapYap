@@ -423,7 +423,7 @@ class SpacesControllerTest {
             muted = false,
             hidden = false,
             unread = false,
-            mentionDot = false,
+            mentions = 0,
             title = spec.name,
             placement = RoomPlacement.MAIN,
         ),

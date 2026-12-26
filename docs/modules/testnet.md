@@ -118,13 +118,14 @@ time:
 
 ### Sleeping and waking up (`WakeTests`)
 
-Alice's computer sleeps for 45 seconds with the app open. Her network works again as she wakes up, 20 or 75 seconds later;
+Alice's computer sleeps for 45 seconds with the app open. Her network works again as she wakes up, 25 or 75 seconds later;
 until then her router drops everything while she counts as connected. What she writes then arrives within
-20 seconds of her network's return. About 12 minutes, the three groups at the same time.
+30 seconds of her network's return. About 12 minutes, the three groups at the same time.
 
-It guards three faults (2026-12-25), which together cost 14 to 37 seconds: the first dial met Tor's closed SOCKS listener
-and was charged a backoff on every wake; peers sat out that backoff although Tor worked again; and Tor was refreshed only
-once, before the network carried anything.
+It guards four faults (2026-12-25), which cost 14 to 70 seconds: the first dial met Tor's closed SOCKS listener
+and was charged a backoff on every wake; peers sat out that backoff although Tor worked again; Tor was refreshed only
+once, before the network carried anything; and then with growing pauses, so a network that came back just after a refresh
+waited for the next.
 
 ### Seen on the way
 

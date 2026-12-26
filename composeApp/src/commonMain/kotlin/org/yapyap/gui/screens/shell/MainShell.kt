@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -44,6 +45,7 @@ import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.PanelResizeHandle
 import org.yapyap.gui.components.SheetContent
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapBottomSheet
@@ -108,7 +110,6 @@ import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
@@ -131,7 +132,9 @@ import yapyap.composeapp.generated.resources.update_failed
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.days
 
-private val ROOM_PANE_WIDTH = 300.dp
+/** How far the room list can be dragged. */
+private val ROOM_PANE_MIN = 240.dp
+private val ROOM_PANE_MAX = 360.dp
 private val RAIL_WIDTH = 72.dp
 
 /** The chat keeps at least this much room beside a docked side panel the user widens. */
@@ -648,7 +651,10 @@ private fun ShellContent(
                 .focusable(),
         ) {
             val sidePanelWidth = prefs.appearance.sidePanelWidth.dp
-            val dockedPanelMax = maxWidth - RAIL_WIDTH - ROOM_PANE_WIDTH - CHAT_MIN_WIDTH
+            var draggedPane by remember { mutableStateOf<Dp?>(null) }
+            val roomPaneWidth =
+                (draggedPane ?: prefs.appearance.sidebarWidth.dp).coerceIn(ROOM_PANE_MIN, ROOM_PANE_MAX)
+            val dockedPanelMax = maxWidth - RAIL_WIDTH - roomPaneWidth - CHAT_MIN_WIDTH
             val overlaidPanelMax = maxWidth - RAIL_WIDTH
 
             val rightPanel: @Composable (RoomDetails, Modifier) -> Unit = { details, panelModifier ->
@@ -832,7 +838,7 @@ private fun ShellContent(
                     spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
-                    inboxBadge = inboxBadgeCount(offers, allItems),
+                    inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                     friendsBadge = unseenRequests,
                     onFriends = { openDestination(RailDestination.Friends) },
                     onInbox = { inboxOpen = !inboxOpen },
@@ -840,14 +846,15 @@ private fun ShellContent(
                     onSponsor = { dialog = ShellDialog.Sponsor },
                 )
             }
-            val roomPane: @Composable (Modifier) -> Unit = { paneModifier ->
-                RoomPane(
+            val leftPanes: @Composable (Modifier) -> Unit = { panesModifier ->
+                LeftPanes(
+                    rail = rail,
                     roomList = roomList,
                     local = local,
                     onSettings = { dialog = ShellDialog.Settings },
                     onEditProfile = { dialog = ShellDialog.EditProfile },
                     callBar = callBar,
-                    modifier = paneModifier,
+                    modifier = panesModifier,
                 )
             }
             // [onBack] returns to the room list from a stacked chat. The marks are the selected room's.
@@ -1025,7 +1032,7 @@ private fun ShellContent(
                         CompactNavBar(
                             local = local,
                             friendsBadge = unseenRequests,
-                            inboxBadge = inboxBadgeCount(offers, allItems),
+                            inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                             selected = when {
                                 inboxOpen -> CompactTab.Inbox
                                 destination == RailDestination.Friends -> CompactTab.Friends
@@ -1052,30 +1059,60 @@ private fun ShellContent(
                     }
 
                     WidthClass.Medium -> Row(Modifier.weight(1f).fillMaxWidth()) {
-                        rail()
-                        when {
-                            destination == RailDestination.Friends -> friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            chatItem == null || marks == null -> roomPane(Modifier.weight(1f))
-                            else -> Box(Modifier.weight(1f).fillMaxHeight()) { chat(chatItem, marks) { select(null) } }
+                        val beside = Modifier.weight(1f).fillMaxHeight().paneOutline(corner = true)
+                        if (destination == RailDestination.Friends) {
+                            rail()
+                            friendsPage(beside)
+                        } else if (chatItem == null || marks == null) {
+                            leftPanes(Modifier.weight(1f))
+                        } else {
+                            rail()
+                            Box(beside) { chat(chatItem, marks) { select(null) } }
                         }
                     }
 
                     WidthClass.Expanded, WidthClass.Wide -> Row(Modifier.weight(1f).fillMaxWidth()) {
-                        rail()
+                        Box(Modifier.width(RAIL_WIDTH + roomPaneWidth).fillMaxHeight()) {
+                            leftPanes(Modifier.fillMaxWidth())
+                            PanelResizeHandle(
+                                onDrag = { delta ->
+                                    draggedPane = (roomPaneWidth + delta).coerceIn(ROOM_PANE_MIN, ROOM_PANE_MAX)
+                                },
+                                onDragStopped = {
+                                    draggedPane?.let { width ->
+                                        session.prefsController.update {
+                                            it.copy(
+                                                appearance = it.appearance.copy(sidebarWidth = width.value.roundToInt()),
+                                            )
+                                        }
+                                    }
+                                    draggedPane = null
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd),
+                                background = Color.Transparent,
+                            )
+                        }
                         when (destination) {
                             // Friends opens where the chat goes, beside Home's room list, as on Discord.
-                            RailDestination.Friends -> {
-                                roomPane(Modifier.width(ROOM_PANE_WIDTH))
-                                friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            }
+                            RailDestination.Friends ->
+                                friendsPage(Modifier.weight(1f).fillMaxHeight().paneOutline())
 
                             RailDestination.Home, is RailDestination.Space -> {
-                                roomPane(Modifier.width(ROOM_PANE_WIDTH))
-                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                Box(Modifier.weight(1f).fillMaxHeight().paneOutline()) {
                                     if (chatItem == null || marks == null) {
+                                        val newRoom = if (openSpace == null) {
+                                            ShellDialog.CreateRoom
+                                        } else {
+                                            ShellDialog.CreateSpaceRoom(openSpace.details.spaceId)
+                                                .takeIf { openSpace.canCreateRooms }
+                                        }
                                         NoRoomSelected(
-                                            openSpace?.let { listOf(it.details.name) }
-                                                ?: items.take(RECENT_ROOMS_SHOWN).map { it.title },
+                                            recent = (openSpace?.rooms ?: items).recent(RECENT_ROOMS_SHOWN),
+                                            localId = localId,
+                                            availability = availability,
+                                            onOpen = ::select,
+                                            onFind = { dialog = ShellDialog.QuickSwitcher },
+                                            onNewRoom = newRoom?.takeIf { !readOnly }?.let { { dialog = it } },
                                         )
                                     } else {
                                         chat(chatItem, marks, null)
@@ -1094,6 +1131,7 @@ private fun ShellContent(
                                                 )
                                             }
                                         },
+                                        modifier = Modifier.paneOutline(),
                                     ) { rightPanel(chatItem.details, Modifier) }
                                 }
                             }
@@ -1121,7 +1159,7 @@ private fun ShellContent(
             RailDrawer(
                 destination = destination,
                 inboxOpen = inboxOpen,
-                inboxBadge = inboxBadgeCount(offers, allItems),
+                inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                 friendsBadge = unseenRequests,
                 rail = rail,
                 spaces = spaces,
@@ -1210,7 +1248,7 @@ private fun ShellContent(
             PoppedOutStreams(
                 windows = streams,
                 keys = poppedOut,
-                theme = prefs.appearance.theme,
+                appearance = prefs.appearance,
                 title = { key -> stringResource(Res.string.call_share_of, names[key.account] ?: unknownUser) },
                 onBringBack = calls::bringBack,
                 fullView = { key, fullscreen, toggle, close ->
@@ -1277,28 +1315,11 @@ private fun ShellContent(
     }
 }
 
-/** The left pane: [roomList] (the Home room list or a space's rooms) with the call bar and the local user's panel below. */
-@Composable
-private fun RoomPane(
-    roomList: @Composable (Modifier) -> Unit,
-    local: AccountView?,
-    onSettings: () -> Unit,
-    onEditProfile: () -> Unit,
-    /** The call this device is in, above the user panel; null when not in one. */
-    callBar: (@Composable () -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val colors = yapColors
-    Column(modifier.fillMaxHeight().background(colors.bgApp)) {
-        roomList(Modifier.weight(1f).fillMaxWidth())
-        callBar?.let {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-            it()
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-        UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)
-    }
-}
+/** The [count] rooms with the newest messages that can be opened from here. */
+private fun List<RoomListItem>.recent(count: Int): List<RoomListItem> =
+    filter { it.openable && !it.hidden && it.preview != null }
+        .sortedByDescending { it.preview?.timestamp }
+        .take(count)
 
 /** A message to show once [roomId] is selected; [panel] is the side panel to keep open next to the chat. */
 private class MessageToOpen(val roomId: RoomId, val item: MessageDisplayItem.Text, val panel: SidePanelKind?)

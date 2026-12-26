@@ -116,7 +116,7 @@ internal class PresenceService(
         // whose keeper targets them; each successful Tor open pings that peer. Backoff resets:
         // coming online is fresh evidence every peer is worth retrying now, unlike the
         // "no link" nudges elsewhere.
-        linkKeepers.forEach { it.nudgeAll(resetBackoff = true) }
+        linkKeepers.forEach { it.forgetFailures() }
         // Best-effort: a transient send failure to one peer must not propagate out of the announce.
         runCatching { pingProvider.ping() }
     }

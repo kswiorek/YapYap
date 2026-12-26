@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -334,7 +335,7 @@ private fun OverviewPane(
                 roomKey(details.spaceId.roomId),
                 draft.name.ifBlank { details.name },
                 size,
-                Modifier.clickableIf(onIconClick),
+                Modifier.clip(RoundedCornerShape(SPACE_ICON_CORNER)).clickableIf(onIconClick),
                 RoundedCornerShape(SPACE_ICON_CORNER),
                 icon,
             )

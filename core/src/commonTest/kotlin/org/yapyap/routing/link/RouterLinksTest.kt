@@ -4,6 +4,7 @@ package org.yapyap.routing.link
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.yapyap.protection.sampleTextPayload
 import org.yapyap.protocol.AccountId
@@ -102,6 +103,40 @@ class RouterLinksTest {
         } finally {
             router.stop()
         }
+    }
+
+    /** How often lookups are refreshed once an open to [remotePeer] failed. */
+    private fun refreshesAfterFailedOpen(lookupMayBeStale: Boolean, online: Boolean): Int = runBlocking {
+        val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
+        tor.unlinkedEndpoints += remoteTor
+        val router = router(tor)
+        router.start()
+        try {
+            if (online) {
+                tor.tryEmitIncoming(inboundSystem(ping(), link = TorLinkId(7)))
+                withTimeout(5.seconds) { while (tor.adoptCalls.isEmpty()) yield() }
+            }
+            withTimeout(5.seconds) { while (tor.openSessionCalls.isEmpty()) yield() }
+            // An open counts as failed only once it was seen under way.
+            tor.setSessionState(remoteTor, SessionPhase.NEGOTIATING)
+            delay(100.milliseconds)
+            tor.setSessionState(remoteTor, SessionPhase.FAILED, "dial failed", lookupMayBeStale = lookupMayBeStale)
+            withTimeoutOrNull(500.milliseconds) { while (tor.refreshOnionLookupsCalls == 0) yield() }
+            tor.refreshOnionLookupsCalls
+        } finally {
+            router.stop()
+        }
+    }
+
+    @Test
+    fun failedOpen_toAnOnlinePeer_refreshesTheLookup() {
+        assertEquals(1, refreshesAfterFailedOpen(lookupMayBeStale = true, online = true))
+    }
+
+    @Test
+    fun failedOpen_toAPeerNotKnownOnline_orForAnotherReason_keepsTheLookup() {
+        assertEquals(0, refreshesAfterFailedOpen(lookupMayBeStale = true, online = false))
+        assertEquals(0, refreshesAfterFailedOpen(lookupMayBeStale = false, online = true))
     }
 
     @Test

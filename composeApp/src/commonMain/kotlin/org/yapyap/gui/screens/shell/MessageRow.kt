@@ -8,7 +8,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +42,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -69,11 +67,10 @@ import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SoonChip
-import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapActionList
-import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapRowShape
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.onTouchLongPress
 import org.yapyap.gui.composer.EmojiPicker
@@ -94,9 +91,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.file.FileState
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.envelopes.MessageAttachment
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.embed_hide_all
@@ -114,8 +109,6 @@ import yapyap.composeapp.generated.resources.msg_action_soon
 import yapyap.composeapp.generated.resources.msg_action_unpin
 import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.thread_default_name
-import yapyap.composeapp.generated.resources.time_am
-import yapyap.composeapp.generated.resources.time_pm
 import kotlin.math.roundToInt
 import kotlin.time.Instant
 
@@ -252,9 +245,14 @@ internal fun MessageRow(
 
     Box(
         Modifier.fillMaxWidth().heightIn(min = 28.dp)
-            .background(background)
+            .background(background, YapRowShape)
             .hoverable(hover)
-            .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
+            .then(
+                if (surface != MessageSurface.Search) Modifier else {
+                    // The row's own background is its highlight.
+                    Modifier.clickable(interactionSource = null, indication = null) { callbacks.onOpen(item) }
+                },
+            )
             .onSizeChanged { width = it.width }
             .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
             .then(if (touchInput()) Modifier.onTouchLongPress(
@@ -267,7 +265,7 @@ internal fun MessageRow(
     ) {
         // The text and the attachments record what a touch press lands on, for the long-press sheet.
         CompositionLocalProvider(LocalPressedTarget provides pressed) {
-            Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
+            Column(Modifier.fillMaxWidth().padding(messagePadding(showHeader, context.display))) {
                 item.replyTo?.let { quoted ->
                     DisableSelection {
                         ReplyPreview(
@@ -277,52 +275,31 @@ internal fun MessageRow(
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth()) {
-                    Box(Modifier.width(56.dp), contentAlignment = Alignment.TopCenter) {
+                MessageFrame(item, showHeader, active, context, callbacks) {
+                    MessageBody(
+                        item, context.names, callbacks.onRoomRef, callbacks.onError,
+                        Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
+                    )
+                    if (marks != null && reactions.isNotEmpty()) {
                         DisableSelection {
-                            if (showHeader) {
-                                val online =
-                                    context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
-                                AccountMenuArea(item.accountId) {
-                                    Box {
-                                        YapAvatar(item.accountId, name, size = 40.dp)
-                                        StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
-                                    }
-                                }
-                            } else if (active) {
-                                HoverTime(item, context.timestamps24h)
-                            }
+                            ReactionChips(
+                                reactions,
+                                context.names,
+                                onToggle = { key, add -> react(key, add) },
+                                onAdd = ::openReactionPicker,
+                                canReact = access.canReact,
+                                modifier = Modifier.padding(top = 4.dp, end = 24.dp),
+                            )
                         }
                     }
-                    Column(Modifier.weight(1f)) {
-                        if (showHeader) {
-                            DisableSelection { MessageHeader(item.accountId, item.timestamp, name, context, callbacks) }
-                        }
-                        MessageBody(
-                            item, context.names, callbacks.onRoomRef, callbacks.onError,
-                            Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
-                        )
-                        if (marks != null && reactions.isNotEmpty()) {
-                            DisableSelection {
-                                ReactionChips(
-                                    reactions,
-                                    context.names,
-                                    onToggle = { key, add -> react(key, add) },
-                                    onAdd = ::openReactionPicker,
-                                    canReact = access.canReact,
-                                    modifier = Modifier.padding(top = 4.dp, end = 24.dp),
-                                )
-                            }
-                        }
-                        item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
-                            DisableSelection {
-                                ThreadChip(
-                                    thread,
-                                    context.timestamps24h,
-                                    onClick = { callbacks.onOpenThread(thread.rootId, null) },
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                                )
-                            }
+                    item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
+                        DisableSelection {
+                            ThreadChip(
+                                thread,
+                                context.timestamps24h,
+                                onClick = { callbacks.onOpenThread(thread.rootId, null) },
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                            )
                         }
                     }
                 }
@@ -402,62 +379,6 @@ private fun ActionSheetHeader(name: String, timestamp: Instant, use24h: Boolean,
             )
         }
     }
-}
-
-/** Name and group stamp share a flow row: the stamp drops underneath instead of crushing the name on narrow windows. */
-@Composable
-internal fun MessageHeader(
-    accountId: AccountId,
-    timestamp: Instant,
-    name: String,
-    context: MessageContext,
-    callbacks: MessageCallbacks,
-) {
-    val colors = yapColors
-    val nameInteraction = remember { MutableInteractionSource() }
-    val nameHovered by nameInteraction.collectIsHoveredAsState()
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        AccountMenuArea(accountId) {
-            BasicText(
-                name,
-                style = yapType.bodyMdMedium.copy(
-                    color = when {
-                        context.names[accountId] == null -> colors.textMuted
-                        else -> context.nameColours[accountId] ?: colors.textStrong
-                    },
-                    textDecoration = if (nameHovered) TextDecoration.Underline else null,
-                ),
-                modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
-                    callbacks.onAuthorClick(accountId)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        BasicText(
-            groupStampText(timestamp, context.timestamps24h),
-            style = yapType.bodyXs.copy(color = colors.textMuted),
-            maxLines = 1,
-        )
-    }
-}
-
-/** The short time Discord shows in the gutter of a hovered follow-up message. */
-@Composable
-private fun HoverTime(item: MessageDisplayItem.Text, use24h: Boolean) {
-    val am = stringResource(Res.string.time_am)
-    val pm = stringResource(Res.string.time_pm)
-    val time = remember(item.timestamp, use24h, am, pm) { formatTime(item.timestamp, use24h, am, pm) }
-    BasicText(
-        time,
-        style = yapType.bodyXs.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(top = 4.dp),
-        maxLines = 1,
-    )
 }
 
 @Composable

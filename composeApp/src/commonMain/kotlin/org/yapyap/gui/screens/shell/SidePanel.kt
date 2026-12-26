@@ -183,7 +183,6 @@ fun SidePanelDock(
     var dragging by remember { mutableStateOf<Dp?>(null) }
     Row(modifier.fillMaxHeight()) {
         if (width == null) {
-            Box(Modifier.width(1.dp).fillMaxHeight().background(yapColors.borderNormal))
             content()
             return@Row
         }

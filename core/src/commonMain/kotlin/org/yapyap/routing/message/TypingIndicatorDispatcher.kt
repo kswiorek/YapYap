@@ -63,7 +63,7 @@ internal class TypingIndicatorDispatcher(
                     // propagate to the caller nor cancel the sibling sends.
                     try {
                         systemSender.sendTypingIndicator(device, payload)
-                        webRtcLinks.nudge(device)
+                        webRtcLinks.nudge()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

@@ -1,7 +1,7 @@
 # Home Assistant add-on: the YapYap headless relay (docs/modules/headless/plan.md, H6). Its image is the relay's container
 # image (headless/packaging/Containerfile) with the paths below, built from this folder's Dockerfile.
 name: YapYap relay
-version: "0.4.0.5"
+version: "0.4.0.6"
 slug: yapyap_relay
 description: An always-on YapYap relay that keeps your network reachable.
 url: https://github.com/kswiorek/YapYap

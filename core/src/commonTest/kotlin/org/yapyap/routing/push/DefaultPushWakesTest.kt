@@ -22,6 +22,7 @@ import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.LinkPreferencePolicy
@@ -80,6 +81,7 @@ class DefaultPushWakesTest {
             maxIdlePoll = MutableStateFlow(60.seconds),
             peerAvailabilityRegistry = availability,
             linkKeeper = torLinks,
+            staleLookups = StaleLookups(world.ctx, availability),
             relaySelection = NoRelaySelection,
         )
         val wakes = DefaultPushWakes(

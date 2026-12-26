@@ -161,9 +161,32 @@ class RoomsControllerTest {
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }
 
+    private suspend fun awaitItems(controller: RoomsController) = awaitItems(controller) { it.isNotEmpty() }
+
     /** Titles are read from resources off the test dispatcher, so this waits in real time. */
-    private suspend fun awaitItems(controller: RoomsController) {
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { controller.items.first { it.isNotEmpty() } } }
+    private suspend fun awaitItems(controller: RoomsController, accept: (List<RoomListItem>) -> Boolean) {
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { controller.items.first(accept) } }
+    }
+
+    @Test
+    fun items_unreadMentions_areCountedWhateverComesAfterAndGoneOnceRead() = runTest {
+        val messaging = FakeMessagingService()
+        val myId = AccountId("ab".repeat(32))
+        fun arrive(text: String) = messaging.arrive(roomA.roomId, preview(alice, 100, text).item)
+        arrive("hi @${myId.id}")
+        arrive("@everyone")
+        arrive("nothing for you")
+
+        assertEquals(2, unreadMentions(messaging, roomA.roomId, myId))
+
+        val controller = items(listOf(roomA), messaging)
+        suspend fun awaitMentions(count: Int) = awaitItems(controller) { it.singleOrNull()?.mentions == count }
+        // The list's own account is not the one mentioned by id, so only the @everyone counts for it.
+        awaitMentions(1)
+        arrive("@everyone again")
+        awaitMentions(2)
+        messaging.markRead(roomA.roomId)
+        awaitMentions(0)
     }
 
     @Test

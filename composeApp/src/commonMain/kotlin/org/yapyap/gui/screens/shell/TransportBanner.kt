@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +21,8 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.TransportText
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -150,7 +151,7 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
         }
         if (problem != null) {
             Row(
-                Modifier.clickable { showDetails = !showDetails }.padding(4.dp),
+                Modifier.yapClickable(YapLinkShape) { showDetails = !showDetails }.padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(

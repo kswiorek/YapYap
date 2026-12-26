@@ -18,12 +18,14 @@ The script parses the SVG and rewrites all outputs in place:
 - Android adaptive icon (`androidApp/src/main/res/drawable*/ic_launcher_*`):
   the glyph without its disc on the pink background, its body continued to the
   canvas edge, so the launcher's own mask (rounded square, circle) crops it
-  cleanly; plus legacy `mipmap-*/ic_launcher*.png`, iOS `AppIcon` PNG, desktop
-  `icon-*.{png,ico,icns}` here, and `../src/jvmMain/resources/app-icon.png`
+  cleanly; plus legacy `mipmap-*/ic_launcher*.png`.
+- iOS `AppIcon` PNG, a full square that iOS crops, and `icon-macos.icns` here,
+  the same art cut to a rounded square.
+- The round desktop icons: `icon-linux.png` and `icon-windows.ico` here, and `../src/jvmMain/resources/app-icon.png`
   for the dev-window icon.
 
 Requirements: `inkscape` (SVG raster), ImageMagick `magick`/`convert` (ICO),
-Pillow (`pip install pillow`, ICNS). The script aborts with a clear error
+Pillow (`pip install pillow`, ICNS and iOS). The script aborts with a clear error
 when a tool is missing instead of writing half the assets.
 
 Also kept here, not used by the script:
