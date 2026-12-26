@@ -6,6 +6,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -66,9 +67,17 @@ internal class Desktop(name: String, container: String) : SimulatedDevice(name, 
         "http://127.0.0.1:8080/$command", "--data-raw", lines.joinToString("\n"),
     )
 
-    /** Waits until the node runs and others can reach it. */
+    /** Waits until the app has started; it may take a while longer to say that others can reach it. */
+    fun awaitRunning() {
+        await("$name running", 60.seconds) { command("state") == "Running" }
+    }
+
+    /**
+     * Waits until the node runs and says that others can reach it. When its first check of that hangs, the next one
+     * comes only after two minutes.
+     */
     fun awaitOnline() {
-        await("$name online", 180.seconds) { command("state") == "Running" && command("transport") == "Online" }
+        await("$name online", 5.minutes) { command("state") == "Running" && command("transport") == "Online" }
     }
 
     /** The room's name, or `@` and an account's name for the direct chat with it (TestNodeCommands.kt). */
@@ -82,11 +91,49 @@ internal class Desktop(name: String, container: String) : SimulatedDevice(name, 
 
     fun unread(room: String): Int = command("unread", room).toInt()
 
+    /** Makes a file of [bytes] random bytes on this device and returns its path. */
+    fun makeFile(name: String, bytes: Long): String {
+        val path = "/device/$name"
+        podman("exec", container, "sh", "-c", "head -c $bytes /dev/urandom > $path")
+        return path
+    }
+
+    fun removeFile(path: String) {
+        podman("exec", container, "rm", "-f", path)
+    }
+
+    /** Sends the file at [path] and returns its id; the device keeps reading the file from there. */
+    fun sendFile(room: String, path: String): String = command("send-file", room, path)
+
+    fun file(id: String): FileOnDevice {
+        val state = command("file", id)
+        return FileOnDevice(state.substringBefore(' '), state.substringAfter(' ', ""))
+    }
+
+    /** Whether the room shows a message with the file [id], wherever its bytes are. */
+    fun knowsFile(room: String, id: String): Boolean = id in command("files", room).lines()
+
+    /** The checksum of the file's bytes on this device, which has to hold it. */
+    fun checksum(id: String): String = checksumAt(checkNotNull(file(id).path) { "$name does not hold $id" })
+
+    fun checksumAt(path: String): String = podman("exec", container, "sha256sum", path).substringBefore(' ')
+
     /** The other devices in this device's call. */
     fun peersInCall(): List<CallPeer> = command("in-call").lines().filter { it.isNotEmpty() }.map { line ->
         val (account, connection, level) = line.split(' ')
         CallPeer(account, connected = connection == "CONNECTED", level = level.toFloat())
     }
+}
+
+/** A file as a device has it: the name of its state (TestNodeCommands.kt), and its place or the bytes that arrived. */
+internal data class FileOnDevice(val state: String, private val detail: String) {
+    val path: String? get() = detail.takeIf { state == "Available" }
+    val isHere: Boolean get() = path != null
+
+    /** The checked bytes from the start; null when it is not arriving. */
+    val receivedBytes: Long? get() = if (state == "Receiving" || state == "Stalled") detail.toLong() else null
+
+    override fun toString(): String = "$state $detail".trim()
 }
 
 /** Another device in a call: how loud it arrives goes from 0 to 1. */

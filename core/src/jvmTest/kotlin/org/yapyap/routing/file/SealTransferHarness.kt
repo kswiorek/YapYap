@@ -69,6 +69,7 @@ internal class SealTransferHarness(
     val totalBytes: Long,
     val chunkSize: Int,
     val ctx: RoutingContext,
+    val webRtc: RecordingWebRtcTransport,
 ) {
     /** Currently queued outbox rows as (envelope, tag) pairs. */
     suspend fun sent(): List<Pair<BinaryEnvelope, OutboxTag?>> = outbox.sent()
@@ -230,6 +231,7 @@ internal fun sealTransferHarness(
         totalBytes = totalBytes,
         chunkSize = chunkSize,
         ctx = ctx,
+        webRtc = webRtc,
     )
 }
 

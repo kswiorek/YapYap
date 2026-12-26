@@ -30,14 +30,15 @@ internal class RetryLoop(
             maxIdlePoll.drop(1).collect { wake.trySend(Unit) }
         }
         try {
-            runProcessDueSafely()
+            var succeeded = runProcessDueSafely()
             while (isActive) {
-                val sleepSeconds = computeSleep()
+                // What a failed pass left due is still due: without the wait the loop would spin on it.
+                val sleep = if (succeeded) computeSleep() else maxIdlePoll.value
                 select {
                     wake.onReceive { }
-                    onTimeout(sleepSeconds) { }
+                    onTimeout(sleep) { }
                 }
-                runProcessDueSafely()
+                succeeded = runProcessDueSafely()
             }
         } finally {
             configWatch.cancel()
@@ -45,13 +46,14 @@ internal class RetryLoop(
     }
 
 
-    private suspend fun runProcessDueSafely() {
+    /** Whether the pass went through. */
+    private suspend fun runProcessDueSafely(): Boolean =
         runCatching { processDue() }
             .onFailure { error ->
                 if (error is CancellationException) throw error
                 onProcessFailed(error)
             }
-    }
+            .isSuccess
 
     private suspend fun computeSleep(): Duration {
         val max = maxIdlePoll.value

@@ -8,8 +8,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -17,16 +19,23 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
+import org.yapyap.protocol.TorEndpoint
 import org.yapyap.transport.tor.backend.KmpTorBackend
+import org.yapyap.transport.tor.backend.ReachabilityProof
 import org.yapyap.transport.tor.backend.TOR_PROBE_NONCE_SIZE
 import org.yapyap.transport.tor.backend.TOR_TRANSPORT_FRAME_MAGIC
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.backend.acceptConnections
+import org.yapyap.transport.tor.backend.awaitReachabilityProof
+import org.yapyap.transport.tor.backend.handleTorConnection
 import org.yapyap.transport.tor.backend.writeTorProbe
+import org.yapyap.transport.tor.backend.writeTorStreamHello
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -152,6 +161,46 @@ class KmpTorBackendInboundFrameTest {
                 backend.handleInboundConnection(serverSide)
                 serverSide.awaitClosed()
             }
+        }
+    }
+
+    @Test
+    fun onlyASessionStream_countsAsAPeer() = runBlocking {
+        suspend fun handedOff(write: suspend (ByteWriteChannel) -> Unit): Boolean {
+            var result = false
+            withLoopbackPair { serverSide, peerOut ->
+                write(peerOut)
+                peerOut.flush()
+                result = withTimeout(10.seconds) {
+                    handleTorConnection(serverSide, 1024, MutableSharedFlow(), Channel(1), backendName = "Test")
+                }
+                serverSide.close()
+            }
+            return result
+        }
+
+        assertTrue(handedOff { writeTorStreamHello(it, TorEndpoint("peer.onion", 80)) })
+        assertFalse(handedOff { writeTorProbe(it, ByteArray(TOR_PROBE_NONCE_SIZE)) }, "our own probe")
+        assertFalse(handedOff { it.writeInt(0xDEADBEEF.toInt()) }, "an unknown start")
+    }
+
+    @Test
+    fun peerStream_whileTheSelfDialHangs_provesTheOnionReachable() = runBlocking {
+        val backend = backendUnderTest()
+        withLoopbackPair { serverSide, peerOut ->
+            val proof = async(start = CoroutineStart.UNDISPATCHED) {
+                awaitReachabilityProof(backend.peerStreamArrivals) { awaitCancellation() }
+            }
+            // The proof listens before the peer comes in.
+            backend.peerStreamArrivals.subscriptionCount.first { it > 0 }
+            writeTorStreamHello(peerOut, TorEndpoint("peer.onion", 80))
+            peerOut.flush()
+
+            withTimeout(10.seconds) {
+                backend.handleInboundConnection(serverSide)
+                assertEquals(ReachabilityProof.PEER_STREAM, proof.await())
+            }
+            serverSide.close()
         }
     }
 

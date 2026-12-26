@@ -20,6 +20,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.policy.SyncPeerPolicy
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
@@ -29,8 +30,10 @@ import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -112,6 +115,8 @@ class CandidateCoreTest {
         }
 
         fun contains(id: Uuid): Boolean = rows.containsKey(id)
+
+        fun ids(): List<Uuid> = rows.keys.toList()
     }
 
     private class FakeStrategy(
@@ -120,7 +125,8 @@ class CandidateCoreTest {
         var wanted: Set<Uuid> = emptySet(),
     ) : CandidateStrategy<Uuid> {
         override suspend fun candidateDevices(id: Uuid): List<PeerId> = holders
-        override suspend fun idsWithCandidate(device: PeerId): List<Uuid> = emptyList()
+        override suspend fun idsWithCandidate(device: PeerId): List<Uuid> =
+            if (device in holders) ledger.ids() else emptyList()
         override fun retryDelay(id: Uuid, attempts: Int): Duration = RouterConfig().candidateRetryDelayAfter(attempts)
         override suspend fun isWanted(id: Uuid): Boolean = (id in wanted).also { onWantedAsked(id) }
 
@@ -143,6 +149,7 @@ class CandidateCoreTest {
         val strategy: FakeStrategy,
         val policy: FixedPeerPolicy,
         val clock: FakeClock,
+        val webRtc: RecordingWebRtcTransport,
     ) {
         private var job: Job? = null
 
@@ -159,6 +166,7 @@ class CandidateCoreTest {
     private fun coreHarness(
         maxConcurrent: Int = 2,
         holderDevices: List<PeerId> = listOf(holderDevice),
+        byLinks: Boolean = false,
         run: suspend (id: Uuid, device: PeerId) -> CallOutcome,
     ): CoreHarness {
         val clock = FakeClock(now)
@@ -202,13 +210,13 @@ class CandidateCoreTest {
         val core = CandidateRequestCore(
             ctx = ctx,
             strategy = strategy,
-            peerPolicy = policy,
+            peerPolicy = if (byLinks) DefaultSyncPeerPolicy(ctx) else policy,
             executor = AttemptExecutor.Call(MutableStateFlow(maxConcurrent), run),
             maxIdlePoll = MutableStateFlow(50.milliseconds),
             linkKeeper = linkKeeper,
         )
         val scope = CoroutineScope(SupervisorJob())
-        return CoreHarness(scope, core, attempts, strategy, policy, clock)
+        return CoreHarness(scope, core, attempts, strategy, policy, clock, webRtc)
     }
 
     @Test
@@ -291,6 +299,45 @@ class CandidateCoreTest {
                 while (runs < 2 || h.attempts.contains(id)) delay(10.milliseconds)
             }
             assertEquals(2, runs, "the untried candidate is asked without waiting out the backoff")
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun linkUp_ofASilentCandidateWhileAnotherIsAsked_hasItAskedNextWithoutBackoff() = runBlocking {
+        val otherDevice = PeerId("candidate-holder-device2-cccccccccccccccccccccccccccc")
+        val asked = Channel<PeerId>(Channel.UNLIMITED)
+        val releaseOther = CompletableDeferred<Unit>()
+        var holderCalls = 0
+        val h = coreHarness(holderDevices = listOf(holderDevice, otherDevice), byLinks = true) { _, device ->
+            asked.send(device)
+            when {
+                device == otherDevice -> {
+                    releaseOther.await()
+                    CallOutcome.NoDirectConnection
+                }
+
+                ++holderCalls == 1 -> CallOutcome.Unanswered
+                else -> CallOutcome.Satisfied
+            }
+        }
+        try {
+            val id = Uuid.random()
+            h.strategy.wanted = setOf(id)
+            h.core.start(id, now)
+            h.start()
+            withTimeout(3.seconds) {
+                assertEquals(holderDevice, asked.receive())
+                assertEquals(otherDevice, asked.receive())
+            }
+            h.webRtc.simulateEnvelopeChannelClosed(holderDevice)
+            delay(100.milliseconds)
+            h.webRtc.simulateEnvelopeChannelOpen(holderDevice)
+            h.webRtc.setSessionState(WebRtcSessionState(holderDevice, SessionPhase.CONNECTED))
+            delay(200.milliseconds)
+            releaseOther.complete(Unit)
+            withTimeout(3.seconds) { assertEquals(holderDevice, asked.receive()) }
         } finally {
             h.stop()
         }

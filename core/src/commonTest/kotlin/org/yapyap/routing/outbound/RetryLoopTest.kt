@@ -49,6 +49,30 @@ class RetryLoopTest {
     }
 
     @Test
+    fun runIn_processDueKeepsFailingWithRowsDue_waitsBetweenTries() = runBlocking {
+        var calls = 0
+        val outbox = TrackingPacketOutbox()
+        seedFutureOutboxEntry(outbox, nextRetryAt = 1_000L)
+        val loop = RetryLoop(
+            earliestPendingRetryAt = { outbox.earliestPendingRetryAt() },
+            clock = FakeClock(epochSeconds(1_000L)),
+            processDue = {
+                calls++
+                error("disk full")
+            },
+            maxIdlePoll = MutableStateFlow(200.milliseconds),
+        )
+
+        val scope = CoroutineScope(SupervisorJob())
+        val job = loop.runIn(scope)
+        delay(1.seconds)
+        job.cancel()
+        scope.cancel()
+
+        assertTrue(calls in 2..6, "a pass that fails is tried again after the idle poll, calls=$calls")
+    }
+
+    @Test
     fun notifyChanged_wakesBeforeIdleTimeout() = runBlocking {
         var calls = 0
         val outbox = TrackingPacketOutbox()

@@ -1,0 +1,3 @@
+-- The outbox's due pass no longer reads the queued packets themselves (Outbox.sq).
+
+CREATE INDEX outbox_due_idx ON outbox(next_retry_at, packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class);

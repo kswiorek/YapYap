@@ -116,7 +116,7 @@ class FileRelayThreeRouterTest {
     fun resetLogger() = AppLog.reset()
 
     @Test
-    fun offlineTarget_depositWholeForward_readyOnceAndRelaysDrained(): Unit = runBlocking {
+    fun offlineTarget_thenAwayMidForward_relaysFinishTheFile_readyOnceAndRelaysDrained(): Unit = runBlocking {
         val crypto = DefaultCryptoProvider()
         val alicePeer = buildTestPeerIdentity(crypto, "relay3-alice")
         val relay1Peer = buildTestPeerIdentity(crypto, "relay3-relay1")
@@ -236,7 +236,8 @@ class FileRelayThreeRouterTest {
         val fileConfig = MutableStateFlow(OrchestratorConfig())
         val chunkSize = 220 * 1024
         val senderRouterConfig = RouterConfig(chunkAckTimeout = 3.seconds, fileChunkRetryDelay = 1.seconds)
-        val relayRouterConfig = RouterConfig(fileChunkRetryDelay = 1.seconds)
+        // Transfers check themselves at a third of the sweep interval: every half second here.
+        val relayRouterConfig = RouterConfig(fileChunkRetryDelay = 1.seconds, fileSweepInterval = 1500.milliseconds)
 
         val aliceDb = openMemoryDatabase().database
         val aliceDescriptors = DefaultFileDescriptorStore(aliceDb)
@@ -420,6 +421,10 @@ class FileRelayThreeRouterTest {
             // completeCounts counts COMPLETEs per transfer: exactly one per author proves
             // the receiver reported READY once (a second Ready would find no rows to answer).
             var bobOffline = true
+            // Mid-forward, after this many chunks, Bob goes away: from then on nothing reaches or leaves him.
+            val chunksBeforeBobLeaves = 10
+            var bobLeft = false
+            var bobAway = false
             val forwardedChunks = mutableMapOf<TransferId, Int>()
             var completeCount = 0
             val heldForBob = ArrayDeque<Pair<TorEndpoint, BinaryEnvelope>>()
@@ -449,6 +454,7 @@ class FileRelayThreeRouterTest {
                             idx++
                             val dest = byDevice[env.target]
                             if (dest == null) continue
+                            if (bobAway && (t == bobTor || dest == bobTor)) continue
                             if (bobOffline && dest == bobTor) {
                                 heldForBob += from to env
                             } else {
@@ -470,6 +476,10 @@ class FileRelayThreeRouterTest {
                                     }
                                 }
                                 dest.tryEmitIncoming(TorIncomingEnvelope(from, env))
+                                if (!bobLeft && forwardedChunks.values.sum() >= chunksBeforeBobLeaves) {
+                                    bobLeft = true
+                                    bobAway = true
+                                }
                             }
                         }
                         delivered[t] = idx
@@ -522,6 +532,19 @@ class FileRelayThreeRouterTest {
 
                 // Target online: both relays forward; the target reaches READY once.
                 bobOffline = false
+
+                // Bob goes away mid-forward for longer than the stall timeout: his receive stalls (the
+                // call the pull coordinator's gap check makes), and the relays' forwards stay as they are.
+                withTimeout(60.seconds) { while (!bobAway) delay(20.milliseconds) }
+                clock.advanceBy(fileConfig.value.fileStallTimeout + 1.seconds)
+                assertTrue(bobEngine.markStalled(fileId, clock.now()), "the file is part-way")
+                val chunksBeforeReturn = forwardedChunks.toMap()
+                // Long enough for the relays to check their forwards a few times.
+                delay(2.seconds)
+                assertEquals(true, relay1TransferStore.find(r1ForwardId)?.status?.isLive)
+                assertEquals(true, relay2TransferStore.find(r2ForwardId)?.status?.isLive)
+                bobAway = false
+
                 val available = withTimeout(300.seconds) {
                     var latest = bobFiles.fileState(fileId)
                     while (latest !is FileState.Available) {
@@ -564,6 +587,12 @@ class FileRelayThreeRouterTest {
                 // would not prove it served any bytes).
                 // Forward transfer ids differ from inbound ids; count any chunks seen.
                 assertTrue(forwardedChunks.values.sum() > 0, "relays streamed chunks")
+                assertTrue(
+                    listOf(r1ForwardId, r2ForwardId).any {
+                        forwardedChunks.getOrDefault(it, 0) > chunksBeforeReturn.getOrDefault(it, 0)
+                    },
+                    "the same forwards go on after Bob is back",
+                )
                 // The seal-level COMPLETE reaches the origin once; a second Ready answers nothing.
                 withTimeout(60.seconds) {
                     while (completeCount < 1) {
