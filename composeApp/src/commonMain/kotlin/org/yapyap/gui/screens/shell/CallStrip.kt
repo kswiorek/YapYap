@@ -85,16 +85,11 @@ import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
-import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.media.AudioApp
-import org.yapyap.media.AudioAppId
-import org.yapyap.media.MediaDevice
-import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
@@ -260,7 +255,6 @@ fun CallStrip(
         }
     }
     val anyVideo = camerasShown && participants.any { it.camera }
-    var picking by remember { mutableStateOf(false) }
     val status = when {
         mediaStalled -> Res.string.call_media_stalled
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
@@ -369,7 +363,7 @@ fun CallStrip(
                     CallControl(
                         FontAwesomeIcons.Solid.Desktop,
                         stringResource(if (sharing) Res.string.call_share_stop else Res.string.call_share_start),
-                        { if (sharing) it.stop() else picking = true },
+                        { if (sharing) it.stop() else it.share() },
                         if (sharing) CallControlStyle.Active else CallControlStyle.Neutral,
                         size = controlSize,
                     )
@@ -389,32 +383,12 @@ fun CallStrip(
             }
         }
     }
-    if (picking && screens != null) {
-        ScreenPickerDialog(
-            load = screens.list,
-            loadAudioApps = if (screens.oneApp()) screens.listAudioApps else null,
-            saved = screens.savedQuality(),
-            hardwareEncoding = screens.hardwareEncoding(),
-            onPick = { device, app, quality ->
-                picking = false
-                screens.share(device, app, quality)
-            },
-            onDismiss = { picking = false },
-        )
-    }
 }
 
-/** Screen sharing for the call view: listing, sharing and watching (watching a screen is explicit, §12.4.4). */
+/** Screen sharing for the call view: sharing ours and watching others' (watching a screen is explicit, §12.4.4). */
 class CallScreens(
-    val list: suspend () -> List<MediaDevice>,
-    val listAudioApps: suspend () -> List<AudioApp>,
-    /** True when the share asks which app's sound to send along (the saved stream sound is one app). */
-    val oneApp: () -> Boolean,
-    /** The screen share quality saved as the default, where the share dialog starts. */
-    val savedQuality: () -> StreamQuality,
-    /** True when this device encodes video in hardware; the share dialog warns about the high choices otherwise. */
-    val hardwareEncoding: () -> Boolean,
-    val share: (MediaDeviceId, AudioAppId?, StreamQuality) -> Unit,
+    /** Opens the share dialog ([ScreenPickerDialog]). */
+    val share: () -> Unit,
     val stop: () -> Unit,
     val watch: (AccountId) -> Unit,
     val stopWatching: (AccountId) -> Unit,

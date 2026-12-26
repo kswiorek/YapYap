@@ -15,6 +15,7 @@ import org.yapyap.gui.screens.quickswitcher.QuickSwitcher
 import org.yapyap.gui.screens.settings.SettingsModal
 import org.yapyap.gui.screens.setup.SponsorDialog
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomPlacement
@@ -57,6 +58,9 @@ sealed interface ShellDialog {
     data class LeaveSpace(val spaceId: SpaceId) : ShellDialog
     data object QuickSwitcher : ShellDialog
 
+    /** What to share in the call this device is in; closes when the call ends. */
+    data object ShareScreen : ShellDialog
+
     /** Which room the content another app shared goes to ([YapSession.incomingShare]). */
     data object ShareTo : ShellDialog
     data object Sponsor : ShellDialog
@@ -90,6 +94,7 @@ fun ShellOverlays(
     memberActions: (RoomId) -> RoomMemberActions,
     friends: FriendsController,
     spacesController: SpacesController,
+    calls: CallController,
     items: List<RoomListItem>,
     spaces: List<SpaceListItem>,
     accounts: List<AccountView>,
@@ -250,6 +255,25 @@ fun ShellOverlays(
             },
             onClose = close,
         )
+
+        ShellDialog.ShareScreen -> {
+            val call by calls.current.collectAsState()
+            if (call == null) {
+                LaunchedEffect(Unit) { close() }
+            } else {
+                ScreenPickerDialog(
+                    load = calls::listScreens,
+                    loadAudioApps = if (calls.shareOneApp()) calls::listAudioApps else null,
+                    saved = calls.savedStreamQuality(),
+                    hardwareEncoding = calls.hardwareEncoding(),
+                    onPick = { device, app, quality ->
+                        close()
+                        calls.shareScreen(device, app, quality)
+                    },
+                    onDismiss = close,
+                )
+            }
+        }
 
         // Only a room the account may write in takes what is shared; a read-only device writes nowhere.
         ShellDialog.ShareTo -> QuickSwitcher(

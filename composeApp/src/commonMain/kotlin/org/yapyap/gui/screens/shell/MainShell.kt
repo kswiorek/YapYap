@@ -293,19 +293,6 @@ private fun ShellContent(
             onSwitchCamera = if (cameraFacing != null) calls::switchCamera else null,
         )
     }
-    val callScreens = remember(calls) {
-        CallScreens(
-            calls::listScreens,
-            calls::listAudioApps,
-            calls::shareOneApp,
-            calls::savedStreamQuality,
-            calls::hardwareEncoding,
-            calls::shareScreen,
-            calls::stopSharing,
-            calls::watchStream,
-            calls::stopWatchingStream,
-        )
-    }
     val liveCalls by calls.live.collectAsState()
     val currentCall by calls.current.collectAsState()
     // Push-to-talk hears the key anywhere on the desktop through the platform's hook, only while in a call with
@@ -485,6 +472,14 @@ private fun ShellContent(
         if (destination is RailDestination.Space && openSpace == null) openDestination(RailDestination.Home)
     }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
+    val callScreens = remember(calls) {
+        CallScreens(
+            share = { dialog = ShellDialog.ShareScreen },
+            stop = calls::stopSharing,
+            watch = calls::watchStream,
+            stopWatching = calls::stopWatchingStream,
+        )
+    }
     // A room outside a space, whose admins manage its members from their profile; a space manages its own.
     val profileRoomId = selectedId.takeIf { !inSpace && destination != RailDestination.Friends }
     fun openProfile(account: AccountId) {
@@ -1317,6 +1312,7 @@ private fun ShellContent(
             memberActions = ::memberActions,
             friends = friendsController,
             spacesController = spacesController,
+            calls = calls,
             items = allItems,
             accounts = accounts,
             local = local,
