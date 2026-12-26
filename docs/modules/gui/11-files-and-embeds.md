@@ -182,6 +182,9 @@ player.
 - **Library:** ComposeMediaPlayer 0.10.0 (`io.github.kdroidfilter:composemediaplayer`, MIT). The 0.10.x line is the last
   built on Kotlin 2.3 and Compose 1.10. Backends: GStreamer on Linux, Media Foundation on Windows, AVPlayer on macOS and
   iOS, Media3 on Android.
+- **`kotlinx-coroutines-test` is excluded from it:** the library lists it as a runtime dependency by mistake. It
+  registers a main dispatcher by name whose class ProGuard strips, so `Dispatchers.Main` failed inside the player and no
+  video played in the desktop's release build.
 - **Linux needs GStreamer installed on the host, with codecs such as H.264.** Without it, videos show as file cards.
 - **Fallback:** `videoPlaybackAvailable()` loads the desktop native bridge class (Linux, macOS or Windows) once per
   process. If that fails, or the OS is none of these, a video shows as the file card (Open, Save a copy). A player error

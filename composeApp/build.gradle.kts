@@ -105,7 +105,12 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.markdown.renderer)
             implementation(libs.coil.network.ktor3)
-            implementation(libs.compose.media.player)
+            implementation(libs.compose.media.player.get().toString()) {
+                // Published among its runtime dependencies by mistake. It registers a main dispatcher and an exception
+                // handler by name; ProGuard strips both classes, and Dispatchers.Main then fails in the desktop's release
+                // build, so no video plays.
+                exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-test")
+            }
             implementation(libs.ktor.client.core)
             implementation(libs.qrcode.kotlin)
         }
