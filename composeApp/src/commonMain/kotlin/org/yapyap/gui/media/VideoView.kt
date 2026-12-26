@@ -3,9 +3,11 @@ package org.yapyap.gui.media
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ColorFilter
@@ -58,6 +60,8 @@ fun VideoView(
     mirrored: Boolean,
     modifier: Modifier = Modifier,
     cropped: Boolean = true,
+    /** Told the shape (width over height) of the picture each time it changes. */
+    onShape: (Float) -> Unit = {},
 ) {
     val picture = remember(video) { VideoPicture() }
     DisposableEffect(video) {
@@ -66,6 +70,8 @@ fun VideoView(
     }
     val image by picture.latest.collectAsState()
     image?.let { frame ->
+        val currentOnShape by rememberUpdatedState(onShape)
+        LaunchedEffect(frame.width, frame.height) { currentOnShape(frame.width / frame.height.toFloat()) }
         // Drawn here rather than by Image, which keeps its picture in a layer of its own: a new frame would redraw only
         // that layer, never this draw, which lets the next frame in, and the view would keep its first frame. The draw
         // reads the frame, so each new one runs it again.

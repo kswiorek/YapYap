@@ -1019,7 +1019,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun popOut_focusedScreen_clearsFocusAndFullView() = runTest {
+    fun popOut_focusedScreen_clearsFocus() = runTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1027,11 +1027,9 @@ class CallControllerTest {
         startController(controller)
 
         controller.toggleFocus(aliceScreen)
-        controller.showFull(aliceScreen)
         controller.popOut(aliceScreen)
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(setOf(aliceScreen), controller.poppedOut.value)
     }
 
@@ -1058,6 +1056,35 @@ class CallControllerTest {
     }
 
     @Test
+    fun watchStream_nothingFocused_focusesTheScreen() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.watchStream(alice)
+        runCurrent()
+
+        assertEquals(aliceScreen, controller.focused.value)
+    }
+
+    @Test
+    fun watchStream_cameraFocused_keepsTheCamera() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.toggleFocus(aliceCamera)
+        controller.watchStream(alice)
+        runCurrent()
+
+        assertEquals(aliceCamera, controller.focused.value)
+    }
+
+    @Test
     fun stopWatchingStream_poppedOutScreen_dropsItEverywhere() = runTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
@@ -1066,12 +1093,10 @@ class CallControllerTest {
         startController(controller)
 
         controller.popOut(aliceScreen)
-        controller.showFull(aliceScreen)
         controller.toggleFocus(aliceScreen)
         controller.stopWatchingStream(alice)
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(emptySet(), controller.poppedOut.value)
     }
 
@@ -1102,14 +1127,12 @@ class CallControllerTest {
         startController(controller)
 
         controller.popOut(aliceScreen)
-        controller.showFull(aliceCamera)
         controller.toggleFocus(aliceCamera)
         runCurrent()
         service.current.value = null
         runCurrent()
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(emptySet(), controller.poppedOut.value)
     }
 

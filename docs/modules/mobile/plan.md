@@ -290,7 +290,7 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
 - Calls: space voice rooms join/leave call via session; `CallController` speaking ring uses native detector if
   capability `voiceDetection` is on, otherwise same `SpeakingDetector` over `levels.self` gated by
   unmuted-and-transmitting (Phase D); `levels.self` is outgoing track `audioLevel`. Capabilities: `voiceDetection=false`, `callOutputRoutes=true` (Android) / false elsewhere; phone-only output
-  control is nullable `CallStrip.outputControl`.
+  control is nullable `CallControls.outputControl`.
 - Permissions bridge: `PermissionRequests` queues requests one dialog at a time, resumes waiters on destroy;
   `QrScanRequests` single waiter similarly. `MainActivity` registers Document/Permission/QrScan bridges.
 - Manifest includes: INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE,

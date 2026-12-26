@@ -1,10 +1,10 @@
 # The call screen
 
-**Status: approved 2026-12-26, being built.**
-
-One view of a call for phones and the desktop, instead of the panel above the chat (`CallStrip`) and the video over the
-window (`CallFullView`). Everyone is a tile, the call's buttons are at the bottom, and the rest is in a tray pulled up
-from there. It changes only the GUI: no wire format, core API or permission.
+One view of a call for phones and the desktop. Everyone is a tile, the call's buttons are at the bottom, and the rest is
+in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `media.showVideo`
+([`av/design.md`](../av/design.md) §12.4). **Not built yet:** turning a video
+([issue 54](https://github.com/kswiorek/YapYap/issues/54)) and the picture-in-picture view
+([issue 51](https://github.com/kswiorek/YapYap/issues/51)).
 
 ## What the user sees
 
@@ -12,12 +12,12 @@ from there. It changes only the GUI: no wire format, core API or permission.
 
 | Part | Content |
 |---|---|
-| Top | The room, how many are in the call, the time. On a phone an arrow back to the chat; on the desktop split or full, whole window, and pop out for a large screen share |
+| Top | The room, how many are in the call, the time. An arrow to the chat where only one of the two fits, or to a room list the call covers. On the desktop split or full, whole window, and pop out for a large screen share |
 | Middle | The tiles, all equal or one large with the others beside or below it |
 | Bottom | Mute, camera, output (phone) or deafen (desktop), share, leave. A deafened phone shows it on the mute button |
-| Tray | For the large video: its volume, turning it by 90° ([issue 54](https://github.com/kswiorek/YapYap/issues/54)), stop watching. For each person: their volume and mute for me. On a phone, deafen |
+| Tray | For the large video: its volume and stop watching. For each person: their volume and mute for me. On a phone, deafen |
 
-Buttons are icons with tooltips. A right-click or long press on a person opens the same volume and mute as today. On a
+Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes and mute. On a
 phone held sideways the large video fills the screen and the controls fade until a tap.
 
 ### Tiles
@@ -25,10 +25,10 @@ phone held sideways the large video fills the screen and the controls fade until
 - **One tile per person.** It shows their camera; or their screen, if that is all we watch of them; or their picture.
 - **Camera and watched screen together make two tiles**, next to each other.
 - **A screen nobody here watches yet** is a LIVE badge and a Watch button on its owner's tile.
-- **Our own share** is a tile saying who watches it. Its preview is off until clicked.
+- **Our own share** is a tile saying who watches it. Its preview is off until its button is clicked.
 - **A screen in a window of its own** leaves a tile with a button to bring it back.
 - **A click makes a tile large**, and another click undoes it. The first screen we start to watch becomes large by itself.
-- A tile keeps today's marks: speaking ring, muted, deafened, muted for me, connecting or failed.
+- A tile carries the marks: speaking ring, muted, deafened, muted for me, connecting or failed.
 
 ### Where it shows
 
@@ -36,7 +36,7 @@ phone held sideways the large video fills the screen and the controls fade until
 |---|---|
 | The call's DM or group room | **Split** by default: chat on the left, call on the right |
 | The call's voice channel | **Full** by default: the call takes everything right of the room list |
-| Any other room, in the space or outside | That room alone. The video goes on in the small picture-in-picture view ([issue 51](https://github.com/kswiorek/YapYap/issues/51)); until that is built, only the call bar remains |
+| Any other room, in the space or outside | That room alone. Until issue 51 only the call bar shows the call, and a camera stops being watched |
 | A live call we are not in | A slim bar above the chat: who is there, and Join. A voice channel shows the full view with Join in place of the buttons |
 
 - **Switching:** a button changes between split and full, remembered per room. The whole-window button hides the room list
@@ -48,9 +48,9 @@ phone held sideways the large video fills the screen and the controls fade until
 
 ### The call bar
 
-`CallBar`, above the user's name, stays on every screen while in a call: the connection, the room (a click returns to it),
-hang up, mute, deafen and camera. It gains one thing: while we share our screen, a button that stops it. Otherwise a share
-could only be ended by going back to the call. On a phone it stays above the bottom navigation.
+`CallBar`, above the user's name, stays on every screen while in a call: the connection, the room (a click returns to
+it), hang up, mute, deafen and camera, and while we share our screen a button that stops it. On a phone it stays above
+the bottom navigation.
 
 ## Arranging the tiles
 
@@ -79,35 +79,23 @@ Each question is answered once. The views below differ only in which pieces they
 |---|---|---|
 | `callTiles(...)` | pure function | Who and what is shown: the call, what we watch and what is popped out become a list of `CallTile` |
 | `arrangeTiles(...)` | pure function | Where: tiles, space and the large video's shape become rectangles and a scroll direction. Plain numbers, no Compose layout |
-| `callPlacement(...)` | pure function | Split, full, one at a time, bar or picture-in-picture, from the open room, the call, the saved choice and the width |
-| `CallTileView` | composable | How one tile looks, at any size. Replaces `ParticipantTile`, `VideoTile`, `ScreenTile`, `StreamPanel` and `FocusPanel` |
-| `CallControls` | composable | The buttons, given which ones and how large. `MuteControl` and the others stay as they are |
+| `callPlacement(...)` | pure function | Split, full, the bar or nothing, from the open room, the call, the saved choice and the width |
+| `CallTileView` | composable | How one tile looks, at any size |
+| `CallControls` | composable | The buttons in a row. `CallBar` uses the same single ones (`MuteControl` and the others) |
 | `CallTray` | composable | The settings of the large video and the people |
+| `BareVideo` | composable | A video whole on black: the popped-out window, and a phone on its side |
 | `CallView` | composable | The four parts of the call view together |
 
 | View | Tiles | Arranged by | Controls | Tray |
 |---|---|---|---|---|
 | Full, split, phone | all | `arrangeTiles` | all | yes |
-| Popped-out window | one | – | – | the video's part |
-| Picture-in-picture (51) | one | – | mute, leave | – |
+| Popped-out window | `BareVideo` | – | – | the video's part |
 | Call bar | – | – | mute, deafen, camera, stop sharing | – |
 
 - **No platform code.** What a platform lacks is a missing capability, as today: `windows` null hides pop out, and
   `outputControl` null shows deafen in the bar instead. iOS gets the view with its calls.
-- **State stays in `CallController`:** the large video (`focused`) and the popped-out ones. `fullView` goes, since the whole
-  window shows the call view itself. The per-room choice and the border are saved in `UiPreferences`.
-- **Watching cameras:** `showCameras` is told by one view today. With several (call view, small view), each says what it
-  shows, and the controller watches all of these together, so moving between them does not restart a video.
-- **Size of a frame:** `VideoView` reports the shape of what it draws. The turn of issue 54 swaps it there, so the tiles
-  need not know of it.
-
-## Order of work
-
-1. `callTiles`, `arrangeTiles` and `callPlacement`, with tests for: few and many people, wide and upright videos, one or two
-   columns, scrolling, every row of "Where it shows".
-2. `CallTileView`, `CallControls`, `CallTray` and `CallView`, replacing `CallStrip` and `CallFullView`.
-3. Split and full in `MainShell`, the slim bar, the saved choices, and the stop sharing button in `CallBar`.
-4. Issue 54, then issue 51, on these pieces.
-
-Steps 2 and 3 are released together. Rules 4 and 10 of §12.4 in [`av/design.md`](../modules/av/design.md) are updated
-with them, and this text then moves to `docs/modules/gui/`.
+- **State stays in `CallController`:** the large video (`focused`) and the popped-out ones. The per-room choice and
+  the border are saved in `UiPreferences`; whether the chat shows in place of the call, and the whole window, are not.
+- **Watching cameras:** `MainShell` tells `showCameras` from the placement, not the view itself, so going between split,
+  full and the whole window does not restart a video.
+- **Size of a frame:** `VideoView` reports the shape of what it draws.

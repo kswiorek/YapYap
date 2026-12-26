@@ -178,9 +178,9 @@ A new DAG node type, `Call`, with two variants and one flag each:
   for an unknown time when none was logged. The reading is the GUI's `CallLogReader`: the core hands over the
   nodes as they are (§13 item 7).
 - The GUI renders one line per call, on its opening `Joined`: "A started a call", "…that lasted 14 minutes" once
-  it ended, or "You missed a call from A". Joins and leaves get no lines of their own; who is in a live call shows
-  in the call strip. Durations are differences of `createdAt`; skew between devices does not matter at minute
-  precision.
+  it ended, or "You missed a call from A". Joins and leaves get no lines of their own; who is in a live call shows in
+  the call view, or the bar above the chat. Durations are differences of `createdAt`; skew between devices does not
+  matter at minute precision.
 - A device switch from the single-device rule (§7.2) is an ordinary join and leave inside the call: it neither
   ends nor lengthens it.
 - **Missed call:** a call in which this account wrote no `Joined`. This is exact even on a device that was
@@ -567,7 +567,7 @@ state, ids instead of objects.
 | Voice activity with automatic or manual sensitivity                                  | `setInput(…, gate)`; `AudioLevels.selfSpeaking`; `MicTest.speaking`                                               |
 | Stream volume                                                                        | `setStreamVolume`                                                                                                 |
 | Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` on `media.open`                                                                                     |
-| Focus a stream or camera, full view, pop out to its own window                       | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
+| Focus a stream or camera, whole window, pop out to its own window                    | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
 | Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
 ### 12.2 `CallService`
@@ -701,10 +701,10 @@ public interface MicTest : AutoCloseable {
 3. **Id lifetimes.** A `LocalSourceId` lives from `open` until it is closed. A `RemoteStreamId` lives as long as one
    inbound track: a reconnect or a new track gives a new id in `current`, and the GUI's renderer, keyed by the id,
    re-attaches. Leaving removes it. Ids are never reused.
-4. **Cameras are watched while the call view is visible.** As in Discord, cameras show without asking: the GUI's
-   call view calls `watch(account, CAMERA)` for every camera while it is on screen and stops when it is not,
-   which also saves upload while the user is in the call but looking elsewhere. Screens stay an explicit "Watch
-   stream".
+4. **Cameras are watched while the call view is visible.** As in Discord, cameras show without asking: the GUI
+   calls `watch(account, CAMERA)` for every camera while its call view is on screen, split, full or over the whole
+   window, and stops when it is not, which also saves upload while the user is in the call but looking elsewhere.
+   Screens stay an explicit "Watch stream".
 5. **Speaking** is the GUI's call for others: the core reports levels, the GUI picks the threshold. Our own ring
    follows voice activity (`AudioLevels.selfSpeaking`) while the mode is voice activity, and the key while it is
    push-to-talk (its key heard anywhere on the desktop while in a call: the portal's global shortcuts on Wayland, a
@@ -742,8 +742,9 @@ public interface MicTest : AutoCloseable {
    stream is registered like a call's, so a playout switch during the test restarts playout. Unchecked: libwebrtc
    ignores the loopback interface
    by default, so a machine with no network interface up may not connect the two.
-10. **Stream viewer** is the GUI's, as Discord's: a watched stream or camera can be focused (large, the others in a
-    row below), shown over the whole window, or popped out to its own OS window with fullscreen. Watching is held by
+10. **Stream viewer** is the GUI's, as Discord's: a watched stream or camera can be focused (large, the others
+    beside or below it), the whole call view shown over the window, or a stream popped out to its own OS window with
+    fullscreen ([`gui/12-call-screen.md`](../gui/12-call-screen.md)). Watching is held by
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
     window closes when the stream ends or the call is left. Mobile has no windows and no pop-out.
 11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the

@@ -1,8 +1,16 @@
 package org.yapyap.gui.prefs
 
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.yapyap.gui.state.CallLayout
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
 import org.yapyap.media.VideoCodec
@@ -12,13 +20,6 @@ import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.protocol.MessageId
-import kotlin.math.log10
-import kotlin.math.pow
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -52,6 +53,8 @@ data class UiPreferences(
     /** The user's order of the spaces in the rail, with their folders. */
     val spaceRail: SpaceRail = SpaceRail(),
     val drafts: Map<String, String> = emptyMap(),
+    /** The rooms whose call the user shows another way than is usual for their kind. */
+    val callLayouts: Map<String, CallLayout> = emptyMap(),
     /**
      * Incoming friend requests the Pending tab has shown: account id string → epoch millis the request was sent. Only
      * accounts whose request is still incoming are kept.
@@ -130,6 +133,8 @@ data class AppearancePrefs(
     val sidebarWidth: Int = 300,
     /** Width in dp of the search, pinned and threads panels; the user drags the gutter beside them to change it. */
     val sidePanelWidth: Int = 340,
+    /** What part of the pane the call takes beside its chat; the user drags the border between them to change it. */
+    val callShare: Float = 2f / 3,
     /** Global interface scale in percent (75–200): applied via LocalDensity at the app root. */
     val uiZoom: Int = 100,
 )

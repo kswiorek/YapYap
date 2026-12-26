@@ -146,11 +146,6 @@ class CallController(
     /** The video the call view shows as its stage. */
     val focused: StateFlow<CallVideoKey?> = focusedMutable.asStateFlow()
 
-    private val fullViewMutable = MutableStateFlow<CallVideoKey?>(null)
-
-    /** The video shown over the whole window. */
-    val fullView: StateFlow<CallVideoKey?> = fullViewMutable.asStateFlow()
-
     private val poppedOutMutable = MutableStateFlow<Set<CallVideoKey>>(emptySet())
 
     /** The screens shown in their own OS windows. */
@@ -420,8 +415,11 @@ class CallController(
 
     fun stopSharing() = act { calls.unpublish(SourceKind.SCREEN) }
 
-    /** "Watch stream": [account]'s screen is sent here and shown until [stopWatchingStream]. */
-    fun watchStream(account: AccountId) = act { calls.watch(account, SourceKind.SCREEN) }
+    /** "Watch stream": [account]'s screen is sent here until [stopWatchingStream], large when no other video is. */
+    fun watchStream(account: AccountId) = act {
+        calls.watch(account, SourceKind.SCREEN)
+        if (focusedMutable.value == null) focusedMutable.value = CallVideoKey(account, SourceKind.SCREEN)
+    }
 
     fun stopWatchingStream(account: AccountId) {
         dropVideo(CallVideoKey(account, SourceKind.SCREEN))
@@ -433,21 +431,10 @@ class CallController(
         focusedMutable.value = if (focusedMutable.value == key) null else key
     }
 
-    /** Shows [key] over the whole window. */
-    fun showFull(key: CallVideoKey) {
-        fullViewMutable.value = key
-    }
-
-    /** Stops showing the video over the whole window. */
-    fun closeFull() {
-        fullViewMutable.value = null
-    }
-
-    /** Shows [key], a screen, in its own OS window, and takes it off the stage and the whole window. */
+    /** Shows [key], a screen, in its own OS window, and takes it off the stage. */
     fun popOut(key: CallVideoKey) {
         require(key.kind == SourceKind.SCREEN) { "Only a screen is popped out: ${key.kind}" }
         poppedOutMutable.value += key
-        if (fullViewMutable.value == key) fullViewMutable.value = null
         if (focusedMutable.value == key) focusedMutable.value = null
     }
 
@@ -505,15 +492,13 @@ class CallController(
         combine(calls.current, calls.calls) { call, rooms -> call to rooms }.collect { (call, rooms) ->
             val stillShown = { key: CallVideoKey -> call != null && isShown(call, rooms, key) }
             focusedMutable.value = focusedMutable.value?.takeIf(stillShown)
-            fullViewMutable.value = fullViewMutable.value?.takeIf(stillShown)
             poppedOutMutable.value = poppedOutMutable.value.filter(stillShown).toSet()
         }
     }
 
-    /** Takes [key] off the stage, the whole window and its own window, wherever it is shown. */
+    /** Takes [key] off the stage and out of its own window, wherever it is shown. */
     private fun dropVideo(key: CallVideoKey) {
         if (focusedMutable.value == key) focusedMutable.value = null
-        if (fullViewMutable.value == key) fullViewMutable.value = null
         poppedOutMutable.value -= key
     }
 

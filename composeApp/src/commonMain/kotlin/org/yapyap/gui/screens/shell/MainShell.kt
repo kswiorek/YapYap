@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
@@ -83,7 +85,9 @@ import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
-import org.yapyap.gui.state.CallVideoKey
+import org.yapyap.gui.state.CallLayout
+import org.yapyap.gui.state.CallPlacement
+import org.yapyap.gui.state.CallRoom
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.ImageSourceCache
 import org.yapyap.gui.state.LocalImageSources
@@ -103,11 +107,15 @@ import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
+import org.yapyap.gui.state.callPlacement
 import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.state.shownCameras
+import org.yapyap.gui.state.splitCallWidth
+import org.yapyap.gui.state.splitFits
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -117,11 +125,12 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_share_of
+import yapyap.composeapp.generated.resources.call_join
+import yapyap.composeapp.generated.resources.call_join_here
+import yapyap.composeapp.generated.resources.call_return
 import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.mention_unknown_room
 import yapyap.composeapp.generated.resources.room_unknown_user
@@ -130,8 +139,6 @@ import yapyap.composeapp.generated.resources.toast_onboarding_cancel_failed
 import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
 import yapyap.composeapp.generated.resources.toast_room_copied
 import yapyap.composeapp.generated.resources.update_failed
-import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.days
 
 /** How far the room list can be dragged. */
 private val ROOM_PANE_MIN = 240.dp
@@ -287,7 +294,6 @@ private fun ShellContent(
     val callVideos = remember(calls, camera) {
         CallVideos(
             calls::showVideo,
-            calls::showCameras,
             selfMirrored = camera?.mirrored ?: true,
             onSwitchCamera = if (camera?.other != null) calls::switchCamera else null,
         )
@@ -320,7 +326,6 @@ private fun ShellContent(
     val userVolumes by calls.userVolumes.collectAsState()
     val streamVolumes by calls.streamVolumes.collectAsState()
     val focused by calls.focused.collectAsState()
-    val fullView by calls.fullView.collectAsState()
     val poppedOut by calls.poppedOut.collectAsState()
     val mediaStalled by calls.mediaStalled.collectAsState()
     val windows = LocalStreamWindows.current
@@ -529,15 +534,33 @@ private fun ShellContent(
     val incomingShare by session.incomingShare.collectAsState()
     LaunchedEffect(incomingShare) { if (incomingShare != null) dialog = ShellDialog.ShareTo }
     var shareFor by remember { mutableStateOf<Pair<RoomId, IncomingShare>?>(null) }
+    // Where the call and its chat do not fit beside each other the call shows first, until the user goes to the chat.
+    var chatAsked by remember(selected, currentCall?.roomId == selected) { mutableStateOf(false) }
+    // The call view covers the whole window.
+    var wholeCall by remember(selected, currentCall?.roomId == selected) { mutableStateOf(false) }
+    // What the open room shows of its call. A room of a space holds none but its own voice channel's.
+    val callRoom = selectedItem?.takeIf { voice }?.details?.let { details ->
+        CallRoom(
+            voiceChannel = details.type == RoomType.VOICE_CHANNEL,
+            live = details.roomId in liveCalls,
+            joined = currentCall?.roomId == details.roomId,
+            chosen = prefs.callLayouts[roomKey(details.roomId)],
+            chatAsked = chatAsked,
+        )
+    }
+    // Beside a call the panel floats over the chat, never a third column. A Wide window always has room for both.
+    val panelDocked = docked &&
+            (callRoom == null || callPlacement(callRoom, Float.MAX_VALUE) !in setOf(CallPlacement.SPLIT, CallPlacement.FULL))
     // Side panel visibility: a manual toggle wins, but it resets whenever the window enters or leaves
-    // Wide (shrinking hides the panel, growing shows it docked).
+    // Wide (shrinking hides the panel, growing shows it docked), and as a call's view comes and goes.
     var rightOverride by remember { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(docked) { rightOverride = null }
+    LaunchedEffect(panelDocked) { rightOverride = null }
     // A stacked chat opens without its panel, which would cover it on a Compact window.
     LaunchedEffect(selected) { if (stacked) rightOverride = null }
-    val showRight = rightOverride ?: docked
+    val showRight = rightOverride ?: panelDocked
     var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
     var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
+    LaunchedEffect(jump) { if (jump != null) chatAsked = true }
     val closePanel = { rightOverride = false }
 
     // A header button opens its panel, or closes it when it is already the one showing.
@@ -786,6 +809,7 @@ private fun ShellContent(
                         onDeafen = calls::toggleDeafen,
                         onCamera = if (videoCalls) calls::toggleCamera else null,
                         onLeave = calls::leave,
+                        screens = if (screenShare) callScreens else null,
                         outputControl = outputControl,
                     )
                 }
@@ -875,11 +899,100 @@ private fun ShellContent(
                     modifier = panesModifier,
                 )
             }
+            val callPeople = CallPeople(
+                names = names,
+                localId = localId,
+                mutedForMe = mutedForMe,
+                volumes = userVolumes,
+                streamVolumes = streamVolumes,
+                onToggleMuted = calls::toggleUserMuted,
+                onVolume = calls::setUserVolume,
+                onStreamVolume = calls::setStreamVolume,
+            )
+            val chatWidth = when (widthClass) {
+                WidthClass.Compact -> maxWidth
+                WidthClass.Medium -> maxWidth - RAIL_WIDTH
+                WidthClass.Expanded, WidthClass.Wide -> maxWidth - RAIL_WIDTH - roomPaneWidth
+            }
+            val placement = if (callRoom == null || chatItem == null) {
+                CallPlacement.NONE
+            } else {
+                callPlacement(callRoom, chatWidth.value)
+            }
+            val callViewed = placement == CallPlacement.SPLIT || placement == CallPlacement.FULL
+            // A large video on a phone's side takes the whole window by itself.
+            val lowScreen = touchInput() && maxHeight < LOW_SCREEN && focused != null
+            val callWhole = callViewed && (wholeCall || lowScreen)
+            // Cameras are watched while a call view shows them (docs/modules/av/design.md §12.4.4), and moving that view
+            // between a pane and the whole window does not stop them.
+            val cameras = if (callViewed && videoCalls && callRoom?.joined == true) {
+                shownCameras(liveCalls[selected]?.participants.orEmpty(), localId)
+            } else {
+                emptySet()
+            }
+            LaunchedEffect(cameras) { calls.showCameras(cameras) }
+            DisposableEffect(calls) { onDispose { calls.showCameras(emptySet()) } }
+            fun callShown(item: RoomListItem) = CallShown(
+                roomId = item.details.roomId,
+                title = item.title,
+                rings = item.details.rings,
+                call = liveCalls[item.details.roomId],
+                current = currentCall,
+                speaking = speaking,
+                stalled = mediaStalled,
+                cameras = videoCalls,
+                focused = focused,
+                poppedOut = poppedOut,
+            )
+            // [onBack] returns to the room list from a stacked chat, as in the chat's own header.
+            val callView: @Composable (RoomListItem, (() -> Unit)?, Modifier) -> Unit = { item, onBack, callModifier ->
+                val roomId = item.details.roomId
+                CallView(
+                    shown = callShown(item),
+                    people = callPeople,
+                    videos = callVideos,
+                    screens = if (screenShare) callScreens else null,
+                    videoActions = CallVideoActions(
+                        onFocus = calls::toggleFocus,
+                        onPopOut = if (windows != null) calls::popOut else null,
+                        onBringBack = calls::bringBack,
+                    ),
+                    actions = CallActions(
+                        join = { calls.join(roomId) },
+                        leave = calls::leave,
+                        mute = calls::toggleMute,
+                        deafen = calls::toggleDeafen,
+                        camera = if (videoCalls) calls::toggleCamera else null,
+                    ),
+                    outputControl = outputControl,
+                    layout = CallViewLayout(
+                        onBack = when {
+                            wholeCall -> null
+                            !splitFits(chatWidth.value) -> ({ chatAsked = true })
+                            placement == CallPlacement.FULL -> onBack
+                            else -> null
+                        },
+                        onToggleSplit = if (!splitFits(chatWidth.value) || wholeCall) {
+                            null
+                        } else {
+                            {
+                                val next = if (placement == CallPlacement.SPLIT) CallLayout.FULL else CallLayout.SPLIT
+                                session.prefsController.update {
+                                    it.copy(callLayouts = it.callLayouts + (roomKey(roomId) to next))
+                                }
+                            }
+                        },
+                        split = placement == CallPlacement.SPLIT,
+                        onToggleWhole = if (compact) null else ({ wholeCall = !wholeCall }),
+                        whole = wholeCall,
+                    ),
+                    modifier = callModifier,
+                )
+            }
             // [onBack] returns to the room list from a stacked chat. The marks are the selected room's.
-            val chat: @Composable (RoomListItem, MarkController, (() -> Unit)?) -> Unit = { item, roomMarks, onBack ->
+            val chatAlone: @Composable (RoomListItem, MarkController, (() -> Unit)?) -> Unit = { item, roomMarks, onBack ->
                 val roomId = item.details.roomId
                 val roomType = item.details.type
-                val roomCall = liveCalls[roomId]
                 val callChat = !inSpace && item.details.rings
                 val blockedAccount = item.details.directAccount
                     ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT }
@@ -900,7 +1013,7 @@ private fun ShellContent(
                     onNotice = { session.showToast(it, ToastKind.Info) },
                     unread = unread.orEmpty()[roomId],
                     unreadCounted = unread != null,
-                    inView = shellWatched && !overlayOpen && fullView == null && pendingOpen == null &&
+                    inView = shellWatched && !overlayOpen && !callWhole && pendingOpen == null &&
                             !(compact && showRight),
                     loadingNewest = roomId in loadingNewest,
                     unwakeable = item.details.type == RoomType.DIRECT && item.details.directAccount in unwakeable,
@@ -924,7 +1037,7 @@ private fun ShellContent(
                     roomRefs = roomRefs,
                     newerContent = item.details.hasNewerContent,
                     trailingOverlay = {
-                        if (!docked && !compact && showRight) {
+                        if (!panelDocked && !compact && showRight) {
                             Box(
                                 Modifier.align(Alignment.TopEnd).fillMaxHeight()
                                     .padding(top = 8.dp, end = 8.dp)
@@ -951,42 +1064,30 @@ private fun ShellContent(
                     },
                     share = shareFor?.takeIf { it.first == roomId }?.second,
                     onShareTaken = { shareFor = null },
-                    callStrip = if (voice && (roomCall != null || roomType == RoomType.VOICE_CHANNEL)) {
+                    callBar = if (placement != CallPlacement.BAR) {
+                        null
+                    } else {
                         {
-                            CallStrip(
-                                roomId = roomId,
-                                call = roomCall,
-                                current = currentCall,
-                                localId = localId,
-                                names = names,
-                                speaking = speaking,
-                                mutedForMe = mutedForMe,
-                                onToggleUserMuted = calls::toggleUserMuted,
-                                volumes = userVolumes,
-                                streamVolumes = streamVolumes,
-                                onUserVolume = calls::setUserVolume,
-                                onStreamVolume = calls::setStreamVolume,
-                                videos = callVideos,
-                                cameras = videoCalls,
-                                screens = if (screenShare) callScreens else null,
-                                focused = focused,
-                                poppedOut = poppedOut,
-                                onFocus = calls::toggleFocus,
-                                onFullView = calls::showFull,
-                                onPopOut = if (windows != null) calls::popOut else null,
-                                onBringBack = calls::bringBack,
-                                onJoin = { calls.join(roomId) },
-                                onLeave = calls::leave,
-                                onMute = calls::toggleMute,
-                                onDeafen = calls::toggleDeafen,
-                                onCamera = if (videoCalls) calls::toggleCamera else null,
-                                outputControl = outputControl,
-                                mediaStalled = mediaStalled,
+                            val shown = callShown(item)
+                            val elsewhere = shown.participants.any { it.account == localId }
+                            val label = when {
+                                callRoom?.joined == true || callRoom?.voiceChannel == true -> Res.string.call_return
+                                elsewhere -> Res.string.call_join_here
+                                else -> Res.string.call_join
+                            }
+                            CallRoomBar(
+                                shown = shown,
+                                people = callPeople,
+                                actionLabel = stringResource(label),
+                                action = when {
+                                    label == Res.string.call_return -> ({ chatAsked = false })
+                                    readOnly -> null
+                                    else -> ({ calls.join(roomId) })
+                                },
                             )
                         }
-                    } else {
-                        null
                     },
+                    narrow = placement == CallPlacement.SPLIT,
                     onStartCall = if (voice && callChat && !readOnly && blockedAccount == null && currentCall?.roomId != roomId) {
                         { calls.join(roomId) }
                     } else {
@@ -998,6 +1099,41 @@ private fun ShellContent(
                     modifier = Modifier.fillMaxSize(),
                     onBack = onBack,
                 )
+                }
+            }
+            // The open room: its chat, its call, or both beside each other with a border to drag.
+            val chat: @Composable (RoomListItem, MarkController, (() -> Unit)?) -> Unit = { item, roomMarks, onBack ->
+                when (placement) {
+                    CallPlacement.NONE, CallPlacement.BAR -> chatAlone(item, roomMarks, onBack)
+                    CallPlacement.FULL -> if (!callWhole) callView(item, onBack, Modifier.fillMaxSize())
+                    CallPlacement.SPLIT -> {
+                        var dragged by remember { mutableStateOf<Dp?>(null) }
+                        val callWidth = dragged ?: splitCallWidth(chatWidth.value, prefs.appearance.callShare).dp
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(1f).fillMaxHeight()) { chatAlone(item, roomMarks, onBack) }
+                            PanelResizeHandle(
+                                onDrag = { delta ->
+                                    val share = (callWidth - delta) / chatWidth
+                                    dragged = splitCallWidth(chatWidth.value, share).dp
+                                },
+                                onDragStopped = {
+                                    dragged?.let { width ->
+                                        session.prefsController.update {
+                                            it.copy(appearance = it.appearance.copy(callShare = width / chatWidth))
+                                        }
+                                    }
+                                    dragged = null
+                                },
+                            )
+                            Box(Modifier.width(callWidth).fillMaxHeight()) {
+                                if (!callWhole) callView(item, onBack, Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                }
+                // Composed after the shell's: from a call that covers its chat, back goes to the chat first.
+                BackPressHandler(enabled = placement == CallPlacement.FULL && !splitFits(chatWidth.value)) {
+                    chatAsked = true
                 }
             }
             Column(Modifier.fillMaxSize()) {
@@ -1136,7 +1272,7 @@ private fun ShellContent(
                                         chat(chatItem, marks, null)
                                     }
                                 }
-                                if (showRight && docked && chatItem != null) {
+                                if (showRight && panelDocked && chatItem != null) {
                                     SidePanelDock(
                                         width = sidePanelWidth.takeIf { panel != SidePanelKind.Members },
                                         maxWidth = dockedPanelMax,
@@ -1171,6 +1307,22 @@ private fun ShellContent(
             }
             if (compact && chatItem != null && showRight && panel == SidePanelKind.Members) {
                 YapBottomSheet(onDismiss = closePanel) { rightPanel(chatItem.details, Modifier.fillMaxWidth()) }
+            }
+            if (callWhole && chatItem != null) {
+                BackPressHandler { if (wholeCall) wholeCall = false else focused?.let(calls::toggleFocus) }
+                callView(chatItem, null, Modifier.fillMaxSize().swallowTaps())
+            }
+            windows?.let { streams ->
+                PoppedOutStreams(
+                    windows = streams,
+                    keys = poppedOut,
+                    appearance = prefs.appearance,
+                    current = currentCall,
+                    people = callPeople,
+                    screens = callScreens,
+                    show = callVideos.show,
+                    onBringBack = calls::bringBack,
+                )
             }
         }
         if (drawerOpen) {
@@ -1219,66 +1371,6 @@ private fun ShellContent(
                 onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 onDismiss = { showInvite = false },
                 onCopied = { session.showToast(inviteCopiedMsg, ToastKind.Success) },
-            )
-        }
-        // The full view of a stream: over the window, or in its own OS window (where [overlay] is false).
-        @Composable
-        fun StreamFullView(
-            key: CallVideoKey,
-            overlay: Boolean,
-            fullscreen: Boolean,
-            onToggleFullscreen: (() -> Unit)?,
-            onPopOut: (() -> Unit)?,
-            onClose: () -> Unit,
-        ) {
-            val name = names[key.account] ?: unknownUser
-            val isScreen = key.kind == SourceKind.SCREEN
-            val stopWatching: () -> Unit = { calls.stopWatchingStream(key.account) }
-            CallFullView(
-                key = key,
-                title = if (isScreen) stringResource(Res.string.call_share_of, name) else name,
-                video = videoFor(key, currentCall, localId),
-                show = callVideos.show,
-                mirrored = key.account == localId && callVideos.selfMirrored,
-                streamVolume = if (isScreen) streamVolumes[key.account] ?: 1.0 else null,
-                onStreamVolume = { calls.setStreamVolume(key.account, it) },
-                onStopWatching = if (isScreen) stopWatching else null,
-                onPopOut = onPopOut,
-                onClose = onClose,
-                fullscreen = fullscreen,
-                onToggleFullscreen = onToggleFullscreen,
-                overlay = overlay,
-            )
-        }
-        fullView?.let { key ->
-            // Composed after the shell's handler, so back closes the view and not the chat beneath it.
-            BackPressHandler(onBack = calls::closeFull)
-            StreamFullView(
-                key = key,
-                overlay = true,
-                fullscreen = false,
-                onToggleFullscreen = null,
-                onPopOut = if (windows != null) ({ calls.popOut(key) }) else null,
-                onClose = calls::closeFull,
-            )
-        }
-        windows?.let { streams ->
-            PoppedOutStreams(
-                windows = streams,
-                keys = poppedOut,
-                appearance = prefs.appearance,
-                title = { key -> stringResource(Res.string.call_share_of, names[key.account] ?: unknownUser) },
-                onBringBack = calls::bringBack,
-                fullView = { key, fullscreen, toggle, close ->
-                    StreamFullView(
-                        key = key,
-                        overlay = false,
-                        fullscreen = fullscreen,
-                        onToggleFullscreen = toggle,
-                        onPopOut = null,
-                        onClose = close,
-                    )
-                },
             )
         }
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.

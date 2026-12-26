@@ -38,6 +38,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.PeerConnectionState
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_connected
@@ -61,6 +62,8 @@ fun CallBar(
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
     onLeave: () -> Unit,
+    /** Shows a button to stop our share while there is one; null without screen sharing. */
+    screens: CallScreens?,
     /** Null hides the phone's output control ([AudioOutputControl]); the desktop picks its speaker in settings. */
     outputControl: (@Composable (Dp) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -107,6 +110,9 @@ fun CallBar(
             DeafenControl(call.self, onDeafen, size = controlSize)
             onCamera?.let { CameraControl(call.self, it, size = controlSize) }
             outputControl?.invoke(controlSize)
+            screens?.takeIf { SourceKind.SCREEN in call.self.published }?.let {
+                ShareControl(call.self, it, size = controlSize)
+            }
         }
     }
 }

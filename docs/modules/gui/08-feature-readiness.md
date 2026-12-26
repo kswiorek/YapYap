@@ -98,7 +98,7 @@ too: it has no calls yet.
 | Servers / guilds | **READY** | Spaces, with folders in the rail | — | `SpacePane`, `runtime.spaces` |
 | Categories | **READY** | Room categories in a space, reordered by dragging | — | `SpaceRoomTree` |
 | Channel topics                     | **STUB**           | Header shows the last-message preview instead                                                                     | Topic slot, editable later                       | Header subtitle                           |
-| Voice channels | **READY** | The call strip shows who is there; joining carries audio, on Android too | — | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
+| Voice channels | **READY** | The call view shows who is there; joining carries audio, on Android too | — | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
 | Stage channels                     | **STUB**           | Same as voice with a stage icon                                                                                   | W29 stage variant                                | `RoomType`                                |
 | Forum / announcement channels      | **STUB**           | Render with their icon in the list; opening behaves like a text room + `Soon`                                     | Placeholder layout inside the room               | `RoomType`                                |
 | Video / screen share               | **READY** (desktop, Android) | Camera tiles and screen share, with desktop sound on the desktop, behind `video`/`screenShare`; a phone changes between its front and back camera on its own tile. Off on iOS, which shows no camera, share or video settings and watch no camera | —                                                | `Media.showVideo`                         |

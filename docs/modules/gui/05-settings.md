@@ -222,10 +222,10 @@ the portal's global shortcuts, where the desktop holds the key (ours is its sugg
 dialog on the first call, and Change… opens its settings); elsewhere through a global keyboard hook (JNativeHook;
 macOS asks for the Accessibility permission). The hook is in only while in a call with push-to-talk on. Where neither
 works it hears the key in this window only (the key is not consumed; leaving the window releases it). Per-user mute
-lives on the call strip (right-click a participant), saved
+lives on a person's tile (right-click) and in the call's tray, saved
 as `VoicePrefs.mutedUsers`. The camera button in a call opens the saved camera (or the first connected one) at
-the saved quality and publishes it; the call view watches the cameras it shows, everyone becomes a 16:9 tile
-once anyone has a camera on, and our own camera shows mirrored.
+the saved quality and publishes it; the call view watches the cameras it shows
+([`12-call-screen.md`](12-call-screen.md)), and our own camera shows mirrored.
 
 ### 3.5 Keybinds
 
