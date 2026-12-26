@@ -1,5 +1,6 @@
 package org.yapyap.routing.outbound
 
+import app.cash.sqldelight.db.QueryResult
 import kotlinx.coroutines.test.runTest
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.MessageId
@@ -48,6 +49,28 @@ class OutboxSchedulingJvmTest {
         content = ByteArray(0),
         signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
     )
+
+    /** Read from the rows, those columns lie behind each packet's bytes: every pass would load the whole queue. */
+    @Test
+    fun duePass_readsOnlyTheIndex() {
+        connection = openMemoryDatabase()
+        val columns = "packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class"
+        val due = "SELECT $columns FROM outbox INDEXED BY outbox_due_idx WHERE next_retry_at <= 5"
+        val queries = listOf(
+            "$due AND (tag_kind IS NULL OR tag_kind NOT IN (3)) ORDER BY next_retry_at ASC, packet_id ASC LIMIT 9",
+            "$due AND tag_kind IN (3) ORDER BY next_retry_at ASC, packet_id ASC LIMIT 9",
+            "SELECT next_retry_at FROM outbox ORDER BY next_retry_at ASC LIMIT 1",
+        )
+        for (query in queries) {
+            val plan = connection!!.driver.executeQuery(null, "EXPLAIN QUERY PLAN $query", { cursor ->
+                val steps = mutableListOf<String?>()
+                while (cursor.next().value) steps += cursor.getString(3)
+                QueryResult.Value(steps.toList())
+            }, 0).value
+            val reads = plan.filterNotNull().filter { "outbox" in it }
+            assertTrue(reads.isNotEmpty() && reads.all { "COVERING INDEX outbox_due_idx" in it }, "$query: $plan")
+        }
+    }
 
     @Test
     fun fairDue_busyTargetHidden() = runTest {
