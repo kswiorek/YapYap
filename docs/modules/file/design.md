@@ -1785,7 +1785,7 @@ Also deferred:
   original is untouched.
 - **Cancel.** A receive in progress goes DECLINED and a late relay copy is refused.
 - **Attachments codec.** Round trip with 0, 1 and a list larger than the old 16; a count whose minimum encoded size
-  exceeds the remaining frame is rejected before allocation; a version-2 payload is rejected.
+  exceeds the remaining frame is rejected before allocation; an unknown payload type is rejected.
 - **Send reports.** Partial success appends only prepared files and reports `Sent(messageId)` with every file; all
   refused appends nothing (even with text) and reports `Failed(null)`; a send-level failure reports `Failed(refusal)`
   and releases the copies. Reports persist until `acknowledgeSend`, which cancels a still-preparing send; concurrent

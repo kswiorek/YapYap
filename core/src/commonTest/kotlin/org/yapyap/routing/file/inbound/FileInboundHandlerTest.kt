@@ -3,6 +3,9 @@ package org.yapyap.routing.file.inbound
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import org.yapyap.crypto.e2ee.CryptoSessionException
+import org.yapyap.protection.ProtectionException
+import org.yapyap.protection.envelope.FileProtection
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MIN_FILE_CHUNK_SIZE_BYTES
@@ -25,6 +28,7 @@ import org.yapyap.routing.file.fileInboundHarness
 import org.yapyap.routing.file.port.FileIngestResult
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
+import org.yapyap.routing.router.FakeFileProtection
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 import org.yapyap.routing.router.RouterConfig
@@ -60,8 +64,10 @@ class FileInboundHandlerTest {
     private fun harness(
         ports: ScriptedFilePorts = ScriptedFilePorts(),
         plaintext: ScriptedPlaintext? = null,
+        fileProtection: FileProtection = FakeFileProtection(),
     ) = fileInboundHarness(
         ports = ports,
+        fileProtection = fileProtection,
         plaintext = plaintext ?: ScriptedPlaintext(describeImpl = { id ->
             if (id == fileId) {
                 org.yapyap.protocol.envelopes.FileManifest(
@@ -116,12 +122,14 @@ class FileInboundHandlerTest {
         shape: TransferShape = TransferShape(chunkSize, 0, fileTotal),
         sealKey: SealKey = SealKey(ByteArray(32) { it.toByte() }),
         totalBytes: Long = fileTotal,
+        source: PeerId = h.remoteId,
     ): BinaryEnvelope {
         val sealBytes = h.fileProtection.seal(seal(totalBytes, sealKey), h.localId)
         return envelope(
             h,
             FileHeader.Offer(transferId, origin = h.remoteId, finalTarget = h.localId, shape = shape),
             sealBytes,
+            source = source,
         )
     }
 
@@ -559,5 +567,59 @@ class FileInboundHandlerTest {
         val rejected = assertIs<InboundHandleResult.Rejected>(result)
         assertEquals(PacketNackReason.DECLINED, rejected.reason)
         assertTrue(h.sealStore.byFile(fileId).isEmpty(), "nothing held: no serve seal")
+    }
+
+    @Test
+    fun offer_sealOpenedBeforeACrash_isRefused_andAFreshSealIsAccepted() = runTest {
+        val h = harness(fileProtection = OpensOnceFileProtection())
+        val transferId = TransferId(Uuid.random())
+        val offer = offerEnvelope(h, transferId)
+        // Opened, and the device stopped before its row was written.
+        h.fileProtection.openSeal(offer.content, h.remoteId)
+
+        val rejected = assertIs<InboundHandleResult.Rejected>(h.handler.handle(offer))
+        assertEquals(PacketNackReason.PERMANENT_PROTECTION_FAILED, rejected.reason)
+        assertNull(h.incomingStore.findTransfer(transferId))
+
+        val served = TransferId(Uuid.random())
+        val freshKey = SealKey(ByteArray(32) { 9 })
+        assertIs<InboundHandleResult.Success>(h.handler.handle(offerEnvelope(h, served, sealKey = freshKey)))
+        assertNotNull(h.incomingStore.findTransfer(served))
+    }
+
+    @Test
+    fun relayRemainder_afterADirectPrefix_isPlacedWithoutOpeningTheSealAgain() = runTest {
+        val total = 3L * chunkSize
+        val h = harness(fileProtection = OpensOnceFileProtection())
+        val whole = TransferShape(chunkSize, 0, total)
+        val direct = TransferId(Uuid.random())
+        assertIs<InboundHandleResult.Success>(
+            h.handler.handle(offerEnvelope(h, direct, shape = whole, totalBytes = total)),
+        )
+        assertIs<InboundHandleResult.Success>(h.handler.handle(chunkEnvelope(h, direct, 0, shape = whole)))
+
+        // The link broke: a relay brings the rest under the same seal, numbered from its own start.
+        val relay = PeerId("fi-relay-device-cccccccccccccccccccccccccccccccccccccccccccccccc")
+        val rest = TransferShape(chunkSize, chunkSize.toLong(), total)
+        val forward = TransferId(Uuid.random())
+        val offer = offerEnvelope(h, forward, shape = rest, totalBytes = total, source = relay)
+        assertIs<InboundHandleResult.Success>(h.handler.handle(offer))
+        for (index in 0..1) {
+            val chunk = chunkEnvelope(h, forward, index, shape = rest, source = relay)
+            assertIs<InboundHandleResult.Success>(h.handler.handle(chunk))
+        }
+        assertEquals(listOf(0L, 1L * chunkSize, 2L * chunkSize), h.ports.ingests.map { it.second })
+    }
+
+    /** Opens each seal once, as the ratchet does. */
+    private class OpensOnceFileProtection(
+        private val delegate: FileProtection = FakeFileProtection(),
+    ) : FileProtection by delegate {
+        private val opened = mutableSetOf<List<Byte>>()
+
+        override suspend fun openSeal(content: ByteArray, origin: PeerId): FileSeal {
+            if (!opened.add(content.toList())) throw ProtectionException.Duplicate(CryptoSessionException.Replay(0))
+            return delegate.openSeal(content, origin)
+        }
     }
 }

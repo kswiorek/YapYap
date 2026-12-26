@@ -563,4 +563,34 @@ class FileRelayTest {
         assertIs<InboundHandleResult.Success>(h.handler.handle(cancel))
         assertNull(h.incoming.relayHop(transferId))
     }
+
+    @Test
+    fun depositPassedOnByAnotherDevice_isDeclinedWithoutStoring() = runTest {
+        val h = harness()
+        val transferId = TransferId(Uuid.random())
+        // The seal's origin is a known device, but the deposit comes from someone else.
+        val result = h.handler.handle(h.depositOffer(transferId, origin = authorId, source = strangerId))
+        val rejected = assertIs<InboundHandleResult.Rejected>(result, "only the origin may deposit")
+        assertEquals(PacketNackReason.DECLINED, rejected.reason)
+        assertNull(h.incoming.relayHop(transferId), "a declined admission stores nothing")
+    }
+
+    @Test
+    fun relayRestartsBeforeTheForward_sweepStartsIt() = runTest {
+        val h = harness()
+        val transferId = TransferId(Uuid.random())
+        assertIs<InboundHandleResult.Success>(h.handler.handle(h.depositOffer(transferId)))
+        for (i in 0..1) assertIs<InboundHandleResult.Success>(h.handler.handle(h.depositChunk(transferId, i)))
+        // The last chunk is stored, and the relay stops before it starts the forward.
+        h.incoming.storeRelayChunk(transferId, 2, h.depositChunk(transferId, 2).content, now)
+        assertEquals(true, h.incoming.relayHop(transferId)?.isWhole)
+        assertTrue(h.transfers.bySourceTransfer(transferId).isEmpty(), "no forward before the restart")
+
+        h.engine.runIn(backgroundScope)
+        h.forwards.runIn(backgroundScope)
+        withTimeout(5.seconds) {
+            while (h.transfers.bySourceTransfer(transferId).isEmpty()) delay(10.milliseconds)
+        }
+        assertEquals(targetId, h.transfers.bySourceTransfer(transferId).single().peer)
+    }
 }
