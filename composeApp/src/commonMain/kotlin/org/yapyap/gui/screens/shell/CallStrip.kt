@@ -348,9 +348,11 @@ fun CallStrip(
             }
         }
         CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere && !mediaStalled }, mediaStalled)
+        // A phone's width barely holds them all at a finger's size, so there they share what is left between them.
+        val compact = LocalWidthClass.current == WidthClass.Compact
         Row(
-            Modifier.padding(top = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.padding(top = 14.dp).then(if (compact) Modifier.fillMaxWidth() else Modifier),
+            horizontalArrangement = if (compact) Arrangement.SpaceEvenly else Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (inThisCall) {
