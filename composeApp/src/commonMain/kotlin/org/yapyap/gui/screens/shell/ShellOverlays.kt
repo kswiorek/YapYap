@@ -24,6 +24,7 @@ import org.yapyap.gui.state.pickerDefaults
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.state.SpaceRoomTree
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -56,6 +57,8 @@ sealed interface ShellDialog {
     data class SpaceProfile(val spaceId: SpaceId) : ShellDialog
     data class InviteToSpace(val spaceId: SpaceId) : ShellDialog
     data class LeaveSpace(val spaceId: SpaceId) : ShellDialog
+    data class MoveToCategory(val spaceId: SpaceId, val roomId: RoomId) : ShellDialog
+    data class RenameCategory(val spaceId: SpaceId, val category: String) : ShellDialog
     data object QuickSwitcher : ShellDialog
 
     /** What to share in the call this device is in; closes when the call ends. */
@@ -221,6 +224,38 @@ fun ShellOverlays(
                     accountNames = accountNames,
                     onDismiss = close,
                     onLeave = { successor -> spacesController.leaveSpace(dialog.spaceId, successor, onLeft = close) },
+                )
+            }
+        }
+
+        is ShellDialog.MoveToCategory -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                val tree = remember(space) { SpaceRoomTree.of(space) }
+                MoveToCategoryDialog(
+                    categories = tree.categoryNames,
+                    current = tree.categoryOf(dialog.roomId),
+                    busy = busy,
+                    onDismiss = close,
+                    onMove = { spacesController.moveRoomToCategory(space, dialog.roomId, it, onDone = close) },
+                )
+            }
+        }
+
+        is ShellDialog.RenameCategory -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                RenameCategoryDialog(
+                    current = dialog.category,
+                    busy = busy,
+                    onDismiss = close,
+                    onRename = { spacesController.renameCategory(space, dialog.category, it, onDone = close) },
                 )
             }
         }

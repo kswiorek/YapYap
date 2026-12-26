@@ -815,12 +815,8 @@ private fun ShellContent(
                             onPlaceRoom = { roomId, slot, onSettled ->
                                 spacesController.placeRoom(openSpace, roomId, slot, onSettled)
                             },
-                            onMoveToCategory = { roomId, category, onDone ->
-                                spacesController.moveRoomToCategory(openSpace, roomId, category, onDone)
-                            },
-                            onRenameCategory = { from, to, onDone ->
-                                spacesController.renameCategory(openSpace, from, to, onDone)
-                            },
+                            onMoveToCategory = { dialog = ShellDialog.MoveToCategory(openSpace.details.spaceId, it) },
+                            onRenameCategory = { dialog = ShellDialog.RenameCategory(openSpace.details.spaceId, it) },
                             onSetArchived = { roomId, archived ->
                                 spacesController.setRoomArchived(openSpace.details.spaceId, roomId, archived)
                             },
