@@ -56,7 +56,7 @@ Components read individual fields; only the settings screens write.
 | Voice & Video                                                  | **ready (audio)**                                   | Voice & Video (§3.4a): devices, processing, push-to-talk, mic test, camera and its preview.    |
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
-| Windows / Linux Settings                                       | **ready** (desktop)                                 | This computer (§3.2a): keep running in the tray.                                                           |
+| Windows / Linux Settings                                       | **ready** (desktop)                                 | This computer (§3.2a): keep running in the tray, start with the computer.                                  |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
@@ -136,8 +136,20 @@ How the app runs outside its window; shown where there is a `DesktopIntegration`
 | Row                      | Control | Default |
 |--------------------------|---------|---------|
 | Keep running in the tray | switch  | on      |
+| Start with the computer  | switch  | off     |
 
-Where the desktop shows no tray icons the switch is off and disabled, and its text says that closing quits
+*Start with the computer* is no preference of ours: the switch shows and changes the system's own list (`Autostart`,
+`SystemAutostart`), so a change in the system's settings shows here. It starts the installed app with `--hidden`; it is
+left out where there is nothing to start again (`gradlew run`, a start with `--data-dir`, a macOS app still on its disk
+image).
+
+| System  | The entry                                                                                              |
+|---------|--------------------------------------------------------------------------------------------------------|
+| Linux   | `~/.config/autostart/yapyap-YapYap.desktop`; `Hidden` or GNOME's own key in it switches it off           |
+| Windows | `YapYap` in the user's `Run` key; Task Manager's Startup page switches it off under `StartupApproved`    |
+| macOS   | the launch agent `~/Library/LaunchAgents/org.yapyap.YapYap.plist`, which opens the app through Launch Services. macOS tells no app when the user switches it off under Login Items, so the switch stays on then. |
+
+Where the desktop shows no tray icons *Keep running in the tray* is off and disabled, and its text says that closing quits
 ([`10-windows.md`](10-windows.md) §0.1).
 
 ### 3.3 Chat

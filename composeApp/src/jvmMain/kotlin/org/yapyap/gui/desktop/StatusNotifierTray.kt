@@ -124,10 +124,10 @@ abstract class ReadOnlyProperties(private val propertiesOf: String) : Properties
     protected abstract val values: Map<String, Variant<*>>
 
     @Suppress("UNCHECKED_CAST")
-    override fun <A : Any?> Get(interfaceName: String, propertyName: String): A =
+    override fun <A> Get(interfaceName: String, propertyName: String): A =
         requireNotNull(values[propertyName].takeIf { interfaceName == propertiesOf }) { "No property $propertyName" } as A
 
-    override fun <A : Any?> Set(interfaceName: String, propertyName: String, value: A) =
+    override fun <A> Set(interfaceName: String, propertyName: String, value: A) =
         throw IllegalArgumentException("Property $propertyName is read-only")
 
     override fun GetAll(interfaceName: String): Map<String, Variant<*>> =

@@ -54,6 +54,7 @@ import org.yapyap.gui.components.YapMark
 import org.yapyap.gui.desktop.DesktopShell
 import org.yapyap.gui.desktop.DesktopWindow
 import org.yapyap.gui.desktop.SingleInstance
+import org.yapyap.gui.desktop.SystemAutostart
 import org.yapyap.gui.desktop.desktopTray
 import org.yapyap.gui.media.JvmStreamWindows
 import org.yapyap.gui.media.LocalStreamWindows
@@ -172,7 +173,13 @@ fun main(args: Array<String>) {
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )
-    val shell = DesktopShell(session, if (cli.standalone) null else desktopTray()) { quit(session, instance) }
+    val shell = DesktopShell(
+        session = session,
+        tray = if (cli.standalone) null else desktopTray(),
+        // The system starts the app on its usual data directory only.
+        autostart = if (cli.dataDir == null) SystemAutostart.ofThisProcess() else null,
+        onQuit = { quit(session, instance) },
+    )
     stopWithTheSystem(session)
     installMacHandlers(shell)
     instance?.listen(shell::open)

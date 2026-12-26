@@ -535,7 +535,7 @@ Working:
   Main / Message requests / Blocked from the room details' content flags and the relations. The self room (§10 there)
   is future work.
 - Compose desktop GUI. Closing its window keeps the node running in the tray, on Linux, Windows and macOS
-  ([`gui/10-windows.md`](modules/gui/10-windows.md) §0.1).
+  ([`gui/10-windows.md`](modules/gui/10-windows.md) §0.1), and it can start there with the computer.
 
 Not done yet. What to build next is in the [GitHub issues](https://github.com/kswiorek/YapYap/issues), labelled `greenfield` (needs a design
 first) or `brownfield` (fits what exists); this list is the state of what is partly built:

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.platform.Autostart
 import org.yapyap.gui.platform.DesktopIntegration
 import org.yapyap.gui.session.YapSession
 import yapyap.composeapp.generated.resources.Res
@@ -37,6 +38,7 @@ interface DesktopWindow {
 class DesktopShell(
     private val session: YapSession,
     private val tray: DesktopTray?,
+    override val autostart: Autostart?,
     private val onQuit: () -> Unit,
 ) : DesktopIntegration {
     override val trayAvailable: StateFlow<Boolean> = tray?.available ?: MutableStateFlow(false).asStateFlow()
