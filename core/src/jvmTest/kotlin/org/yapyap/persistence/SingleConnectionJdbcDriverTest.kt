@@ -1,12 +1,15 @@
 package org.yapyap.persistence
 
 import app.cash.sqldelight.Query
+import app.cash.sqldelight.TransacterImpl
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.testfixtures.TempDirs
 import java.nio.file.Path
+import java.sql.SQLException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -48,7 +51,7 @@ class SingleConnectionJdbcDriverTest {
             repeat(5) {
                 val got = driver.executeQuery(null, "SELECT v FROM t WHERE id='a'", { cursor ->
                     cursor.next().value
-                    app.cash.sqldelight.db.QueryResult.Value(cursor.getBytes(0))
+                    QueryResult.Value(cursor.getBytes(0))
                 }, 0).value
                 assertContentEquals(payload, got)
             }
@@ -82,6 +85,38 @@ class SingleConnectionJdbcDriverTest {
             }
             assertNotNull(db.identityQueries.selectAccountById(AccountId("a")).executeAsOneOrNull())
             assertNull(db.identityQueries.selectAccountById(AccountId("b")).executeAsOneOrNull())
+        } finally {
+            driver.close()
+        }
+    }
+
+    @Test
+    fun transaction_whoseCommitFails_leavesTheDriverUsable() {
+        val driver = open()
+        try {
+            val transacter = object : TransacterImpl(driver) {}
+            driver.execute(null, "CREATE TABLE parent(id INTEGER PRIMARY KEY)", 0)
+            driver.execute(
+                null,
+                "CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)",
+                0,
+            )
+            // The deferred key is only checked by the commit, which fails as one on a full disk does.
+            repeat(2) {
+                assertFailsWith<SQLException> {
+                    transacter.transaction { driver.execute(null, "INSERT INTO child VALUES(7)", 0) }
+                }
+            }
+            transacter.transaction { driver.execute(null, "INSERT INTO parent VALUES(1)", 0) }
+            transacter.transaction { driver.execute(null, "INSERT INTO child VALUES(1)", 0) }
+
+            fun count(table: String): Long? = driver.executeQuery(null, "SELECT COUNT(*) FROM $table", { cursor ->
+                cursor.next().value
+                QueryResult.Value(cursor.getLong(0))
+            }, 0).value
+            assertEquals(1, count("parent"))
+            assertEquals(1, count("child"), "nothing of the failed transactions is kept")
+            assertTrue(driver.getConnection().autoCommit)
         } finally {
             driver.close()
         }

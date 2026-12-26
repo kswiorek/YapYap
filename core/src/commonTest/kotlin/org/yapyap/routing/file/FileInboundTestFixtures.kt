@@ -3,6 +3,7 @@ package org.yapyap.routing.file
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import org.yapyap.protection.envelope.FileProtection
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
@@ -31,6 +32,7 @@ import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.router.FakeFilePorts
+import org.yapyap.routing.router.FakeFileProtection
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.InMemoryFileIncomingStore
 import org.yapyap.routing.router.InMemoryFilePullAttemptStore
@@ -144,6 +146,7 @@ internal fun fileInboundHarness(
     plaintext: ScriptedPlaintext = ScriptedPlaintext(),
     now: Long = 10_000L,
     chunkSize: Int = 220 * 1024,
+    fileProtection: FileProtection = FakeFileProtection(),
 ): FileInboundHarness {
     val clock = FakeClock(epochSeconds(now))
     val routerConfig = RouterConfig()
@@ -165,7 +168,7 @@ internal fun fileInboundHarness(
         webRtc = webRtc,
         clock = clock,
         routerConfig = routerConfig,
-        protections = passthroughProtections(),
+        protections = passthroughProtections(file = fileProtection),
         fileChunkSize = chunkSize,
     )
     ctx.torPeers.bind(remoteId, TorEndpoint("${remoteId.id}.onion", 80))

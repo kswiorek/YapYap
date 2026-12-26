@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
@@ -23,6 +24,7 @@ import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.UserTraffic
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
 
@@ -179,16 +181,23 @@ internal class LargeFileHolder(
         } == true
     }
 
+    /** A send fails when the requester's link is gone, an ordinary end: it asks again once it is back. */
     private suspend fun sendData(session: HolderSession, bytes: ByteArray, fileId: FileId): Boolean =
-        guarded(
-            LogComponent.FILE,
-            LogEvent.LARGE_FILE_FAILED,
-            "Failed to send a large-file DATA frame; ending the serve",
-            mapOf("fileId" to fileId),
-        ) {
+        try {
             transport.sendFileFrame(session.channel, LargeFileFrame.Data(bytes).encode())
             userTraffic.mark()
-        } != null
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.FILE,
+                event = LogEvent.LARGE_FILE_FAILED,
+                message = "Could not send a large-file DATA frame; ending the serve",
+                fields = mapOf("fileId" to fileId, "error" to e.toString()),
+            )
+            false
+        }
 
     /**
      * Every byte is sent: the requester closes on READY, and the holder parks until then. A

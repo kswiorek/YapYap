@@ -118,16 +118,16 @@ WHERE target_device_id = ?;
 -- message queued behind a full chunk window goes out first. Each class is
 -- oldest-first and bounded; claimed rows load their envelopes one by one. Targets at their
 -- per-target in-flight cap are hidden via :busyTargets (empty passes a sentinel that matches
--- nothing, since SQLite rejects IN ()).
+-- nothing, since SQLite rejects IN ()). The index is named because SQLite would pick the tag's, and read the rows.
 getDueIdsNonFile:
-SELECT packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class FROM outbox
+SELECT packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class FROM outbox INDEXED BY outbox_due_idx
 WHERE next_retry_at <= :now AND (tag_kind IS NULL OR tag_kind NOT IN :fileKinds)
   AND target_device_id NOT IN :busyTargets
 ORDER BY next_retry_at ASC, packet_id ASC
 LIMIT :limit;
 
 getDueIdsFile:
-SELECT packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class FROM outbox
+SELECT packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class FROM outbox INDEXED BY outbox_due_idx
 WHERE next_retry_at <= :now AND tag_kind IN :fileKinds
   AND target_device_id NOT IN :busyTargets
 ORDER BY next_retry_at ASC, packet_id ASC
@@ -189,3 +189,6 @@ CREATE INDEX outbox_message_idx ON outbox(packet_id);
 CREATE INDEX outbox_target_device_idx ON outbox(target_device_id);
 CREATE INDEX outbox_relay_lru_idx ON outbox(is_relay, expires_at);
 CREATE INDEX outbox_tag_idx ON outbox(tag_kind, tag_id);
+-- Covers the due pass and the next wake-up time. These columns are stored behind envelope_blob, so reading them from the
+-- rows themselves would read every queued packet, 250 KB for a file chunk.
+CREATE INDEX outbox_due_idx ON outbox(next_retry_at, packet_id, target_device_id, retry_count, tag_kind, tag_id, retry_class);

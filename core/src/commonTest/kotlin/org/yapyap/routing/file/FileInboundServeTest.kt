@@ -10,6 +10,7 @@ import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.router.InboundHandleResult
+import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.store.FileSealKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +35,7 @@ class FileInboundServeTest {
     private fun harness(
         serveAllowed: Boolean = true,
         held: Boolean = true,
+        totalBytes: Long = this.totalBytes,
     ): FileInboundHarness {
         val ports = ScriptedFilePorts(
             serveAllowed = serveAllowed,
@@ -127,6 +129,17 @@ class FileInboundServeTest {
 
         assertEquals(InboundHandleResult.Rejected(PacketNackReason.DECLINED), result)
         assertTrue(h.sealStore.byFile(fileId).isEmpty(), "nothing held: no serve started")
+        assertTrue(h.outbox.enqueued.isEmpty())
+    }
+
+    @Test
+    fun requestForALargeFile_isDeclinedAtOnce() = runTest {
+        val h = harness(totalBytes = RouterConfig().smallFileMaxBytes + 1)
+
+        val result = h.handler.handle(requestEnvelope(h))
+
+        assertEquals(InboundHandleResult.Rejected(PacketNackReason.DECLINED), result)
+        assertTrue(h.sealStore.byFile(fileId).isEmpty(), "large files are only pulled")
         assertTrue(h.outbox.enqueued.isEmpty())
     }
 }
