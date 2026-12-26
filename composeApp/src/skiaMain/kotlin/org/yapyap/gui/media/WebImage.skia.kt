@@ -12,12 +12,11 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.BufferedSource
 import org.yapyap.gui.session.runGuarded
-import java.io.RandomAccessFile
-import java.nio.file.Files
-import java.nio.file.Paths
 
 /**
  * Coil draws the first frame only here. Once it has the image in its disk cache, the cached bytes'
@@ -37,7 +36,7 @@ actual fun WebImage(
     var animated by remember(url) { mutableStateOf(false) }
     val reserved = modifier.reserveImageBox(decodedImageSize(url))
     if (animated) {
-        SkiaAnimation(url, { readCached(loader, url) }, contentDescription, contentScale, onError, reserved)
+        SkiaAnimation(url, { readCached(loader, url) { it.readByteArray() } }, contentDescription, contentScale, onError, reserved)
         return
     }
     AsyncImage(
@@ -64,13 +63,13 @@ actual fun WebImage(
 }
 
 private fun cachedMayAnimate(loader: ImageLoader, url: String): Boolean =
-    loader.diskCache?.openSnapshot(url)?.use { snapshot ->
-        RandomAccessFile(snapshot.data.toFile(), "r").use { file ->
-            val header = ByteArray(minOf(file.length(), ANIMATED_SIGNATURE_BYTES.toLong()).toInt())
-            file.readFully(header)
-            isAnimatedSignature(header)
-        }
+    readCached(loader, url) { image ->
+        image.request(ANIMATED_SIGNATURE_BYTES.toLong())
+        isAnimatedSignature(image.readByteArray(minOf(image.buffer.size, ANIMATED_SIGNATURE_BYTES.toLong())))
     } ?: false
 
-private fun readCached(loader: ImageLoader, url: String): ByteArray? =
-    loader.diskCache?.openSnapshot(url)?.use { Files.readAllBytes(Paths.get(it.data.toString())) }
+/** What [read] makes of the bytes of [url] in the disk cache, or null when they are not there. */
+private fun <T> readCached(loader: ImageLoader, url: String, read: (BufferedSource) -> T): T? =
+    loader.diskCache?.let { cache ->
+        cache.openSnapshot(url)?.use { snapshot -> cache.fileSystem.read(snapshot.data) { read(this) } }
+    }
