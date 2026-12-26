@@ -1194,7 +1194,7 @@ that a provider declined or didn't take it, and `PUSH_TARGET_PUBLISHED` in the p
 
 | Case                                                   | Phone and path    | Wake → ingested   | Wake → alert | End to end |
 |--------------------------------------------------------|-------------------|-------------------|--------------|------------|
-| Message, Wi-Fi, deep idle                              | Xiaomi, FCM       | —                 | —            | —          |
+| Message, Wi-Fi, deep idle                              | Xiaomi, FCM       | 11 s, 9 s         | 12 s, 10 s   | —          |
 | Message, cellular, deep idle                           | Xiaomi, FCM       | —                 | —            | —          |
 | Call, deep idle                                        | Xiaomi, FCM       | —                 | —            | —          |
 | Best provider broken, second one works                 | Xiaomi, FCM       | —                 | —            | —          |
