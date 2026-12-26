@@ -23,10 +23,12 @@ import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
+import org.yapyap.media.CameraFacing
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoCodec
@@ -66,6 +68,8 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 private const val UNUSED = "not used by CallController.start"
+private val FRONT = MediaDeviceId("camera:front")
+private val BACK = MediaDeviceId("camera:back")
 
 class CallControllerTest {
     private val roomId = RoomId(Uuid.random())
@@ -151,8 +155,11 @@ class CallControllerTest {
         /** Every source closed, in order. */
         val closed = mutableListOf<LocalSourceId>()
 
-        /** What [open] answers, for the screen being shared. */
+        /** What [open] answers, for the screen being shared or the camera turned on. */
         var screenResult: OpenResult = OpenResult.Failed
+
+        /** Every device opened, in order. */
+        val openedDevices = mutableListOf<MediaDeviceId>()
 
         /** Every format a device was opened at, in order. */
         val openedFormats = mutableListOf<VideoFormat>()
@@ -176,6 +183,7 @@ class CallControllerTest {
         override suspend fun listAudioApps(): List<AudioApp> = emptyList()
 
         override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+            openedDevices += device
             openedFormats += format
             return screenResult
         }
@@ -216,6 +224,7 @@ class CallControllerTest {
         media: RecordingMedia,
         prefs: UiPreferencesController,
         microphoneAllowed: Boolean = true,
+        cameraAllowed: Boolean = true,
         voiceDetector: Boolean = true,
         desktopAudio: Boolean = true,
     ): CallController = CallController(
@@ -225,6 +234,7 @@ class CallControllerTest {
         prefs = prefs,
         clock = { testScheduler.currentTime.milliseconds },
         askPermissions = { microphoneAllowed },
+        askCamera = { cameraAllowed },
         voiceDetector = voiceDetector,
         desktopAudio = desktopAudio,
         onError = { errors += it },
@@ -238,9 +248,13 @@ class CallControllerTest {
     private fun UiPreferencesController.updateVoice(change: VoicePrefs.() -> VoicePrefs) =
         update { it.copy(voice = it.voice.change()) }
 
-    private fun call(muted: Boolean = false, transmitting: Boolean = true) = CurrentCall(
+    private fun call(
+        muted: Boolean = false,
+        transmitting: Boolean = true,
+        published: Map<SourceKind, LocalSourceId> = emptyMap(),
+    ) = CurrentCall(
         roomId = roomId,
-        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = emptyMap(), watching = emptyMap()),
+        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = published, watching = emptyMap()),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
     )
 
@@ -306,6 +320,88 @@ class CallControllerTest {
 
         assertNull(prefs.prefs.value.voice.outputDevice)
         assertEquals(listOf(null, MediaDeviceId("speaker:loudspeaker"), null), media.playoutDevices)
+    }
+
+    @Test
+    fun setInputDevice_chosenThenAutomatic_savedAndApplied() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setInputDevice(MediaDeviceId("mic:phone"))
+        runCurrent()
+        controller.setInputDevice(null)
+        runCurrent()
+
+        assertNull(prefs.prefs.value.voice.inputDevice)
+        assertEquals(listOf(null, MediaDeviceId("mic:phone"), null), service.inputs.map { it.first })
+    }
+
+    @Test
+    fun toggleCamera_notAllowed_saysSoAndOpensNothing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+
+        newController(service, media, newPrefs(), cameraAllowed = false).toggleCamera()
+        runCurrent()
+
+        assertEquals(1, errors.size)
+        assertTrue(media.openedDevices.isEmpty())
+        assertTrue(service.publishes.isEmpty())
+    }
+
+    @Test
+    fun switchCamera_cameraOn_closesItBeforeOpeningTheOther() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        val controller = newController(service, media, newPrefs())
+        controller.toggleCamera()
+        runCurrent()
+        assertEquals(CameraFacing.FRONT, controller.cameraFacing.value)
+        service.current.value = call(published = mapOf(SourceKind.CAMERA to camera))
+
+        controller.switchCamera()
+        runCurrent()
+
+        assertEquals(listOf(FRONT, BACK), media.openedDevices)
+        assertEquals(CameraFacing.BACK, controller.cameraFacing.value)
+        assertEquals(
+            listOf<Pair<SourceKind, LocalSourceId?>>(
+                SourceKind.CAMERA to camera,
+                SourceKind.CAMERA to null,
+                SourceKind.CAMERA to camera,
+            ),
+            service.publishes,
+        )
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun switchCamera_cameraOff_doesNothing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        val controller = newController(service, media, newPrefs())
+        controller.toggleCamera()
+        runCurrent()
+
+        controller.switchCamera()
+        runCurrent()
+
+        assertEquals(listOf(FRONT), media.openedDevices)
+    }
+
+    private val camera = LocalSourceId(Uuid.random())
+
+    private fun phoneCameras() = RecordingMedia().apply {
+        devices.value = listOf(
+            MediaDevice(FRONT, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.FRONT),
+            MediaDevice(BACK, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.BACK),
+        )
+        screenResult = OpenResult.Opened(camera)
     }
 
     @Test

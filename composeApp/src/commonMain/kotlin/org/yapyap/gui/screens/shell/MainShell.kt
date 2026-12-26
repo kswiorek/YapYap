@@ -70,6 +70,7 @@ import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.askCallPermissions
+import org.yapyap.gui.platform.askCameraPermission
 import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
@@ -108,6 +109,7 @@ import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
+import org.yapyap.media.CameraFacing
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -260,6 +262,7 @@ private fun ShellContent(
         CallController(
             scope, runtime.calls, runtime.media, session.prefsController,
             askPermissions = ::askCallPermissions,
+            askCamera = ::askCameraPermission,
             voiceDetector = voiceDetector,
             desktopAudio = desktopAudio,
         ) { session.showToast(it, ToastKind.Error) }
@@ -269,13 +272,27 @@ private fun ShellContent(
     val outputControl: (@Composable (Dp) -> Unit)? = if (callOutputRoutes) {
         { size ->
             val devices by runtime.media.devices.collectAsState()
-            AudioOutputControl(devices, prefs.voice.outputDevice, calls::setOutputDevice, size)
+            AudioOutputControl(
+                devices,
+                selected = prefs.voice.outputDevice,
+                onSelect = calls::setOutputDevice,
+                microphone = prefs.voice.inputDevice,
+                onMicrophone = calls::setInputDevice,
+                size = size,
+            )
         }
     } else {
         null
     }
-    val callVideos =
-        remember(calls) { CallVideos(calls::showVideo, calls::showCameras) }
+    val cameraFacing by calls.cameraFacing.collectAsState()
+    val callVideos = remember(calls, cameraFacing) {
+        CallVideos(
+            calls::showVideo,
+            calls::showCameras,
+            selfMirrored = cameraFacing != CameraFacing.BACK,
+            onSwitchCamera = if (cameraFacing != null) calls::switchCamera else null,
+        )
+    }
     val callScreens = remember(calls) {
         CallScreens(
             calls::listScreens,
@@ -1232,7 +1249,7 @@ private fun ShellContent(
                 title = if (isScreen) stringResource(Res.string.call_share_of, name) else name,
                 video = videoFor(key, currentCall, localId),
                 show = callVideos.show,
-                mirrored = key.account == localId,
+                mirrored = key.account == localId && callVideos.selfMirrored,
                 streamVolume = if (isScreen) streamVolumes[key.account] ?: 1.0 else null,
                 onStreamVolume = { calls.setStreamVolume(key.account, it) },
                 onStopWatching = if (isScreen) stopWatching else null,

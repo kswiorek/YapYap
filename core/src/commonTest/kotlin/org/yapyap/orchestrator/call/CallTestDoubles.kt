@@ -125,6 +125,9 @@ internal class RecordingCallMedia : CallMedia {
         openSources -= source
     }
 
+    /** A test emits the source the system ended. */
+    override val endedSources = MutableSharedFlow<LocalSourceId>()
+
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
         enabledByStream[stream] = enabled
     }

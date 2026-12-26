@@ -18,8 +18,13 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.HardwareVideoEncoderFactory
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.VideoSink
 import org.webrtc.audio.JavaAudioDeviceModule
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -28,25 +33,30 @@ import org.yapyap.protocol.envelopes.SourceKind
 import kotlin.time.Duration
 
 /**
- * Android's media stack, voice only (docs/modules/av/design.md §8.3): Ktor's Android engine on a PeerConnectionFactory this
+ * Android's media stack (docs/modules/av/design.md §8.2, §8.3): Ktor's Android engine on a PeerConnectionFactory this
  * object owns, built around a [JavaAudioDeviceModule] that records and plays out for every connection, with the
  * phone's own echo canceller and noise suppressor where it has them. libwebrtc starts recording and playout when the
  * first stream needs them.
  *
  * The outputs are the phone's communication devices (earpiece, loudspeaker, a headset, Bluetooth), switched through
- * [AudioManager] while playout runs, and handed back to the system when it stops; the microphone follows the output
- * (a headset's own, or the phone's), so no input is listed. The call audio mode, audio focus and the earpiece's
- * proximity lock are kept here too, from the first microphone or playout start to the last one, so the mode is set
- * before the microphone opens. Video, screens and desktop sound are not built here: no camera is listed and opening
- * one finds it gone. The library has no voice detector, so [voiceActivity] is null.
+ * [AudioManager] and [CallAudioRouter] while call audio is in use, and handed back to the system after; the microphone
+ * follows the output (a headset's own, or the phone's) unless the phone's, the one input listed, is chosen. The call
+ * audio mode, audio focus and the earpiece's proximity lock are kept here too, from the first microphone or playout
+ * start to the last one, so the mode is set before the microphone opens. Cameras and the screen are
+ * [AndroidVideoCapture]'s; a share goes out without sound. The library has no voice detector, so [voiceActivity] is
+ * null.
  *
  * Closing this closes the engine, then disposes the factory and releases the audio module.
  */
-internal class AndroidMediaNative(context: Context) : MediaNative {
+internal class AndroidMediaNative(
+    context: Context,
+    private val callRouter: CallAudioRouter? = null,
+    screenAccess: ScreenCaptureAccess? = null,
+) : MediaNative {
     private val context: Context = context.applicationContext
     private val audioManager: AudioManager = this.context.getSystemService(AudioManager::class.java)
 
-    /** The output chosen for calls, null for the system's; applied while playout runs. */
+    /** The output chosen for calls, null for the system's; applied while call audio is in use. */
     @Volatile
     private var playoutDevice: MediaDeviceId? = null
 
@@ -82,8 +92,16 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
             .createAudioDeviceModule()
     }
 
-    private val factory: PeerConnectionFactory =
-        PeerConnectionFactory.builder().setAudioDeviceModule(audioModule).createPeerConnectionFactory()
+    // Shares the camera's and the screen's textures with the encoders, and the decoders' with whoever reads them.
+    private val egl: EglBase = EglBase.create()
+
+    private val factory: PeerConnectionFactory = PeerConnectionFactory.builder()
+        .setAudioDeviceModule(audioModule)
+        .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, false))
+        .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
+        .createPeerConnectionFactory()
+
+    private val video = AndroidVideoCapture(this.context, factory, egl, screenAccess)
 
     override val engine: WebRtcEngine = AndroidWebRtc.create {
         rtcFactory = factory
@@ -91,14 +109,17 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     }
 
     override fun devices(): Flow<List<MediaDevice>> = callbackFlow {
+        // A phone's own microphone and cameras stay the same.
+        val builtIn = video.cameras() +
+                listOfNotNull(phoneMicrophone()?.let { MediaDevice(PHONE_MICROPHONE, MediaDeviceKind.MIC, label = "") })
         // Registering reports the devices already connected as added, so the first listing comes from it too.
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-                trySend(outputs())
+                trySend(outputs() + builtIn)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
-                trySend(outputs())
+                trySend(outputs() + builtIn)
             }
         }
         audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
@@ -151,10 +172,18 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         audioManager.requestAudioFocus(focus)
         audioManager.addOnCommunicationDeviceChangedListener(context.mainExecutor, routeListener)
+        try {
+            routeLocked(playoutDevice)
+        } catch (e: IllegalArgumentException) {
+            AudioErrors.log("The chosen output is gone", e.message.orEmpty())
+        } catch (e: IllegalStateException) {
+            AudioErrors.log("The chosen output was refused", e.message.orEmpty())
+        }
         holdProximity(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
     }
 
     private fun leaveCallAudioLocked() {
+        audioManager.clearCommunicationDevice()
         audioManager.removeOnCommunicationDeviceChangedListener(routeListener)
         holdProximity(false)
         audioManager.abandonAudioFocusRequest(focus)
@@ -175,35 +204,55 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         if (!hold && proximity.isHeld) proximity.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 
-    override fun screens(): List<MediaDevice> = emptyList()
+    override fun screens(): List<MediaDevice> = video.screens()
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
-        throw MediaDeviceGoneException(device)
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack = video.open(device, format, ended)
 
-    override fun hardwareVideoCodecs(): Set<VideoCodec> = emptySet()
+    override fun hardwareVideoCodecs(): Set<VideoCodec> =
+        HardwareVideoEncoderFactory(egl.eglBaseContext, true, false).supportedCodecs.mapNotNull { info ->
+            VideoCodec.entries.firstOrNull { it.name.equals(info.name, ignoreCase = true) }
+        }.toSet()
 
     override fun audioApps(): List<AudioApp> = emptyList()
 
     override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack =
         throw UnsupportedOperationException("No desktop sound capture on Android")
 
-    override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit =
-        throw UnsupportedOperationException("Video is not built on Android yet")
-
-    override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
-        require(device == null) { "No connected microphone $device: Android's follows the output" }
+    override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
+        val native = track.getNative()
+        val sink = VideoSink { frame -> frames(AndroidVideoFrame(frame)) }
+        native.addSink(sink)
+        return { native.removeSink(sink) }
     }
 
     /**
-     * Plays calls on [device] (null: where Android routes them, a headset when one is connected), now if playout runs,
-     * otherwise once it starts. A device already gone throws while playout runs; one gone by the time playout starts
-     * leaves the call on the system's route. [active] is unused: routing follows the playout callbacks.
+     * Records from the phone's own microphone ([PHONE_MICROPHONE]) while calls play elsewhere, or from the output's for
+     * null. [active] is unused: the audio module moves a running recording and remembers the choice for the next.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
+        require(device == null || device == PHONE_MICROPHONE) { "No connected microphone $device" }
+        audioModule.setPreferredInputDevice(if (device == null) null else phoneMicrophone())
+    }
+
+    private fun phoneMicrophone(): AudioDeviceInfo? =
+        audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+
+    /**
+     * Plays calls on [device] (null: where Android routes them, a headset when one is connected), now in a call,
+     * otherwise once one starts. A device already gone throws in a call; one gone by the time the call starts leaves it
+     * on the system's route. [active] is unused: a call has call audio from its microphone or its first sound on.
      */
     @Suppress("UNUSED_PARAMETER")
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevice = device
+        callRouter?.play(device?.route(), device?.address())
         synchronized(audioLock) {
-            if (!closed && callAudio.isPlaying) routeLocked(device)
+            if (!closed && callAudio.inCall) routeLocked(device)
         }
     }
 
@@ -233,6 +282,7 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         }
         engine.close()
         factory.dispose()
+        egl.release()
         audioModule.release()
     }
 
@@ -240,32 +290,26 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     private fun outputs(): List<MediaDevice> =
         audioManager.availableCommunicationDevices.mapNotNull { it.toOutput() }.distinctBy { it.id }
 
-    /** Enters call audio and routes to the chosen output when playout starts; hands both back when it stops. */
+    /** Playout keeps call audio in use too: a listener without a microphone is in the call as well. */
     private inner class PlayoutRoute : JavaAudioDeviceModule.AudioTrackStateCallback {
         override fun onWebRtcAudioTrackStart() {
             synchronized(audioLock) {
                 if (closed) return
                 if (callAudio.startPlayout()) enterCallAudioLocked()
-                try {
-                    routeLocked(playoutDevice)
-                } catch (e: IllegalArgumentException) {
-                    AudioErrors.log("The chosen output is gone", e.message.orEmpty())
-                } catch (e: IllegalStateException) {
-                    AudioErrors.log("The chosen output was refused", e.message.orEmpty())
-                }
             }
         }
 
         override fun onWebRtcAudioTrackStop() {
             synchronized(audioLock) {
                 if (closed) return
-                runCatching { routeLocked(null) }
                 if (callAudio.stopPlayout()) leaveCallAudioLocked()
             }
         }
     }
 
     private companion object {
+        val PHONE_MICROPHONE = MediaDeviceId("mic:phone")
+
         private var initialized = false
 
         /** libwebrtc's process-wide setup, once, before the first audio module or factory. */
@@ -279,6 +323,16 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         }
     }
 }
+
+private const val OUTPUT_PREFIX = "speaker:"
+
+/** The route of an id [toOutput] made, null for any other. */
+private fun MediaDeviceId.route(): AudioRoute? = AudioRoute.entries.firstOrNull { route ->
+    value.removePrefix(OUTPUT_PREFIX).substringBefore(':') == route.name.lowercase()
+}
+
+private fun MediaDeviceId.address(): String? =
+    value.removePrefix(OUTPUT_PREFIX).substringAfter(':', "").ifEmpty { null }
 
 /**
  * This device as an output a call can use, or null for one it cannot (a TV over HDMI, a media-only Bluetooth
@@ -299,9 +353,9 @@ private fun AudioDeviceInfo.toOutput(): MediaDevice? {
         else -> return null
     }
     val id = when (route) {
-        AudioRoute.EARPIECE -> "speaker:earpiece"
-        AudioRoute.LOUDSPEAKER -> "speaker:loudspeaker"
-        AudioRoute.HEADSET, AudioRoute.BLUETOOTH -> "speaker:${route.name.lowercase()}:${address.ifBlank { productName }}"
+        AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER -> "$OUTPUT_PREFIX${route.name.lowercase()}"
+        AudioRoute.HEADSET, AudioRoute.BLUETOOTH ->
+            "$OUTPUT_PREFIX${route.name.lowercase()}:${address.ifBlank { productName }}"
     }
     val label = when (route) {
         AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER -> ""

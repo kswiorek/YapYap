@@ -80,7 +80,16 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    /** Ends the last video source opened, as the system does by itself. */
+    var endVideo: () -> Unit = {}
+        private set
+
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
+        endVideo = ended
         cameraOpens += device to format
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)

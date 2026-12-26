@@ -352,9 +352,17 @@ by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-clien
   "Screen or window…" entry whose `openTrack` opens the portal. A direct-capture provider (kmsgrab, §8.4) adds
   its screens beside it.
 - **Consent** happens inside `openTrack` on every platform: the Wayland portal and macOS already work that way;
-  on Android, `MediaNative` launches the `MediaProjection` consent itself through an activity hook that the
-  Android `Platform` receives as an input (an app input, like `Context`).
+  on Android, `MediaNative` asks for the `MediaProjection` consent itself through `ScreenCaptureAccess`, an app input
+  of the Android `Platform` like `Context`: the app shows the dialog from its activity and has its foreground service
+  running with the `mediaProjection` type before the grant is used, as Android requires.
 - Cameras and microphones come from the library on every platform; `VideoFormat` picks the capture format.
+- **Android** (`AndroidVideoCapture`): the cameras are listed with the way they look (`CameraFacing`), the front one
+  first; one switches by closing the camera in use and opening the other, since many phones cannot open both. Frames
+  are turned upright before they are sent, because the desktop draws a frame without the turn noted beside it. The
+  screen is one `systemPicker` entry, recorded at the display's size within the format's and following it when the
+  phone turns; it goes out without sound.
+- **A capture the system ends** (the phone's own "stop sharing", a camera taken away as the app leaves the screen)
+  closes its source, and `CallMedia.endedSources` tells `CallService`, which unpublishes it.
 
 ### 8.3 Audio
 
@@ -365,8 +373,12 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   on mobile). The audio module has one input and one output, so the microphone is chosen for every microphone
   track at once (`CallService.setInput`, which switches a running capture over), not per `open`. On Android the
   outputs are the phone's communication devices, each with an `AudioRoute` (earpiece, loudspeaker, headset,
-  Bluetooth), and no input is listed: the microphone follows the output. The chosen one is routed while playout
-  runs (the audio module's playout start and stop) and handed back to the system after it.
+  Bluetooth); the microphone follows the output, unless the phone's own, the one input listed, is chosen (the
+  recording's preferred device). The chosen one is routed from the
+  first microphone or playout start to the last stop, and handed back to the system after it. While Telecom has the
+  call, its own route wins over what the app asks `AudioManager` for, so the choice goes to the call too
+  (`CallAudioRouter`, which the app's `AndroidTelecom` implements); `AudioManager` alone routes what is no call (the
+  mic test).
 - Per-user volume: `setVolume` on the remote track, the mixer's gain for that stream, so echo cancellation still
   hears what plays; per-user mute and gating: `enable` on the remote track. Mute, push-to-talk and voice activity:
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
@@ -397,8 +409,8 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `AndroidMediaNative` owns the call audio mode, audio focus, routing and proximity lock, entered from the first
   microphone or playout start until the last stops; `AndroidCallSink` rings with a call notification and hands the
   ringing/active call to a self-managed Telecom `ConnectionService`/`PhoneAccount` (`AndroidTelecom`,
-  `YapTelecomService`); the node service records as a `microphone` foreground service during a call. iOS CallKit and
-  `AVAudioSession` come later.
+  `YapTelecomService`); the node service records as a `microphone` foreground service during a call, and as a
+  `mediaProjection` one while the screen is shared. iOS CallKit and `AVAudioSession` come later.
 
 ### 8.4 Pushed video source
 
@@ -412,8 +424,9 @@ library's capturer; the library still encodes and sends it. Every library has on
 - A provider wraps its own capture and feeds a pushed source; its devices appear in `devices()` like any other.
 - Users: the Tablet project's direct capture on desktop (kmsgrab, x11grab, NvFBC; no portal dialog, lower
   latency, but needs `setcap` on ffmpeg), and iOS screen share (ReplayKit), where libwebrtc has no capturer.
-  Android has no user yet: the library's `MediaProjection` capturer hands GPU textures to the encoder, which our
-  own capture through an `ImageReader` could not beat.
+  Android has no user: its screen recorder is a library `VideoCapturer` of our own (`ScreenRecorder`), which hands GPU
+  textures to the encoder. The library's own `ScreenCapturerAndroid` is not used: it makes a second virtual display
+  when the size changes, for which Android 14 ends the recording.
 - Built when its first user arrives, on all three platforms at once.
 
 ### 8.5 Rendering
@@ -425,8 +438,8 @@ itself first when the source closes or the stream ends, so no native object reac
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
 drawn, into a buffer it keeps, and skips the rest. Received tracks stay their connection's: webrtc-java hands them
 out without a reference of ours, so the core never disposes one (that would free the connection's), and closing
-the connection ends them without freeing them. Android and iOS implement the same callback when mobile media is
-built; their usual surface renderers would need a different path, decided then.
+the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written
+while the renderer may still read the other. iOS implements the callback when its media is built.
 
 ### 8.6 The flow
 

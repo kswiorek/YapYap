@@ -546,11 +546,11 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
 - Audio/video media: designed in [`av/design.md`](modules/av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
   `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
-  indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
+  indicator; camera and screen share work on the desktop (with desktop sound) and on Android (without), behind the `voice`/`video`/
   `screenShare` capabilities (on). On webrtc-java 1.0.2 they also have per-user and stream volume, a stream
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
-  activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
-  calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
+  activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android's
+  calls have no voice detector (the capability is off there);
   iOS media is not built, and its GUI shows no calls (`voice` is off).
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
   network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message over
@@ -567,7 +567,7 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   composer has a send button and stays above the soft keyboard, and the emoji picker is a sheet on a phone. Files are
   picked, opened and saved through the system's picker, viewers and save dialog, and come in from other apps' share
   sheets; on touch a long-press on an attachment offers Open and Save a copy, and a tap shows a playing video's
-  controls. Voice calls work on Android, with the phone's echo canceller, the output picked beside the call controls
+  controls. Voice and video calls work on Android, with the phone's echo canceller, the output picked beside the call controls
   (earpiece, speaker, headset, Bluetooth), a call that goes on with the screen off (the node service records as a
   `microphone` service), and a ringing call notification while the app is off screen. The Android release build is
   minified by R8 and signed with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush)

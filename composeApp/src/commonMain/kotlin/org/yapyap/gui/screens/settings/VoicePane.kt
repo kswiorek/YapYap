@@ -70,6 +70,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.askCallPermissions
+import org.yapyap.gui.platform.askCameraPermission
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.CodecChoice
@@ -79,7 +80,7 @@ import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
-import org.yapyap.gui.screens.shell.outputLabel
+import org.yapyap.gui.screens.shell.deviceLabel
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
@@ -87,6 +88,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.CameraFacing
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
@@ -95,6 +97,7 @@ import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.LocalSourceId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_camera_not_allowed
 import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_voice_advanced_video
 import yapyap.composeapp.generated.resources.settings_voice_camera
@@ -203,7 +206,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     }
     Spacer(Modifier.height(16.dp))
     MicTestSection(testWanted, test.takeIf { testWanted }) { testWanted = !testWanted }
-    // A platform without video (a phone, so far) offers no camera, screen share or video settings.
+    // A platform without video offers no camera, screen share or video settings.
     if (capabilities.video) {
         Spacer(Modifier.height(16.dp))
         PaneTitle(stringResource(Res.string.settings_voice_camera_title))
@@ -521,8 +524,14 @@ private fun MicTestMeter(test: MicTest) {
 private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime, cameraId: String?, quality: CameraQuality) {
     var wanted by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf<LocalSourceId?>(null) }
+    var mirrored by remember { mutableStateOf(true) }
     LaunchedEffect(wanted, cameraId, quality) {
         if (!wanted) return@LaunchedEffect
+        if (!askCameraPermission()) {
+            wanted = false
+            session.showToast(getString(Res.string.call_camera_not_allowed), ToastKind.Error)
+            return@LaunchedEffect
+        }
         val cameras = runtime.media.devices.value.filter { it.kind == MediaDeviceKind.CAMERA }
         val device = cameras.firstOrNull { it.id.value == cameraId } ?: cameras.firstOrNull()
         if (device == null) {
@@ -549,6 +558,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
                 return@LaunchedEffect
             }
         }
+        mirrored = device.facing != CameraFacing.BACK
         source = opened
         try {
             awaitCancellation()
@@ -586,7 +596,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
             VideoView(
                 Video.Local(running),
                 { video, frames -> video.subscribe(runtime.media, frames) },
-                mirrored = true,
+                mirrored,
                 Modifier.fillMaxSize()
             )
         }
@@ -657,7 +667,7 @@ private fun DevicePicker(
         MediaDeviceKind.SCREEN, MediaDeviceKind.WINDOW -> FontAwesomeIcons.Solid.Desktop
     }
     val defaultLabel = stringResource(Res.string.settings_voice_default)
-    val labels = kindDevices.associate { it.id to outputLabel(it) }
+    val labels = kindDevices.associate { it.id to deviceLabel(it) }
     val buttonText = if (selectedId == null) {
         defaultLabel
     } else {

@@ -35,7 +35,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **4. Phase J** — real-phone overnight battery measurement and `WOKE`/Tor refresh question.
 - [ ] **5. Phase K** — tag/release + install over H; decide STUN defaults and F-Droid submission.
 - [ ] **6. iOS** — in [`greenfield/ios.md`](../../greenfield/ios.md).
-- [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
+- [ ] **7. Future** — optional emulator CI for device tests, push follow-on details.
 
 ### 1. Push notifications and proper process management — IN PROGRESS (redesigned and built; owner's tests left)
 
@@ -157,8 +157,7 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
 
 ### 7. Not in this plan / future
 
-- Mobile video and screen share (camera video, remote video/screen reception, MediaProjection/ReplayKit; see
-  `docs/modules/av/design.md` §13.5).
+- Calls on iOS: issue [50](https://github.com/kswiorek/YapYap/issues/50).
 - Running `:core` device tests (18) in CI on an emulator via action (optional; local command works).
 - Push Stage 2 (a sealed envelope in the push; decided from the real-phone timings) and APNs/iOS push.
 
@@ -205,10 +204,11 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
   `useLegacyPackaging`; noexec fallback exists but exec preferred for crash isolation), WebRTC sender actuals
   through `getNative()`/`withTransceivers`.
 - Media: `core/src/androidMain/kotlin/org/yapyap/media/AndroidMediaNative.kt` — one `PeerConnectionFactory` around
-  `JavaAudioDeviceModule` with phone AEC/NS where available; voice only, no video/screen/desktop audio, no voice
-  detector. Since M3 it is the **single owner of call audio mode, focus, routing and proximity lock**, entered on
+  `JavaAudioDeviceModule` with phone AEC/NS where available; camera and screen in `AndroidVideo.kt`; no
+  desktop audio, no voice detector. Since M3 it is the **single owner of call audio mode, focus, routing and proximity lock**, entered on
   first microphone/playout start and left when the last stops (`CallAudioTracker` pure ref-count class +
-  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication devices; `active` is unused on Android (routing follows playout callbacks). `openMic` disposes
+  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication devices and, through `CallAudioRouter`, the Telecom call, whose route wins. `setRecordingDevice` can pin the phone's own microphone (`mic:phone`), so a headset only plays.
+  `openMic` disposes
   partial native objects on failure; late callbacks after `close()` are guarded.
 - Device tests (`core/src/androidDeviceTest`, 18): keyring (including AAD binding), SQLCipher driver,
   `AndroidFileAccess`, network monitor, transceiver sender. **All 18 pass on `tablet_test` API 31 via
@@ -244,7 +244,8 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
   Android Telecom self-managed integration (`AndroidTelecom.kt`, `YapTelecomService.kt`,
   `MANAGE_OWN_CALLS`, `BIND_TELECOM_CONNECTION_SERVICE` service). All Telecom state and calls confined to main
   looper; hold/unhold queued in order; pending incoming keyed by room; connection advertises hold/support-hold only;
-  room title set as caller display name. `AndroidMediaNative` remains audio owner; Telecom maps answer/reject/
+  room title set as caller display name. `AndroidMediaNative` remains audio owner, but the chosen output also goes to the connection
+  (`setAudioRoute`, `requestBluetoothAudio`); Telecom maps answer/reject/
   disconnect/hold/unhold to session operations and muted/deafened while held (restores prior flags).
 - Only the always-on mode keeps the process running continuously; push and periodic leave nothing resident (push
   P7). A process whose push gateway changed Firebase project ends itself once idle, so the next start registers.
@@ -288,14 +289,14 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
   works; `SponsorDialog` disables Scan while scanning, catches errors with `sponsor_scan_failed`.
 - Calls: space voice rooms join/leave call via session; `CallController` speaking ring uses native detector if
   capability `voiceDetection` is on, otherwise same `SpeakingDetector` over `levels.self` gated by
-  unmuted-and-transmitting (Phase D); `levels.self` is outgoing track `audioLevel`. Capabilities: `video=false`,
-  `screenShare=false`, `voiceDetection=false`, `callOutputRoutes=true` (Android) / false elsewhere; phone-only output
+  unmuted-and-transmitting (Phase D); `levels.self` is outgoing track `audioLevel`. Capabilities: `voiceDetection=false`, `callOutputRoutes=true` (Android) / false elsewhere; phone-only output
   control is nullable `CallStrip.outputControl`.
 - Permissions bridge: `PermissionRequests` queues requests one dialog at a time, resumes waiters on destroy;
   `QrScanRequests` single waiter similarly. `MainActivity` registers Document/Permission/QrScan bridges.
 - Manifest includes: INTERNET, ACCESS_NETWORK_STATE, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE,
   RECEIVE_BOOT_COMPLETED, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, POST_NOTIFICATIONS, RECORD_AUDIO,
-  MODIFY_AUDIO_SETTINGS, BLUETOOTH_CONNECT, WAKE_LOCK, FOREGROUND_SERVICE_MICROPHONE, USE_FULL_SCREEN_INTENT,
+  MODIFY_AUDIO_SETTINGS, BLUETOOTH_CONNECT, WAKE_LOCK, FOREGROUND_SERVICE_MICROPHONE,
+  FOREGROUND_SERVICE_MEDIA_PROJECTION, USE_FULL_SCREEN_INTENT,
   MANAGE_OWN_CALLS, CAMERA + optional camera feature; `allowBackup=false` and data extraction excludes all.
   Declares `MainActivity` (singleTask, share filters, configChanges), `NodeService`, `QrScanActivity`,
   `YapTelecomService`, `CallDeclineReceiver`, `BootReceiver`, `StoredFileProvider`.
@@ -309,7 +310,7 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
    periodic sync (WorkManager ≥15 min). **Next change (item 1): push wake-ups + proper process management;**
    always-on becomes opt-in, push (or periodic without push) becomes default. Done in push P7 (2026-12-20): push
    is the default of a new install and works as periodic until there is something to register with.
-3. **Voice calls in scope**; camera video/screen share future.
+3. **Voice calls in scope**; camera video and screen share came after it (issue 16).
 4. **Distribution sideloaded signed APKs / F-Droid-friendly, not Google Play:** no Google Play Services dependency
    except FCM in the push flavor (2026-12-18, item 1; a `foss` flavor stays free of it);
    `specialUse` foreground service and battery-optimization exemption are fine; F-Droid submission decision still

@@ -22,6 +22,9 @@ internal interface CallMedia {
     /** Closes [source]; senders still holding it go silent. */
     fun closeSource(source: LocalSourceId)
 
+    /** The sources the system ended by itself, closed here already: whoever sends one stops saying so. */
+    val endedSources: Flow<LocalSourceId>
+
     /**
      * Whether received [stream] plays (audio) or is shown (video). A received stream starts off, so nothing plays
      * before the call decides it should. Unknown or ended streams are ignored.

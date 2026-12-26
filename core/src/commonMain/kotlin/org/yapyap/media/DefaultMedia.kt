@@ -12,9 +12,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -135,6 +137,8 @@ internal class DefaultMedia(
     private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
     private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
     private var videoSettings = VideoSettings()
+    private val ended = MutableSharedFlow<LocalSourceId>()
+    override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
     private var closed = false
 
@@ -199,7 +203,7 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            }) { OpenResult.Opened(addVideo(native.openVideo(device, format), format)) }
+            }) { OpenResult.Opened(openVideo(device, format)) }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -210,6 +214,27 @@ internal class DefaultMedia(
             )
         }
         return result
+    }
+
+    /**
+     * Opens [device] on the media queue; a capture the system ends closes its source, after the opening at the soonest.
+     */
+    private suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): LocalSourceId {
+        val opened = CompletableDeferred<LocalSourceId>()
+        val track = native.openVideo(device, format) {
+            scope.launch {
+                val source = opened.await()
+                AppLog.info(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_CLOSED,
+                    message = "The system ended a video source",
+                    fields = mapOf("source" to source.value),
+                )
+                closeSource(source)
+                ended.emit(source)
+            }
+        }
+        return addVideo(track, format).also { opened.complete(it) }
     }
 
     override suspend fun listScreens(): List<MediaDevice> = onQueue(failed = emptyList()) {

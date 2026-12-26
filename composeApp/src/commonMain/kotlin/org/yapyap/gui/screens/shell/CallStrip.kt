@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -63,6 +64,7 @@ import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
 import compose.icons.fontawesomeicons.solid.Stop
+import compose.icons.fontawesomeicons.solid.SyncAlt
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VideoSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
@@ -76,6 +78,7 @@ import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.media.ShowVideo
@@ -104,6 +107,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_calling
 import yapyap.composeapp.generated.resources.call_camera_off
 import yapyap.composeapp.generated.resources.call_camera_on
+import yapyap.composeapp.generated.resources.call_camera_switch
 import yapyap.composeapp.generated.resources.call_deafen
 import yapyap.composeapp.generated.resources.call_in_progress
 import yapyap.composeapp.generated.resources.call_join
@@ -277,7 +281,7 @@ fun CallStrip(
                     names[key.account] ?: unknown
                 },
                 video = videoFor(key, current, localId),
-                mirrored = key.account == localId,
+                mirrored = key.account == localId && videos.selfMirrored,
                 show = videos.show,
                 focus = focus,
                 stop = if (key.kind == SourceKind.SCREEN && screens != null) {
@@ -291,51 +295,60 @@ fun CallStrip(
             Streams(participants, current, localId, names, videos, screens, watched, focus)
         }
         if (participants.isNotEmpty()) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                // Watched screens other than the stage: small tiles at the start of the row.
-                if (focus.stage != null) {
-                    screenKeys.filter { it != focus.stage }.forEach { key ->
-                        ScreenTile(
-                            name = names[key.account] ?: unknown,
-                            video = videoFor(key, current, localId),
-                            show = videos.show,
-                            onClick = { focus.onFocus(key) },
-                        )
+            BoxWithConstraints {
+                // Two people's videos side by side on a phone.
+                val compact = LocalWidthClass.current == WidthClass.Compact
+                val gap = if (compact) 12.dp else 20.dp
+                val tileWidth = if (compact) minOf(VIDEO_TILE_WIDTH, (maxWidth - gap) / 2) else VIDEO_TILE_WIDTH
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    // Watched screens other than the stage: small tiles at the start of the row.
+                    if (focus.stage != null) {
+                        screenKeys.filter { it != focus.stage }.forEach { key ->
+                            ScreenTile(
+                                name = names[key.account] ?: unknown,
+                                tileWidth = tileWidth,
+                                video = videoFor(key, current, localId),
+                                show = videos.show,
+                                onClick = { focus.onFocus(key) },
+                            )
+                        }
                     }
-                }
-                participants.forEach { participant ->
-                    val isSelf = participant.account == localId
-                    if (anyVideo) {
-                        // A focused camera is the stage; its tile is not repeated here.
-                        if (focus.stage == CallVideoKey(participant.account, SourceKind.CAMERA)) return@forEach
-                        VideoTile(
+                    participants.forEach { participant ->
+                        val isSelf = participant.account == localId
+                        if (anyVideo) {
+                            // A focused camera is the stage; its tile is not repeated here.
+                            if (focus.stage == CallVideoKey(participant.account, SourceKind.CAMERA)) return@forEach
+                            VideoTile(
+                                participant = participant,
+                                names = names,
+                                tileWidth = tileWidth,
+                                video = shownVideos[participant.account],
+                                show = videos.show,
+                                mirrored = isSelf && videos.selfMirrored,
+                                speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
+                                onFocus = { focus.onFocus(CallVideoKey(participant.account, SourceKind.CAMERA)) },
+                                onSwitchCamera = videos.onSwitchCamera.takeIf { isSelf && participant.camera },
+                            )
+                            return@forEach
+                        }
+                        ParticipantTile(
                             participant = participant,
                             names = names,
-                            video = shownVideos[participant.account],
-                            show = videos.show,
-                            mirrored = isSelf,
+                            // Our tile also covers our other devices in the call.
                             speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
-                            onFocus = { focus.onFocus(CallVideoKey(participant.account, SourceKind.CAMERA)) },
+                            connection = connections[participant.account].takeUnless { isSelf },
+                            mutedForMe = participant.account in mutedForMe,
+                            menuEnabled = !isSelf,
+                            onToggleUserMuted = { onToggleUserMuted(participant.account) },
+                            volume = volumes[participant.account] ?: 1.0,
+                            streamVolume = streamVolumes[participant.account] ?: 1.0,
+                            onUserVolume = { onUserVolume(participant.account, it) },
+                            onStreamVolume = { onStreamVolume(participant.account, it) },
                         )
-                        return@forEach
                     }
-                    ParticipantTile(
-                        participant = participant,
-                        names = names,
-                        // Our tile also covers our other devices in the call.
-                        speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
-                        connection = connections[participant.account].takeUnless { isSelf },
-                        mutedForMe = participant.account in mutedForMe,
-                        menuEnabled = !isSelf,
-                        onToggleUserMuted = { onToggleUserMuted(participant.account) },
-                        volume = volumes[participant.account] ?: 1.0,
-                        streamVolume = streamVolumes[participant.account] ?: 1.0,
-                        onUserVolume = { onUserVolume(participant.account, it) },
-                        onStreamVolume = { onStreamVolume(participant.account, it) },
-                    )
                 }
             }
         }
@@ -609,10 +622,10 @@ private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit
 
 /** A watched screen as a small 16:9 tile beside the stage: its LIVE badge and name; a click focuses it. */
 @Composable
-private fun ScreenTile(name: String, video: Video?, show: ShowVideo, onClick: () -> Unit) {
+private fun ScreenTile(name: String, tileWidth: Dp, video: Video?, show: ShowVideo, onClick: () -> Unit) {
     val colors = yapColors
     Box(
-        Modifier.width(VIDEO_TILE_WIDTH).aspectRatio(16f / 9f)
+        Modifier.width(tileWidth).aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -706,6 +719,10 @@ internal fun LiveBadge() {
 class CallVideos(
     val show: ShowVideo,
     val onShow: (Set<AccountId>) -> Unit,
+    /** Our own camera shows us as a mirror would; a phone's back camera shows what others see. */
+    val selfMirrored: Boolean,
+    /** Changes between a phone's front and back camera; null where there is nothing to change to. */
+    val onSwitchCamera: (() -> Unit)?,
 )
 
 /**
@@ -716,18 +733,20 @@ class CallVideos(
 private fun VideoTile(
     participant: CallParticipant,
     names: Map<AccountId, String>,
+    tileWidth: Dp,
     video: Video?,
     show: ShowVideo,
     mirrored: Boolean,
     speaking: Boolean,
     /** A click on the video focuses it; a tile with no video takes no click. */
     onFocus: () -> Unit,
+    onSwitchCamera: (() -> Unit)?,
 ) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
     val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
     Box(
-        Modifier.width(VIDEO_TILE_WIDTH).aspectRatio(16f / 9f)
+        Modifier.width(tileWidth).aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(YapRadius.md)).background(colors.bgRaised)
             .border(3.dp, ring, RoundedCornerShape(YapRadius.md))
             .then(if (video != null) Modifier.clickable(role = Role.Button, onClick = onFocus) else Modifier),
@@ -735,6 +754,17 @@ private fun VideoTile(
     ) {
         YapAvatar(participant.account, name, size = PARTICIPANT_AVATAR)
         if (video != null) VideoView(video, show, mirrored, Modifier.matchParentSize())
+        onSwitchCamera?.let {
+            YapIconButton(
+                FontAwesomeIcons.Solid.SyncAlt,
+                stringResource(Res.string.call_camera_switch),
+                it,
+                Modifier.align(Alignment.TopEnd).padding(4.dp).clip(CircleShape).background(colors.scrim),
+                size = 18.dp,
+                tint = Color.White,
+                padding = (TOUCH_CONTROL - 18.dp) / 2,
+            )
+        }
         Row(
             Modifier.align(Alignment.BottomStart).padding(8.dp)
                 .clip(RoundedCornerShape(YapRadius.sm)).background(colors.scrim)

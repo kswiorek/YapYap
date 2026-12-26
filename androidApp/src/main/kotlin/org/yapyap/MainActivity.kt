@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import org.yapyap.gui.platform.DocumentRequests
 import org.yapyap.gui.platform.PermissionRequests
 import org.yapyap.gui.platform.QrScanRequests
+import org.yapyap.gui.platform.ScreenCaptureRequests
 import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.CallIntents
 import org.yapyap.gui.session.RoomIntents
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DocumentRequests.register(this) { ShareIntents.offer(session, it) }
         PermissionRequests.register(this)
+        ScreenCaptureRequests.register(this)
         QrScanRequests.register(this)
         if (savedInstanceState == null) {
             RoomIntents.open(session, intent)

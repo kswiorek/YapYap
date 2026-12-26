@@ -249,6 +249,14 @@ internal class DefaultCallService(
                     known = rooms
                 }
             },
+            scope.launch {
+                media.endedSources.collect { source ->
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle an ended source") {
+                        val kind = ownMutex.withLock { published.entries.firstOrNull { it.value == source }?.key }
+                        if (kind != null) unpublish(kind)
+                    }
+                }
+            },
             scope.launch { superviseLeaves() },
             scope.launch {
                 while (true) {

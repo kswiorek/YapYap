@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.io.files.Path
 import org.yapyap.gui.platform.PrefsFile
+import org.yapyap.gui.platform.SystemScreenCapture
 import org.yapyap.gui.session.AndroidCallSink
+import org.yapyap.gui.session.AndroidTelecom
 import org.yapyap.gui.session.AndroidUpdateNotifier
 import org.yapyap.gui.session.AndroidUpdater
 import org.yapyap.gui.session.YapSession
@@ -48,7 +50,12 @@ abstract class YapYapApplication : Application() {
         val prefs = PrefsFile(dataDir)
         calls = AndroidCallSink(this)
         session = YapSession(
-            orchestratorFactory = OrchestratorFactory(this, dataDir),
+            orchestratorFactory = OrchestratorFactory(
+                this,
+                dataDir,
+                callRouter = AndroidTelecom,
+                screenAccess = SystemScreenCapture,
+            ),
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = calls,

@@ -26,7 +26,7 @@ public enum class MediaDeviceKind {
  * A capture or playout device as the pickers show it. A [systemPicker] entry stands for the platform's own dialog
  * (the Wayland portal), which picks what is shared when the source opens; its [label] is empty, for the GUI to
  * name it. A phone's outputs carry their [route]; the built-in ones (earpiece, loudspeaker) have an empty [label],
- * for the GUI to name them by it.
+ * for the GUI to name them by it, and so do its cameras, which carry their [facing].
  */
 public data class MediaDevice(
     val id: MediaDeviceId,
@@ -34,7 +34,17 @@ public data class MediaDevice(
     val label: String,
     val systemPicker: Boolean = false,
     val route: AudioRoute? = null,
+    val facing: CameraFacing? = null,
 )
+
+/** Which way a phone's camera looks; a webcam has none. */
+public enum class CameraFacing {
+    /** At the user, beside the screen. */
+    FRONT,
+
+    /** Away from the user. */
+    BACK,
+}
 
 /** Which of a phone's outputs a [MediaDeviceKind.SPEAKER] is; the desktop's sound cards have none. */
 public enum class AudioRoute {

@@ -20,7 +20,11 @@ internal class IosMediaNative : MediaNative {
 
     override fun screens(): List<MediaDevice> = emptyList()
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         throw MediaDeviceGoneException(device)
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = emptySet()

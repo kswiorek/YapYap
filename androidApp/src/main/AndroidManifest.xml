@@ -17,6 +17,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <!-- Self-managed Telecom account for system call UI, headset/car controls and cellular-call hold. -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS"/>
@@ -76,7 +77,7 @@
         <service
                 android:name=".NodeService"
                 android:exported="false"
-                android:foregroundServiceType="specialUse|microphone">
+                android:foregroundServiceType="specialUse|microphone|mediaProjection">
             <property
                     android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                     android:value="Keeps a serverless peer-to-peer messenger's node (a Tor onion service) connected while the app is closed, so that messages and calls from other devices arrive: all the time if the user chose so, otherwise only through a call, or for the short time it takes to fetch what a push announced."/>

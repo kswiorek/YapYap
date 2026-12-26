@@ -131,7 +131,12 @@ internal class JvmMediaNative(
             capturer.dispose()
         }
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    /** webrtc-java reports no capture that ends by itself, so [ended] is never called. */
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
             when (device.value.substringBefore(':')) {
                 "camera" -> openCamera(device, format)

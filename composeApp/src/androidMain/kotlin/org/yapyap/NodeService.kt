@@ -19,7 +19,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import org.yapyap.composeapp.R
+import org.yapyap.gui.platform.ScreenCaptureRequests
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.AndroidNotifications
 
@@ -38,7 +40,8 @@ private const val NODE_GROUP = "node"
  *
  * While this device is in a call it is a `microphone` service too, which lets the call record with the screen off or
  * another app in front, and its notification names the call. Android grants that only while the app is on screen,
- * where calls are joined; a call whose microphone was refused is not given the type, and stays listening only.
+ * where calls are joined; a call whose microphone was refused is not given the type, and stays listening only. A shared
+ * screen adds `mediaProjection` ([ScreenCaptureRequests]).
  */
 class NodeService : Service() {
     private val app get() = application as YapYapApplication
@@ -51,13 +54,17 @@ class NodeService : Service() {
         // The foreground first: Android ends the app if a service started for it stops without. A start the runner no
         // longer wants (a call that ended before it ran), and a restart after the process died outside the always-on
         // mode, then find nothing to run for.
-        if (!enterForeground(app.calls.active.value) || !app.background.serviceWanted()) {
+        val entered = enterForeground(app.calls.active.value, ScreenCaptureRequests.recording.value)
+        if (!entered || !app.background.serviceWanted()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
         if (following == null) {
             // From the current call on, so a change between the start above and here is not missed.
-            following = scope.launch { app.calls.active.collect { call -> enterForeground(call) } }
+            following = scope.launch {
+                combine(app.calls.active, ScreenCaptureRequests.recording, ::Pair)
+                    .collect { (call, screen) -> enterForeground(call, screen) }
+            }
         }
         if (!app.background.serviceSticky()) return START_NOT_STICKY
         if (app.session.orchestrator == null) app.session.start()
@@ -66,6 +73,7 @@ class NodeService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        ScreenCaptureRequests.serviceReady(false)
         super.onDestroy()
     }
 
@@ -74,16 +82,17 @@ class NodeService : Service() {
      * throw for a start from the background); the service then stops rather than run unprotected. A refused
      * microphone (no permission, or asked from the background) leaves the call to the special use alone.
      */
-    private fun enterForeground(call: ActiveCall?): Boolean = try {
+    private fun enterForeground(call: ActiveCall?, screen: Boolean): Boolean = try {
         if (call != null && mayRecord()) {
             try {
-                startForeground(call, recording = true)
+                startForeground(call, recording = true, screen)
             } catch (_: SecurityException) {
-                startForeground(call, recording = false)
+                startForeground(call, recording = false, screen)
             }
         } else {
-            startForeground(call, recording = false)
+            startForeground(call, recording = false, screen)
         }
+        ScreenCaptureRequests.serviceReady(screen)
         true
     } catch (_: IllegalStateException) {
         false
@@ -91,17 +100,18 @@ class NodeService : Service() {
         false
     }
 
-    private fun startForeground(call: ActiveCall?, recording: Boolean) {
+    private fun startForeground(call: ActiveCall?, recording: Boolean, screen: Boolean) {
         val microphone = if (recording) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        val capture = microphone or if (screen) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> startForeground(
                 AndroidNotifications.NODE_NOTIFICATION_ID,
                 notification(call),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or microphone,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or capture,
             )
 
-            // Before Android 14 a type is only asked for the microphone.
-            else -> startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call), microphone)
+            // Before Android 14 a type is only asked for the microphone and the screen.
+            else -> startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call), capture)
         }
     }
 

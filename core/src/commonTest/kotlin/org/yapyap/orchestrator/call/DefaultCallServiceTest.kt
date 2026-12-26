@@ -1551,6 +1551,21 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun publish_screenTheSystemEnds_isUnpublishedAndSaidSo() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.settle()
+
+        h.media.endedSources.emit(screen)
+        h.settle()
+
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+        assertEquals(CallFlags(), h.carrier.sends.last().presence.flags)
+    }
+
+    @Test
     fun publish_secondCamera_closesThePreviousOne() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)

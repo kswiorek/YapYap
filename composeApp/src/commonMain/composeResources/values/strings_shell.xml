@@ -35,6 +35,10 @@
     <string name="call_undeafen">Undeafen</string>
     <string name="call_camera_on">Turn on camera</string>
     <string name="call_camera_off">Turn off camera</string>
+    <string name="call_camera_switch">Switch camera</string>
+    <string name="call_camera_front">Front camera</string>
+    <string name="call_camera_back">Back camera</string>
+    <string name="call_camera_not_allowed">YapYap may not use the camera; you can allow it in the system settings</string>
     <string name="call_camera_none">No camera found</string>
     <string name="call_camera_gone">That camera is not connected; pick another in Voice &amp; Video settings</string>
     <string name="call_camera_failed">Couldn't open the camera; another app may be using it</string>
@@ -77,6 +81,8 @@
     <string name="call_muted_for_me">Muted for you</string>
     <string name="call_no_microphone">YapYap may not use the microphone, so you're in the call listening only; you can allow it in the system settings</string>
     <string name="call_output">Audio output</string>
+    <string name="call_input_phone">Phone's microphone</string>
+    <string name="call_input_phone_use">Use the phone's microphone</string>
     <string name="call_output_automatic">Automatic</string>
     <string name="call_output_earpiece">Phone</string>
     <string name="call_output_loudspeaker">Speaker</string>

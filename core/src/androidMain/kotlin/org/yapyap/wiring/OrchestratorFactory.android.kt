@@ -9,8 +9,10 @@ import org.yapyap.logging.AppLogger
 import org.yapyap.logging.FileAppLogger
 import org.yapyap.logging.logcat
 import org.yapyap.media.AndroidMediaNative
+import org.yapyap.media.CallAudioRouter
 import org.yapyap.media.MediaConfig
 import org.yapyap.media.MediaNative
+import org.yapyap.media.ScreenCaptureAccess
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.boot.BootConfig
@@ -25,13 +27,16 @@ import java.io.File
 
 /**
  * Android's factory for [dataDirectory]: a full client on [context]'s application. [loopback] and [keyringNamespace]
- * are the local dev profile (docs/modules/gui-api.md).
+ * are the local dev profile (docs/modules/gui-api.md). [callRouter] and [screenAccess] are the app's part in calls,
+ * which a node without a screen goes without.
  */
 public actual class OrchestratorFactory(
     context: Context,
     private val dataDirectory: Path,
     private val loopback: LoopbackTransport = LoopbackTransport.NONE,
     private val keyringNamespace: String? = null,
+    private val callRouter: CallAudioRouter? = null,
+    private val screenAccess: ScreenCaptureAccess? = null,
 ) {
     private val context: Context = context.applicationContext
 
@@ -39,7 +44,7 @@ public actual class OrchestratorFactory(
         createOrchestrator(
             dataDirectory = dataDirectory,
             bootConfig = BootConfig(mode = NodeMode.FULL_CLIENT, localDeviceType = DeviceType.ANDROID),
-            platform = AndroidPlatform(context, keyringNamespace),
+            platform = AndroidPlatform(context, keyringNamespace, callRouter, screenAccess),
             loopback = loopback,
         )
 }
@@ -47,6 +52,8 @@ public actual class OrchestratorFactory(
 internal class AndroidPlatform(
     private val context: Context,
     keyringNamespace: String?,
+    private val callRouter: CallAudioRouter? = null,
+    private val screenAccess: ScreenCaptureAccess? = null,
 ) : Platform {
     // Outside the data directory, and never backed up: Keystore keys do not restore, so neither should their entries.
     override val keyringSessionFactory: KeyringSessionFactory =
@@ -57,7 +64,8 @@ internal class AndroidPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         AndroidEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(config: MediaConfig): MediaNative = AndroidMediaNative(context)
+    override fun mediaNative(config: MediaConfig): MediaNative =
+        AndroidMediaNative(context, callRouter, screenAccess)
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 

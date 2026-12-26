@@ -562,6 +562,22 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun open_videoTheSystemEnds_closesItsSourceAndReportsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen-1"), VideoFormat.CAMERA_720P))
+
+        native.endVideo()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(opened.source), ended)
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedCameras.single().closed)
+    }
+
+    @Test
     fun open_cameraGone_returnsDeviceGone() = runTest {
         val native = FakeMediaNative().apply { cameraGone = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
