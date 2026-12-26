@@ -172,3 +172,13 @@ internal class PushSetupWorld {
         fun frontierUnavailable(): DagException = DagException.FrontierUnavailable(RoomId.GLOBAL)
     }
 }
+
+/** Endpoints that answer each trial with [answer] and record the targets tried. */
+internal class FakeAlertEndpoints(var answer: AlertEndpointAnswer = AlertEndpointAnswer.ACCEPTED) : AlertEndpoints {
+    val tried = mutableListOf<PushTarget.Alert>()
+
+    override suspend fun tryOut(target: PushTarget.Alert): AlertEndpointAnswer {
+        tried += target
+        return answer
+    }
+}

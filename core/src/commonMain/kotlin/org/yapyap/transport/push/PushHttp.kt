@@ -17,8 +17,8 @@ import kotlinx.serialization.json.JsonObject
 internal expect fun pushHttpClient(): HttpClient
 
 /**
- * [pushHttpClient] for WebPush endpoints, which are URLs that members supply: it connects to public addresses only
- * ([isPublicAddress]), checked on the address it really connects to, and follows no redirect. A request to any other
+ * [pushHttpClient] for the endpoints of [WebPushClient], which are URLs that members supply: it connects to public
+ * addresses only ([isPublicAddress]) and follows no redirect. A request to any other
  * address fails with [NonPublicAddressException].
  */
 internal expect fun webPushHttpClient(): HttpClient

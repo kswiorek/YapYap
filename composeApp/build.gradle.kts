@@ -5,6 +5,7 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
@@ -65,6 +66,12 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "ComposeApp"
             isStatic = true
+            if (buildType == NativeBuildType.RELEASE) {
+                // The whole-program analyses need more than 6 GB of memory for this GUI. Without them the app is larger
+                // and somewhat slower.
+                freeCompilerArgs += "-Xdisable-phases=DevirtualizationAnalysis,DCEPhase," +
+                        "RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis"
+            }
         }
     }
 

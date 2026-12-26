@@ -1,8 +1,14 @@
 package org.yapyap.gui.capabilities
 
 /**
- * As Android's until iOS media is built (docs/modules/mobile/plan.md, phases 10–13); a phone runs no push gateway, and iOS
- * registers for no push yet.
+ * Messages and files: calls are not built on iOS yet (docs/greenfield/ios.md), and a phone runs no push gateway.
  */
-actual fun platformCapabilities(): Capabilities =
-    Capabilities(video = false, screenShare = false, desktopAudio = false, voiceDetection = false, hostsServices = false)
+actual fun platformCapabilities(): Capabilities = Capabilities(
+    voice = false,
+    video = false,
+    screenShare = false,
+    desktopAudio = false,
+    voiceDetection = false,
+    hostsServices = false,
+    pushNotifications = true,
+)

@@ -127,6 +127,10 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - Test source sets `androidHostTest` (local JVM, `testAndroidHostTest`) in `core` and `composeApp`; device tests
   (`androidDeviceTest`, `:core:connectedAndroidDeviceTest` on a running emulator) in `core` only: the keyring,
   SQLCipher, file access and network monitor, which need the device
+- iOS (`docs/greenfield/ios.md`): WebRTC 137.7151.04 and SQLCipher 4.22.0 are prebuilt frameworks, pinned in the Swift
+  package `iosApp/NativeFrameworks`; `LibTor.xcframework` comes from the `kmp.tor.resource-frameworks` Gradle plugin.
+  `linkSqlite` is off, so that the system's SQLite is never linked. `:core` also builds for `iosX64`, for its tests on an
+  Intel Mac's simulator (`:core:iosX64Test`)
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
@@ -190,7 +194,9 @@ need System Settings → Privacy & Security → Open Anyway on first launch. `de
 (`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15` (Apple silicon; the Intel runners are often not to be had).
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
 (`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
-host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
+host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `ios.yml`: on the same occasions, builds
+the iPhone app in Debug, unsigned, on `macos-15`, checks that it doesn't link the system's SQLite, and runs
+`:core:iosSimulatorArm64Test`; no release holds an iPhone app. `android-release.yml`: on
 a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
 `gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
 keystore and its passwords from repository secrets), checks each signature and attaches them, named

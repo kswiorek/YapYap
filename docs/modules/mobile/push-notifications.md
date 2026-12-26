@@ -179,6 +179,9 @@ the phone connects. The answer:
 *Rejected:* test pushes, stored test results, a second score. *Kept (Agreed):* one validate-only send when the volunteer
 saves the setup, since otherwise nobody tells them the key is wrong.
 
+*Exception (Owner, 2026-12-25):* a target that only alerts its user (§2.2), since it would go on alerting otherwise. The phone shows up when its user opens the
+app, so an accepted push ends the wake, and the provider is not judged by it.
+
 **D8. Only text messages and ringing calls wake a phone.** *Owner.* Asked "Should friend requests and space invitations
 wake the phone?":
 
@@ -523,7 +526,7 @@ a wake with no result goes behind the others, in memory, until a phone it woke s
 **A phone that is off** makes every provider look silent. Each provider that accepted is asked once, and a phone gets
 at least `pushWakeMinPushes` (2): when no other provider can push, the same one pushes again after the arrival wait. Then
 the entry rests until a new message arrives, an untried provider links, or the phone connects. The push service holds the
-accepted wake meanwhile. *The second push was added 2026-12-25:* a phone's system can stop the app right after a push
+accepted wake meanwhile. An endpoint that only alerts gets one push (§2.2). *The second push was added 2026-12-25:* a phone's system can stop the app right after a push
 that did arrive, and the next push starts it again.
 
 ### 1.4 The provider's side
@@ -590,6 +593,24 @@ URL.
 - **The endpoint is untrusted input,** and every desktop now posts to it. A provider posts only to `https` URLs that
   resolve to a public address, and follows no redirects. The WebPush client checks this where it connects, since only
   there is the address known. The URL itself stays in the phone's push target.
+
+**Endpoints that only alert.** iOS lets only Apple's push wake an app, and that needs a paid developer account. There an
+app such as [Bark](https://github.com/Finb/Bark) tells the user instead: it shows a notification for whatever is posted to
+its address, and a tap opens YapYap. Such an address is a push target of its own kind, `PushTarget.Alert`, which holds
+nothing but the endpoint.
+
+- **The same devices post to it,** under the same setting (`forwardUnifiedPush`), on the same loop and through the same
+  HTTP client as UnifiedPush. It is a bare POST: the address says all that the notification shows.
+- `PushService.registerAlertTarget` sends one trial through that client and publishes the target once it is accepted.
+  The client refuses a server without a public address, since no provider would push there either.
+- **One accepted push ends the wake,** since such a target doesn't wake its device (`PushTarget.wakesDevice`), which every
+  kind of target says of itself. `DefaultPushWakes` then clears the rows' wake markers, so a message alerts once and the
+  next message alerts again.
+- **A version without this kind** reads the target as unknown and pushes nothing, as a sender and as a provider. Once
+  updated, it takes the target from the chain when the global fold next commits.
+- The core knows nothing of Bark. The GUI builds the endpoint from the address the user pastes (`BarkAddress`), with the
+  fixed text in its query, and a fixed id by which a notification replaces the last.
+- The iPhone's user installs Bark and pastes its address, an exception to D2 (Owner, 2026-12-25) that only a paid account would end.
 
 ### 2.3 What a push carries
 
@@ -886,6 +907,7 @@ Purely visual numbers may stay beside their screens.
 |----------------------|-----------------------------------------------------------------------------------------------------------------|
 | Google               | A phone on this project was woken, when, and by which provider. Not by whom, for what, or whether it was a call |
 | A UnifiedPush server | The endpoint, the time and the provider's address                                                               |
+| A Bark server, Apple | As above, and that the phone uses YapYap: the notification's fixed text says so                                 |
 | A provider           | Which member asked to wake which phone, and when                                                                |
 | Relays               | That a device sent something to another of the same account, often when its user leaves                         |
 | Other members        | Every phone's token or endpoint, from the chain, as today. Not whether anyone is active                         |
@@ -1217,7 +1239,8 @@ see sizes. iOS would need it. The owner decides from the matrix.
 ### iOS
 
 Later, on a Mac. Apple ties push keys to the developer account that signed the app, so for an official build only its
-publisher could run a provider. `PushTarget` can gain an APNs kind.
+publisher could run a provider. `PushTarget` can gain an APNs kind. Until then another app alerts the user
+([§2.2](#22-unifiedpush)).
 
 ---
 

@@ -7,4 +7,9 @@
     <string name="file_dialog_attach_files">Attach files</string>
     <string name="file_dialog_choose_image">Choose an image</string>
     <string name="file_dialog_images_filter">Images</string>
+
+    <!-- iOS: where a file to attach comes from. -->
+    <string name="pick_source_title">Attach from</string>
+    <string name="pick_source_photos">Photos</string>
+    <string name="pick_source_files">Files</string>
 </resources>

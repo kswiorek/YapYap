@@ -26,6 +26,7 @@ import org.yapyap.orchestrator.hosting.HostedServicesStore
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.push.AlertEndpoints
 import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.push.PushGatewayKeys
 import org.yapyap.orchestrator.read.ReadTracker
@@ -170,6 +171,7 @@ internal class DefaultOrchestratorRuntime(
     smallFileMaxBytes: StateFlow<Long>,
     hostedServices: HostedServicesStore,
     pushGatewayKeys: PushGatewayKeys,
+    alertEndpoints: AlertEndpoints,
     pushWakes: Push,
     ownDevices: OwnDevices,
     readTracker: ReadTracker,
@@ -337,6 +339,7 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         onboardingState = onboardingProvider.state,
         push = pushWakes,
+        alertEndpoints = alertEndpoints,
         ownDevices = ownDevices,
         phoneHandover = PhoneHandover(ownDevices, pushWakes, readTracker, orchestratorConfig),
     )

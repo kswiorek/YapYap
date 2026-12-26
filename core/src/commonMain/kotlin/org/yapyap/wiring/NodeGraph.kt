@@ -266,12 +266,14 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
-    // Push senders (docs/modules/mobile/push-notifications.md §2), closed on stop. WebPush endpoints are URLs members supply, so
+    // Push senders (docs/modules/mobile/push-notifications.md §2), closed on stop. Endpoints are URLs members supply, so
     // they get a client of their own, which connects to public addresses only.
     private val pushHttp = pushHttpClient()
     private val webPushHttp = webPushHttpClient()
     private val fcm = DefaultFcmClient(pushHttp, clock)
     private val pushGatewayKeys = DefaultPushGatewayKeys(fcm)
+    private val webPush = DefaultWebPushClient(webPushHttp)
+    private val alertEndpoints = DefaultAlertEndpoints(webPush)
 
     // What this device hosts for the network (docs/modules/headless/plan.md §9.2).
     private val hostedServices =
@@ -343,7 +345,7 @@ internal class NodeGraph(
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = filePullAttemptStore,
         fcm = fcm,
-        webPush = DefaultWebPushClient(webPushHttp),
+        webPush = webPush,
         pushGatewayCredentials = HostedPushGatewayCredentials(hostedServices),
     )
 
@@ -594,6 +596,7 @@ internal class NodeGraph(
             smallFileMaxBytes = config.smallFileMaxBytes,
             hostedServices = hostedServices,
             pushGatewayKeys = pushGatewayKeys,
+            alertEndpoints = alertEndpoints,
             pushWakes = router.push,
             ownDevices = router.ownDevices,
             readTracker = ReadTracker(

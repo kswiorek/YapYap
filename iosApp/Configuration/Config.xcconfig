@@ -1,7 +1,10 @@
+// The signing team is each developer's own: put TEAM_ID=... into Local.xcconfig, which git ignores.
 TEAM_ID=
+#include? "Local.xcconfig"
 
 PRODUCT_NAME=YapYap
 PRODUCT_BUNDLE_IDENTIFIER=org.yapyap.YapYap$(TEAM_ID)
 
+// The "Set Version" build phase writes both from appVersion in gradle.properties.
 CURRENT_PROJECT_VERSION=1
 MARKETING_VERSION=1.0

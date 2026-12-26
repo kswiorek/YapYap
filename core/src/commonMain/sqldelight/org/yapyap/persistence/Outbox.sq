@@ -93,6 +93,11 @@ UPDATE outbox
 SET push_wake = 1
 WHERE target_device_id = ? AND push_wake = 2;
 
+clearOwedWakes:
+UPDATE outbox
+SET push_wake = 0
+WHERE target_device_id = ? AND push_wake = 2;
+
 hasOwedWake:
 SELECT EXISTS(SELECT 1 FROM outbox WHERE target_device_id = :target AND push_wake = 2 AND expires_at > :now);
 

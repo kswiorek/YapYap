@@ -36,7 +36,7 @@ internal val FIELDS: List<Field> = listOf(
     ToggleField(
         id = "forwardUnifiedPush",
         title = "Wake UnifiedPush phones",
-        description = "Send the wake-up push to phones that use UnifiedPush instead of Google when another member asks. The push server sees this device's IP address. Phones start with it off.",
+        description = "Send the wake-up push to phones that use UnifiedPush instead of Google, and the notification to iPhones, when another member asks. The push server sees this device's IP address. Phones start with it off.",
         group = "Router",
         source = FieldSource.USER,
         readValue = { it.router.forwardUnifiedPush },

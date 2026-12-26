@@ -31,6 +31,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.candidate.AttemptExecutor
 import org.yapyap.routing.candidate.CallOutcome
@@ -66,7 +67,8 @@ import kotlin.uuid.Uuid
  * What no row holds, a message whose session is not ready or one this device received, is owed in memory.
  *
  * **Until when:** the phone is heard from, the message is delivered, confirmed by a desktop or expired, or the
- * ringing ends.
+ * ringing ends. For a target whose push doesn't wake the phone ([PushTarget.wakesDevice]) also once one is
+ * accepted: the phone shows up when its user opens the app, and another push would alert them again for the same thing.
  *
  * **Which provider:** a linked one, the most reliable first. One that accepted a push without the phone showing up
  * comes after the others for every phone, in memory, until a phone it woke shows up. Once the phone was sent
@@ -461,6 +463,10 @@ internal class DefaultPushWakes(
             fields = mapOf("phone" to key.phone, "kind" to key.kind, "provider" to provider, "answer" to answer),
         )
         if (answer != WakeAnswer.ACCEPTED) return answer
+        if (ctx.devices.getPushTarget(key.phone)?.wakesDevice == false) {
+            onAlerted(key)
+            return answer
+        }
         arriving.update { it + (key to provider) }
         try {
             delay(arrivalWait)
@@ -478,6 +484,13 @@ internal class DefaultPushWakes(
             arriving.update { it - key }
         }
         return answer
+    }
+
+    /** The phone's user was told of what [key]'s wake was for, which ends it; only something new tells them again. */
+    private suspend fun onAlerted(key: WakeKey) = lock.withLock {
+        // Before [drop], which would have the rows want a wake again.
+        if (key.kind == WakeKind.MESSAGE) rows.clearOwedWakes(key.phone)
+        drop(key)
     }
 
     /** Asks [provider] to push to [phone]; no answer by [until] counts as [WakeAnswer.UNAVAILABLE]. */

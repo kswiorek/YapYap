@@ -94,6 +94,22 @@ class DefaultPushGatewayServiceTest {
     }
 
     @Test
+    fun forward_alertTarget_isPostedToWhileForwardingIsOn() = runTest {
+        val target = PushTarget.Alert("https://push.example/KEY")
+        val on = gateway()
+        on.world.identity.pushTargets[PHONE_DEVICE] = target
+        val off = gateway(routerConfig = RouterConfig(forwardUnifiedPush = false))
+        off.world.identity.pushTargets[PHONE_DEVICE] = target
+
+        assertEquals(WakeAnswer.ACCEPTED, on.ask())
+        assertEquals(WakeAnswer.DECLINED, off.ask())
+
+        assertEquals(listOf(target), on.webPush.alerts)
+        assertTrue(on.webPush.wakes.isEmpty())
+        assertTrue(off.webPush.alerts.isEmpty())
+    }
+
+    @Test
     fun forward_targetWithoutPushTarget_declines() = runTest {
         val g = gateway()
 

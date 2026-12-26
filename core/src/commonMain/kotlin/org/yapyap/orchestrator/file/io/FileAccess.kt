@@ -24,7 +24,17 @@ internal interface PositionedHandle : AutoCloseable {
      * Reads up to [length] bytes at [offset] into `buf[0, length)`, stopping early only at the
      * source's end. Returns the bytes read; 0 at EOF.
      */
-    suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int
+    suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
+        require(offset >= 0) { "offset must be >= 0 but was $offset" }
+        require(length >= 0 && length <= buf.size) { "length ($length) exceeds buffer size ${buf.size}" }
+        var got = 0
+        while (got < length) {
+            val n = readAt(offset + got, buf, got, length - got)
+            if (n <= 0) break
+            got += n
+        }
+        return got
+    }
 }
 
 /**

@@ -991,7 +991,7 @@ internal class FakeIdentityResolverForRouter(
     override suspend fun getPushProviders(target: PushTarget): List<PeerId> = synchronized(lock) {
         when (target) {
             is PushTarget.Fcm -> fcmProviders[target.projectId].orEmpty()
-            is PushTarget.UnifiedPush ->
+            is PushTarget.UnifiedPush, is PushTarget.Alert ->
                 deviceTypes.filterValues { it == DeviceType.DESKTOP || it == DeviceType.HEADLESS }.keys.toList()
 
             is PushTarget.Unknown -> emptyList()
@@ -1098,6 +1098,11 @@ internal class TrackingPacketOutbox : PacketOutbox {
     override suspend fun resetOwedWakes(target: PeerId) = synchronized(lock) {
         entries.values.filter { it.envelope.target == target && it.pushWake == PushWakeMark.OWED }
             .forEach { it.pushWake = PushWakeMark.WANTED }
+    }
+
+    override suspend fun clearOwedWakes(target: PeerId) = synchronized(lock) {
+        entries.values.filter { it.envelope.target == target && it.pushWake == PushWakeMark.OWED }
+            .forEach { it.pushWake = PushWakeMark.NONE }
     }
 
     override suspend fun hasOwedWake(target: PeerId, now: Instant): Boolean = synchronized(lock) {

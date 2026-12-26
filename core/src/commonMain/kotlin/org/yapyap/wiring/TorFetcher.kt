@@ -30,3 +30,9 @@ internal fun interface TorFetcher {
  * the loaders their own). The host name goes to Tor unresolved, so no lookup leaves the device in the clear.
  */
 internal expect fun torFetcher(): TorFetcher
+
+/** What every fetch calls itself: the systems' own names tell the device's model or its OS version. */
+internal const val TOR_FETCH_USER_AGENT: String = "YapYap"
+
+/** Where Tor's SOCKS listener is. */
+internal const val TOR_SOCKS_HOST: String = "127.0.0.1"

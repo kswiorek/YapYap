@@ -178,13 +178,13 @@ class PushTypesCodecTest {
 
     @Test
     fun setPushTarget_unknownKind_roundTripsByteForByte() {
-        val bytes = rawPushTarget(kind = 3, body = byteArrayOf(5, 6, 7))
+        val bytes = rawPushTarget(kind = 9, body = byteArrayOf(5, 6, 7))
 
         val decoded = GlobalEventPayload.decode(bytes)
 
         assertIs<GlobalEventPayload.SetPushTarget>(decoded)
         val unknown = assertIs<PushTarget.Unknown>(decoded.target)
-        assertEquals(3.toByte(), unknown.kindWire)
+        assertEquals(9.toByte(), unknown.kindWire)
         assertContentEquals(byteArrayOf(5, 6, 7), unknown.encodeBody())
         assertContentEquals(bytes, decoded.encode())
     }
@@ -201,9 +201,9 @@ class PushTypesCodecTest {
     @Test
     fun setPushTarget_overBoundTargetBody_refused() {
         assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawPushTarget(kind = 3, body = ByteArray(MAX_PUSH_TARGET_BYTES + 1)))
+            GlobalEventPayload.decode(rawPushTarget(kind = 9, body = ByteArray(MAX_PUSH_TARGET_BYTES + 1)))
         }
-        assertFailsWith<IllegalArgumentException> { PushTarget.Unknown(3, ByteArray(MAX_PUSH_TARGET_BYTES + 1)) }
+        assertFailsWith<IllegalArgumentException> { PushTarget.Unknown(9, ByteArray(MAX_PUSH_TARGET_BYTES + 1)) }
     }
 
     @Test
@@ -258,5 +258,24 @@ class PushTypesCodecTest {
 
     private companion object {
         const val PROJECT = "network-push"
+    }
+
+    // --- Alert
+
+    @Test
+    fun pushTargetAlert_roundTrips_andPrintsNoEndpoint() {
+        val target = PushTarget.Alert("https://push.example/KEY?title=YapYap")
+
+        assertEquals(target, PushTarget.decode(PushTargetKind.ALERT.wireValue, target.encodeBody()))
+        assertFalse("push.example" in target.toString())
+    }
+
+    @Test
+    fun pushTargetAlert_badEndpointOrTrailingBytes_refused() {
+        for (endpoint in listOf("", "http://push.example/KEY", "https://" + "e".repeat(MAX_PUSH_ENDPOINT_BYTES))) {
+            assertFailsWith<IllegalArgumentException> { PushTarget.Alert(endpoint) }
+        }
+        val body = PushTarget.Alert("https://push.example/KEY").encodeBody()
+        assertFailsWith<IllegalArgumentException> { PushTarget.decode(PushTargetKind.ALERT.wireValue, body + byteArrayOf(0)) }
     }
 }

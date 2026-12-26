@@ -23,20 +23,6 @@ internal class ChannelPositionedHandle(
             channel.read(byteBuf, startOffset + offset)
         }
 
-    override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
-        require(offset >= 0) { "offset must be >= 0 but was $offset" }
-        require(length >= 0 && length <= buf.size) {
-            "length ($length) exceeds buffer size ${buf.size}"
-        }
-        var got = 0
-        while (got < length) {
-            val n = readAt(offset + got, buf, got, length - got)
-            if (n <= 0) break
-            got += n
-        }
-        return got
-    }
-
     override fun close() {
         runCatching { channel.close() }
     }

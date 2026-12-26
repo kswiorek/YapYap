@@ -33,7 +33,8 @@ Several `STUB` flags there have no reader yet.
 
 Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `StubPage()`. The app takes them from
 `platformCapabilities()`: the desktop's are the defaults; Android and iOS turn `video` and `screenShare` off, and
-`voiceDetection` (their WebRTC libraries have no voice detector, so the voice settings offer none).
+`voiceDetection` (their WebRTC libraries have no voice detector, so the voice settings offer none). iOS turns `voice` off too: it has no
+calls yet.
 
 ---
 
@@ -87,7 +88,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
 | Invite QR code / scanning (Android)   | **READY**           | Invite overlay shows the base64 invite as a 280 dp QR code (error correction M); Android's Scan button decodes an invite with the camera (paste still works when no camera/permission) | — | `InviteQr`, `QrScanner` |
 | Background mode (Android)             | **READY**           | Push (a wake runs an expedited job and the node service), periodic (WorkManager sync every 15 to 45 min) or always on (node service) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
-| Notifications (push)                  | **READY**           | Android: the push background mode and its rows (method, Firebase project, UnifiedPush app); desktop: Settings → Services | — | `runtime.push`, `AndroidPushManager` |
+| Notifications (push)                  | **READY**           | Android: the push background mode and its rows (method, Firebase project, UnifiedPush app); iOS: notifications through Bark; desktop: Settings → Services | — | `runtime.push`, `AndroidPushManager` |
 | Notification sounds                   | **READY**           | Desktop: bundled chime (over D-Bus with suppress-sound); Android: the channel's sound, silenced by the switch | — | `NotificationSound`, `silent` |
 
 ### Structure

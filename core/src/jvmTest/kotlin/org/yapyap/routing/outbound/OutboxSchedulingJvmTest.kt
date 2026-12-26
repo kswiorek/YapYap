@@ -190,4 +190,27 @@ class OutboxSchedulingJvmTest {
         assertFalse(outbox.markWakeOwed(wanted.packetId))
         assertTrue(outbox.markWakeOwed(other.packetId), "another account's phone")
     }
+
+    @Test
+    fun clearOwedWakes_theOwedRowsOfThatPhone_wantNoWakeAnyMore() = runTest {
+        connection = openMemoryDatabase()
+        val outbox = DefaultPacketOutbox(connection!!.database)
+        val now = epochSeconds(10_000L)
+        val phone = PeerId("wakephoneaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val otherPhone = PeerId("wakeotheraaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val owed = envelope(Uuid.random(), phone, 10_000L)
+        val wanted = envelope(Uuid.random(), phone, 10_000L)
+        val other = envelope(Uuid.random(), otherPhone, 10_000L)
+        for (row in listOf(owed, wanted, other)) {
+            outbox.enqueue(row, now, pushWake = PushWakeMark.WANTED, tag = OutboxTag.Message(MessageId(Uuid.random())))
+        }
+        outbox.markWakeOwed(owed.packetId)
+        outbox.markWakeOwed(other.packetId)
+
+        outbox.clearOwedWakes(phone)
+
+        assertEquals(PushWakeMark.NONE, outbox.getByPacketId(owed.packetId)?.pushWake)
+        assertEquals(PushWakeMark.WANTED, outbox.getByPacketId(wanted.packetId)?.pushWake)
+        assertEquals(listOf(otherPhone), outbox.targetsOwedWakes())
+    }
 }

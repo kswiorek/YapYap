@@ -52,7 +52,7 @@ data class Capabilities(
      * desktop, whose node stays up. A phone's node runs only now and then.
      */
     val hostsServices: Boolean = true,
-    /** This device registers to be woken by push, in the push background mode (Android). */
+    /** This device registers for push: Android to be woken, in the push background mode, iOS to have its user told. */
     val pushNotifications: Boolean = false,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,

@@ -11,10 +11,14 @@ import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.hosting.HostingRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
+import org.yapyap.orchestrator.runtime.push.AlertTargetRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.refusal_alert_endpoint_not_reached
+import yapyap.composeapp.generated.resources.refusal_alert_endpoint_refused
+import yapyap.composeapp.generated.resources.refusal_alert_invalid_endpoint
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
 import yapyap.composeapp.generated.resources.refusal_direct_room
@@ -145,6 +149,15 @@ object RefusalText {
     /** [global]'s composable twin, for a refusal shown as state. */
     @Composable
     fun globalText(r: GlobalEventRefusal): String = stringResource(globalResource(r))
+
+    /** For the form that registers an address another app alerts at. */
+    @Composable
+    fun alertTargetText(r: AlertTargetRefusal): String = when (r) {
+        AlertTargetRefusal.InvalidEndpoint -> stringResource(Res.string.refusal_alert_invalid_endpoint)
+        AlertTargetRefusal.EndpointRefused -> stringResource(Res.string.refusal_alert_endpoint_refused)
+        AlertTargetRefusal.EndpointNotReached -> stringResource(Res.string.refusal_alert_endpoint_not_reached)
+        is AlertTargetRefusal.NotPublished -> globalText(r.reason)
+    }
 
     suspend fun hosting(r: HostingRefusal): String = getString(hostingResource(r))
 

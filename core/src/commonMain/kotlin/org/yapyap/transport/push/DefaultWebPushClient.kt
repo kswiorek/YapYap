@@ -1,6 +1,7 @@
 package org.yapyap.transport.push
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
@@ -16,7 +17,7 @@ import kotlin.time.Duration
 
 /**
  * [WebPushClient] with [http], a [webPushHttpClient] the composition root owns and closes. Each wake is the [PushWakeMarker] JSON,
- * encrypted by [encryption] and posted with `Urgency: high`: push carries only user-visible wakes.
+ * encrypted by [encryption] and posted with `Urgency: high`: push carries only user-visible wakes. An alert has no body.
  */
 internal class DefaultWebPushClient(
     private val http: HttpClient,
@@ -28,13 +29,6 @@ internal class DefaultWebPushClient(
         ttl: Duration,
     ): PushSendResult {
         require(ttl >= Duration.ZERO) { "WebPush ttl must not be negative" }
-        val endpoint = try {
-            Url(target.endpointUrl)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return PushSendResult.TokenUnregistered
-        }
         val body = try {
             encryption.encrypt(
                 plaintext = PushWakeMarker.json.toString().encodeToByteArray(),
@@ -46,15 +40,26 @@ internal class DefaultWebPushClient(
         } catch (_: Exception) {
             return PushSendResult.TokenUnregistered
         }
-        // Only the status matters, and the endpoint's server is a member's choice.
-        val exchange = pushHttpExchange(maxBodyBytes = 0) {
-            http.preparePost(endpoint) {
-                header(HttpHeaders.ContentEncoding, CONTENT_ENCODING)
-                header(TTL_HEADER, ttl.inWholeSeconds.toString())
-                header(URGENCY_HEADER, URGENCY_HIGH)
-                setBody(ByteArrayContent(body, ContentType.Application.OctetStream))
-            }
+        return post(target.endpointUrl) {
+            header(HttpHeaders.ContentEncoding, CONTENT_ENCODING)
+            header(TTL_HEADER, ttl.inWholeSeconds.toString())
+            header(URGENCY_HEADER, URGENCY_HIGH)
+            setBody(ByteArrayContent(body, ContentType.Application.OctetStream))
         }
+    }
+
+    override suspend fun sendAlert(target: PushTarget.Alert): PushSendResult = post(target.endpointUrl) {}
+
+    private suspend fun post(endpointUrl: String, build: HttpRequestBuilder.() -> Unit): PushSendResult {
+        val endpoint = try {
+            Url(endpointUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return PushSendResult.TokenUnregistered
+        }
+        // Only the status matters, and the endpoint's server is a member's choice.
+        val exchange = pushHttpExchange(maxBodyBytes = 0) { http.preparePost(endpoint, build) }
         return when (exchange) {
             is PushHttpExchange.Failed -> exchange.result
             is PushHttpExchange.Answered -> result(exchange.status)

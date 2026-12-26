@@ -141,6 +141,16 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     }
 
     @Test
+    fun setDevicePushTarget_alert_isReadBack() = runTest {
+        val store = seededStore()
+        val target = PushTarget.Alert("https://push.example/KEY")
+
+        store.setDevicePushTarget(peer, target)
+
+        assertEquals(target, store.getPushTarget(peer))
+    }
+
+    @Test
     fun getPushProviders_fcm_areTheDevicesOfferingThatProject() = runTest {
         val store = seededStore()
         store.replaceDeviceServices(peer, listOf(fcmGateway()))
@@ -151,11 +161,12 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     }
 
     @Test
-    fun getPushProviders_unifiedPush_areTheDesktopsAndHeadlessDevices() = runTest {
+    fun getPushProviders_unifiedPushOrAlert_areTheDesktopsAndHeadlessDevices() = runTest {
         val store = seededStore()
         connection!!.driver.execute(null, "UPDATE devices SET device_type = 'ANDROID' WHERE device_id = '${peer.id}'", 0)
 
         assertEquals(listOf(local), store.getPushProviders(unifiedPush()))
+        assertEquals(listOf(local), store.getPushProviders(PushTarget.Alert("https://push.example/KEY")))
     }
 
     @Test

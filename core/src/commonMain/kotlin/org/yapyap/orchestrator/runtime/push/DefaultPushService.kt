@@ -15,6 +15,8 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.push.AlertEndpointAnswer
+import org.yapyap.orchestrator.push.AlertEndpoints
 import org.yapyap.orchestrator.push.PhoneHandover
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
@@ -38,6 +40,7 @@ internal class DefaultPushService(
     private val localIdentity: LocalIdentity,
     private val onboardingState: StateFlow<OnboardingState>,
     private val push: Push,
+    private val alertEndpoints: AlertEndpoints,
     private val ownDevices: OwnDevices,
     private val phoneHandover: PhoneHandover,
 ) : PushService {
@@ -100,6 +103,24 @@ internal class DefaultPushService(
         val target = PushTarget.UnifiedPush(endpointUrl, p256dhPublicKey, authSecret)
         publishRefusal()?.let { return Outcome.Refused(it) }
         return publishTarget(target)
+    }
+
+    override suspend fun registerAlertTarget(endpointUrl: String): Outcome<AlertTargetRefusal> {
+        val target = try {
+            PushTarget.Alert(endpointUrl)
+        } catch (_: IllegalArgumentException) {
+            return Outcome.Refused(AlertTargetRefusal.InvalidEndpoint)
+        }
+        // Before the trial, so that no notification promises what can't be published.
+        publishRefusal()?.let { return Outcome.Refused(AlertTargetRefusal.NotPublished(it)) }
+        return when (alertEndpoints.tryOut(target)) {
+            AlertEndpointAnswer.REFUSED -> Outcome.Refused(AlertTargetRefusal.EndpointRefused)
+            AlertEndpointAnswer.UNKNOWN -> Outcome.Refused(AlertTargetRefusal.EndpointNotReached)
+            AlertEndpointAnswer.ACCEPTED -> when (val published = publishTarget(target)) {
+                Outcome.Published -> Outcome.Published
+                is Outcome.Refused -> Outcome.Refused(AlertTargetRefusal.NotPublished(published.reason))
+            }
+        }
     }
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> {
@@ -167,6 +188,7 @@ internal class DefaultPushService(
         null -> LocalPushTargetView.None
         is PushTarget.Fcm -> LocalPushTargetView.Fcm(target.projectId)
         is PushTarget.UnifiedPush -> LocalPushTargetView.UnifiedPush(hostOf(target.endpointUrl))
+        is PushTarget.Alert -> LocalPushTargetView.Alert(hostOf(target.endpointUrl))
         // Never committed: the store keeps no target of a kind this version can't use.
         is PushTarget.Unknown -> LocalPushTargetView.None
     }

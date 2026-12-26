@@ -10,8 +10,8 @@ Status updated 2026-12-23. This is the **single mobile document** (apart from pu
 - **Next:** push notifications + proper process management, so the app does not have to run in the background all the
   time. Built once (P0–P9), then reviewed and **redesigned 2026-12-21**; the new design is built,
   but for what needs the owner's tests (see [What is left](#what-is-left), item 1).
-- **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
-  10–13 are outlined for later on a Mac.
+- **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS is in
+  [`greenfield/ios.md`](../../greenfield/ios.md).
 
 Session-start prompt (paste with N filled in):
 
@@ -34,7 +34,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
 - [ ] **4. Phase J** — real-phone overnight battery measurement and `WOKE`/Tor refresh question.
 - [ ] **5. Phase K** — tag/release + install over H; decide STUN defaults and F-Droid submission.
-- [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
+- [ ] **6. iOS** — in [`greenfield/ios.md`](../../greenfield/ios.md).
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
 ### 1. Push notifications and proper process management — IN PROGRESS (redesigned and built; owner's tests left)
@@ -151,17 +151,9 @@ Steps:
 **Exit:** public release, signed APKs install over H build; F-Droid decision recorded/MR open if yes.
 **Verify:** release page; `apksigner verify`; install on phone.
 
-### 6. iOS Phases 10–13 — later (needs a Mac with Xcode)
+### 6. iOS
 
-Outline only; detail when work starts. Compact shell already serves iOS.
-- **10 bring-up:** SQLCipher replaces system `-lsqlite3` (native-driver + `PRAGMA key`); Tor via kmp-tor
-  noexec/`resource-lib-tor`; WebRTC framework for Ktor iOS engine. `IosPlatform`: Keychain keyring
-  (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), `NWPathMonitor`, os_log logger, Foundation file access with
-  security-scoped URLs, no-op config watcher, media stub, `DeviceType.APPLE`.
-- **11 lifecycle:** node runs only foreground; `beginBackgroundTask` flushes outbox on exit; `BGAppRefreshTask`
-  opportunistic syncs with local notifications; resume triggers `WOKE`; push later with same design as item 1.
-- **12 GUI platform:** document picker, share sheet, QuickLook, `UNUserNotificationCenter`, clipboard.
-- **13 voice:** `AVAudioSession` and CallKit; incoming rings only foreground unless push exists.
+Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which replaces the outline of Phases 10–13.
 
 ### 7. Not in this plan / future
 
@@ -202,8 +194,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 ### Core platform
 
 - `JvmPlatform`/`AndroidPlatform` implement the platform primitives. Shared both JVMs: `core/src/jvmCommonMain`
-  (`NioFileAccess`/`ChannelPositionedHandle`, `FileAppLogger`, `networkKey`) and
-  `PollingNetworkMonitor` (commonMain, 2 s polls with settle and sleep clock).
+  (`NioFileAccess`/`ChannelPositionedHandle`). Shared by every platform, in commonMain: `FileAppLogger`, `networkKey` and
+  `PollingNetworkMonitor` (2 s polls with settle and sleep clock).
 - Android core: `AndroidKeystoreKeyringSessionFactory` (per-entry AES-256-GCM KeyStore key, AAD service/account,
   `AtomicFile` under `noBackupFilesDir/keyring`), `AndroidEncryptedDriverFactory` (SQLCipher for Android 4.21.0
   under `AndroidSqliteDriver`, WAL after open, one connection, no delete on corruption), `AndroidNetworkMonitor`
@@ -312,7 +304,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 
 ### Owner decisions (2026-12-13/16)
 
-1. **Android first.** iOS outlined (Phases 10–13) for later on a Mac.
+1. **Android first.** iOS is in [`greenfield/ios.md`](../../greenfield/ios.md).
 2. **Background behaviour is a user setting:** always-on (default today; foreground service keeps node/Tor up) or
    periodic sync (WorkManager ≥15 min). **Next change (item 1): push wake-ups + proper process management;**
    always-on becomes opt-in, push (or periodic without push) becomes default. Done in push P7 (2026-12-20): push
@@ -428,8 +420,8 @@ Core:
 - Android primitives: `core/src/androidMain/kotlin/org/yapyap/{crypto/AndroidKeystoreKeyringSessionFactory.kt,
   persistence/AndroidEncryptedDriverFactory.kt,transport/network/AndroidNetworkMonitor.kt,
   media/AndroidMediaNative.kt,media/CallAudioTracker.kt,orchestrator/file/io/AndroidFileAccess.kt,logging/Logcat.kt}`
-  and shared `core/src/jvmCommonMain/kotlin/org/yapyap/{orchestrator/file/io/{NioFileAccess,ChannelPositionedHandle},
-  logging/FileAppLogger,transport/network/NetworkKeys}.kt`, `core/src/commonMain/.../PollingNetworkMonitor`.
+  and shared `core/src/jvmCommonMain/kotlin/org/yapyap/orchestrator/file/io/{NioFileAccess,ChannelPositionedHandle}.kt`,
+  `core/src/commonMain/kotlin/org/yapyap/{logging/FileAppLogger,transport/network/{NetworkKeys,PollingNetworkMonitor}}.kt`.
 - Platform interfaces: `core/src/commonMain/kotlin/org/yapyap/{crypto/store/KeyringSession.kt,
   transport/network/NetworkMonitor.kt,persistence/DatabaseFactory.kt,persistence/DatabaseInitializer.kt,
   logging/AppLogger.kt,config/ConfigFileWatcher.kt,orchestrator/file/io/FileAccess.kt,

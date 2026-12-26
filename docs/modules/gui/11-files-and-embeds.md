@@ -22,8 +22,8 @@ Phase 7). The owner's decisions are recorded in §9.
 | Drag-and-drop overlay (W23)  | stub                                                     | Real on desktop: drop files onto the chat, into the same attach tray    |
 
 The desktop was the target. Android has the file actions since mobile Phase 7: the system's picker, save dialog
-and viewers (§3.6), touch paths to what hover shows (§3.3, §3.4) and files shared in from other apps (§4). iOS keeps
-honest stubs that throw, shown as a toast (mobile plan Phase 12).
+and viewers (§3.6), touch paths to what hover shows (§3.3, §3.4) and files shared in from other apps (§4). iOS has
+the file actions too, but takes no files shared in.
 
 ## 2. One image pipeline
 
@@ -54,7 +54,7 @@ provided through a composition local:
   WebP whose header sets the animation flag) and Skia plays that same cache entry, so nothing is downloaded twice.
   Android uses Coil's `coil-gif`
   decoder (`AnimatedImageDecoder`), registered through `addPlatformDecoders()`. iOS
-  draws the first frame only, as the iOS GUI is a stub. Details in §3.4 and §6.3.
+  draws the first frame only. Details in §3.4 and §6.3.
 
 ## 3. File state in the GUI
 
@@ -210,13 +210,15 @@ MIME type, since a stored copy is named by its `fileId` and has no extension to 
   the file's name and type to the viewer).
 - **`saveFileCopy(source, suggestedName, mimeType)`.** Desktop: a save dialog, then a copy on `Dispatchers.IO`.
   Android: the system save dialog (`ACTION_CREATE_DOCUMENT` with the file's type), then a copy on `Dispatchers.IO`;
-  a copy that fails deletes the new document.
+  a copy that fails deletes the new document. iOS: the Files dialog, which copies the file itself.
 - **`pickFiles(): List<LocalFile>`.** Desktop: `FileDialog` (multi-select), the MIME from `Files.probeContentType`.
   Android: the system picker (`ACTION_OPEN_DOCUMENT`, any type, multi-select); each document's read grant is made
-  persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only.
+  persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only. iOS: asks for
+  Photos or Files, then shows that picker (`SystemScreens`); the app gets a copy of its own, so every pick is copy-only.
 
-iOS's three throw "Files are not available on this device yet", which the GUI shows as a toast. When no app on the
-device views a file's type, Open shows the open-failed toast; Save a copy still works.
+On iOS a file is opened in the system's preview (QuickLook), and is opened and saved under its own name through a
+hard link in the temporary directory (`PickedFiles`), which the next launch empties. When no app on an Android device
+or a desktop views a file's type, Open shows the open-failed toast; Save a copy still works.
 
 **Android notes.**
 
