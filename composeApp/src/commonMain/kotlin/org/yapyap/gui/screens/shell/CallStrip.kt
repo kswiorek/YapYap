@@ -110,6 +110,7 @@ import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
 import yapyap.composeapp.generated.resources.call_leave
 import yapyap.composeapp.generated.resources.call_media_stalled
+import yapyap.composeapp.generated.resources.call_microphone_none
 import yapyap.composeapp.generated.resources.call_mute
 import yapyap.composeapp.generated.resources.call_mute_for_me
 import yapyap.composeapp.generated.resources.call_muted_for_me
@@ -978,13 +979,20 @@ private fun Modifier.slash(on: Boolean, color: Color): Modifier =
         }
     }
 
+/** Mutes and unmutes; without a microphone it shows as muted and says that nobody hears us. */
 @Composable
 fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
+    val silent = self.muted || !self.microphone
+    val label = when {
+        !self.microphone -> Res.string.call_microphone_none
+        self.muted -> Res.string.call_unmute
+        else -> Res.string.call_mute
+    }
     CallControl(
-        if (self.muted) FontAwesomeIcons.Solid.MicrophoneSlash else FontAwesomeIcons.Solid.Microphone,
-        stringResource(if (self.muted) Res.string.call_unmute else Res.string.call_mute),
+        if (silent) FontAwesomeIcons.Solid.MicrophoneSlash else FontAwesomeIcons.Solid.Microphone,
+        stringResource(label),
         onMute,
-        if (self.muted) CallControlStyle.Toggled else CallControlStyle.Neutral,
+        if (silent) CallControlStyle.Toggled else CallControlStyle.Neutral,
         size = size,
     )
 }

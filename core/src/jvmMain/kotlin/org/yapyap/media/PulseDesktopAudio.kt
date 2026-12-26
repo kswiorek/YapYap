@@ -28,8 +28,13 @@ internal class PulseDesktopAudio(private val config: MediaConfig) : DesktopAudio
             .sortedBy { it.name.lowercase() }
     }
 
-    override fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable =
-        PulseCapture(target, own, blocks, config)
+    override fun start(
+        target: DesktopAudio,
+        own: ProcessHandle,
+        ended: () -> Unit,
+        blocks: (ByteArray) -> Unit,
+    ): AutoCloseable =
+        PulseCapture(target, own, ended, blocks, config)
 }
 
 /** One sink input as listed: its index, the process playing it (when it says) and the app's name. */
@@ -42,12 +47,13 @@ private data class SinkInput(val index: Int, val pid: Long?, val appName: String
 private class PulseCapture(
     private val target: DesktopAudio,
     private val own: ProcessHandle,
+    ended: () -> Unit,
     blocks: (ByteArray) -> Unit,
     config: MediaConfig,
 ) : AutoCloseable {
     private val mixer = BlockMixer(blocks, config)
     private val connection = try {
-        PulseConnection()
+        PulseConnection(lost = ended)
     } catch (e: Throwable) {
         mixer.close()
         throw e
@@ -182,12 +188,19 @@ private class PulseCapture(
     }
 }
 
-/** A connected context on a threaded main loop of its own; [close] disconnects and frees both. */
-private class PulseConnection : AutoCloseable {
+/**
+ * A connected context on a threaded main loop of its own; [close] disconnects and frees both. [lost] is called on the
+ * loop's thread when the server goes away after that.
+ */
+private class PulseConnection(private val lost: () -> Unit = {}) : AutoCloseable {
     val pa: PulseLibrary = PulseLibrary.instance
     private val loop: Pointer = checkNotNull(pa.pa_threaded_mainloop_new()) { "pa_threaded_mainloop_new failed" }
     val context: Pointer
-    private val onState = ContextNotifyCallback { _, _ -> pa.pa_threaded_mainloop_signal(loop, 0) }
+    private var ready = false
+    private val onState = ContextNotifyCallback { context, _ ->
+        if (ready && context != null && pa.pa_context_get_state(context) in PA_CONTEXT_GONE) lost()
+        pa.pa_threaded_mainloop_signal(loop, 0)
+    }
 
     init {
         context = checkNotNull(pa.pa_context_new(pa.pa_threaded_mainloop_get_api(loop), "YapYap")) {
@@ -202,9 +215,10 @@ private class PulseConnection : AutoCloseable {
                 while (true) {
                     val state = pa.pa_context_get_state(context)
                     if (state == PA_CONTEXT_READY) break
-                    check(state != PA_CONTEXT_FAILED && state != PA_CONTEXT_TERMINATED) { "No sound server to connect to" }
+                    check(state !in PA_CONTEXT_GONE) { "No sound server to connect to" }
                     pa.pa_threaded_mainloop_wait(loop)
                 }
+                ready = true
             }
         } catch (e: Throwable) {
             close()
@@ -399,8 +413,9 @@ internal class SinkInputInfo(pointer: Pointer) : Structure(pointer) {
 private const val PA_CHANNELS_MAX = 32
 private const val PA_SAMPLE_S16LE = 3
 private const val PA_CONTEXT_READY = 4
-private const val PA_CONTEXT_FAILED = 5
-private const val PA_CONTEXT_TERMINATED = 6
+
+// PA_CONTEXT_FAILED and PA_CONTEXT_TERMINATED.
+private val PA_CONTEXT_GONE = 5..6
 private const val PA_OPERATION_RUNNING = 0
 private const val PA_STREAM_ADJUST_LATENCY = 0x2000
 private const val PA_SUBSCRIPTION_MASK_SINK_INPUT = 0x0004

@@ -62,7 +62,7 @@ public data class AudioLevels(val self: Float, val selfSpeaking: Boolean, val pe
 /**
  * How this device shows in its call; [transmitting] is push-to-talk, seen only here. [published] holds the sources
  * handed to the call by kind (the microphone is not one: joining opens it), [watching] whose camera or screen this
- * device watches.
+ * device watches. [microphone] is whether a microphone is open: without one this device only listens.
  */
 public data class SelfCallState(
     val muted: Boolean,
@@ -70,6 +70,7 @@ public data class SelfCallState(
     val transmitting: Boolean,
     val published: Map<SourceKind, LocalSourceId>,
     val watching: Map<AccountId, Set<SourceKind>>,
+    val microphone: Boolean,
 )
 
 public enum class PublishRefusal {

@@ -41,6 +41,7 @@ import org.yapyap.protocol.envelopes.SourceKind
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_media_stalled
+import yapyap.composeapp.generated.resources.call_microphone_lost
 import yapyap.composeapp.generated.resources.call_no_microphone
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
@@ -196,7 +197,19 @@ class CallController(
         launch { watchShownCameras() }
         launch { trackSpeaking() }
         launch { pruneVideos() }
+        launch { tellMicrophoneLost() }
         launch { mediaStalled.collect { stalled -> if (stalled) onError(getString(Res.string.call_media_stalled)) } }
+    }
+
+    /** Says so when the call goes on without its microphone; one joined without any says it by the mute button. */
+    private suspend fun tellMicrophoneLost() {
+        var before: CurrentCall? = null
+        calls.current.collect { call ->
+            val lost = call != null && !call.self.microphone &&
+                    before?.roomId == call.roomId && before?.self?.microphone == true
+            before = call
+            if (lost) onError(getString(Res.string.call_microphone_lost))
+        }
     }
 
     /** The push-to-talk key went down or up; ignored unless push-to-talk is on. */

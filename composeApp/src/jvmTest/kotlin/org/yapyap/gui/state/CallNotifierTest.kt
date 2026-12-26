@@ -201,7 +201,7 @@ class CallNotifierTest {
     fun inCall_currentCall_reportsTheRoomUntilItEnds() = runTest {
         start()
         assertEquals(null, nextCall())
-        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap()), emptyList())
+        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList())
         assertEquals(ActiveCall(room.roomId, "Lounge"), nextCall())
         current.value = null
         assertEquals(null, nextCall())
@@ -210,7 +210,7 @@ class CallNotifierTest {
     @Test
     fun stop_duringRingingCall_clearsRingingAndCall() = runTest {
         ringFromAlice()
-        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap()), emptyList())
+        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList())
         val scope = start()
         assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
         assertEquals(ActiveCall(room.roomId, "Lounge"), nextCall())

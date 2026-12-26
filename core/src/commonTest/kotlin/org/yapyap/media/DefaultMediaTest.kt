@@ -719,6 +719,39 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun openDesktopAudio_captureStops_closesItsSourceAndReportsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.openDesktopAudio(DesktopAudio.AllButOurs))
+
+        native.endDesktopAudio()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(opened.source), ended)
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedDesktopAudio.single().closed)
+    }
+
+    @Test
+    fun openMic_microphoneStops_closesItsSourceAndReportsItOnce() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val source = assertNotNull(media.openMic(AudioOptions()))
+
+        native.endMic()
+        native.endMic()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(source), ended)
+        assertFalse(media.isOpen(source))
+        assertTrue(native.openedMics.single().closed)
+    }
+
+    @Test
     fun openDesktopAudio_platformWithoutCapture_failed() = runTest {
         val native = FakeMediaNative().apply { desktopAudioFails = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

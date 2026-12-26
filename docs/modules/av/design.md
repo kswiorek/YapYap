@@ -364,6 +364,7 @@ by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-clien
   WebRTC carries the note to the receiver. `VideoFrame` is upright on every platform: whoever reads a frame turns it.
 - **A capture the system ends** (its own "stop sharing", a shared window closed, a camera unplugged or taken away as
   the app leaves the screen) closes its source, and `CallMedia.endedSources` tells `CallService`, which unpublishes it.
+  Desktop sound that stops (the sound server went away) ends the same way, and the screen goes on without it.
 
 ### 8.3 Audio
 
@@ -380,6 +381,14 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   call, its own route wins over what the app asks `AudioManager` for, so the choice goes to the call too
   (`CallAudioRouter`, which the app's `AndroidTelecom` implements); `AudioManager` alone routes what is no call (the
   mic test).
+- **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
+  so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
+  `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,
+  or when the new one ends within `OrchestratorConfig.callMicrophoneRetryAfter` too, the call goes on listening only
+  (`SelfCallState.microphone` is false): the mute button shows it and a toast says so, and a new input choice tries
+  again. The router pauses the old source on every session before it attaches the new one, since libwebrtc starts
+  recording afresh only once nothing sends the microphone. Android silencing our recording for another app is not an
+  error, so it is not noticed.
 - Per-user volume: `setVolume` on the remote track, the mixer's gain for that stream, so echo cancellation still
   hears what plays; per-user mute and gating: `enable` on the remote track. Mute, push-to-talk and voice activity:
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
@@ -640,7 +649,7 @@ public sealed interface VoiceGate {
 ```
 
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
-- `SelfCallState` holds muted, deafened, transmitting and the published source per kind.
+- `SelfCallState` holds muted, deafened, transmitting, the published source per kind and whether a microphone is open.
 - Volumes are 0 to 2, 1 as received; mute stays apart from them, so unmuting restores the volume.
 - `join` and `publish` share the runtime `Outcome` vocabulary; `publish` refuses when not in a call or the
   source is closed.

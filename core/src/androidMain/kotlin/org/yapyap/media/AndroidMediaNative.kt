@@ -30,6 +30,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.SourceKind
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration
 
 /**
@@ -82,13 +83,16 @@ internal class AndroidMediaNative(
 
     private val routeListener = AudioManager.OnCommunicationDeviceChangedListener { device -> followRoute(device) }
 
+    // Who to tell when recording fails, one per open microphone; the recording thread reads it.
+    private val micsEnded = CopyOnWriteArraySet<() -> Unit>()
+
     private val audioModule: JavaAudioDeviceModule = run {
         initializeWebRtc(this.context)
         JavaAudioDeviceModule.builder(this.context)
             .setUseHardwareAcousticEchoCanceler(JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported())
             .setUseHardwareNoiseSuppressor(JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported())
-            .setAudioRecordErrorCallback(AudioErrors)
-            .setAudioTrackErrorCallback(AudioErrors)
+            .setAudioRecordErrorCallback(RecordErrors())
+            .setAudioTrackErrorCallback(TrackErrors())
             .setAudioTrackStateCallback(PlayoutRoute())
             .createAudioDeviceModule()
     }
@@ -127,7 +131,7 @@ internal class AndroidMediaNative(
         awaitClose { audioManager.unregisterAudioDeviceCallback(callback) }
     }.distinctUntilChanged()
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack {
+    override suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             "No permission to record audio"
         }
@@ -150,8 +154,10 @@ internal class AndroidMediaNative(
             source = createdSource
             val createdTrack = factory.createAudioTrack(SourceKind.MIC.trackId, createdSource)
             track = createdTrack
+            micsEnded += ended
             // Closing releases our reference to the track, then the source's; a sender still holding them keeps its own.
             return AndroidAudioTrack(createdTrack, onDispose = {
+                micsEnded -= ended
                 createdSource.dispose()
                 microphoneStopped()
             })
@@ -176,9 +182,9 @@ internal class AndroidMediaNative(
         try {
             routeLocked(playoutDevice)
         } catch (e: IllegalArgumentException) {
-            AudioErrors.log("The chosen output is gone", e.message.orEmpty())
+            logAudioFailure("The chosen output is gone", e.message.orEmpty())
         } catch (e: IllegalStateException) {
-            AudioErrors.log("The chosen output was refused", e.message.orEmpty())
+            logAudioFailure("The chosen output was refused", e.message.orEmpty())
         }
         holdProximity(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
     }
@@ -220,7 +226,7 @@ internal class AndroidMediaNative(
 
     override fun audioApps(): List<AudioApp> = emptyList()
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack =
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack =
         throw UnsupportedOperationException("No desktop sound capture on Android")
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
@@ -308,6 +314,39 @@ internal class AndroidMediaNative(
         }
     }
 
+    /**
+     * Recording that did not start or stopped by itself, for good: libwebrtc records again only once nothing sends the
+     * microphone, so every open one ends.
+     */
+    private inner class RecordErrors : JavaAudioDeviceModule.AudioRecordErrorCallback {
+        override fun onWebRtcAudioRecordInitError(errorMessage: String) = ended("Recording did not start", errorMessage)
+
+        override fun onWebRtcAudioRecordStartError(
+            errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode,
+            errorMessage: String,
+        ) = ended("Recording did not start", "$errorCode: $errorMessage")
+
+        override fun onWebRtcAudioRecordError(errorMessage: String) = ended("Recording failed", errorMessage)
+
+        private fun ended(message: String, error: String) {
+            logAudioFailure(message, error)
+            micsEnded.forEach { it() }
+        }
+    }
+
+    /** The audio module's playout failures, logged: the call goes on unheard here. */
+    private class TrackErrors : JavaAudioDeviceModule.AudioTrackErrorCallback {
+        override fun onWebRtcAudioTrackInitError(errorMessage: String) =
+            logAudioFailure("Playout did not start", errorMessage)
+
+        override fun onWebRtcAudioTrackStartError(
+            errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode,
+            errorMessage: String,
+        ) = logAudioFailure("Playout did not start", "$errorCode: $errorMessage")
+
+        override fun onWebRtcAudioTrackError(errorMessage: String) = logAudioFailure("Playout failed", errorMessage)
+    }
+
     private companion object {
         val PHONE_MICROPHONE = MediaDeviceId("mic:phone")
 
@@ -352,32 +391,11 @@ private fun AudioDeviceInfo.toOutput(): MediaDevice? {
     return MediaDevice(CallOutput(route, address).id, MediaDeviceKind.SPEAKER, label, route = route)
 }
 
-/** The audio module's recording and playout failures, logged: the call goes on without that direction. */
-private object AudioErrors : JavaAudioDeviceModule.AudioRecordErrorCallback, JavaAudioDeviceModule.AudioTrackErrorCallback {
-    override fun onWebRtcAudioRecordInitError(errorMessage: String) = log("Recording did not start", errorMessage)
-
-    override fun onWebRtcAudioRecordStartError(
-        errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode,
-        errorMessage: String,
-    ) = log("Recording did not start", "$errorCode: $errorMessage")
-
-    override fun onWebRtcAudioRecordError(errorMessage: String) = log("Recording failed", errorMessage)
-
-    override fun onWebRtcAudioTrackInitError(errorMessage: String) = log("Playout did not start", errorMessage)
-
-    override fun onWebRtcAudioTrackStartError(
-        errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode,
-        errorMessage: String,
-    ) = log("Playout did not start", "$errorCode: $errorMessage")
-
-    override fun onWebRtcAudioTrackError(errorMessage: String) = log("Playout failed", errorMessage)
-
-    fun log(message: String, error: String) {
-        AppLog.warn(
-            component = LogComponent.MEDIA,
-            event = LogEvent.MEDIA_SOURCE_FAILED,
-            message = message,
-            fields = mapOf("error" to error),
-        )
-    }
+private fun logAudioFailure(message: String, error: String) {
+    AppLog.warn(
+        component = LogComponent.MEDIA,
+        event = LogEvent.MEDIA_SOURCE_FAILED,
+        message = message,
+        fields = mapOf("error" to error),
+    )
 }

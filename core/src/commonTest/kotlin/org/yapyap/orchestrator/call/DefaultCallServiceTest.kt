@@ -219,7 +219,7 @@ class DefaultCallServiceTest {
             assertEquals(CallPresenceState.JOINED, sent.presence.state)
         }
         assertEquals(
-            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), emptyList()),
+            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), emptyList()),
             h.service.current.value
         )
     }
@@ -672,7 +672,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         h.settle()
 
-        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), h.service.current.value?.self)
         val deafenedSend = h.carrier.sends.last()
         assertEquals(CallPresenceState.JOINED, deafenedSend.presence.state)
         assertEquals(CallFlags(muted = true, deafened = true), deafenedSend.presence.flags)
@@ -680,7 +680,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(false)
         h.settle()
 
-        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), h.service.current.value?.self)
         assertEquals(CallFlags(muted = false, deafened = false), h.carrier.sends.last().presence.flags)
     }
 
@@ -1563,6 +1563,119 @@ class DefaultCallServiceTest {
 
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
         assertEquals(CallFlags(), h.carrier.sends.last().presence.flags)
+    }
+
+    @Test
+    fun publish_screenSoundTheSystemEnds_theScreenGoesOn() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        val sound = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.service.publish(SourceKind.SCREEN_AUDIO, sound)
+        h.settle()
+
+        h.media.endedSources.emit(sound)
+        h.settle()
+
+        assertEquals(mapOf(SourceKind.SCREEN to screen), h.service.current.value?.self?.published)
+        assertFalse(screen in h.media.closedSources)
+    }
+
+    // --- a microphone that ends by itself ------------------------------------------------------------------
+
+    @Test
+    fun microphoneEnds_anotherOneIsOpenedAndRouted() = runTest {
+        val h = harness(standardRooms())
+        val options = AudioOptions(noiseSuppression = false)
+        h.service.setInput(null, options, VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(2, h.media.openedMics.size)
+        val next = h.media.openedMics.last()
+        assertEquals(options, h.media.micOptions.last())
+        assertEquals(mapOf(next to setOf(handleA)), h.carrier.lastRoutes)
+        assertEquals(true, h.media.enabledBySource[next])
+        assertEquals(true, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun microphoneEnds_whileMuted_theNextOneStaysOff() = runTest {
+        val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.service.setMuted(true)
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(false, h.media.enabledBySource[h.media.openedMics.last()])
+    }
+
+    @Test
+    fun microphoneEnds_noOtherOne_theCallGoesOnListeningOnly() = runTest {
+        val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertTrue(h.service.audioLevels.value.selfSpeaking)
+        h.media.noMic = true
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+        assertFalse(h.service.audioLevels.value.selfSpeaking)
+        assertEquals(emptyMap(), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun microphoneEnds_theNextOneAtOnceToo_isNotReplacedAgain() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        repeat(2) {
+            h.media.endedSources.emit(h.media.openedMics.last())
+            h.settle()
+        }
+
+        assertEquals(2, h.media.openedMics.size)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun microphoneEnds_theNextOneMuchLater_isReplacedToo() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        repeat(2) {
+            h.media.endedSources.emit(h.media.openedMics.last())
+            h.settle()
+            h.advanceSeconds(6)
+        }
+
+        assertEquals(3, h.media.openedMics.size)
+        assertEquals(true, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun setInput_inACallWithoutAMicrophone_triesTheChoice() = runTest {
+        val h = harness(standardRooms())
+        h.media.noMic = true
+        h.service.join(textRoom)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+        h.media.noMic = false
+
+        h.service.setInput(MediaDeviceId("mic:test"), AudioOptions(), VoiceGate.PushToTalk)
+        h.settle()
+
+        assertEquals(1, h.media.openedMics.size)
+        assertEquals(true, h.service.current.value?.self?.microphone)
     }
 
     @Test

@@ -79,7 +79,8 @@ import kotlin.time.Instant
  * Media (§12.4): joining opens the microphone through [media] and the router sends it to every other device in
  * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute and the voice gate (or push-to-talk) turn
  * the microphone off, and leaving closes it. Under a voice gate, a listener on [CallMedia.voiceActivity] reports
- * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only. A published camera or screen goes
+ * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only, and one
+ * whose microphone ends by itself goes on with another, or listen-only without one. A published camera or screen goes
  * only to the devices whose presence watches it from our account, and the call closes it on unpublish or leave.
  * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
  * user muted here, nor from accounts without WRITE (SPEAK) in the room, and our own microphone stays muted
@@ -180,6 +181,9 @@ internal class DefaultCallService(
     @Volatile
     private var mic: LocalSourceId? = null
 
+    // When the open microphone took over from one that ended by itself; null for one opened otherwise. Under [ownMutex].
+    private var micReplacedAt: Instant? = null
+
     // The sources handed to the current call by kind, closed with it; written under [ownMutex].
     @Volatile
     private var published: Map<SourceKind, LocalSourceId> = emptyMap()
@@ -252,8 +256,7 @@ internal class DefaultCallService(
             scope.launch {
                 media.endedSources.collect { source ->
                     guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle an ended source") {
-                        val kind = ownMutex.withLock { published.entries.firstOrNull { it.value == source }?.key }
-                        if (kind != null) unpublish(kind)
+                        onSourceEnded(source)
                     }
                 }
             },
@@ -276,6 +279,29 @@ internal class DefaultCallService(
                 }
             },
         )
+    }
+
+    /** The system ended [source]: a published one is unpublished, the microphone gives way to another. */
+    private suspend fun onSourceEnded(source: LocalSourceId) {
+        val kind = ownMutex.withLock {
+            if (source == mic) replaceMicLocked()
+            published.entries.firstOrNull { it.value == source }?.key
+        }
+        if (kind != null) unpublish(kind) else recompute()
+    }
+
+    /** Opens a microphone in place of the ended one; none when there is none, or a replacement ended at once. */
+    private suspend fun replaceMicLocked() {
+        val own = localCallState.own.value ?: return
+        val now = clock.now()
+        val failing = micReplacedAt?.let { now - it < config.value.callMicrophoneRetryAfter } ?: false
+        mic = if (failing) null else media.openMic(inputOptions)
+        micReplacedAt = now
+        if (mic == null) {
+            AppLog.warn(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "The microphone ended; listening only")
+        }
+        restartSpeechLocked()
+        applyFlags(own.flags)
     }
 
     /**
@@ -375,6 +401,7 @@ internal class DefaultCallService(
         callCarrier.setOutgoingMedia(emptyMap())
         mic?.let { media.closeSource(it) }
         mic = null
+        micReplacedAt = null
         restartSpeechLocked()
         micOn = false
         published.values.forEach { media.closeSource(it) }
@@ -446,7 +473,8 @@ internal class DefaultCallService(
         media.setCaptureDevice(device)
         ownMutex.withLock {
             val own = localCallState.own.value
-            val reopen = audio != inputOptions
+            // Without a microphone, the choice may be of one that works.
+            val reopen = audio != inputOptions || mic == null
             val regate = gate != inputGate
             inputOptions = audio
             inputGate = gate
@@ -455,6 +483,7 @@ internal class DefaultCallService(
                 // Processing is fixed when a microphone opens: the open one reopens, and [publish] routes it anew.
                 mic?.let { media.closeSource(it) }
                 mic = media.openMic(audio)
+                micReplacedAt = null
             }
             restartSpeechLocked()
             applyFlags(own.flags)
@@ -548,12 +577,12 @@ internal class DefaultCallService(
      * self-speaking ring follows the result.
      */
     private suspend fun applyFlags(flags: CallFlags) {
-        val source = mic ?: return
-        val on = !flags.muted && when (inputGate) {
+        val source = mic
+        val on = source != null && !flags.muted && when (inputGate) {
             is VoiceGate.VoiceActivity -> speaking
             VoiceGate.PushToTalk -> mutex.withLock { transmitting }
         }
-        media.setSourceEnabled(source, enabled = on)
+        source?.let { media.setSourceEnabled(it, enabled = on) }
         micOn = on
         audioLevelsFlow.update { it.copy(selfSpeaking = on) }
     }
@@ -745,6 +774,8 @@ internal class DefaultCallService(
     /** Recomputes [calls], [current] and [ringing] from the state. */
     private suspend fun recompute() {
         val local = localIdentity.getLocalAccountId()
+        // Before our place in the call: leaving gives that up first, so it never looks like a lost microphone.
+        val microphone = mic != null
         val own = localCallState.own.value
         val now = clock.now()
         mutex.withLock {
@@ -774,6 +805,7 @@ internal class DefaultCallService(
                         transmitting = transmitting,
                         published = published,
                         watching = it.watching.associate { watch -> watch.account to watch.sources.map { s -> s.kind }.toSet() },
+                        microphone = microphone,
                     ),
                     peersLocked(it.roomId),
                 )

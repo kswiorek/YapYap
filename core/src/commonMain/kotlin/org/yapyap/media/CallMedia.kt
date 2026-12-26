@@ -44,7 +44,7 @@ internal interface CallMedia {
 
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.
-     * A device that is gone leaves the input as it was.
+     * A device that is gone leaves the input as it was, and is used from the next [openMic] with it connected.
      */
     fun setCaptureDevice(device: MediaDeviceId?)
 }

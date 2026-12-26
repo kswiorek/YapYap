@@ -16,7 +16,7 @@ internal class IosMediaNative : MediaNative {
 
     override fun devices(): Flow<List<MediaDevice>> = flowOf(emptyList())
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack = notBuilt()
+    override suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack = notBuilt()
 
     override fun screens(): List<MediaDevice> = emptyList()
 
@@ -31,7 +31,7 @@ internal class IosMediaNative : MediaNative {
 
     override fun audioApps(): List<AudioApp> = emptyList()
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack = notBuilt()
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack = notBuilt()
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit = notBuilt()
 

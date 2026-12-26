@@ -68,6 +68,14 @@ internal class JvmMediaNative(
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
 
+    // The microphone chosen for calls, null for the system's default. Written on the media queue, like [openMics].
+    private var chosenMicrophone: MediaDeviceId? = null
+    private var openMics = 0
+
+    // The microphone the audio module records from, once a call or a choice set it; the device listeners read it.
+    @Volatile
+    private var recordingFrom: AudioDevice? = null
+
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
 
@@ -91,7 +99,12 @@ internal class JvmMediaNative(
         awaitClose { MediaDevices.removeDeviceChangeListener(listener) }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
+    override suspend fun openMic(
+        options: AudioOptions,
+        ended: () -> Unit,
+    ): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
+        // The headless module captures silence without a device.
+        if (audioModule !is HeadlessAudioDeviceModule) followMicrophone()
         val source = factory.createAudioSource(
             NativeAudioOptions().apply {
                 echoCancellation = options.echoCancellation
@@ -101,7 +114,32 @@ internal class JvmMediaNative(
             }
         )
         val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
-        JvmAudioTrack(track, onDispose = { release(track) })
+        // The audio module goes on without a microphone pulled out and says nothing; the device list tells.
+        val unplugged = object : DeviceChangeListener {
+            override fun deviceConnected(device: Device) = Unit
+            override fun deviceDisconnected(device: Device) {
+                val used = recordingFrom ?: return
+                if (MediaDevices.getAudioCaptureDevices().none { it.descriptor == used.descriptor }) ended()
+            }
+        }
+        MediaDevices.addDeviceChangeListener(unplugged)
+        openMics++
+        JvmAudioTrack(track, onDispose = {
+            openMics--
+            MediaDevices.removeDeviceChangeListener(unplugged)
+            release(track)
+        })
+    }
+
+    /** Has the audio module record from the microphone calls should use now; throws when none is connected. */
+    private fun followMicrophone() {
+        val connected = MediaDevices.getAudioCaptureDevices()
+        val default = MediaDevices.getDefaultAudioCaptureDevice()?.descriptor
+        val wanted = connected.firstOrNull { it.toMediaDevice(MediaDeviceKind.MIC).id == chosenMicrophone }
+            ?: connected.firstOrNull { it.descriptor == default }
+            ?: connected.firstOrNull()
+            ?: throw IllegalStateException("No microphone is connected")
+        if (wanted.descriptor != recordingFrom?.descriptor) recordFrom(wanted, active = openMics > 0)
     }
 
     override fun screens(): List<MediaDevice> =
@@ -250,12 +288,21 @@ internal class JvmMediaNative(
     }
 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
+        chosenMicrophone = device
         val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())
             ?: MediaDevices.getDefaultAudioCaptureDevice() ?: return
-        // The module switches only while stopped; a running capture restarts, on the old device if the switch failed.
-        if (active) audioModule.stopRecording()
+        recordFrom(chosen, active)
+    }
+
+    /**
+     * Switches the audio module to [microphone]. It switches only while stopped: an [active] capture restarts, on the
+     * old device if the switch failed, and any other starts when a track is next sent.
+     */
+    private fun recordFrom(microphone: AudioDevice, active: Boolean) {
+        audioModule.stopRecording()
         try {
-            audioModule.setRecordingDevice(chosen)
+            audioModule.setRecordingDevice(microphone)
+            recordingFrom = microphone
         } finally {
             if (active) {
                 audioModule.initRecording()
@@ -266,14 +313,14 @@ internal class JvmMediaNative(
 
     override fun audioApps(): List<AudioApp> = desktopAudio?.apps(ProcessHandle.current()).orEmpty()
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack {
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack {
         val capture = desktopAudio
             ?: throw UnsupportedOperationException("No desktop sound capture on ${System.getProperty("os.name")}")
         val source = CustomAudioSource()
         val track = factory.createAudioTrack(SourceKind.SCREEN_AUDIO.trackId, source)
         val running = try {
             // The source guards its sinks itself, so senders may take or drop the track while it pushes.
-            capture.start(target, ProcessHandle.current()) { block ->
+            capture.start(target, ProcessHandle.current(), ended) { block ->
                 source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
             }
         } catch (e: Exception) {

@@ -13,8 +13,14 @@ internal interface DesktopAudioCapture {
     /**
      * Starts capturing as [target] says, leaving [own] out; [blocks] gets [BLOCK_BYTES] at a time (10 ms of 48 kHz
      * 16-bit stereo) on a thread of the capture's, until the returned handle is closed. Throws when it cannot start.
+     * [ended] is called, on any thread, when the capture stops by itself; the handle is still the caller's to close.
      */
-    fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable
+    fun start(
+        target: DesktopAudio,
+        own: ProcessHandle,
+        ended: () -> Unit,
+        blocks: (ByteArray) -> Unit,
+    ): AutoCloseable
 
     companion object {
         /** The capture this OS has: libpulse on Linux, WASAPI process loopback on Windows; null elsewhere. */

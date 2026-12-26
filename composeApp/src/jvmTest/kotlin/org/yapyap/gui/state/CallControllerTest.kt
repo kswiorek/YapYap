@@ -252,9 +252,17 @@ class CallControllerTest {
         muted: Boolean = false,
         transmitting: Boolean = true,
         published: Map<SourceKind, LocalSourceId> = emptyMap(),
+        microphone: Boolean = true,
     ) = CurrentCall(
         roomId = roomId,
-        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = published, watching = emptyMap()),
+        self = SelfCallState(
+            muted = muted,
+            deafened = false,
+            transmitting = transmitting,
+            published = published,
+            watching = emptyMap(),
+            microphone = microphone,
+        ),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
     )
 
@@ -270,6 +278,33 @@ class CallControllerTest {
 
         assertTrue(controller.mediaStalled.value)
         assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun start_microphoneLostInACall_saysSoOnce() = runTest {
+        val service = RecordingCallService()
+        startController(newController(service, RecordingMedia(), newPrefs()))
+        service.current.value = call()
+        runCurrent()
+        assertTrue(errors.isEmpty())
+
+        service.current.value = call(microphone = false)
+        runCurrent()
+        service.current.value = call(microphone = false, muted = true)
+        runCurrent()
+
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun start_joinedWithoutAMicrophone_isNoLoss() = runTest {
+        val service = RecordingCallService()
+        startController(newController(service, RecordingMedia(), newPrefs()))
+
+        service.current.value = call(microphone = false)
+        runCurrent()
+
+        assertTrue(errors.isEmpty())
     }
 
     @Test

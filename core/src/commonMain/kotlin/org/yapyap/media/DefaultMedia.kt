@@ -173,7 +173,7 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 null
-            }) { addLocal(native.openMic(options)) }
+            }) { openEnding(::addLocal) { ended -> native.openMic(options, ended) } }
         } ?: return null
         AppLog.info(
             component = LogComponent.MEDIA,
@@ -203,7 +203,10 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            }) { OpenResult.Opened(openVideo(device, format)) }
+            }) {
+                val source = openEnding({ track -> addVideo(track, format) }) { ended -> native.openVideo(device, format, ended) }
+                OpenResult.Opened(source)
+            }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -217,25 +220,28 @@ internal class DefaultMedia(
     }
 
     /**
-     * Opens [device] on the media queue; a capture the system ends closes its source, after the opening at the soonest
-     * and only if it is still open.
+     * Runs [open] on the media queue and takes its track in with [add]; a capture the system ends closes its source,
+     * after the opening at the soonest and only if it is still open.
      */
-    private suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): LocalSourceId {
+    private suspend fun <T : WebRtcMedia.Track> openEnding(
+        add: (T) -> LocalSourceId,
+        open: suspend (ended: () -> Unit) -> T,
+    ): LocalSourceId {
         val opened = CompletableDeferred<LocalSourceId>()
-        val track = native.openVideo(device, format) {
+        val track = open {
             scope.launch {
                 val source = opened.await()
                 if (!dropLocal(source)) return@launch
                 AppLog.info(
                     component = LogComponent.MEDIA,
                     event = LogEvent.MEDIA_SOURCE_CLOSED,
-                    message = "The system ended a video source",
+                    message = "The system ended a source",
                     fields = mapOf("source" to source.value),
                 )
                 ended.emit(source)
             }
         }
-        return addVideo(track, format).also { opened.complete(it) }
+        return add(track).also { opened.complete(it) }
     }
 
     override suspend fun listScreens(): List<MediaDevice> = onQueue(failed = emptyList()) {
@@ -273,7 +279,9 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 OpenResult.Failed
-            }) { OpenResult.Opened(addLocal(native.openDesktopAudio(target))) }
+            }) {
+                OpenResult.Opened(openEnding(::addLocal) { ended -> native.openDesktopAudio(target, ended) })
+            }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
