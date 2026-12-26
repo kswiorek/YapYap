@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlin.concurrent.thread
+import org.yapyap.gui.platform.DesktopOs
 
 private const val OPEN_WINDOW: Byte = 1
 private const val STAY_HIDDEN: Byte = 0
@@ -84,7 +85,7 @@ class SingleInstance private constructor(private val socket: Path, private val s
 
         /** Linux has one per session; the temporary directory of macOS and Windows is the user's own. */
         private fun privateDirectory(): Path? =
-            if (System.getProperty("os.name").orEmpty().startsWith("Linux")) {
+            if (DesktopOs.current == DesktopOs.Linux) {
                 System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let(Path::of)
             } else {
                 Path.of(System.getProperty("java.io.tmpdir"))

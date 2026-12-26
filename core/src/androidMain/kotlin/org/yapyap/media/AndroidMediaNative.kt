@@ -50,8 +50,9 @@ import kotlin.time.Duration
  */
 internal class AndroidMediaNative(
     context: Context,
-    private val callRouter: CallAudioRouter? = null,
-    screenAccess: ScreenCaptureAccess? = null,
+    private val callRouter: CallAudioRouter,
+    screenAccess: ScreenCaptureAccess,
+    config: MediaConfig,
 ) : MediaNative {
     private val context: Context = context.applicationContext
     private val audioManager: AudioManager = this.context.getSystemService(AudioManager::class.java)
@@ -101,7 +102,7 @@ internal class AndroidMediaNative(
         .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
         .createPeerConnectionFactory()
 
-    private val video = AndroidVideoCapture(this.context, factory, egl, screenAccess)
+    private val video = AndroidVideoCapture(this.context, factory, egl, screenAccess, config.pickerTimeout)
 
     override val engine: WebRtcEngine = AndroidWebRtc.create {
         rtcFactory = factory
@@ -250,7 +251,7 @@ internal class AndroidMediaNative(
     @Suppress("UNUSED_PARAMETER")
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevice = device
-        callRouter?.play(device?.route(), device?.address())
+        callRouter.play(device?.let(CallOutput::of))
         synchronized(audioLock) {
             if (!closed && callAudio.inCall) routeLocked(device)
         }
@@ -324,20 +325,9 @@ internal class AndroidMediaNative(
     }
 }
 
-private const val OUTPUT_PREFIX = "speaker:"
-
-/** The route of an id [toOutput] made, null for any other. */
-private fun MediaDeviceId.route(): AudioRoute? = AudioRoute.entries.firstOrNull { route ->
-    value.removePrefix(OUTPUT_PREFIX).substringBefore(':') == route.name.lowercase()
-}
-
-private fun MediaDeviceId.address(): String? =
-    value.removePrefix(OUTPUT_PREFIX).substringAfter(':', "").ifEmpty { null }
-
 /**
  * This device as an output a call can use, or null for one it cannot (a TV over HDMI, a media-only Bluetooth
- * profile). Built-in outputs have stable ids and no label; a headset's id carries its address, or its name when it has
- * none, so a saved choice finds it again when it reconnects.
+ * profile). Built-in outputs have no label; a headset is told from others by its address, or its name when it has none.
  */
 private fun AudioDeviceInfo.toOutput(): MediaDevice? {
     val route = when (type) {
@@ -352,16 +342,14 @@ private fun AudioDeviceInfo.toOutput(): MediaDevice? {
 
         else -> return null
     }
-    val id = when (route) {
-        AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER -> "$OUTPUT_PREFIX${route.name.lowercase()}"
-        AudioRoute.HEADSET, AudioRoute.BLUETOOTH ->
-            "$OUTPUT_PREFIX${route.name.lowercase()}:${address.ifBlank { productName }}"
+    val (address, label) = when (route) {
+        AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER -> null to ""
+        AudioRoute.HEADSET, AudioRoute.BLUETOOTH -> {
+            val name = productName?.toString().orEmpty()
+            address.ifBlank { name }.ifBlank { null } to name
+        }
     }
-    val label = when (route) {
-        AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER -> ""
-        AudioRoute.HEADSET, AudioRoute.BLUETOOTH -> productName?.toString().orEmpty()
-    }
-    return MediaDevice(MediaDeviceId(id), MediaDeviceKind.SPEAKER, label, route = route)
+    return MediaDevice(CallOutput(route, address).id, MediaDeviceKind.SPEAKER, label, route = route)
 }
 
 /** The audio module's recording and playout failures, logged: the call goes on without that direction. */

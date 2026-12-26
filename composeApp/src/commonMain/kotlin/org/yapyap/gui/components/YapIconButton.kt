@@ -21,7 +21,7 @@ import org.yapyap.gui.theme.yapColors
 
 /**
  * A clickable icon with button semantics; [contentDescription] is read by screen readers and shown
- * as the hover tooltip, since the icon has no visible label.
+ * as the tooltip, on hover or a long press, since the icon has no visible label.
  */
 @Composable
 fun YapIconButton(

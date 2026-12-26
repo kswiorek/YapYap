@@ -17,6 +17,7 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readLines
 import kotlin.io.path.writeText
+import org.yapyap.gui.platform.DesktopOs
 
 /** Where one system keeps the programs it starts at login; blocking, and throws when it cannot be read or written. */
 internal interface AutostartEntry {
@@ -36,16 +37,15 @@ class SystemAutostart internal constructor(private val entry: AutostartEntry) : 
         fun ofThisProcess(): SystemAutostart? {
             val launcher = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return null
             val home = Path.of(System.getProperty("user.home"))
-            val os = System.getProperty("os.name").orEmpty()
-            val entry = when {
-                os.startsWith("Linux") -> {
+            val entry = when (DesktopOs.current) {
+                DesktopOs.Linux -> {
                     val config = System.getenv("XDG_CONFIG_HOME")?.let(Path::of)?.takeIf { it.isAbsolute }
                     XdgAutostart(config ?: home.resolve(".config"), launcher)
                 }
 
-                os.startsWith("Windows") -> WindowsRunKey(launcher)
-                os.startsWith("Mac") -> launchAgentFor(home, launcher)
-                else -> null
+                DesktopOs.Windows -> WindowsRunKey(launcher)
+                DesktopOs.MacOs -> launchAgentFor(home, launcher)
+                DesktopOs.Other -> null
             }
             return entry?.let(::SystemAutostart)
         }

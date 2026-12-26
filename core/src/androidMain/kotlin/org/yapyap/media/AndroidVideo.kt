@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Matrix
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -17,15 +16,14 @@ import android.view.Surface
 import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.media.AndroidVideoTrack
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.Camera2Enumerator
-import org.webrtc.CameraEnumerationAndroid.CaptureFormat
 import org.webrtc.CameraVideoCapturer
 import org.webrtc.CapturerObserver
 import org.webrtc.EglBase
 import org.webrtc.JavaI420Buffer
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.SurfaceTextureHelper
-import org.webrtc.TextureBufferImpl
 import org.webrtc.ThreadUtils
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame as NativeFrame
@@ -34,9 +32,9 @@ import org.webrtc.VideoSource.AspectRatio
 import org.webrtc.YuvHelper
 import org.yapyap.protocol.envelopes.SourceKind
 import java.nio.ByteBuffer
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Duration
 
 /**
  * The system's leave to record the screen, which only the app can ask for: it takes an activity on screen, and Android
@@ -45,7 +43,8 @@ import kotlin.math.min
 public interface ScreenCaptureAccess {
     /**
      * Shows the system's dialog and returns its grant once the foreground service runs with it, or null when the user
-     * dismissed it. A grant is good for one recording.
+     * dismissed it. A grant is good for one recording. Cancelling gives up on the dialog; an answer after that is
+     * dropped, and nothing is left running.
      */
     public suspend fun ask(): Intent?
 
@@ -61,7 +60,8 @@ internal class AndroidVideoCapture(
     private val context: Context,
     private val factory: PeerConnectionFactory,
     private val egl: EglBase,
-    private val screenAccess: ScreenCaptureAccess?,
+    private val screenAccess: ScreenCaptureAccess,
+    private val pickerTimeout: Duration,
 ) {
     private val cameras = Camera2Enumerator(context)
 
@@ -82,11 +82,10 @@ internal class AndroidVideoCapture(
 
     /** The whole screen or one app, which the system's dialog asks. */
     fun screens(): List<MediaDevice> =
-        if (screenAccess == null) emptyList()
-        else listOf(MediaDevice(SCREEN, MediaDeviceKind.SCREEN, label = "", systemPicker = true))
+        listOf(MediaDevice(SCREEN, MediaDeviceKind.SCREEN, label = "", systemPicker = true))
 
     suspend fun open(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack = when {
-        device == SCREEN && screenAccess != null -> openScreen(screenAccess, format, ended)
+        device == SCREEN -> openScreen(format, ended)
         device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, ended)
         else -> throw MediaDeviceGoneException(device)
     }
@@ -98,10 +97,13 @@ internal class AndroidVideoCapture(
         val name = device.value.removePrefix(CAMERA_PREFIX)
         if (name !in cameras.deviceNames) throw MediaDeviceGoneException(device)
         val events = CameraEvents(ended)
-        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA, ::UprightFrames)
+        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA)
         try {
-            val size = captureFormat(cameras.getSupportedFormats(name).orEmpty(), format)
-            capture.capturer.startCapture(size.width, size.height, format.frameRate)
+            // A phone lists ranges of frame rates; libwebrtc finds the one nearest to the rate asked for.
+            val supported = cameras.getSupportedFormats(name).orEmpty()
+                .map { CameraMode(it.width, it.height, format.frameRate) }
+            val mode = cameraMode(supported, format)
+            capture.capturer.startCapture(mode.width, mode.height, mode.frameRate)
             events.started.await()
             return capture.track()
         } catch (e: Throwable) {
@@ -110,43 +112,39 @@ internal class AndroidVideoCapture(
         }
     }
 
-    private suspend fun openScreen(
-        access: ScreenCaptureAccess,
-        format: VideoFormat,
-        ended: () -> Unit,
-    ): AndroidVideoTrack {
-        val grant = access.ask() ?: throw ScreenPickCancelledException()
+    private suspend fun openScreen(format: VideoFormat, ended: () -> Unit): AndroidVideoTrack {
+        // Bounded as every platform's picker is: the media queue waits for the answer.
+        val grant = withTimeoutOrNull(pickerTimeout) { screenAccess.ask() } ?: throw ScreenPickCancelledException()
         try {
-            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN) { it }
+            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN)
             try {
                 capture.capturer.startCapture(0, 0, format.frameRate)
                 // The system records at whatever rate it draws.
                 capture.source.adaptOutputFormat(AspectRatio.UNDEFINED, null, AspectRatio.UNDEFINED, null, format.frameRate)
                 return capture.track {
                     capture.close()
-                    access.ended()
+                    screenAccess.ended()
                 }
             } catch (e: Throwable) {
                 capture.close()
                 throw e
             }
         } catch (e: Throwable) {
-            access.ended()
+            screenAccess.ended()
             throw e
         }
     }
 
-    /** [capturer] feeding a video source of [role], its frames passing through [frames] on the way. */
+    /** [capturer] feeding a video source of [role]. */
     private inner class Capture(
         val capturer: VideoCapturer,
         private val role: SourceKind,
-        frames: (CapturerObserver) -> CapturerObserver,
     ) {
         private val textures = SurfaceTextureHelper.create("capture-${role.trackId}", egl.eglBaseContext)
         val source: VideoSource = factory.createVideoSource(role == SourceKind.SCREEN)
 
         init {
-            capturer.initialize(textures, context, frames(source.capturerObserver))
+            capturer.initialize(textures, context, source.capturerObserver)
         }
 
         fun track(onClose: () -> Unit = ::close): AndroidVideoTrack =
@@ -269,15 +267,6 @@ private class ScreenRecorder(
     private fun onThread(block: () -> Unit) = ThreadUtils.invokeAtFrontUninterruptibly(textures.handler, block)
 }
 
-/** The camera's largest format no bigger than [format]'s size; the size itself when it has none, for the nearest one. */
-private fun captureFormat(supported: List<CaptureFormat>, format: VideoFormat): VideoSize {
-    val size = format.maxSize ?: VideoSize(1280, 720)
-    return supported.filter { it.width <= size.width && it.height <= size.height }
-        .maxByOrNull { it.width * it.height }
-        ?.let { VideoSize(it.width, it.height) }
-        ?: size
-}
-
 /** [screen] shrunk to fit [most], which is given lying down, whichever way the screen is; even, as encoders want it. */
 internal fun fitted(screen: VideoSize, most: VideoSize?): VideoSize {
     val scale = if (most == null) 1.0 else minOf(
@@ -292,7 +281,6 @@ internal fun fitted(screen: VideoSize, most: VideoSize?): VideoSize {
 /** Completes [started] with the camera's first frame or its failure; a failure after that [ended] the capture. */
 private class CameraEvents(private val ended: () -> Unit) : CameraVideoCapturer.CameraEventsHandler {
     val started = CompletableDeferred<Unit>()
-    private val over = AtomicBoolean(false)
 
     override fun onFirstFrameAvailable() {
         started.complete(Unit)
@@ -304,35 +292,12 @@ private class CameraEvents(private val ended: () -> Unit) : CameraVideoCapturer.
     override fun onCameraDisconnected() = failed("The camera was taken away")
 
     private fun failed(reason: String) {
-        if (started.completeExceptionally(IllegalStateException(reason))) return
-        if (over.compareAndSet(false, true)) ended()
+        if (!started.completeExceptionally(IllegalStateException(reason))) ended()
     }
 
     override fun onCameraFreezed(errorDescription: String) = Unit
     override fun onCameraOpening(cameraName: String) = Unit
     override fun onCameraClosed() = Unit
-}
-
-/**
- * Turns a camera's frames upright before they are sent. A camera hands them out as its sensor lies, with the turn they
- * need noted beside them, and a receiver may show them without it, as the desktop does.
- */
-private class UprightFrames(private val next: CapturerObserver) : CapturerObserver by next {
-    override fun onFrameCaptured(frame: NativeFrame) {
-        val texture = frame.buffer as? TextureBufferImpl
-        if (frame.rotation == 0 || texture == null) {
-            next.onFrameCaptured(frame)
-            return
-        }
-        val turn = Matrix().apply { setRotate(frame.rotation.toFloat(), 0.5f, 0.5f) }
-        val upright = NativeFrame(
-            texture.applyTransformMatrix(turn, frame.rotatedWidth, frame.rotatedHeight),
-            0,
-            frame.timestampNs,
-        )
-        next.onFrameCaptured(upright)
-        upright.release()
-    }
 }
 
 /** A frame valid while libwebrtc's sink callback runs; converted only when asked. */

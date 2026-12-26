@@ -3,9 +3,9 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
-import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.MediaDevices
 import dev.onvoid.webrtc.media.MediaStreamTrack
+import dev.onvoid.webrtc.media.MediaStreamTrackState
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
@@ -13,13 +13,11 @@ import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
 import dev.onvoid.webrtc.media.audio.VoiceActivityListener
-import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
 import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
-import dev.onvoid.webrtc.media.video.VideoFrameBuffer
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.codec.HardwareVideoEncoderFactory
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
@@ -69,9 +67,6 @@ internal class JvmMediaNative(
 
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
-
-    // A pushed audio source walks its sinks unguarded while it pushes; senders change them. One at a time: a
-    // sender change waits (suspending) for a push to end, a push during a sender change is skipped (10 ms).
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
@@ -131,7 +126,6 @@ internal class JvmMediaNative(
             capturer.dispose()
         }
 
-    /** webrtc-java reports no capture that ends by itself, so [ended] is never called. */
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
@@ -139,8 +133,8 @@ internal class JvmMediaNative(
     ): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
             when (device.value.substringBefore(':')) {
-                "camera" -> openCamera(device, format)
-                "screen", "window" -> openScreen(device, format)
+                "camera" -> openCamera(device, format, ended)
+                "screen", "window" -> openScreen(device, format, ended)
                 else -> throw MediaDeviceGoneException(device)
             }
         }
@@ -150,17 +144,26 @@ internal class JvmMediaNative(
             VideoCodec.entries.firstOrNull { it.name.equals(info.name, ignoreCase = true) }
         }.toSet()
 
-    private fun openCamera(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    private fun openCamera(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
         val camera = MediaDevices.getVideoCaptureDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
             ?: throw MediaDeviceGoneException(device)
         val source = VideoDeviceSource()
         try {
             source.setVideoCaptureDevice(camera)
-            source.setVideoCaptureCapability(captureFormat(camera, format))
+            source.setVideoCaptureCapability(capability(camera, format))
             source.start()
             val track = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
                 .apply { setContentHint(VideoContentHint.MOTION) }
+            // The source of a camera pulled out goes on without frames and says nothing; the device list tells.
+            val unplugged = object : DeviceChangeListener {
+                override fun deviceConnected(device: Device) = Unit
+                override fun deviceDisconnected(device: Device) {
+                    if (device is VideoDevice && device.descriptor == camera.descriptor) ended()
+                }
+            }
+            MediaDevices.addDeviceChangeListener(unplugged)
             return JvmVideoTrack(track, onDispose = {
+                MediaDevices.removeDeviceChangeListener(unplugged)
                 release(track)
                 source.stop()
                 source.dispose()
@@ -175,7 +178,7 @@ internal class JvmMediaNative(
      * A screen or window still listed; on Wayland, starting it opens the portal dialog. The Wayland placeholder gets
      * a new id with every listing, so a picked placeholder opens as the one listed now.
      */
-    private fun openScreen(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    private fun openScreen(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
         val kind = if (device.value.startsWith("window:")) MediaDeviceKind.WINDOW else MediaDeviceKind.SCREEN
         val current = screens().filter { it.kind == kind }
         val listed = current.firstOrNull { it.id == device }
@@ -206,6 +209,11 @@ internal class JvmMediaNative(
                 opened.close()
                 throw ScreenPickCancelledException()
             }
+            val track = opened.getNative()
+            // The source ends its track when the window closes or the user stops the share in the system's own controls.
+            // The listener hears only what happens from now on.
+            track.addTrackEndedListener { ended() }
+            if (track.state == MediaStreamTrackState.ENDED) ended()
             return opened
         } finally {
             portal?.close()
@@ -234,17 +242,11 @@ internal class JvmMediaNative(
         }
     }
 
-    /**
-     * The camera's largest format no bigger than [format]'s size, at the highest frame rate up to [format]'s; the size
-     * itself when the camera lists none that fits (libwebrtc then picks the nearest). A camera without a size asked
-     * for is captured at 720p.
-     */
-    private fun captureFormat(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
-        val size = format.maxSize ?: VideoSize(1280, 720)
-        return MediaDevices.getVideoCaptureCapabilities(camera)
-            .filter { it.width <= size.width && it.height <= size.height && it.frameRate <= format.frameRate }
-            .maxWithOrNull(compareBy<VideoCaptureCapability> { it.width * it.height }.thenBy { it.frameRate })
-            ?: VideoCaptureCapability(size.width, size.height, format.frameRate)
+    private fun capability(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
+        val supported = MediaDevices.getVideoCaptureCapabilities(camera)
+            .map { CameraMode(it.width, it.height, it.frameRate) }
+        val mode = cameraMode(supported, format)
+        return VideoCaptureCapability(mode.width, mode.height, mode.frameRate)
     }
 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
@@ -292,11 +294,12 @@ internal class JvmMediaNative(
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()
+        val scratch = PixelScratch()
         // Each frame holds a reference to its buffer, the capturer's own for a shared one, until released: one kept
         // starves a capturer with a fixed pool after its first frame.
         val sink = VideoTrackSink { frame ->
             try {
-                frames(JvmVideoFrame(frame.buffer))
+                frames(JvmVideoFrame(frame, scratch))
             } finally {
                 frame.release()
             }
@@ -392,15 +395,6 @@ internal class JvmMediaNative(
                 HeadlessAudioDeviceModule()
             }
     }
-}
-
-/** A frame valid while libwebrtc's sink callback runs; converted only when asked. */
-private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
-    override val width: Int get() = buffer.width
-    override val height: Int get() = buffer.height
-
-    // libyuv's ARGB is B, G, R, A in memory.
-    override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
 }
 
 /**

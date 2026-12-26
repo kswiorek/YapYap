@@ -109,7 +109,6 @@ import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
-import org.yapyap.media.CameraFacing
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -284,13 +283,13 @@ private fun ShellContent(
     } else {
         null
     }
-    val cameraFacing by calls.cameraFacing.collectAsState()
-    val callVideos = remember(calls, cameraFacing) {
+    val camera by calls.camera.collectAsState()
+    val callVideos = remember(calls, camera) {
         CallVideos(
             calls::showVideo,
             calls::showCameras,
-            selfMirrored = cameraFacing != CameraFacing.BACK,
-            onSwitchCamera = if (cameraFacing != null) calls::switchCamera else null,
+            selfMirrored = camera?.mirrored ?: true,
+            onSwitchCamera = if (camera?.other != null) calls::switchCamera else null,
         )
     }
     val liveCalls by calls.live.collectAsState()

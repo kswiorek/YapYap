@@ -78,6 +78,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.media.AudioRoute",
         "org.yapyap.media.CameraFacing",
         "org.yapyap.media.CallAudioRouter",
+        "org.yapyap.media.CallOutput",
         "org.yapyap.media.ScreenCaptureAccess",
         "org.yapyap.media.AudioOptions",
         "org.yapyap.media.MicTest",

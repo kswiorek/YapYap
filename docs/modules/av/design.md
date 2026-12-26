@@ -357,12 +357,13 @@ by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-clien
   running with the `mediaProjection` type before the grant is used, as Android requires.
 - Cameras and microphones come from the library on every platform; `VideoFormat` picks the capture format.
 - **Android** (`AndroidVideoCapture`): the cameras are listed with the way they look (`CameraFacing`), the front one
-  first; one switches by closing the camera in use and opening the other, since many phones cannot open both. Frames
-  are turned upright before they are sent, because the desktop draws a frame without the turn noted beside it. The
+  first; one switches by closing the camera in use and opening the other, since many phones cannot open both. The
   screen is one `systemPicker` entry, recorded at the display's size within the format's and following it when the
   phone turns; it goes out without sound.
-- **A capture the system ends** (the phone's own "stop sharing", a camera taken away as the app leaves the screen)
-  closes its source, and `CallMedia.endedSources` tells `CallService`, which unpublishes it.
+- **The turn of a frame:** a camera hands its frames out as its sensor lies, with the turn they need noted beside them, and
+  WebRTC carries the note to the receiver. `VideoFrame` is upright on every platform: whoever reads a frame turns it.
+- **A capture the system ends** (its own "stop sharing", a shared window closed, a camera unplugged or taken away as
+  the app leaves the screen) closes its source, and `CallMedia.endedSources` tells `CallService`, which unpublishes it.
 
 ### 8.3 Audio
 

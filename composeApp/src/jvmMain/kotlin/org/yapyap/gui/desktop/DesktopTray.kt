@@ -1,6 +1,7 @@
 package org.yapyap.gui.desktop
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.gui.platform.DesktopOs
 
 /** The texts of the tray icon's menu. */
 class TrayLabels(val open: String, val quit: String)
@@ -25,4 +26,4 @@ interface DesktopTray {
 
 /** The tray of this desktop: over D-Bus on Linux, whose Wayland toolkit has none, and AWT's elsewhere. */
 fun desktopTray(): DesktopTray? =
-    if (System.getProperty("os.name").orEmpty().startsWith("Linux")) StatusNotifierTray.ofThisSession() else AwtTray(AwtTrayIcon)
+    if (DesktopOs.current == DesktopOs.Linux) StatusNotifierTray.ofThisSession() else AwtTray(AwtTrayIcon)

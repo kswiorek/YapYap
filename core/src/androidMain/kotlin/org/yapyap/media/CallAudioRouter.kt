@@ -6,9 +6,31 @@ package org.yapyap.media
  */
 public interface CallAudioRouter {
     /**
-     * Plays the calls Telecom has, now and later, on [route], or where the system would for null. [address] tells one
-     * Bluetooth device from another: its hardware address, which Android may hand out with all but the last two bytes
-     * hidden, or its name. An output that is not there leaves the call where it is.
+     * Plays the calls Telecom has, now and later, on [output], or where the system would for null. An output that is not
+     * there leaves the call where it is.
      */
-    public fun play(route: AudioRoute?, address: String?)
+    public fun play(output: CallOutput?)
+}
+
+/**
+ * One of a phone's outputs for calls. [address] tells one headset from another, null for the built-in outputs: a
+ * Bluetooth device's hardware address, which Android may hand out with all but the last two bytes hidden, or the
+ * headset's name.
+ */
+public data class CallOutput(val route: AudioRoute, val address: String?) {
+    /** The id it is listed and saved under, the same whenever it connects. */
+    internal val id: MediaDeviceId
+        get() = MediaDeviceId(listOfNotNull(PREFIX + route.name.lowercase(), address).joinToString(":"))
+
+    internal companion object {
+        private const val PREFIX = "speaker:"
+
+        /** The output behind [id], connected or not; null for an id that is no output's. */
+        fun of(id: MediaDeviceId): CallOutput? {
+            if (!id.value.startsWith(PREFIX)) return null
+            val parts = id.value.removePrefix(PREFIX).split(':', limit = 2)
+            val route = AudioRoute.entries.firstOrNull { it.name.lowercase() == parts[0] } ?: return null
+            return CallOutput(route, parts.getOrNull(1))
+        }
+    }
 }

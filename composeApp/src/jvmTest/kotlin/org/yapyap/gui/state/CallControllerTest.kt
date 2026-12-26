@@ -360,14 +360,14 @@ class CallControllerTest {
         val controller = newController(service, media, newPrefs())
         controller.toggleCamera()
         runCurrent()
-        assertEquals(CameraFacing.FRONT, controller.cameraFacing.value)
+        assertEquals(CameraFacing.FRONT, controller.camera.value?.device?.facing)
         service.current.value = call(published = mapOf(SourceKind.CAMERA to camera))
 
         controller.switchCamera()
         runCurrent()
 
         assertEquals(listOf(FRONT, BACK), media.openedDevices)
-        assertEquals(CameraFacing.BACK, controller.cameraFacing.value)
+        assertEquals(CameraFacing.BACK, controller.camera.value?.device?.facing)
         assertEquals(
             listOf<Pair<SourceKind, LocalSourceId?>>(
                 SourceKind.CAMERA to camera,
@@ -377,6 +377,21 @@ class CallControllerTest {
             service.publishes,
         )
         assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun toggleCamera_phoneWithOneCamera_offersNoOther() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        media.devices.value = media.devices.value.filter { it.id == FRONT }
+        val controller = newController(service, media, newPrefs())
+
+        controller.toggleCamera()
+        runCurrent()
+
+        assertEquals(FRONT, controller.camera.value?.device?.id)
+        assertNull(controller.camera.value?.other)
     }
 
     @Test

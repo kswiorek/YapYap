@@ -562,6 +562,26 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun open_videoTheSystemEndsAgainOrOnceClosed_isNotReportedAgain() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val screen = MediaDeviceId("screen-1")
+
+        val endedTwice = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat.CAMERA_720P))
+        native.endVideo()
+        native.endVideo()
+        testScheduler.runCurrent()
+        val closedFirst = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat.CAMERA_720P))
+        media.closeSource(closedFirst.source)
+        native.endVideo()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(endedTwice.source), ended)
+    }
+
+    @Test
     fun open_videoTheSystemEnds_closesItsSourceAndReportsIt() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

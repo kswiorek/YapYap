@@ -25,6 +25,7 @@ import org.yapyap.YapYapApplication
 import org.yapyap.composeapp.R
 import org.yapyap.media.AudioRoute
 import org.yapyap.media.CallAudioRouter
+import org.yapyap.media.CallOutput
 import org.yapyap.protocol.RoomId
 import kotlin.uuid.Uuid
 
@@ -80,8 +81,8 @@ internal object AndroidTelecom : CallAudioRouter {
             .onFailure { Log.w(TAG, "Could not register the YapYap phone account", it) }
     }
 
-    override fun play(route: AudioRoute?, address: String?) = onMain {
-        output = route?.let { CallOutput(it, address) }
+    override fun play(output: CallOutput?) = onMain {
+        this.output = output
         connection?.play(output)
     }
 
@@ -293,9 +294,6 @@ internal object AndroidTelecom : CallAudioRouter {
             .onFailure { Log.w(TAG, "Could not bring YapYap to the front for the call", it) }
     }
 }
-
-/** Where the user wants the call; [address] is a Bluetooth device's ([CallAudioRouter.play]). */
-internal data class CallOutput(val route: AudioRoute, val address: String?)
 
 /**
  * One self-managed Telecom connection for a YapYap call, mapping Telecom's actions to the session's. It plays on

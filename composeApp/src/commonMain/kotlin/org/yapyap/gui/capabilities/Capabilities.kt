@@ -65,7 +65,7 @@ data class Capabilities(
 val LocalCapabilities = staticCompositionLocalOf { Capabilities() }
 
 /**
- * What this platform's build offers: the defaults on the desktop; voice only on a phone (docs/modules/mobile/plan.md, phase 8),
- * which registers for push instead of hosting services.
+ * What this platform's build offers: the defaults on the desktop. A phone goes without shared sound and the voice
+ * detector, and registers for push instead of hosting services (docs/modules/mobile/plan.md).
  */
 expect fun platformCapabilities(): Capabilities

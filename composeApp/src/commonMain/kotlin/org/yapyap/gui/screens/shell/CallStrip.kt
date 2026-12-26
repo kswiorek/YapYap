@@ -685,9 +685,9 @@ internal fun LiveBadge() {
 class CallVideos(
     val show: ShowVideo,
     val onShow: (Set<AccountId>) -> Unit,
-    /** Our own camera shows us as a mirror would; a phone's back camera shows what others see. */
+    /** [org.yapyap.gui.state.OpenedCamera.mirrored] for our own camera. */
     val selfMirrored: Boolean,
-    /** Changes between a phone's front and back camera; null where there is nothing to change to. */
+    /** Changes between a phone's front and back camera; null where there is no other to change to. */
     val onSwitchCamera: (() -> Unit)?,
 )
 

@@ -10,11 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.StreamAudio
@@ -23,12 +21,10 @@ import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
-import org.yapyap.media.CameraFacing
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
@@ -43,10 +39,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_camera_failed
-import yapyap.composeapp.generated.resources.call_camera_gone
-import yapyap.composeapp.generated.resources.call_camera_none
-import yapyap.composeapp.generated.resources.call_camera_not_allowed
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_no_microphone
@@ -57,7 +49,6 @@ import yapyap.composeapp.generated.resources.call_share_gone
 import yapyap.composeapp.generated.resources.call_share_sound_failed
 import yapyap.composeapp.generated.resources.refusal_not_ready
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /** Who is speaking in the current call: this device, and the accounts of the peer devices that are. */
 data class Speaking(val self: Boolean, val accounts: Set<AccountId>) {
@@ -92,7 +83,7 @@ class CallController(
     /** Asks for what a call needs (the platform's `askCallPermissions`); false when the microphone may not be used. */
     private val askPermissions: suspend () -> Boolean = { true },
     /** Asks for the camera (the platform's `askCameraPermission`); false when it may not be used. */
-    private val askCamera: suspend () -> Boolean = { true },
+    askCamera: suspend () -> Boolean = { true },
     /** The platform has a native voice detector; without one our own ring follows the microphone's level. */
     private val voiceDetector: Boolean = true,
     /** The platform can capture desktop sound; where it cannot, a screen share simply goes out silent. */
@@ -129,10 +120,11 @@ class CallController(
             prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
         )
 
-    private val cameraFacingMutable = MutableStateFlow<CameraFacing?>(null)
+    private val cameras = CameraOpener(media, askCamera, onError)
+    private val cameraMutable = MutableStateFlow<OpenedCamera?>(null)
 
-    /** Which way the camera last turned on looks; null for a webcam. */
-    val cameraFacing: StateFlow<CameraFacing?> = cameraFacingMutable.asStateFlow()
+    /** The camera last turned on in a call; null before the first. */
+    val camera: StateFlow<OpenedCamera?> = cameraMutable.asStateFlow()
 
     private val pushToTalkMutable = MutableStateFlow(false)
 
@@ -300,47 +292,26 @@ class CallController(
             calls.unpublish(SourceKind.CAMERA)
             return@act
         }
-        if (!askCamera()) return@act onError(getString(Res.string.call_camera_not_allowed))
-        val device = chosenCamera(prefs.prefs.value.voice.cameraDevice)
-            ?: return@act onError(getString(Res.string.call_camera_none))
-        turnOn(device)
+        val voice = prefs.prefs.value.voice
+        turnOn { cameras.open(voice.cameraDevice, voice.cameraQuality.format) }
     }
 
     /**
-     * Changes a phone's camera that is on for the first one looking the other way. The one in use closes first: many
-     * phones cannot open both.
+     * Changes a phone's camera that is on for the one looking the other way. The one in use closes first: many phones
+     * cannot open both.
      */
     fun switchCamera() = act {
         val call = current.value ?: return@act
-        val facing = cameraFacing.value ?: return@act
+        val other = camera.value?.other ?: return@act
         if (SourceKind.CAMERA !in call.self.published) return@act
-        val other = media.devices.value.firstOrNull {
-            it.kind == MediaDeviceKind.CAMERA && it.facing != null && it.facing != facing
-        } ?: return@act
         calls.unpublish(SourceKind.CAMERA)
-        turnOn(other)
+        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraQuality.format) }
     }
 
-    private suspend fun turnOn(camera: MediaDevice) {
-        when (val opened = media.open(camera.id, prefs.prefs.value.voice.cameraQuality.format)) {
-            is OpenResult.Opened -> {
-                cameraFacingMutable.value = camera.facing
-                if (calls.publish(SourceKind.CAMERA, opened.source) is Outcome.Refused) media.close(opened.source)
-            }
-
-            OpenResult.DeviceGone -> onError(getString(Res.string.call_camera_gone))
-            OpenResult.Failed -> onError(getString(Res.string.call_camera_failed))
-            OpenResult.Cancelled -> Unit
-        }
-    }
-
-    /** The saved camera while connected, else the first one; null without any. Lists devices for a moment if needed. */
-    private suspend fun chosenCamera(saved: String?): MediaDevice? {
-        val devices = media.devices.value.ifEmpty {
-            withTimeoutOrNull(DEVICE_LISTING) { media.devices.first { it.isNotEmpty() } }.orEmpty()
-        }
-        val cameras = devices.filter { it.kind == MediaDeviceKind.CAMERA }
-        return cameras.firstOrNull { it.id.value == saved } ?: cameras.firstOrNull()
+    private suspend fun turnOn(open: suspend () -> OpenedCamera?) {
+        val opened = open() ?: return
+        cameraMutable.value = opened
+        if (calls.publish(SourceKind.CAMERA, opened.source) is Outcome.Refused) media.close(opened.source)
     }
 
     /**
@@ -559,6 +530,3 @@ private fun isShown(call: CurrentCall, rooms: Map<RoomId, RoomCall>, key: CallVi
         SourceKind.MIC, SourceKind.SCREEN_AUDIO -> false
     }
 }
-
-/** How long [CallController.toggleCamera] waits for a first device listing. */
-private val DEVICE_LISTING = 2.seconds

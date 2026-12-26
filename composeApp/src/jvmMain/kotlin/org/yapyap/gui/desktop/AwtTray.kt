@@ -13,6 +13,7 @@ import java.awt.TrayIcon
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.SwingUtilities
+import org.yapyap.gui.platform.DesktopOs
 
 /**
  * The process's one icon in AWT's tray (Windows, macOS), shared by the tray menu and the notifications, which Windows
@@ -55,7 +56,7 @@ class AwtTray(private val icon: AwtTrayIcon) : DesktopTray {
             }
             // The action is a click on a balloon, or a double click on the icon.
             trayIcon.addActionListener { onOpen() }
-            if (System.getProperty("os.name").orEmpty().startsWith("Windows")) {
+            if (DesktopOs.current == DesktopOs.Windows) {
                 trayIcon.addMouseListener(object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
                         if (e.button == MouseEvent.BUTTON1) onOpen()

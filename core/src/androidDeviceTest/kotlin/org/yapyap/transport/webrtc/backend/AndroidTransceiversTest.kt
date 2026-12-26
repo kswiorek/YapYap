@@ -1,11 +1,16 @@
 package org.yapyap.transport.webrtc.backend
 
+import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import io.ktor.client.webrtc.AndroidWebRtcEngine
 import io.ktor.client.webrtc.media.AndroidAudioTrack
 import kotlinx.coroutines.runBlocking
 import org.webrtc.MediaConstraints
 import org.yapyap.media.AndroidMediaNative
+import org.yapyap.media.CallAudioRouter
+import org.yapyap.media.CallOutput
+import org.yapyap.media.MediaConfig
+import org.yapyap.media.ScreenCaptureAccess
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -20,7 +25,7 @@ class AndroidTransceiversTest {
 
     @Test
     fun receiverMid_afterTrackAdded_leavesTheSenderUsable() = runBlocking {
-        val media = AndroidMediaNative(context)
+        val media = AndroidMediaNative(context, NoopCallAudioRouter, NoopScreenCapture, MediaConfig())
         val factory = checkNotNull((media.engine as AndroidWebRtcEngine).config.rtcFactory)
         val source = factory.createAudioSource(MediaConstraints())
         val track = AndroidAudioTrack(factory.createAudioTrack("mic", source), onDispose = { source.dispose() })
@@ -38,4 +43,13 @@ class AndroidTransceiversTest {
             media.close()
         }
     }
+}
+
+private object NoopCallAudioRouter : CallAudioRouter {
+    override fun play(output: CallOutput?) = Unit
+}
+
+private object NoopScreenCapture : ScreenCaptureAccess {
+    override suspend fun ask(): Intent? = null
+    override fun ended() = Unit
 }

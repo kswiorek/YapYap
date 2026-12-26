@@ -217,20 +217,21 @@ internal class DefaultMedia(
     }
 
     /**
-     * Opens [device] on the media queue; a capture the system ends closes its source, after the opening at the soonest.
+     * Opens [device] on the media queue; a capture the system ends closes its source, after the opening at the soonest
+     * and only if it is still open.
      */
     private suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): LocalSourceId {
         val opened = CompletableDeferred<LocalSourceId>()
         val track = native.openVideo(device, format) {
             scope.launch {
                 val source = opened.await()
+                if (!dropLocal(source)) return@launch
                 AppLog.info(
                     component = LogComponent.MEDIA,
                     event = LogEvent.MEDIA_SOURCE_CLOSED,
                     message = "The system ended a video source",
                     fields = mapOf("source" to source.value),
                 )
-                closeSource(source)
                 ended.emit(source)
             }
         }
@@ -313,12 +314,16 @@ internal class DefaultMedia(
     override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
 
     override fun closeSource(source: LocalSourceId) {
-        synchronized(lock) {
-            val track = locals.remove(source) ?: return
-            videoSources.remove(source)
-            removeRenderers(track)
-            later { track.close() }
-        }
+        dropLocal(source)
+    }
+
+    /** False when [source] was closed before. */
+    private fun dropLocal(source: LocalSourceId): Boolean = synchronized(lock) {
+        val track = locals.remove(source) ?: return false
+        videoSources.remove(source)
+        removeRenderers(track)
+        later { track.close() }
+        true
     }
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware

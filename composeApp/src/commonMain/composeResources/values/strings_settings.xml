@@ -96,9 +96,6 @@
     <string name="settings_voice_camera_test">Test video</string>
     <string name="settings_voice_camera_test_desc">See yourself as others will.</string>
     <string name="settings_voice_camera_stop">Stop</string>
-    <string name="settings_voice_camera_none">No camera found</string>
-    <string name="settings_voice_camera_gone">That camera is not connected</string>
-    <string name="settings_voice_camera_failed">Couldn't open the camera; another app may be using it</string>
     <string name="settings_voice_advanced_video">Advanced video</string>
     <string name="settings_voice_camera_codec">Camera codec</string>
     <string name="settings_voice_screen_codec">Screen codec</string>

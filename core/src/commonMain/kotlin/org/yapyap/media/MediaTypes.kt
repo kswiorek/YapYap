@@ -24,9 +24,9 @@ public enum class MediaDeviceKind {
 
 /**
  * A capture or playout device as the pickers show it. A [systemPicker] entry stands for the platform's own dialog
- * (the Wayland portal), which picks what is shared when the source opens; its [label] is empty, for the GUI to
- * name it. A phone's outputs carry their [route]; the built-in ones (earpiece, loudspeaker) have an empty [label],
- * for the GUI to name them by it, and so do its cameras, which carry their [facing].
+ * (the Wayland portal, a phone's), which picks what is shared when the source opens. What the system has no name for has
+ * an empty [label], for the GUI to name: a [systemPicker] entry, a phone's own microphone, its built-in outputs by
+ * their [route] and its cameras by their [facing].
  */
 public data class MediaDevice(
     val id: MediaDeviceId,
@@ -123,7 +123,7 @@ public sealed interface OpenResult {
     /** The device is there but could not be opened, e.g. another program holds it. */
     public data object Failed : OpenResult
 
-    /** The user dismissed the system's picker (a Wayland portal dialog) without choosing; nothing was opened. */
+    /** The user dismissed the system's picker (the Wayland portal's, a phone's) without choosing; nothing was opened. */
     public data object Cancelled : OpenResult
 }
 
@@ -160,7 +160,7 @@ public data class AudioOptions(
 )
 
 /**
- * One decoded video frame handed to a [Media.showVideo] callback. Valid only during that callback, on the media
+ * One decoded video frame, upright, handed to a [Media.showVideo] callback. Valid only during that callback, on the media
  * stack's decode thread: copy what you keep with [writeBgra], or skip it (a skipped frame costs nothing).
  */
 public interface VideoFrame {

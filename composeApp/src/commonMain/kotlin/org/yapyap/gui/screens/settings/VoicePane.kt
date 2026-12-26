@@ -84,28 +84,23 @@ import org.yapyap.gui.screens.shell.deviceLabel
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.CameraOpener
+import org.yapyap.gui.state.OpenedCamera
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.CameraFacing
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
-import org.yapyap.media.OpenResult
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.protocol.LocalSourceId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_camera_not_allowed
 import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_voice_advanced_video
 import yapyap.composeapp.generated.resources.settings_voice_camera
 import yapyap.composeapp.generated.resources.settings_voice_camera_codec
 import yapyap.composeapp.generated.resources.settings_voice_camera_desc
-import yapyap.composeapp.generated.resources.settings_voice_camera_failed
-import yapyap.composeapp.generated.resources.settings_voice_camera_gone
-import yapyap.composeapp.generated.resources.settings_voice_camera_none
 import yapyap.composeapp.generated.resources.settings_voice_camera_quality
 import yapyap.composeapp.generated.resources.settings_voice_camera_quality_desc
 import yapyap.composeapp.generated.resources.settings_voice_camera_stop
@@ -523,48 +518,23 @@ private fun MicTestMeter(test: MicTest) {
 @Composable
 private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime, cameraId: String?, quality: CameraQuality) {
     var wanted by remember { mutableStateOf(false) }
-    var source by remember { mutableStateOf<LocalSourceId?>(null) }
-    var mirrored by remember { mutableStateOf(true) }
+    var camera by remember { mutableStateOf<OpenedCamera?>(null) }
+    val opener = remember(session, runtime) {
+        CameraOpener(runtime.media, ::askCameraPermission) { session.showToast(it, ToastKind.Error) }
+    }
     LaunchedEffect(wanted, cameraId, quality) {
         if (!wanted) return@LaunchedEffect
-        if (!askCameraPermission()) {
+        val opened = opener.open(cameraId, quality.format)
+        if (opened == null) {
             wanted = false
-            session.showToast(getString(Res.string.call_camera_not_allowed), ToastKind.Error)
             return@LaunchedEffect
         }
-        val cameras = runtime.media.devices.value.filter { it.kind == MediaDeviceKind.CAMERA }
-        val device = cameras.firstOrNull { it.id.value == cameraId } ?: cameras.firstOrNull()
-        if (device == null) {
-            wanted = false
-            session.showToast(getString(Res.string.settings_voice_camera_none), ToastKind.Error)
-            return@LaunchedEffect
-        }
-        val result = runGuarded { runtime.media.open(device.id, quality.format) }.getOrElse { OpenResult.Failed }
-        val opened = when (result) {
-            is OpenResult.Opened -> result.source
-            OpenResult.DeviceGone -> {
-                wanted = false
-                session.showToast(getString(Res.string.settings_voice_camera_gone), ToastKind.Error)
-                return@LaunchedEffect
-            }
-            OpenResult.Failed -> {
-                wanted = false
-                session.showToast(getString(Res.string.settings_voice_camera_failed), ToastKind.Error)
-                return@LaunchedEffect
-            }
-            // A camera has no system picker to dismiss.
-            OpenResult.Cancelled -> {
-                wanted = false
-                return@LaunchedEffect
-            }
-        }
-        mirrored = device.facing != CameraFacing.BACK
-        source = opened
+        camera = opened
         try {
             awaitCancellation()
         } finally {
-            runtime.media.close(opened)
-            source = null
+            runtime.media.close(opened.source)
+            camera = null
         }
     }
     SettingsRow(
@@ -584,7 +554,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
             icon = if (wanted) FontAwesomeIcons.Solid.Stop else FontAwesomeIcons.Solid.Video,
         )
     }
-    source?.let { running ->
+    camera?.let { running ->
         Box(
             Modifier.padding(top = 8.dp)
                 .fillMaxWidth()
@@ -594,9 +564,9 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
                 .background(Color.Black),
         ) {
             VideoView(
-                Video.Local(running),
+                Video.Local(running.source),
                 { video, frames -> video.subscribe(runtime.media, frames) },
-                mirrored,
+                running.mirrored,
                 Modifier.fillMaxSize()
             )
         }

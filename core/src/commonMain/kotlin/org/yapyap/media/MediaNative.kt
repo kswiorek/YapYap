@@ -30,14 +30,15 @@ internal interface MediaNative : AutoCloseable {
 
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
-     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), with
-     * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
-     * [format], a screen at most [format]'s size and frame rate.
-     * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
-     * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), and
+     * encoded for it (motion for a camera, detail for a screen): a camera in its [cameraMode] for [format], a screen at
+     * most [format]'s size and frame rate.
+     * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
+     * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
+     * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when
      * [device] is not there any more, and otherwise when it cannot be opened. [ended] is called, on any thread, when
-     * the system stops the capture by itself (a phone's own "stop sharing", a camera another app took); the track is
-     * still the caller's to close.
+     * the system stops the capture by itself (the system's own "stop sharing", a shared window closed, a camera
+     * unplugged or taken by another app), and may be called again; the track is still the caller's to close.
      */
     suspend fun openVideo(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack
 

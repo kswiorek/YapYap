@@ -14,7 +14,7 @@ private const val LIBRARY_PATH_VARIABLE = "LD_LIBRARY_PATH"
  * desktop need not have, and then supports nothing.
  */
 internal fun xdgOpen(target: String, opener: String = "xdg-open"): Process? {
-    if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) return null
+    if (DesktopOs.current != DesktopOs.Linux) return null
     return try {
         ProcessBuilder(opener, target)
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)

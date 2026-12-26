@@ -27,16 +27,15 @@ import java.io.File
 
 /**
  * Android's factory for [dataDirectory]: a full client on [context]'s application. [loopback] and [keyringNamespace]
- * are the local dev profile (docs/modules/gui-api.md). [callRouter] and [screenAccess] are the app's part in calls,
- * which a node without a screen goes without.
+ * are the local dev profile (docs/modules/gui-api.md). [callRouter] and [screenAccess] are the app's part in calls.
  */
 public actual class OrchestratorFactory(
     context: Context,
     private val dataDirectory: Path,
+    private val callRouter: CallAudioRouter,
+    private val screenAccess: ScreenCaptureAccess,
     private val loopback: LoopbackTransport = LoopbackTransport.NONE,
     private val keyringNamespace: String? = null,
-    private val callRouter: CallAudioRouter? = null,
-    private val screenAccess: ScreenCaptureAccess? = null,
 ) {
     private val context: Context = context.applicationContext
 
@@ -52,8 +51,8 @@ public actual class OrchestratorFactory(
 internal class AndroidPlatform(
     private val context: Context,
     keyringNamespace: String?,
-    private val callRouter: CallAudioRouter? = null,
-    private val screenAccess: ScreenCaptureAccess? = null,
+    private val callRouter: CallAudioRouter,
+    private val screenAccess: ScreenCaptureAccess,
 ) : Platform {
     // Outside the data directory, and never backed up: Keystore keys do not restore, so neither should their entries.
     override val keyringSessionFactory: KeyringSessionFactory =
@@ -65,7 +64,7 @@ internal class AndroidPlatform(
         AndroidEncryptedDriverFactory(databaseFile, masterKey)
 
     override fun mediaNative(config: MediaConfig): MediaNative =
-        AndroidMediaNative(context, callRouter, screenAccess)
+        AndroidMediaNative(context, callRouter, screenAccess, config)
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 
