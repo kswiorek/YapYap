@@ -27,12 +27,51 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 
-enum class YapButtonVariant { Primary, Secondary, Danger, Ghost }
+enum class YapButtonVariant {
+    Primary, Secondary, Danger, Ghost;
+
+    @Composable
+    internal fun fill(hovered: Boolean, pressed: Boolean): Color {
+        val colors = yapColors
+        return when (this) {
+            Primary -> when {
+                pressed -> colors.brandActive
+                hovered -> colors.brandHover
+                else -> colors.brand
+            }
+
+            Secondary -> when {
+                pressed -> colors.modActive
+                hovered -> colors.modHover
+                else -> colors.modSubtle
+            }
+
+            Danger -> when {
+                pressed || hovered -> colors.dangerHover
+                else -> colors.danger
+            }
+
+            Ghost -> when {
+                pressed -> colors.modActive
+                hovered -> colors.modHover
+                else -> Color.Transparent
+            }
+        }
+    }
+
+    @Composable
+    internal fun content(): Color = when (this) {
+        Primary -> yapColors.onBrand
+        Secondary, Danger -> yapColors.textStrong
+        Ghost -> yapColors.textSubtle
+    }
+}
 
 @Composable
 fun YapButton(
@@ -53,35 +92,8 @@ fun YapButton(
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val bg = when (variant) {
-        YapButtonVariant.Primary -> when {
-            pressed -> colors.brandActive
-            hovered -> colors.brandHover
-            else -> colors.brand
-        }
-
-        YapButtonVariant.Secondary -> when {
-            pressed -> colors.modActive
-            hovered -> colors.modHover
-            else -> colors.modSubtle
-        }
-
-        YapButtonVariant.Danger -> when {
-            pressed || hovered -> colors.dangerHover
-            else -> colors.danger
-        }
-
-        YapButtonVariant.Ghost -> when {
-            pressed -> colors.modActive
-            hovered -> colors.modHover
-            else -> Color.Transparent
-        }
-    }
-    val fg = when (variant) {
-        YapButtonVariant.Primary -> colors.onBrand
-        YapButtonVariant.Secondary, YapButtonVariant.Danger -> colors.textStrong
-        YapButtonVariant.Ghost -> colors.textSubtle
-    }.let { if (enabled) it else it.copy(alpha = it.alpha / 2) }
+    val bg = variant.fill(hovered, pressed)
+    val fg = variant.content().let { if (enabled) it else it.copy(alpha = it.alpha / 2) }
     Box(
         modifier = modifier
             .yapTouchTarget()
@@ -110,6 +122,36 @@ fun YapButton(
                 style = (if (compact) yapType.bodySmMedium else yapType.bodyMdMedium).copy(color = fg),
                 maxLines = 1,
             )
+        }
+    }
+}
+
+/**
+ * A compact [YapButton] of an icon alone, as high as one with text; [contentDescription] names it in its tooltip, on
+ * hover or a long-press, and to screen readers.
+ */
+@Composable
+fun YapFilledIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    variant: YapButtonVariant = YapButtonVariant.Secondary,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    YapTooltip(contentDescription, modifier) {
+        Box(
+            Modifier.yapTouchTarget()
+                .clip(RoundedCornerShape(YapRadius.sm))
+                .background(variant.fill(hovered, pressed))
+                .border(1.dp, yapColors.buttonOutline, RoundedCornerShape(YapRadius.sm))
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+                .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription, Modifier.size(14.dp), variant.content())
         }
     }
 }

@@ -207,9 +207,9 @@ Designed and tracked in [`greenfield/ios.md`](../../greenfield/ios.md), which re
   `JavaAudioDeviceModule` with phone AEC/NS where available; camera and screen in `AndroidVideo.kt`; no
   desktop audio, no voice detector. Since M3 it is the **single owner of call audio mode, focus, routing and proximity lock**, entered on
   first microphone/playout start and left when the last stops (`CallAudioTracker` pure ref-count class +
-  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication devices and, through `CallAudioRouter`, the Telecom call, whose route wins. `setRecordingDevice` can pin the phone's own microphone (`mic:phone`), so a headset only plays.
-  `openMic` disposes
-  partial native objects on failure; late callbacks after `close()` are guarded.
+  `CallAudioTrackerTest` in `core/src/androidHostTest`). `setPlayoutDevice` routes communication
+  devices and, through `CallAudioRouter`, the Telecom call, whose route wins. `setRecordingDevice` can pin the phone's own
+  microphone (`mic:phone`), so a headset only plays. `openMic` disposes partial native objects on failure; late callbacks after `close()` are guarded.
 - Device tests (`core/src/androidDeviceTest`, 18): keyring (including AAD binding), SQLCipher driver,
   `AndroidFileAccess`, network monitor, transceiver sender. **All 18 pass on `tablet_test` API 31 via
   `:core:connectedAndroidDeviceTest` (2026-12-18).**

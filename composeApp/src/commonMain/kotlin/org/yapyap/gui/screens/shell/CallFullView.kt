@@ -37,8 +37,9 @@ import compose.icons.fontawesomeicons.solid.ExternalLinkAlt
 import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapFilledIconButton
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
@@ -133,28 +134,24 @@ fun CallFullView(
                 overflow = TextOverflow.Ellipsis,
             )
             streamVolume?.let { volume ->
-                Box(Modifier.width(200.dp)) {
+                Box(Modifier.width(if (LocalWidthClass.current == WidthClass.Compact) 130.dp else 200.dp)) {
                     VolumeSlider(stringResource(Res.string.call_stream_volume), volume, onStreamVolume)
                 }
                 Spacer(Modifier.width(12.dp))
             }
             onStopWatching?.let { stop ->
-                YapButton(
+                YapFilledIconButton(
+                    FontAwesomeIcons.Solid.EyeSlash,
                     stringResource(Res.string.call_share_stop_watching),
                     stop,
-                    variant = YapButtonVariant.Secondary,
-                    compact = true,
-                    icon = FontAwesomeIcons.Solid.EyeSlash,
                 )
                 Spacer(Modifier.width(8.dp))
             }
             onPopOut?.let { popOut ->
-                YapButton(
+                YapFilledIconButton(
+                    FontAwesomeIcons.Solid.ExternalLinkAlt,
                     stringResource(Res.string.call_video_pop_out),
                     popOut,
-                    variant = YapButtonVariant.Secondary,
-                    compact = true,
-                    icon = FontAwesomeIcons.Solid.ExternalLinkAlt,
                 )
                 Spacer(Modifier.width(8.dp))
             }

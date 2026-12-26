@@ -75,12 +75,13 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapFilledIconButton
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTooltip
-import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
@@ -448,11 +449,13 @@ private fun Streams(
             if (key in focus.poppedOut) {
                 StreamLine(
                     stringResource(Res.string.call_share_popped_out, name),
-                    stringResource(Res.string.call_video_bring_back),
-                    YapButtonVariant.Secondary,
-                    onAction = { focus.onBringBack(key) },
-                    actionIcon = FontAwesomeIcons.Solid.Compress,
-                )
+                ) {
+                    YapFilledIconButton(
+                        FontAwesomeIcons.Solid.Compress,
+                        stringResource(Res.string.call_video_bring_back),
+                        { focus.onBringBack(key) },
+                    )
+                }
             } else if (focus.stage == null) {
                 FocusPanel(
                     key = key,
@@ -468,11 +471,14 @@ private fun Streams(
         streamers.filter { it.account !in watched }.forEach { streamer ->
             StreamLine(
                 stringResource(Res.string.call_share_live, names[streamer.account] ?: unknown),
-                stringResource(Res.string.call_share_watch),
-                YapButtonVariant.Primary,
-                onAction = { screens.watch(streamer.account) },
-                actionIcon = FontAwesomeIcons.Solid.Eye,
-            )
+            ) {
+                YapButton(
+                    stringResource(Res.string.call_share_watch),
+                    { screens.watch(streamer.account) },
+                    compact = true,
+                    icon = FontAwesomeIcons.Solid.Eye,
+                )
+            }
         }
         current.self.published[SourceKind.SCREEN]?.let { source ->
             val watchers =
@@ -494,27 +500,29 @@ private fun Streams(
                     mirrored = false,
                     onVideoClick = null,
                     actions = {
-                        YapButton(
+                        YapFilledIconButton(
+                            FontAwesomeIcons.Solid.EyeSlash,
                             stringResource(Res.string.call_share_hide_preview),
                             { previewing = false },
-                            variant = YapButtonVariant.Secondary,
-                            compact = true,
-                            icon = FontAwesomeIcons.Solid.EyeSlash,
                         )
                     },
                 )
             }
-            StreamLine(
-                text,
-                stringResource(Res.string.call_share_stop),
-                YapButtonVariant.Danger,
-                screens.stop,
-                actionIcon = FontAwesomeIcons.Solid.Stop,
-                secondary = if (previewing) null else stringResource(Res.string.call_share_preview) to {
-                    previewing = true
-                },
-                secondaryIcon = FontAwesomeIcons.Solid.Eye,
-            )
+            StreamLine(text) {
+                if (!previewing) {
+                    YapFilledIconButton(
+                        FontAwesomeIcons.Solid.Eye,
+                        stringResource(Res.string.call_share_preview),
+                        { previewing = true },
+                    )
+                }
+                YapFilledIconButton(
+                    FontAwesomeIcons.Solid.Stop,
+                    stringResource(Res.string.call_share_stop),
+                    screens.stop,
+                    variant = YapButtonVariant.Danger,
+                )
+            }
         }
     }
 }
@@ -590,31 +598,25 @@ private fun FocusPanel(
 @Composable
 private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit)?) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        YapButton(
+        YapFilledIconButton(
+            FontAwesomeIcons.Solid.Expand,
             stringResource(Res.string.call_video_full_view),
             { focus.onFullView(key) },
-            variant = YapButtonVariant.Secondary,
-            compact = true,
-            icon = FontAwesomeIcons.Solid.Expand,
         )
         if (key.kind == SourceKind.SCREEN) {
             focus.onPopOut?.let { popOut ->
-                YapButton(
+                YapFilledIconButton(
+                    FontAwesomeIcons.Solid.ExternalLinkAlt,
                     stringResource(Res.string.call_video_pop_out),
                     { popOut(key) },
-                    variant = YapButtonVariant.Secondary,
-                    compact = true,
-                    icon = FontAwesomeIcons.Solid.ExternalLinkAlt,
                 )
             }
         }
         stop?.let {
-            YapButton(
+            YapFilledIconButton(
+                FontAwesomeIcons.Solid.EyeSlash,
                 stringResource(Res.string.call_share_stop_watching),
                 it,
-                variant = YapButtonVariant.Secondary,
-                compact = true,
-                icon = FontAwesomeIcons.Solid.EyeSlash,
             )
         }
     }
@@ -670,17 +672,9 @@ internal fun videoFor(key: CallVideoKey, current: CurrentCall?, localId: Account
         .firstNotNullOfOrNull { it.streams[key.kind] }?.let(Video::Remote)
 }
 
-/** One line about a stream: the LIVE badge, what it is, and its button. */
+/** One line about a stream: the LIVE badge, what it is, and its [buttons]. */
 @Composable
-private fun StreamLine(
-    text: String,
-    action: String,
-    variant: YapButtonVariant,
-    onAction: () -> Unit,
-    actionIcon: ImageVector? = null,
-    secondary: Pair<String, () -> Unit>? = null,
-    secondaryIcon: ImageVector? = null,
-) {
+private fun StreamLine(text: String, buttons: @Composable () -> Unit) {
     val colors = yapColors
     Row(
         Modifier.widthIn(max = 960.dp).fillMaxWidth()
@@ -696,11 +690,7 @@ private fun StreamLine(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        secondary?.let { (label, onClick) ->
-            YapButton(label, onClick, variant = YapButtonVariant.Secondary, compact = true, icon = secondaryIcon)
-            Spacer(Modifier.width(8.dp))
-        }
-        YapButton(action, onAction, variant = variant, compact = true, icon = actionIcon)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
     }
 }
 
