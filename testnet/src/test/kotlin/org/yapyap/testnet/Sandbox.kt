@@ -154,9 +154,11 @@ internal class Sandbox(label: String) : AutoCloseable {
     private val servers = CopyOnWriteArrayList<String>()
 
     /** Adds a desktop; without a [sponsor] it founds the network, else it joins as a new account. With a
-     *  [home] it is behind that home's router, else right on the internet. */
-    fun desktop(name: String, sponsor: Desktop? = null, home: Home? = null): Desktop {
-        val desktop = Desktop(name, run(name, "yapyap-testnet-node", home?.network ?: id))
+     *  [home] it is behind that home's router, else right on the internet. With [diskMegabytes] its data is on
+     *  a disk of that size, which is emptied when the device stops. */
+    fun desktop(name: String, sponsor: Desktop? = null, home: Home? = null, diskMegabytes: Int? = null): Desktop {
+        val disk = diskMegabytes?.let { listOf("--tmpfs", "/device/data:rw,size=${it}m") }.orEmpty()
+        val desktop = Desktop(name, run(name, "yapyap-testnet-node", home?.network ?: id, options = disk))
         devices += desktop
         await("$name waiting for its setup", 60.seconds) { desktop.command("state") == "SetupRequired" }
         if (sponsor == null) {
@@ -199,6 +201,19 @@ internal class Sandbox(label: String) : AutoCloseable {
         }
     }
 
+    /** Makes a [room] of [owner] with everyone else of [devices], and waits until all of them have it. */
+    fun shareRoom(room: String, owner: Desktop, vararg devices: Desktop) {
+        // A second device of an account goes by its owner's name, which the room has only once.
+        val others = devices.map { it.name.trimEnd('2') }.toSet() - owner.name
+        await("${owner.name} knowing $others", 2.minutes) {
+            owner.command("accounts").lines().map { it.substringBefore(' ') }.containsAll(others)
+        }
+        owner.command("create-room", room, *others.toTypedArray())
+        devices.forEach { device ->
+            await("the room $room at ${device.name}", 3.minutes) { room in device.command("rooms").lines() }
+        }
+    }
+
     /**
      * Waits until [one] and [other], alone in a call, hear each other now: a level stays as it was last measured when
      * the connection is lost, so both have to fall silent and be heard again.
@@ -218,7 +233,7 @@ internal class Sandbox(label: String) : AutoCloseable {
 
     /** Adds a relay to [owner]'s account. */
     fun relay(name: String, owner: Desktop): Relay {
-        val relay = Relay(name, run(name, "yapyap-testnet-relay", id, "run", "--debug"))
+        val relay = Relay(name, run(name, "yapyap-testnet-relay", id, arguments = listOf("run", "--debug")))
         devices += relay
         relay.awaitOnline()
         sponsor(owner, relay.invite())
@@ -231,13 +246,21 @@ internal class Sandbox(label: String) : AutoCloseable {
         check(outcome.startsWith("Sponsored")) { "${sponsor.name} did not sponsor: $outcome" }
     }
 
-    private fun run(name: String, image: String, network: String, vararg arguments: String): String {
+    private fun run(
+        name: String,
+        image: String,
+        network: String,
+        options: List<String> = emptyList(),
+        arguments: List<String> = emptyList(),
+    ): String {
         val container = "$id-$name"
         podman(
             "run", "--detach", "--name", container, "--hostname", name, "--network", network,
+            // A file of its own: the system's journal, the default on some systems, drops old lines in a long run.
+            "--log-driver", "k8s-file",
             "--volume", "${shared.path}:/testnet:ro,z",
             *PUBLIC_HOSTS.flatMap { (host, address) -> listOf("--add-host", "$host:$prefix.$address") }.toTypedArray(),
-            image, *arguments,
+            *options.toTypedArray(), image, *arguments.toTypedArray(),
         )
         return container
     }
