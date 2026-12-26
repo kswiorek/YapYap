@@ -127,6 +127,36 @@ and was charged a backoff on every wake; peers sat out that backoff although Tor
 once, before the network carried anything; and then with growing pauses, so a network that came back just after a refresh
 waited for the next.
 
+### Small files (`SmallFileTests`)
+
+Files that are pushed, 9 MB each. Bob is away and Alice closes the app 45 seconds after sending: he gets the file from
+the relay, also when that died while it took the file. Bob's or Alice's app dies 0, 1 or 4 seconds after the send. Bob
+adds a desktop while Alice is away, and it gets an older file from his first one. Every file is compared by its checksum.
+
+### Big files (`BigFileTests`, `PullInterruptedTests`)
+
+Files that are pulled over WebRTC, 150 MB and 1 GB, with Alice and Bob each behind a router.
+
+- A file above the automatic limit waits for the user.
+- A pull goes on where it stopped after either side crashed, closed the app, slept or changed networks, and after its
+  router carried nothing for a minute. The two sides run at the same time.
+- With Alice away, or both behind symmetric routers without a TURN server, the pull waits and starts once it can.
+- A disk without room for the file is said, and the download can be asked for again. When the disk fills to the last byte
+  during the pull, the app goes on once there is room.
+
+### The soak (`FileSoakTest`)
+
+```shell
+./gradlew :testnet:test -Ptestnet=true --tests '*FileSoakTest' -PsoakMinutes=480
+```
+
+Files of up to 4 GB from random devices to four desktops, while devices crash, close, sleep or lose their network. It is
+skipped without `-PsoakMinutes`. After each round everyone comes back, and each device has to get the file with the bytes
+that were sent; one that does not is noted, and the run goes on. The test lists all of them at the end and fails.
+Every 90 minutes it starts over with a new network and the next seed, whose logs are in `soak-<session>-seed-<seed>`.
+`-PsoakSeed` repeats a run's choices, not its timing. The computer must not go to sleep meanwhile: put
+`systemd-inhibit --what=idle:sleep:handle-lid-switch` before the command.
+
 ### Seen on the way
 
 - A message that another desktop held for Bob could wait after he was back (65 to 90 seconds, in about every second run
@@ -141,15 +171,11 @@ waited for the next.
 
 ## Planned
 
-- **Small files**: pushed directly, and through a relay when the recipient is away or the sender closes the app.
-- **Big files**: pulled over WebRTC, including a device leaving in the middle and the transfer resuming.
-- Long random runs, and one Android emulator.
-
-`TestNode` has no commands for files yet; they come first.
+- One Android emulator.
 
 ## Not covered
 
-Files (planned above) and Android: that Google Play services deliver a push, that Android starts the app for it, and its
+Android: that Google Play services deliver a push, that Android starts the app for it, and its
 notifications. This needs a phone or an emulator with Google Play and a real Firebase project
 (`docs/modules/mobile/push-notifications.md`, "Firebase setup"). The timing of the real Tor network is not simulated either:
 circuits here take milliseconds.

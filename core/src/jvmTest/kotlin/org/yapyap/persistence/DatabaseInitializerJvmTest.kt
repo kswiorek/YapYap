@@ -75,7 +75,11 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
         createVersion3RoomTables()
-        exec("CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY)")
+        exec(
+            "CREATE TABLE outbox (packet_id TEXT NOT NULL PRIMARY KEY, target_device_id TEXT NOT NULL, " +
+                    "retry_count INTEGER NOT NULL, next_retry_at INTEGER NOT NULL, tag_kind INTEGER, tag_id TEXT, " +
+                    "retry_class INTEGER NOT NULL)",
+        )
         exec("CREATE TABLE dedup (packet_id TEXT NOT NULL PRIMARY KEY)")
         exec(
             "CREATE TABLE messages (message_id TEXT NOT NULL PRIMARY KEY, room_id TEXT NOT NULL, " +
@@ -259,6 +263,18 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeDueIndex_addsIt() {
+        initializer.initialize(driver)
+        revertDueIndex()
+        exec("PRAGMA user_version = 12")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, count("SELECT count(*) FROM pragma_index_list('outbox') WHERE name = 'outbox_due_idx'"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
@@ -277,8 +293,14 @@ class DatabaseInitializerJvmTest {
         )
     }
 
-    /** Undoes migration 11 on a current store: the packets' content ids go. */
+    /** Undoes migration 12 on a current store: the index of the outbox's due pass goes. */
+    private fun revertDueIndex() {
+        exec("DROP INDEX outbox_due_idx")
+    }
+
+    /** Undoes migrations 11 and 12 on a current store: the packets' content ids go. */
     private fun revertOpenedContent() {
+        revertDueIndex()
         exec("DROP INDEX dedup_content_idx")
         exec("ALTER TABLE dedup DROP COLUMN content_id")
     }

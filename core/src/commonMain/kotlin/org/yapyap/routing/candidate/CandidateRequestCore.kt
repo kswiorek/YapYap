@@ -254,9 +254,13 @@ internal class CandidateRequestCore<K>(
         rest(id)
     }
 
-    /** A link to [deviceId] came up: ids it can answer are asked now, whatever their backoff. */
+    /**
+     * A link to [deviceId] came up: ids it can answer are asked now, whatever their backoff. Its earlier silence no
+     * longer counts, so that an id whose attempt at another device is under way asks this one next.
+     */
     private suspend fun onLinkUp(deviceId: PeerId) {
         try {
+            unansweredLock.withLock { unanswered.values.forEach { it.remove(deviceId) } }
             val ids = strategy.idsWithCandidate(deviceId)
             if (ids.isEmpty()) return
             strategy.ledger.advanceToNow(ids, ctx.clock.now())

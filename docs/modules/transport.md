@@ -81,6 +81,12 @@ kept open in the background, and sends only use connections that are already ope
   minutes. kmp-tor returns the same runtime per data directory for the life of the process, so observers bound
   to a backend instance are subscribed in `start()` and removed in `stop()`, never registered in the builder.
 - Network changes reach Tor from a process-wide `NetworkMonitor`. Every platform runs `PollingNetworkMonitor`: it
+- `publishState` turns PUBLISHED on the first proof that our onion can be reached (`awaitReachabilityProof`): a
+  self-probe that gets its answer, or a stream a peer opens to us while the probe runs. The probe shares this Tor's
+  client state and can hang for its full `probeTimeout` (2 min) while peers get through; "Warming up" would stay on
+  screen that long. A peer's stream took the same way in, so it proves as much. Streams from before a restart or network
+  change don't count.
+- Network changes reach Tor from a process-wide `NetworkMonitor`. Both platforms run `PollingNetworkMonitor`: it
   reads the usable networks' keys every 2 s (an interface and its IPv4 address or IPv6 /64), settles a change over
   two polls, and reports a wake-up when its sleep clock jumps by more than 30 s. The desktop's `JvmNetworkMonitor`
   reads the keys from the interfaces, with the wall clock; Android's `AndroidNetworkMonitor` reads the default

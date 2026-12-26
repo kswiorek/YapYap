@@ -68,8 +68,12 @@ tasks.test {
     enabled = testnetEnabled
     outputs.upToDateWhen { false }
     maxParallelForks = 5
+    // The merged timeline of a soak's session is put together in memory.
+    maxHeapSize = "1g"
     if (testnetEnabled) dependsOn(images)
     systemProperty("testnet.logs", layout.buildDirectory.dir("testnet-logs").get().asFile.path)
+    // Only for FileSoakTest, which is skipped without a length: -PsoakMinutes=480, and -PsoakSeed to repeat a run.
+    listOf("soakMinutes", "soakSeed").forEach { name -> findProperty(name)?.let { systemProperty("testnet.$name", it) } }
     testLogging {
         showStandardStreams = true
         exceptionFormat = TestExceptionFormat.FULL

@@ -3,22 +3,30 @@ package org.yapyap.testnet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.files.Path
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.SetupIntent
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.runtime.hosting.HostedIceServer
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.OutgoingSendState
+import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import java.security.KeyPairGenerator
@@ -26,6 +34,7 @@ import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import kotlin.io.encoding.Base64
+import kotlin.uuid.ExperimentalUuidApi
 
 /**
  * The node's commands: a name and a body of lines in, lines out. Accounts and rooms go by their names, and the direct
@@ -73,6 +82,19 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
             "unread" -> (runtime.messaging.unread.value?.let { it[roomNamed(lines.single())]?.count ?: 0 }).toString()
             "read" -> {
                 runtime.messaging.markRead(roomNamed(lines.single()))
+                ""
+            }
+
+            "send-file" -> sendFile(roomNamed(lines[0]), Path(lines[1]))
+            "files" -> shownIn(roomNamed(lines.single())).flatMap { it.attachments }.joinToString("\n") { it.fileId.value }
+            "file" -> describe(runtime.files.fileState(FileId(lines.single())))
+            "download" -> {
+                runtime.files.downloadFile(FileId(lines.single()))
+                ""
+            }
+
+            "delete-file" -> {
+                runtime.files.deleteFile(FileId(lines.single()))
                 ""
             }
 
@@ -196,10 +218,37 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
         return result.toString()
     }
 
+    /** Sends the file at [path] without keeping a copy of it, and returns its id once the message is out. */
+    @OptIn(ExperimentalUuidApi::class)
+    private suspend fun sendFile(room: RoomId, path: Path): String {
+        val messaging = orchestrator.runtime().messaging
+        val file = PickedFile(path.name, mimeType = null, FileSource.LocalPath(path), keepCopy = false)
+        val result = messaging.sendMessage(room, Message("", listOf(file)))
+        check(result is SendMessageResult.Preparing) { "$result" }
+        val outcome = messaging.outgoingSends.mapNotNull { it[result.sendId]?.state }
+            .first { it != OutgoingSendState.Preparing }
+        messaging.acknowledgeSend(result.sendId)
+        check(outcome is OutgoingSendState.Sent) { "$outcome" }
+        val message = messaging.getMessage(outcome.messageId) as MessageDisplayItem.Text
+        return message.attachments.single().fileId.value
+    }
+
+    /** The state's name, and after it the file's place, or the bytes that are here. */
+    private fun describe(state: FileState): String = when (state) {
+        is FileState.Available -> "Available ${state.source.location}"
+        is FileState.Receiving -> "${if (state.stalled) "Stalled" else "Receiving"} ${state.receivedBytes}"
+        is FileState.Requesting -> if (state.unavailable) "Unavailable" else "Requesting"
+        FileState.NotDownloaded -> "NotDownloaded"
+        FileState.NoSpace -> "NoSpace"
+        FileState.Failed -> "Failed"
+    }
+
+    private suspend fun texts(room: RoomId): List<String> = shownIn(room).map { it.text }
+
     /** What the open window of [room] shows; it fills on its own after the first call, as in the app. */
-    private suspend fun texts(room: RoomId): List<String> {
+    private suspend fun shownIn(room: RoomId): List<MessageDisplayItem.Text> {
         val window = windowsLock.withLock { windows.getOrPut(room) { orchestrator.runtime().messaging.openRoom(room) } }
-        return window.displayItems.value.filterIsInstance<MessageDisplayItem.Text>().map { it.text }
+        return window.displayItems.value.filterIsInstance<MessageDisplayItem.Text>()
     }
 
     private fun done(outcome: Outcome<*>): String {

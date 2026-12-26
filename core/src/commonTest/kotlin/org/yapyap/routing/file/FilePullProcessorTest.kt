@@ -72,7 +72,14 @@ class FilePullProcessorTest {
             candidates: List<PeerId>,
             declined: Set<PeerId>,
             unanswered: Set<PeerId>,
-        ): PeerId? = nextDevice
+        ): PeerId? {
+            offered = candidates
+            return nextDevice
+        }
+
+        /** The candidates it was last asked about. */
+        var offered: List<PeerId> = emptyList()
+            private set
     }
 
     private inner class Harness(
@@ -150,6 +157,7 @@ class FilePullProcessorTest {
 
     private fun harness(
         devices: List<PeerId> = listOf(holderDevice),
+        relayDevices: Set<PeerId> = emptySet(),
         candidates: List<AccountId> = listOf(holderAccount),
         requests: FileRequestSource? = null,
     ): Harness {
@@ -165,6 +173,7 @@ class FilePullProcessorTest {
             localDevice = local,
             peersByAccount = mapOf(holderAccount to devices),
             torByPeer = devices.associateWith { TorEndpoint("${it.id}.onion", 80) }.toMutableMap(),
+            relayDevices = relayDevices,
         )
         val tor = RecordingTorTransport()
         val webRtc = RecordingWebRtcTransport()
@@ -257,6 +266,13 @@ class FilePullProcessorTest {
             OutboxOutcome.Nacked(tag, holderDevice, packet.packetId, PacketNackReason.DECLINED)
         )
         assertTrue(holderDevice in h.attempts.declinedDevices(fileId))
+    }
+
+    @Test
+    fun relayAmongTheCandidateAccountsDevices_isNeverAsked() = kotlinx.coroutines.runBlocking {
+        val h = harness(devices = listOf(holderDevice, otherDevice), relayDevices = setOf(otherDevice))
+        h.request()
+        assertEquals(listOf(holderDevice), h.policy.offered)
     }
 
     @Test

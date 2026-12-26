@@ -758,4 +758,46 @@ class LargeFileServiceTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun requesterRepeatingItsPosition_midFile_isReaped() = repeatedPositionIsReaped(totalBytes = 256 * 1024)
+
+    @Test
+    fun requesterRepeatingItsPosition_afterTheLastByte_isReaped() = repeatedPositionIsReaped(totalBytes = 32 * 1024)
+
+    /** Bob takes a file of [totalBytes] over a 64 KiB window and only ever reports position 0. */
+    private fun repeatedPositionIsReaped(totalBytes: Int) = runBlocking {
+        val transport = RecordingWebRtcTransport()
+        val clock = FakeClock(now)
+        val config = RouterConfig(largeFileStreamWindowBytes = 64 * 1024L)
+        val info = FileManifest(fileId, totalBytes.toLong(), 64 * 1024, emptyList(), "big.bin", null)
+        val holder = service(
+            aliceDevice, FakeDevices(mapOf(bobDevice to bobAccount)), transport,
+            BytePlaintext(info, ByteArray(totalBytes)), TestGate(canServe = true),
+            routerConfig = config, chunkSize = 8 * 1024, clock = clock,
+        )
+        val channel = FileChannelId(peer = bobDevice, label = "rogue")
+        suspend fun fromBob(frame: LargeFileFrame) {
+            assertTrue(transport.tryEmitFileFrame(WebRtcFileFrame(channel, frame.encode())))
+            delay(200.milliseconds)
+        }
+
+        val scope = CoroutineScope(SupervisorJob())
+        holder.runIn(scope)
+        try {
+            // Repeated until the holder listens; a second PULL on the same channel does nothing.
+            withTimeout(10.seconds) { while (holder.activeCount() == 0) fromBob(LargeFileFrame.Pull(fileId, 0L)) }
+
+            clock.advanceBy(config.filePullAttemptTimeout - 1.seconds)
+            fromBob(LargeFileFrame.Progress(0L))
+            assertEquals(1, holder.activeCount(), "still within the timeout")
+
+            clock.advanceBy(2.seconds)
+            fromBob(LargeFileFrame.Progress(0L))
+            withTimeout(10.seconds) { while (holder.activeCount() != 0) delay(10.milliseconds) }
+            assertTrue(channel in transport.closeFileChannelCalls, "the channel is closed")
+        } finally {
+            scope.cancel()
+        }
+    }
 }

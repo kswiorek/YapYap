@@ -3,7 +3,9 @@ package org.yapyap.routing.file.seal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.TransferId
 import org.yapyap.routing.file.SealTransferHarness
 import org.yapyap.routing.file.fixtureAccount
 import org.yapyap.routing.file.fixtureFileId
@@ -20,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.routing.store.FileSealStatus
 
 class SealDepositTest {
 
@@ -153,4 +156,80 @@ class SealDepositTest {
         withTimeout(10.seconds) { while (h.depositsFor().isEmpty()) delay(50.milliseconds) }
         assertEquals(2, h.depositsFor().size, "a missing link deposits at once")
     }
+
+    /** A push to [peerA] over an open link, its OFFER accepted and its first chunks on the way. */
+    private suspend fun SealTransferHarness.streamOverALink(): TransferId {
+        webRtc.simulateEnvelopeChannelOpen(peerA)
+        drivePushToOffered()
+        val transferId = transfersFor(peerA).single().transferId
+        engine.onOutcome(ackOffer(transferId, peerA))
+        withTimeout(5.seconds) { while (chunkIndices().isEmpty()) delay(20.milliseconds) }
+        return transferId
+    }
+
+    @Test
+    fun slowLink_thatKeepsConfirming_neverDeposits() = runTest {
+        val h = depositHarness()
+        h.engine.runIn(backgroundScope)
+        h.seals.runIn(backgroundScope)
+        val transferId = h.streamOverALink()
+
+        // Four chunks, 400 ms each: far past the 500 ms timeout in all, never past it for one chunk.
+        for (index in 0..3) {
+            h.clock.advanceBy(400.milliseconds)
+            delay(1.seconds)
+            h.engine.onAck(transferId, peerA, highestContiguousIndex = index)
+            delay(1.seconds)
+        }
+        assertTrue(h.depositsFor().isEmpty(), "a slow link that still confirms needs no relay")
+    }
+
+    @Test
+    fun silentLink_depositsAfterOneTimeout() = runTest {
+        val h = depositHarness()
+        h.engine.runIn(backgroundScope)
+        h.seals.runIn(backgroundScope)
+        h.streamOverALink()
+
+        h.clock.advanceBy(400.milliseconds)
+        delay(1.seconds)
+        assertTrue(h.depositsFor().isEmpty(), "still within the timeout")
+
+        h.clock.advanceBy(200.milliseconds)
+        withTimeout(10.seconds) { while (h.depositsFor().size < 2) delay(50.milliseconds) }
+        assertTrue(h.ctx.peerLinks.linksOf(peerA).isNotEmpty(), "the link still looks open")
+    }
+
+    @Test
+    fun linkBreaksMidSend_relaysTakeTheRemainder_andTheSealIsHandedOffThenDelivered() = runTest {
+        val h = depositHarness()
+        h.engine.runIn(backgroundScope)
+        h.seals.runIn(backgroundScope)
+        val directId = h.streamOverALink()
+        val sealId = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
+        h.engine.onAck(directId, peerA, highestContiguousIndex = 1)
+        withTimeout(5.seconds) {
+            while (h.transferStore.find(directId)?.contiguousAcked != 1) delay(20.milliseconds)
+        }
+
+        h.webRtc.simulateEnvelopeChannelClosed(peerA)
+        withTimeout(10.seconds) { while (h.depositsFor().size < 2) delay(50.milliseconds) }
+        for (deposit in h.depositsFor()) {
+            assertEquals(2L * h.chunkSize, deposit.shape.byteFrom, "the confirmed chunks are not sent again")
+            assertEquals(h.totalBytes, deposit.shape.byteTo)
+        }
+
+        // One relay holds all of the remainder: the relays deliver now, so the direct push stops.
+        val deposit = h.depositsFor().first()
+        h.engine.onOutcome(h.ackOffer(deposit.transferId, deposit.peer))
+        h.engine.onAck(deposit.transferId, deposit.peer, highestContiguousIndex = deposit.shape.chunkCount - 1)
+        h.awaitSeal(sealId, FileSealStatus.HANDED_OFF)
+        withTimeout(5.seconds) { while (h.transfersFor(peerA).isNotEmpty()) delay(20.milliseconds) }
+
+        h.seals.onComplete(sealId, peerA)
+        h.awaitSeal(sealId, FileSealStatus.DELIVERED)
+    }
+
+    private suspend fun SealTransferHarness.awaitSeal(sealId: ContentId, status: FileSealStatus) =
+        withTimeout(10.seconds) { while (sealStore.find(sealId)?.status != status) delay(20.milliseconds) }
 }

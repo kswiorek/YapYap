@@ -79,6 +79,7 @@ internal suspend fun acceptConnections(listener: ServerSocket, retryDelay: Durat
  * the socket unless a stream was handed off. A connection that is malformed or breaks off is
  * logged and closed, never thrown: any peer or network change can cause one, and nothing above
  * catches it. Cancellation is rethrown, so stopping the backend stays an ordinary stop.
+ * Returns whether a stream was handed off.
  */
 internal suspend fun handleTorConnection(
     client: Socket,
@@ -86,7 +87,7 @@ internal suspend fun handleTorConnection(
     frames: MutableSharedFlow<TorIncomingFrame>,
     streams: SendChannel<TorInboundStream>,
     backendName: String,
-) {
+): Boolean {
     var handedOff = false
     try {
         val input = client.openReadChannel()
@@ -126,4 +127,5 @@ internal suspend fun handleTorConnection(
     } finally {
         if (!handedOff) runCatching { client.close() }
     }
+    return handedOff
 }

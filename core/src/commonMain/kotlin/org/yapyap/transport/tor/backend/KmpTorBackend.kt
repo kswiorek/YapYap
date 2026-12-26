@@ -100,6 +100,10 @@ internal class KmpTorBackend(
     private val inboundStreams = Channel<TorInboundStream>(capacity = config.value.inboundStreamQueue)
     override val incomingStreams: Flow<TorInboundStream> = inboundStreams.receiveAsFlow()
 
+    /** One per session stream a peer opens to us: proof that our onion can be reached ([awaitReachabilityProof]). */
+    internal val peerStreamArrivals =
+        MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     private val _publishState = MutableStateFlow(TorPublishState.PUBLISHING)
     override val publishState: StateFlow<TorPublishState> = _publishState.asStateFlow()
 
@@ -372,10 +376,10 @@ internal class KmpTorBackend(
 
     /**
      * (Re)starts proving our onion is dialable: PUBLISHING until a self-dial
-     * succeeds. Every boot re-uploads the descriptor, and so does Tor after a
-     * network switch (new intro circuits), so both re-warm through here.
-     * PUBLISHED only latches on a successful self-dial (see the verifier); the
-     * watchdog flips to DEGRADED past the budget. Both timers count from
+     * succeeds or a peer gets through. Every boot re-uploads the descriptor,
+     * and so does Tor after a network switch (new intro circuits), so both
+     * re-warm through here. PUBLISHED only latches on a proof (see the
+     * verifier); the watchdog flips to DEGRADED past the budget. Both timers count from
      * bootstrap completion, not from the call: a slow bootstrap must not burn
      * the publish budget before Tor can even upload. Everything dies with the
      * backend scope on stop().
@@ -1040,78 +1044,76 @@ internal class KmpTorBackend(
     }
 
     /**
-     * Bounded self-dial loop: dials our own onion end-to-end (full rendezvous)
-     * to prove it is actually dialable, not just published. First success
-     * latches PUBLISHED; exhausting [TorBackendConfig.probeBudget] without one
-     * means something eats our inbound (see the keepalive note above) and we
-     * report DEGRADED so the shell stops claiming readiness. One loop per boot
-     * at most; dies with the backend scope on stop(). Idempotent: the UPLOADED
-     * fast path and the no-event grace timer share it.
+     * Proves that our onion is dialable, not just published: [selfDialUntilReachable], or a stream a peer opens to us
+     * meanwhile. The first proof latches PUBLISHED; running out of [TorBackendConfig.probeBudget] without one means
+     * something eats our inbound (see the keepalive note above) and we report DEGRADED so the shell stops claiming
+     * readiness. One verification at a time; dies with the backend scope on stop(). Idempotent: the UPLOADED fast path
+     * and the no-event grace timer share it.
      */
     private fun maybeStartVerifier() {
         if (_publishState.value != TorPublishState.PUBLISHING) return
         val owner = scope ?: return
         if (verifierJob?.isActive == true) return
         verifierJob = owner.launch {
-            val startedAt = TimeSource.Monotonic.markNow()
-            var consecutiveTimeouts = 0
-            while (isActive) {
-                val outcome = checkSelfReachability()
-                if (outcome == ProbeOutcome.REACHABLE) {
-                    if (_publishState.value != TorPublishState.PUBLISHED) {
-                        _publishState.value = TorPublishState.PUBLISHED
-                        AppLog.info(
-                            component = LogComponent.TOR_BACKEND,
-                            event = LogEvent.STARTED,
-                            message = "Local onion reachable via rendezvous; address is dialable",
-                            fields = mapOf(
-                                "onionAddress" to publishedLocalEndpoint?.onionAddress,
-                            ),
-                        )
-                    }
-                    return@launch
+            val proof = awaitReachabilityProof(peerStreamArrivals, ::selfDialUntilReachable)
+            if (proof == null) {
+                _publishState.value = TorPublishState.DEGRADED
+                AppLog.warn(
+                    component = LogComponent.TOR_BACKEND,
+                    event = LogEvent.SESSION_FAILED,
+                    message = "Descriptor uploaded but self-dial never succeeded; inbound rendezvous looks broken",
+                    fields = mapOf("onionAddress" to publishedLocalEndpoint?.onionAddress),
+                )
+            } else {
+                _publishState.value = TorPublishState.PUBLISHED
+                AppLog.info(
+                    component = LogComponent.TOR_BACKEND,
+                    event = LogEvent.STARTED,
+                    message = "Local onion reachable via rendezvous; address is dialable",
+                    fields = mapOf("onionAddress" to publishedLocalEndpoint?.onionAddress, "proof" to proof),
+                )
+            }
+        }
+    }
+
+    /** Dials our own onion end-to-end (full rendezvous) until it answers; false once the probe budget is spent. */
+    private suspend fun selfDialUntilReachable(): Boolean {
+        val startedAt = TimeSource.Monotonic.markNow()
+        var consecutiveTimeouts = 0
+        while (true) {
+            val outcome = checkSelfReachability()
+            if (outcome == ProbeOutcome.REACHABLE) return true
+            if (startedAt + config.value.probeBudget < TimeSource.Monotonic.markNow()) return false
+            when (outcome) {
+                // NOT_FOUND: our lookup hit HSDirs that did not have the fresh
+                // descriptor yet; Tor caches that miss and won't re-ask them for
+                // minutes. FETCH_STALLED: a relay never answered our fetch. FAILED (Tor refused the stream): usually a cached
+                // descriptor whose intro points died — after a restart or a
+                // network cycle the service has new ones. Either way the next
+                // probe would fail the same way: drop Tor's cached lookups first
+                // (NEWNYM; Tor rate-limits it to one per 10 s).
+                ProbeOutcome.NOT_FOUND, ProbeOutcome.FETCH_STALLED, ProbeOutcome.FAILED -> {
+                    consecutiveTimeouts = 0
+                    signalNewNym()
+                    delay(config.value.probeRefreshRetryDelay)
                 }
-                if (startedAt + config.value.probeBudget < TimeSource.Monotonic.markNow()) {
-                    _publishState.value = TorPublishState.DEGRADED
-                    AppLog.warn(
-                        component = LogComponent.TOR_BACKEND,
-                        event = LogEvent.SESSION_FAILED,
-                        message = "Descriptor uploaded but self-dial never succeeded; inbound rendezvous looks broken",
-                        fields = mapOf("onionAddress" to publishedLocalEndpoint?.onionAddress),
-                    )
-                    return@launch
-                }
-                when (outcome) {
-                    // NOT_FOUND: our lookup hit HSDirs that did not have the fresh
-                    // descriptor yet; Tor caches that miss and won't re-ask them for
-                    // minutes. FETCH_STALLED: a relay never answered our fetch. FAILED (Tor refused the stream): usually a cached
-                    // descriptor whose intro points died — after a restart or a
-                    // network cycle the service has new ones. Either way the next
-                    // probe would fail the same way: drop Tor's cached lookups first
-                    // (NEWNYM; Tor rate-limits it to one per 10 s).
-                    ProbeOutcome.NOT_FOUND, ProbeOutcome.FETCH_STALLED, ProbeOutcome.FAILED -> {
+                // A first timeout: Tor is likely still working on it (slow
+                // HSDir fetch or rendezvous right after bootstrap or a network
+                // change). Keep what it has fetched so far — a refresh would
+                // throw away a descriptor that may have just arrived.
+                ProbeOutcome.TIMED_OUT -> {
+                    // The probe shares this Tor's client state, and a second
+                    // timeout in a row means that state is stale (intro points
+                    // remembered as failed while our service was rebuilding its
+                    // circuits): refresh then.
+                    if (++consecutiveTimeouts >= config.value.probeTimeoutsBeforeRefresh) {
                         consecutiveTimeouts = 0
                         signalNewNym()
-                        delay(config.value.probeRefreshRetryDelay)
                     }
-                    // A first timeout: Tor is likely still working on it (slow
-                    // HSDir fetch or rendezvous right after bootstrap or a network
-                    // change). Keep what it has fetched so far — a refresh would
-                    // throw away a descriptor that may have just arrived.
-                    ProbeOutcome.TIMED_OUT -> {
-                        // The probe shares this Tor's client state, and a second
-                        // timeout in a row means that state is stale (intro points
-                        // remembered as failed while our service was rebuilding its
-                        // circuits): refresh then.
-                        if (++consecutiveTimeouts >= config.value.probeTimeoutsBeforeRefresh) {
-                            consecutiveTimeouts = 0
-                            signalNewNym()
-                        }
-                        delay(config.value.probeRefreshRetryDelay)
-                    }
-
-                    ProbeOutcome.REACHABLE -> Unit
+                    delay(config.value.probeRefreshRetryDelay)
                 }
+
+                ProbeOutcome.REACHABLE -> Unit
             }
         }
     }
@@ -1456,7 +1458,9 @@ internal class KmpTorBackend(
      * emits an older build's one-shot frame; see [handleTorConnection].
      */
     internal suspend fun handleInboundConnection(client: Socket) {
-        handleTorConnection(client, TOR_MAX_PAYLOAD_BYTES, inboundFlow, inboundStreams, backendName = "Tor")
+        val fromPeer =
+            handleTorConnection(client, TOR_MAX_PAYLOAD_BYTES, inboundFlow, inboundStreams, backendName = "Tor")
+        if (fromPeer) peerStreamArrivals.tryEmit(Unit)
     }
 
     private suspend fun performSocks5Handshake(

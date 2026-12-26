@@ -192,6 +192,7 @@ class LargeFileStrategyTest {
     private fun fixture(
         holderDevices: List<PeerId> = listOf(holderDevice),
         holderCanServe: (PeerId) -> Boolean = { true },
+        relayDevices: Set<PeerId> = emptySet(),
         simulateSession: Boolean = true,
         advanceClock: Boolean = false,
         routerConfig: RouterConfig = RouterConfig(
@@ -211,6 +212,7 @@ class LargeFileStrategyTest {
             localDevice = local,
             peersByAccount = mapOf(holderAccount to holderDevices),
             torByPeer = holderDevices.associateWith { TorEndpoint("${it.id}.onion", 80) }.toMutableMap(),
+            relayDevices = relayDevices,
         )
         val requesterTor = RecordingTorTransport()
         val requesterWebRtc = RecordingWebRtcTransport()
@@ -416,6 +418,24 @@ class LargeFileStrategyTest {
             }
             assertTrue(holderDevice in f.attempts.declinedDevices(fileId) || f.attempts.findById(fileId) == null)
             assertNull(f.attempts.findById(fileId), "second candidate satisfies")
+        } finally {
+            f.stop()
+        }
+    }
+
+    @Test
+    fun relayAmongTheCandidateAccountsDevices_isNeverAsked() = runBlocking {
+        val f = fixture(
+            holderDevices = listOf(holderDevice, holderDevice2),
+            holderCanServe = { it == holderDevice2 },
+            relayDevices = setOf(holderDevice),
+        )
+        try {
+            f.processor.start(fileId, immediate = true)
+            withTimeout(20.seconds) {
+                while (f.attempts.findById(fileId) != null) delay(50.milliseconds)
+            }
+            assertEquals(setOf(holderDevice2), f.requesterWebRtc.openSessionCalls.toSet())
         } finally {
             f.stop()
         }

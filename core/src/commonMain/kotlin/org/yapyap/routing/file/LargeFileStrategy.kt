@@ -39,8 +39,9 @@ internal class LargeFileStrategy(
 ) : CandidateStrategy<FileId> {
     override val ledger: CandidateLedger<FileId> = pullAttempts.candidateLedger(FilePullClass.LARGE)
 
+    /** Relays are not asked (design §9): they hold no files. */
     override suspend fun candidateDevices(id: FileId): List<PeerId> =
-        ctx.devices.getAllPeerDevicesForAccounts(requests.requestCandidates(id), Audience.EVERYONE)
+        ctx.devices.getAllPeerDevicesForAccounts(requests.requestCandidates(id), Audience.USERS)
             .filter { it != ctx.localDeviceId }
 
     override suspend fun idsWithCandidate(device: PeerId): List<FileId> {
