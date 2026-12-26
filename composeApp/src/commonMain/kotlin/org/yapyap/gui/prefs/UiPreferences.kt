@@ -34,6 +34,7 @@ data class UiPreferences(
     val embeds: EmbedPrefs = EmbedPrefs(),
     val files: FilePrefs = FilePrefs(),
     val voice: VoicePrefs = VoicePrefs(),
+    val desktop: DesktopPrefs = DesktopPrefs(),
     /**
      * How far this device has alerted in each room with unread messages, so a notification the user dismissed does not
      * come back at the next start. Keyed by the room's id string, as every per-room preference is.
@@ -172,6 +173,15 @@ data class NotificationPrefs(
     /** [awayAfterMinutes] as a duration; at least a minute, whatever the file says. */
     val awayAfter: Duration get() = awayAfterMinutes.coerceAtLeast(1).minutes
 }
+
+/** How the desktop app runs outside its window. */
+@Serializable
+data class DesktopPrefs(
+    /** Whether closing the window hides it and leaves the app in the tray; where there is no tray it always quits. */
+    val keepInTray: Boolean = true,
+    /** Whether the user has been told, the first time they closed the window, that the app goes on in the tray. */
+    val trayNoticeShown: Boolean = false,
+)
 
 @Serializable
 enum class AlertFor {

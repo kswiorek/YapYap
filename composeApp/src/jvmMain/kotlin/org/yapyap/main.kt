@@ -51,9 +51,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapMark
+import org.yapyap.gui.desktop.DesktopShell
+import org.yapyap.gui.desktop.DesktopWindow
+import org.yapyap.gui.desktop.SingleInstance
+import org.yapyap.gui.desktop.desktopTray
 import org.yapyap.gui.media.JvmStreamWindows
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.disableGstreamerSegtrap
+import org.yapyap.gui.platform.LocalDesktopIntegration
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.desktopPushToTalkHook
@@ -62,6 +67,7 @@ import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
 import org.yapyap.gui.session.DesktopUpdater
+import org.yapyap.gui.session.HIDDEN_FLAG
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.TrayNotificationSink
@@ -91,12 +97,15 @@ import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
+import java.awt.desktop.AppReopenedListener
 import java.awt.event.ActionListener
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JFrame
 import javax.swing.SwingUtilities
@@ -137,10 +146,17 @@ fun main(args: Array<String>) {
         System.err.println(e.message)
         return
     }
+    val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
+    val instance = if (cli.standalone) null else {
+        when (val claim = SingleInstance.claim(java.nio.file.Path.of(dataDir.toString()), cli.hidden)) {
+            is SingleInstance.Claim.First -> claim.instance
+            SingleInstance.Claim.Running -> return
+            SingleInstance.Claim.Unsupported -> null
+        }
+    }
     disableGstreamerSegtrap()
     // Before anything touches AWT: the toolkit, the app id and the render path are read when AWT loads.
     val wayland = preferWaylandToolkit()
-    val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
     val prefs = PrefsFile(dataDir)
     val notificationSink = platformNotificationSink()
     lateinit var session: YapSession
@@ -150,19 +166,23 @@ fun main(args: Array<String>) {
         notificationSink = notificationSink,
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
-        updater = DesktopUpdater.ofThisProcess(args.toList()) { next -> closeThen(session, next) },
+        // Whoever asks for the restart wants the window back.
+        updater = DesktopUpdater.ofThisProcess(args.filter { it != HIDDEN_FLAG }) { next -> quit(session, instance, next) },
         inputMonitor = desktopInputMonitor(),
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )
-    installMacQuitHandler(session)
+    val shell = DesktopShell(session, if (cli.standalone) null else desktopTray()) { quit(session, instance) }
+    stopWithTheSystem(session)
+    installMacHandlers(shell)
+    instance?.listen(shell::open)
     if (captionPlatform == CaptionPlatform.Mac && notificationSink is TrayNotificationSink &&
         session.prefsController.prefs.value.notifications.desktopNotifications
     ) {
         notificationSink.prepare()
     }
     if (wayland) {
-        SwingUtilities.invokeLater { openWaylandWindow(session, cli) }
+        SwingUtilities.invokeLater { openWaylandWindow(session, shell, cli) }
         return
     }
     application {
@@ -172,21 +192,35 @@ fun main(args: Array<String>) {
             height = 800.dp,
         )
         val title = windowTitle(cli.loopback, cli.keyringNamespace)
+        var visible by remember { mutableStateOf(false) }
         Window(
-            onCloseRequest = {
-                // No window handle here (outside the content scope): minimize
-                // for instant feedback; the background teardown exits after.
-                windowState.isMinimized = true
-                beginShutdown(session, ::exitApplication)
-            },
+            onCloseRequest = shell::close,
+            visible = visible,
             state = windowState,
             title = title,
             // The Windows caption bar keeps the OS frame (JBR merges our bar into it); the custom bar elsewhere has none.
             undecorated = !cli.nativeTitlebar && !windowsCaptionBar,
             resizable = true,
         ) {
+            LaunchedEffect(window) {
+                shell.start(
+                    object : DesktopWindow {
+                        override fun open() {
+                            visible = true
+                            windowState.isMinimized = false
+                            window.toFront()
+                        }
+
+                        override fun hide() {
+                            visible = false
+                        }
+                    },
+                    cli.hidden,
+                )
+            }
             WindowContent(
                 session = session,
+                shell = shell,
                 cli = cli,
                 window = window,
                 title = title,
@@ -199,10 +233,7 @@ fun main(args: Array<String>) {
                         WindowPlacement.Maximized
                     }
                 },
-                onClose = {
-                    window.isVisible = false
-                    beginShutdown(session, ::exitApplication)
-                },
+                onClose = shell::close,
             )
         }
     }
@@ -212,10 +243,9 @@ fun main(args: Array<String>) {
  * The window on JBR's Wayland toolkit: a Swing frame holding a [ComposePanel]. Compose's own `Window` cannot
  * draw there (Skiko locks its surface through JAWT, which has no Wayland surface), while a panel rendering
  * through Swing's graphics (`compose.swing.render.on.graphics`, set by [preferWaylandToolkit]) can.
- * Placement follows the frame's extended state; closing disposes the frame on the event thread before the
- * process exits, since JBR's shutdown hook would otherwise detach it off that thread, which Compose rejects.
+ * Placement follows the frame's extended state.
  */
-private fun openWaylandWindow(session: YapSession, cli: DesktopArgs) {
+private fun openWaylandWindow(session: YapSession, shell: DesktopShell, cli: DesktopArgs) {
     val frame = JFrame()
     frame.isUndecorated = !cli.nativeTitlebar
     frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
@@ -225,15 +255,8 @@ private fun openWaylandWindow(session: YapSession, cli: DesktopArgs) {
     frame.addWindowStateListener { e ->
         maximized.value = e.newState and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH
     }
-    val close = {
-        frame.isVisible = false
-        beginShutdown(session) {
-            SwingUtilities.invokeAndWait { frame.dispose() }
-            exitProcess(0)
-        }
-    }
     frame.addWindowListener(object : WindowAdapter() {
-        override fun windowClosing(e: WindowEvent) = close()
+        override fun windowClosing(e: WindowEvent) = shell.close()
     })
     val panel = ComposePanel()
     panel.setContent {
@@ -241,23 +264,39 @@ private fun openWaylandWindow(session: YapSession, cli: DesktopArgs) {
         LaunchedEffect(title) { frame.title = title }
         WindowContent(
             session = session,
+            shell = shell,
             cli = cli,
             window = frame,
             title = title,
             isMaximized = maximized.value,
             onMinimize = { frame.extendedState = frame.extendedState or Frame.ICONIFIED },
             onToggleMax = { frame.extendedState = if (maximized.value) Frame.NORMAL else Frame.MAXIMIZED_BOTH },
-            onClose = close,
+            onClose = shell::close,
         )
     }
     frame.contentPane.add(panel)
-    frame.isVisible = true
-    // TODO [Finishing Touches]: Workaround for JBR's Wayland fractional-scaling bug (JBR-9704/JBR-10596):
-    //  newly mapped windows can keep the 1x buffer of another monitor after a transient enter/leave,
-    //  and only become sharp after being moved between monitors. Check whether the JBR version in use
-    //  still has this bug; if it is fixed, remove this call, scheduleWaylandScaleRecheck and the JVM
-    //  module flags in composeApp/build.gradle.kts.
-    scheduleWaylandScaleRecheck(frame)
+    shell.start(
+        object : DesktopWindow {
+            override fun open() {
+                if (!frame.isVisible) {
+                    frame.isVisible = true
+                    // TODO [Finishing Touches]: Workaround for JBR's Wayland fractional-scaling bug (JBR-9704/JBR-10596):
+                    //  newly mapped windows can keep the 1x buffer of another monitor after a transient enter/leave,
+                    //  and only become sharp after being moved between monitors. Check whether the JBR version in use
+                    //  still has this bug; if it is fixed, remove this call, scheduleWaylandScaleRecheck and the JVM
+                    //  module flags in composeApp/build.gradle.kts.
+                    scheduleWaylandScaleRecheck(frame)
+                }
+                frame.extendedState = frame.extendedState and Frame.ICONIFIED.inv()
+                frame.toFront()
+            }
+
+            override fun hide() {
+                frame.isVisible = false
+            }
+        },
+        cli.hidden,
+    )
 }
 
 /**
@@ -333,6 +372,7 @@ private fun reapplyEnteredOutputScale(frame: JFrame) {
 @Composable
 private fun WindowContent(
     session: YapSession,
+    shell: DesktopShell,
     cli: DesktopArgs,
     window: JFrame,
     title: String,
@@ -351,6 +391,7 @@ private fun WindowContent(
         CompositionLocalProvider(
             LocalStreamWindows provides streamWindows,
             LocalPushToTalkHook provides pushToTalkHook,
+            LocalDesktopIntegration provides shell.takeIf { !cli.standalone },
         ) {
             val colors = yapColors
             // AWT background tracks the theme: no light flash behind Compose
@@ -453,11 +494,10 @@ private const val WAYLAND_TOOLKIT_CLASS = "sun.awt.wl.WLToolkit"
 private const val APP_ID = "yapyap-YapYap"
 
 /**
- * On macOS the application menu's Quit (Cmd+Q, Dock → Quit, logout) bypasses Compose's `Window.onCloseRequest`,
- * which would exit without stopping the session. The Desktop quit handler cancels the quit and runs the same
- * graceful stop as closing the window, then exits.
+ * On macOS the application menu's Quit (Cmd+Q, Dock → Quit, logout) would exit without stopping the session: the quit
+ * handler cancels the quit and quits as the tray's Quit does. A click on the Dock icon brings a hidden window back.
  */
-private fun installMacQuitHandler(session: YapSession) {
+private fun installMacHandlers(shell: DesktopShell) {
     if (captionPlatform != CaptionPlatform.Mac) return
     runGuarded {
         if (!Desktop.isDesktopSupported()) return@runGuarded
@@ -465,10 +505,11 @@ private fun installMacQuitHandler(session: YapSession) {
         if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
             desktop.setQuitHandler { _, response ->
                 response.cancelQuit()
-                // Like the close button, hide the window while the session stops instead of freezing on screen.
-                SwingUtilities.invokeLater { java.awt.Window.getWindows().forEach { it.isVisible = false } }
-                beginShutdown(session) { exitProcess(0) }
+                shell.quit()
             }
+        }
+        if (desktop.isSupported(Desktop.Action.APP_EVENT_REOPENED)) {
+            desktop.addAppEventListener(AppReopenedListener { shell.open() })
         }
     }
 }
@@ -493,35 +534,50 @@ private val windowsCaptionBar: Boolean by lazy {
             runGuarded { JBR.isWindowDecorationsSupported() }.getOrDefault(false)
 }
 
-private val shutdownStarted = AtomicBoolean(false)
+private val stopStarted = AtomicBoolean(false)
+private val stopped = CountDownLatch(1)
 
 /**
- * Runs process teardown off the UI thread so a slow stop (dead peers, daemon shutdown) never
- * freezes the window, then exits when teardown completes or [SHUTDOWN_TIMEOUT] lapses.
- * Guarded: double-close runs teardown once.
+ * Stops the node, for [SHUTDOWN_TIMEOUT] at most, once per process: a later call waits for the first. Off the UI
+ * thread, so a slow stop (dead peers, daemon shutdown) never freezes the window.
  */
-private fun beginShutdown(session: YapSession, exit: () -> Unit) {
-    if (!shutdownStarted.compareAndSet(false, true)) return
+private fun stopNode(session: YapSession) {
+    if (stopStarted.compareAndSet(false, true)) {
+        try {
+            runBlocking { withTimeoutOrNull(SHUTDOWN_TIMEOUT) { session.awaitStop() } }
+        } finally {
+            stopped.countDown()
+        }
+    } else {
+        stopped.await(SHUTDOWN_TIMEOUT.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+    }
+}
+
+private val quitStarted = AtomicBoolean(false)
+
+/**
+ * Quits the app: hides its windows at once, stops the node, runs [next] (starting what replaces the app) and ends the
+ * process. A start from now on is a new app's, not one for [instance] to answer.
+ */
+private fun quit(session: YapSession, instance: SingleInstance?, next: () -> Unit = {}) {
+    if (!quitStarted.compareAndSet(false, true)) return
+    SwingUtilities.invokeLater { Frame.getFrames().forEach { it.isVisible = false } }
     thread(isDaemon = true, name = "yapyap-shutdown") {
         try {
-            runBlocking {
-                withTimeoutOrNull(SHUTDOWN_TIMEOUT) { session.awaitStop() }
-            }
+            instance?.close()
+            stopNode(session)
+            runGuarded { next() }
+            // JBR's shutdown hook would otherwise detach its Wayland frames off the event thread, which Compose rejects.
+            if (waylandToolkit) SwingUtilities.invokeAndWait { Frame.getFrames().forEach { it.dispose() } }
         } finally {
-            exit()
+            exitProcess(0)
         }
     }
 }
 
-/** Closes the app like its window does, and runs [next] (starting what replaces it) once the node has stopped. */
-private fun closeThen(session: YapSession, next: () -> Unit) {
-    SwingUtilities.invokeLater { Frame.getFrames().forEach { it.isVisible = false } }
-    beginShutdown(session) {
-        runGuarded { next() }
-        // As openWaylandWindow's close: JBR's Wayland frames are disposed on the event thread before the exit.
-        if (waylandToolkit) SwingUtilities.invokeAndWait { Frame.getFrames().forEach { it.dispose() } }
-        exitProcess(0)
-    }
+/** Stops the node when the system ends the process (logout, shutdown, `kill`), as quitting does. */
+private fun stopWithTheSystem(session: YapSession) {
+    Runtime.getRuntime().addShutdownHook(thread(start = false, name = "yapyap-stop") { stopNode(session) })
 }
 
 @Composable

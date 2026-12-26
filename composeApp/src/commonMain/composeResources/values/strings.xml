@@ -232,6 +232,14 @@
     <string name="settings_nav_appearance">Appearance</string>
     <string name="settings_nav_chat">Chat</string>
     <string name="settings_nav_notifications">Notifications</string>
+    <string name="settings_nav_desktop">This computer</string>
+    <string name="settings_keep_in_tray">Keep running in the tray</string>
+    <string name="settings_keep_in_tray_desc">Closing the window hides it, and messages and calls still reach you. Quit from the tray icon.</string>
+    <string name="settings_keep_in_tray_unavailable">Your desktop shows no tray icons, so closing the window quits YapYap.</string>
+    <string name="tray_open">Open YapYap</string>
+    <string name="tray_quit">Quit</string>
+    <string name="tray_notice_title">YapYap is still running</string>
+    <string name="tray_notice_body">Messages and calls still reach you. Open or quit it from the tray icon; Settings can change this.</string>
     <string name="settings_nav_keybinds">Keybinds</string>
     <string name="settings_nav_network">Network</string>
     <string name="settings_nav_members">Members</string>

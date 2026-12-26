@@ -11,7 +11,7 @@
             <option name="taskNames">
                 <list>
                     <option value="run"/>
-                    <option value="--args=&quot;--data-dir ../working-dir/yapyap-tor-a --keyring-ns tor-a&quot;"/>
+                    <option value="--args=&quot;--data-dir ../working-dir/yapyap-tor-a --keyring-ns tor-a --standalone&quot;"/>
                 </list>
             </option>
             <option name="vmOptions"/>

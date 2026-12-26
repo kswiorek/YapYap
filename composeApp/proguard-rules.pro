@@ -35,6 +35,9 @@
 -keep interface * implements org.freedesktop.dbus.interfaces.DBusInterface { *; }
 # It builds a received signal through its constructor; without this the screen lock and portals are never heard.
 -keep class * extends org.freedesktop.dbus.messages.DBusSignal { *; }
+# It reads a struct's and a tuple's fields by their @Position and builds them through their constructors; without this
+# the tray icon has no picture and no menu.
+-keep class * extends org.freedesktop.dbus.Container { *; }
 
 # D-Bus proxies and kotlinx.serialization read runtime annotations; keep them and the generic/exception metadata.
 -keepattributes *Annotation*,AnnotationDefault,Signature,InnerClasses,EnclosingMethod,Exceptions

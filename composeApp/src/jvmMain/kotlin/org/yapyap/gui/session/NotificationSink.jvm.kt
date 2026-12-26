@@ -2,14 +2,13 @@ package org.yapyap.gui.session
 
 import org.freedesktop.dbus.annotations.DBusInterfaceName
 import org.freedesktop.dbus.annotations.DBusMemberName
+import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
-import org.yapyap.gui.platform.loadAppIcon
+import org.yapyap.gui.desktop.AwtTrayIcon
 import org.yapyap.gui.platform.sessionBus
 import org.yapyap.protocol.RoomId
-import java.awt.GraphicsEnvironment
-import java.awt.SystemTray
 import java.awt.TrayIcon
 import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
@@ -78,49 +77,36 @@ class DesktopNotificationSink(private val service: FreedesktopNotifications) : N
     }
 }
 
-private fun trayNotifications(): NotificationSink? =
-    if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) null else TrayNotificationSink()
-
-/**
- * One tray icon, added on first use, showing each notification as its balloon; the AWT tray has no replace or
- * silent hint. AWT tray components are created, added and shown on the event dispatch thread; a failed creation
- * is retried on the next notification rather than disabling notifications for the process.
- */
-class TrayNotificationSink : NotificationSink {
-    private val lock = Any()
-    private var trayIcon: TrayIcon? = null
-
-    private fun currentTrayIcon(): TrayIcon? = synchronized(lock) {
-        trayIcon ?: createTrayIcon().also { trayIcon = it }
+/** A notification of the app itself, about no room, over [bus]. */
+fun raiseNotice(bus: DBusConnection, title: String, body: String) {
+    runGuarded {
+        bus.getRemoteObject(NOTIFICATIONS_BUS, NOTIFICATIONS_OBJECT, FreedesktopNotifications::class.java)
+            .raise(APP_NAME, UInt32(0), "", title, escapeMarkup(body), emptyList(), emptyMap(), -1)
     }
+}
 
+private fun trayNotifications(): NotificationSink? = if (AwtTrayIcon.supported) TrayNotificationSink(AwtTrayIcon) else null
+
+/** Shows each notification as a balloon of the shared tray [icon]; the AWT tray has no replace or silent hint. */
+class TrayNotificationSink(private val icon: AwtTrayIcon) : NotificationSink {
     /**
      * Adds the tray icon now. AWT registers with macOS's notification center when it is added, which is when macOS asks
      * the user to allow the app's notifications: better at the start than with the first message, which may be lost.
      */
     fun prepare() {
         // Off the event dispatch thread, which adding the icon waits for.
-        thread(isDaemon = true, name = "yapyap-tray") { currentTrayIcon() }
+        thread(isDaemon = true, name = "yapyap-tray") { icon.get() }
     }
 
     override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
-        currentTrayIcon()?.let { icon ->
-            SwingUtilities.invokeLater { icon.displayMessage(content.title, content.body, TrayIcon.MessageType.INFO) }
+        icon.get()?.let { tray ->
+            SwingUtilities.invokeLater { tray.displayMessage(content.title, content.body, TrayIcon.MessageType.INFO) }
         }
     }
 
     /** A balloon goes by itself and cannot be taken back. */
     override fun clear(kind: NotificationKind, roomId: RoomId) = Unit
 }
-
-private fun createTrayIcon(): TrayIcon? = runGuarded {
-    var icon: TrayIcon? = null
-    val add = Runnable {
-        icon = loadAppIcon()?.let { TrayIcon(it).apply { isImageAutoSize = true }.also(SystemTray.getSystemTray()::add) }
-    }
-    if (SwingUtilities.isEventDispatchThread()) add.run() else SwingUtilities.invokeAndWait(add)
-    icon
-}.getOrNull()
 
 private fun escapeMarkup(text: String): String =
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -56,6 +56,7 @@ Components read individual fields; only the settings screens write.
 | Voice & Video                                                  | **ready (audio)**                                   | Voice & Video (§3.4a): devices, processing, push-to-talk, mic test, camera and its preview.    |
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
+| Windows / Linux Settings                                       | **ready** (desktop)                                 | This computer (§3.2a): keep running in the tray.                                                           |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
@@ -127,6 +128,17 @@ Android):
 | Firebase project    | radio list: Automatic + each project      | `PushPrefs.preferredProjectId`, `push.gateways`; FCM only       |
 | UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
 | Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
+
+### 3.2a This computer
+
+How the app runs outside its window; shown where there is a `DesktopIntegration` (the desktop, not with `--standalone`).
+
+| Row                      | Control | Default |
+|--------------------------|---------|---------|
+| Keep running in the tray | switch  | on      |
+
+Where the desktop shows no tray icons the switch is off and disabled, and its text says that closing quits
+([`10-windows.md`](10-windows.md) §0.1).
 
 ### 3.3 Chat
 

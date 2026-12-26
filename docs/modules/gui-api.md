@@ -64,9 +64,13 @@ namespace. On desktop, pass CLI flags (or use the shared `YapYap dev-a (local)` 
 `YapYap dev-b (local)` run configurations, which bake them in):
 
 ```
-YapYap --data-dir .yapyap-dev-a --loopback --keyring-ns dev-a
-YapYap --data-dir .yapyap-dev-b --loopback --keyring-ns dev-b
+YapYap --data-dir .yapyap-dev-a --loopback --keyring-ns dev-a --standalone
+YapYap --data-dir .yapyap-dev-b --loopback --keyring-ns dev-b --standalone
 ```
+
+`--standalone` starts without the tray icon and without looking for an app that already runs on the same data directory,
+and closing the window quits. Without it a second start on one data directory only brings the first one's window up
+([`gui/10-windows.md`](gui/10-windows.md) §0.1).
 
 This is equivalent to constructing the factory directly (the only way on
 Android, which has no CLI):
