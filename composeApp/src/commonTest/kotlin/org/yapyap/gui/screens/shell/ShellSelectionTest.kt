@@ -54,7 +54,7 @@ class ShellSelectionTest {
             muted = muted,
             hidden = hidden,
             unread = unread,
-            mentionDot = mention,
+            mentions = if (mention) 1 else 0,
             title = "r",
             placement = RoomPlacement.MAIN,
         )

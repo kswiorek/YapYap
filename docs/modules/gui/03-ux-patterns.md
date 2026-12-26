@@ -320,7 +320,7 @@ For destructive room admin actions and account/device removal. Requires typing t
 | **Loading room list**                  | 6 skeleton rows: 40 px circle + two 12 px bars at 40 % / 70 % width, shimmer 1.2 s.                                                         |
 | **Empty room list**                    | Centred 64 px illustration-free icon + `heading/sm` "No conversations yet" + secondary button "Start a conversation".                       |
 | **Empty room**                         | Room name as `heading/xxl`, one-line welcome, primary action (invite / add member). Mirrors Discord's "beginning of your DM history" block. |
-| **No room selected** (desktop)         | Blurple-tinted empty canvas with the app mark, `heading/lg` "Pick up where you left off", quick list of 3 recent rooms.                     |
+| **No room selected** (desktop)         | Blurple-tinted empty canvas with the app mark, `heading/lg` "Pick up where you left off", the 3 most recent rooms as clickable rows, and buttons to find a conversation or make a room.                     |
 | **Syncing / history incomplete**       | 24 px info banner under the header: "Catching up — some messages may be missing." Auto-dismiss.                                             |
 | **Send failed**                        | Inline row error + toast; keep the draft.                                                                                                   |
 | **Not a member anymore**               | Replace composer with a bar: "You're no longer in this room" + "Leave" action.                                                              |

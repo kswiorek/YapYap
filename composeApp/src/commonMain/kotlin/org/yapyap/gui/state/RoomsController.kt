@@ -4,10 +4,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.mentions.MentionMatcher
@@ -19,6 +22,7 @@ import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
+import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
@@ -40,8 +44,8 @@ data class RoomListItem(
     /** Kept out of the sidebar by the local account; a space room is never left (R9). */
     val hidden: Boolean,
     val unread: Boolean,
-    /** Honest mention signal: true = latest preview mentions me (count unknown). */
-    val mentionDot: Boolean,
+    /** How many of the unread messages mention the local account. */
+    val mentions: Int,
     val title: String,
     /** The list the room belongs to; only [RoomPlacement.MAIN] rooms notify, ring and show typing. */
     val placement: RoomPlacement,
@@ -82,22 +86,28 @@ suspend fun readPreview(messaging: MessagingService, details: RoomDetails): Room
     if (details.type == RoomType.UNSUPPORTED) null
     else runGuarded { messaging.roomPreview(details.roomId) }.getOrNull()
 
+/**
+ * How many of [roomId]'s unread messages mention [localId]; a failed read counts none, and the next change of the unread
+ * messages reads them again.
+ */
+suspend fun unreadMentions(messaging: MessagingService, roomId: RoomId, localId: AccountId): Int =
+    runGuarded {
+        messaging.unreadMessages(roomId).messages
+            .count { it is MessageDisplayItem.Text && MentionMatcher.mentionsMe(it.text, localId) }
+    }.getOrDefault(0)
+
 fun roomListItem(
     details: RoomDetails,
     preview: RoomPreview?,
     title: String,
-    localId: AccountId?,
     unread: Boolean,
+    mentions: Int,
     pinned: List<String>,
     muted: List<String>,
     hidden: List<String>,
     placement: RoomPlacement,
 ): RoomListItem {
     val key = roomKey(details.roomId)
-    val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
-    val mentionDot = previewText != null && localId != null &&
-            preview.senderAccountId != localId &&
-            MentionMatcher.mentionsMe(previewText, localId)
     return RoomListItem(
         details = details,
         preview = preview,
@@ -105,7 +115,7 @@ fun roomListItem(
         muted = key in muted,
         hidden = key in hidden,
         unread = unread,
-        mentionDot = mentionDot,
+        mentions = mentions,
         title = title,
         placement = placement,
     )
@@ -133,17 +143,35 @@ class RoomsController(
                 runtime.identity.localAccount,
                 prefs.prefs,
                 // The previews are read again on a tick; the placement follows the relations.
-                combine(previewTick, runtime.friends.relations, runtime.messaging.unread) { _, relations, unread ->
-                    relations to unread.orEmpty().keys
+                combine(previewTick, runtime.friends.relations, mentionsByUnreadRoom()) { _, relations, mentions ->
+                    relations to mentions
                 },
-            ) { rooms, accounts, local, p, (relations, unread) ->
+            ) { rooms, accounts, local, p, (relations, mentions) ->
                 buildItems(
-                    rooms, accounts, local?.accountId, relations, unread, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+                    rooms, accounts, local?.accountId, relations, mentions, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
                 )
             }.collect { _items.value = it }
         }
         scope.launch {
             runtime.messaging.incomingMessageEvents.collect { refreshPreviews() }
+        }
+    }
+
+    /** The rooms with unread messages, each with its [unreadMentions]; a room is read again only when its unread change. */
+    private fun mentionsByUnreadRoom(): Flow<Map<RoomId, Int>> = flow {
+        var counted = emptyMap<Pair<RoomId, RoomUnread>, Int>()
+        combine(runtime.messaging.unread, runtime.identity.localAccount) { unread, local ->
+            unread.orEmpty() to local?.accountId
+        }.distinctUntilChanged().collect { (unread, localId) ->
+            if (localId == null) {
+                emit(unread.mapValues { 0 })
+            } else {
+                counted = unread.entries.associate { (roomId, state) ->
+                    val key = roomId to state
+                    key to (counted[key] ?: unreadMentions(runtime.messaging, roomId, localId))
+                }
+                emit(counted.entries.associate { (key, mentions) -> key.first to mentions })
+            }
         }
     }
 
@@ -157,9 +185,11 @@ class RoomsController(
         val localId = runtime.identity.localAccount.value?.accountId
         val p = prefs.prefs.value
         val title = roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
+        val unread = details.roomId in runtime.messaging.unread.value.orEmpty()
+        val mentions = if (unread && localId != null) unreadMentions(runtime.messaging, details.roomId, localId) else 0
         return roomListItem(
-            details, readPreview(runtime.messaging, details), title, localId,
-            details.roomId in runtime.messaging.unread.value.orEmpty(), p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+            details, readPreview(runtime.messaging, details), title, unread, mentions,
+            p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
             placementOf(details, runtime.friends.relations.value, localId),
         )
     }
@@ -169,7 +199,7 @@ class RoomsController(
         accounts: List<AccountView>,
         localId: AccountId?,
         relations: Relations,
-        unread: Set<RoomId>,
+        mentions: Map<RoomId, Int>,
         pinned: List<String>,
         muted: List<String>,
         hidden: List<String>,
@@ -184,7 +214,8 @@ class RoomsController(
         return rooms.zip(previews) { details, preview ->
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
             roomListItem(
-                details, preview, title, localId, details.roomId in unread, pinned, muted, hidden,
+                details, preview, title, details.roomId in mentions, mentions[details.roomId] ?: 0,
+                pinned, muted, hidden,
                 placementOf(details, relations, localId),
             )
         }.sortedWith(

@@ -34,6 +34,7 @@ import org.yapyap.routing.inbound.InboundEnvelopeProcessor
 import org.yapyap.routing.inbound.SignalInboundHandler
 import org.yapyap.routing.inbound.SystemInboundHandler
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.message.MessageService
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.port.ReadStateIntake
@@ -147,6 +148,9 @@ internal class DefaultRouter(
         store = peerAvailabilityStore,
     )
 
+    /** For the Tor link keeper's dials and the outbox's own (bootstrap targets, which no keeper dials). */
+    private val staleLookups = StaleLookups(ctx, peerAvailabilityRegistry)
+
     private val pingProvider = PingProvider(
         ctx = ctx,
         config = ctx.routerConfig,
@@ -178,12 +182,7 @@ internal class DefaultRouter(
         },
         onFailed = { peer, state ->
             peerAvailabilityRegistry.noteProbeAttempted(peer)
-            // Not found, yet the peer is online (it reached us some other way): Tor's cached
-            // miss is stale. Drop it (throttled; global) and retry soon instead of backing off.
-            val staleMiss = state?.reason == TorSessionState.REASON_ONION_NOT_FOUND &&
-                    peerAvailabilityRegistry.isOnline(peer) &&
-                    ctx.torTransport.refreshOnionLookups()
-            if (staleMiss) ctx.routerConfig.value.onionRefreshRetryDelay else null
+            if ((state as? TorSessionState)?.lookupMayBeStale == true) staleLookups.retryAfterFailedDial(peer) else null
         },
     )
 
@@ -233,6 +232,7 @@ internal class DefaultRouter(
         maxIdlePoll = retryLoopMaxIdlePollSeconds,
         peerAvailabilityRegistry = peerAvailabilityRegistry,
         linkKeeper = torLinkKeeper,
+        staleLookups = staleLookups,
         relaySelection = relaySelectionPolicy,
     )
 

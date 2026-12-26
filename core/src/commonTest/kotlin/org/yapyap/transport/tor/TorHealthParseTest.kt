@@ -3,8 +3,10 @@ package org.yapyap.transport.tor
 import org.yapyap.transport.tor.backend.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TorHealthParseTest {
 
@@ -83,6 +85,16 @@ class TorHealthParseTest {
         assertEquals(false, parseNetworkLiveness("DOWN"))
         assertNull(parseNetworkLiveness("SIDEWAYS"))
         assertNull(parseNetworkLiveness(""))
+    }
+
+    @Test
+    fun relayConnection_countsOnceItStands() {
+        val relay = "\$0123456789ABCDEF0123456789ABCDEF01234567~relay"
+        assertTrue(isRelayConnected("650 ORCONN $relay CONNECTED ID=7"))
+        assertTrue(isRelayConnected("$relay CONNECTED ID=7"))
+        assertFalse(isRelayConnected("203.0.113.5:443 LAUNCHED ID=7"))
+        assertFalse(isRelayConnected("$relay FAILED REASON=TIMEOUT NCIRCS=1 ID=7"))
+        assertFalse(isRelayConnected(""))
     }
 
     @Test

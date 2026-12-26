@@ -20,6 +20,7 @@ import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.file.seal.SealRegistry
 import org.yapyap.routing.file.transfer.TransferEngine
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.policy.LinkPreferencePolicy
@@ -193,6 +194,7 @@ internal fun sealTransferHarness(
         maxIdlePoll = MutableStateFlow(routerConfig.retryLoopMaxIdlePoll),
         peerAvailabilityRegistry = registry,
         linkKeeper = linkKeeper,
+        staleLookups = StaleLookups(ctx, registry),
         relaySelection = relaySelection,
     )
     val engine = TransferEngine(

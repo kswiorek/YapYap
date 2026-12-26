@@ -47,6 +47,12 @@ internal interface WebRtcBackend {
     fun hasSession(target: PeerId): Boolean
 
     /**
+     * Whether the open channel to [target] has no connection under it right now. A lost peer shows this way within
+     * seconds, long before its session is given up.
+     */
+    fun isInDoubt(target: PeerId): Boolean
+
+    /**
      * Whether [signal] still speaks for the live session with its target: false once that session has failed,
      * closed or been replaced. A refusal always does: it answers an offer, not a session of ours.
      */

@@ -137,7 +137,7 @@ private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
         !item.enabled -> colors.textMuted
         item.danger && hovered -> Color.White
         item.danger -> colors.danger
-        hovered -> colors.textStrong
+        hovered -> colors.onBrand
         else -> colors.textDefault
     }
     val background = when {

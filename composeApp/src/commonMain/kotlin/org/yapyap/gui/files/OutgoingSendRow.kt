@@ -1,7 +1,6 @@
 package org.yapyap.gui.files
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -25,6 +24,8 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Undo
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
@@ -146,7 +147,7 @@ fun OutgoingRow(
                 BasicText(status, style = yapType.bodyXs.copy(color = statusColor), modifier = Modifier.weight(1f))
                 actions.forEach { action ->
                     Row(
-                        Modifier.clickable { action.onClick() }.padding(4.dp),
+                        Modifier.yapClickable(YapLinkShape) { action.onClick() }.padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(action.icon, null, Modifier.size(10.dp), colors.textLink)

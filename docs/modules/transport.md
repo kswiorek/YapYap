@@ -16,8 +16,10 @@ kept open in the background, and sends only use connections that are already ope
   re-keyed by device id in `TorPeerSessions`, which owns the endpoint bindings (resolved from the routes
   table, or proven by authenticated traffic) and is also where sends resolve a device's endpoint. Transport choice
   (`OutboundPolicy`)
-  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor); each retry takes the next open one in turn, since a dead link can
-  look open for minutes. With no link, outbox
+  takes the most preferred open link (`RouterConfig.linkPreference`: WebRTC, then Tor). A link in doubt
+  (`SessionTransport.isInDoubt`: WebRTC lost its connection, which shows 5–7 s after the peer is gone and some 15 s
+  before the session fails) is passed over while another is open. Among the rest each retry takes the next one in turn,
+  since nothing confirmed what the last one was given. With no link, outbox
   entries wait (deferred without counting an attempt) and relay deposits plus the pull path cover delivery;
   system traffic has Tor dial a stream on demand. Any link coming up wakes the peer's outbox entries, also one
   that replaces a link still looking open (`SessionStatus.connection`; the peer started again without a goodbye).
@@ -55,14 +57,16 @@ kept open in the background, and sends only use connections that are already ope
 
 ### Streams
 
-- A send with no session dials a stream on demand (bootstrap targets, system traffic to an unlinked peer).
+- A send with no session dials a stream on demand (bootstrap targets, system traffic to an unlinked peer). A stream
+  the peer opens meanwhile carries it as soon as it is adopted; the dial goes on by itself.
   Streams nobody asked to keep — dialed on demand, or inbound and not adopted — are transient: they close after
   `transientLinkIdleTimeout` without envelopes. Unadopted inbound streams have their own cap (`maxUnadoptedInbound`).
 - A stream we dialed is a session once the far end's app sends `ACCEPT`. A stream someone else dialed only
   carries replies (ACK/NACK go back on the stream the packet arrived on) until the router adopts it. It adopts
   a stream once an authenticated ping from the claimed device arrives on it: pings are never relayed, so this
   proves who dialed. When both sides dial each other, the side with the higher onion closes its own dialed
-  stream after adopting the other.
+  stream after adopting the other. The other side keeps its own, unless that stream brought nothing since the far end
+  dialed: the far end may have started again, so sends take the new stream until the old one answers an `ECHO`.
 - Idle streams exchange keepalives, and a stream with nothing received for `sessionIdleTimeout` is closed:
   Tor gives no timely signal when the far end disappears. A stream carrying our envelopes is held to the much
   shorter `sessionResponseTimeout`: each burst of envelopes ends with an `ECHO` record the far end answers at
@@ -89,9 +93,10 @@ kept open in the background, and sends only use connections that are already ope
   re-reads the port (`GETINFO net/listeners/socks`) when a local SOCKS connect fails, and a dial waits, within its
   budget, while there is none.
 - A computer that wakes up counts as online before its Wi-Fi carries anything, and a refresh made then is wasted: Tor
-  retries only after its own backoff. While nothing goes through Tor after a refresh (no dial, no peer's stream, no
-  self-probe), the backend repeats it after `networkRefreshRetryDelay` (20 s), doubling, up to
-  `networkRefreshRetries` (3) times (`refreshUntilWorking`).
+  retries only after its own backoff. Until Tor connects to a relay after a refresh (`ORCONN … CONNECTED`), the backend
+  repeats it every `networkRefreshRetryDelay` (15 s), up to `networkRefreshRetries` (12) times
+  (`refreshUntilWorking`). The first relay connection comes early in the bootstrap, so a Tor that is starting up is left
+  alone.
 - The transport publishes its own onion endpoint as `localTorEndpoint` (null before `start`, cleared on
   `stop`); the router's `Presence.localTorEndpoint()` reads it there instead of caching a second copy.
 - Status path to the GUI: `TorHealth` (incl. `NoNetwork` from the monitor), `TorPublishState` and the current
@@ -117,9 +122,11 @@ kept open in the background, and sends only use connections that are already ope
 - Stale onion lookups: Tor remembers "descriptor not found" for minutes, and a directory relay that never
   answers holds a stream for Tor's full two-minute SOCKS timeout. The backend tracks unanswered `HS_DESC`
   fetches per onion (`DescriptorFetchTracker`) and ends a send attempt or self-probe stuck on one for
-  `descriptorFetchStallTimeout` (20 s). SOCKS code 4 surfaces as `TorException.OnionNotFound`. When a Tor link
-  open fails this way for a peer the availability registry says is online, the router asks
-  `TorTransport.refreshOnionLookups()` to drop the cached miss and retries after `onionRefreshRetryDelay`.
+  `descriptorFetchStallTimeout` (20 s). SOCKS code 4 surfaces as `TorException.OnionNotFound`, a dial
+  that ran out its budget as `DialTimedOut`: after a peer changes network Tor still tries the relays of its old
+  descriptor. When a dial fails either way (`lookupMayBeStale`) for a peer the availability registry says is online, the
+  router's `StaleLookups` asks `TorTransport.refreshOnionLookups()` to drop the cached lookup and the dial is repeated
+  after `onionRefreshRetryDelay`. Once per sign of life from that peer: one that just vanished fails the same way.
   NEWNYM is global (it also discards warm circuits to every other peer), so refreshes requested from outside
   the backend's own recovery are throttled (`onionLookupRefreshMinInterval`, 30 s).
 

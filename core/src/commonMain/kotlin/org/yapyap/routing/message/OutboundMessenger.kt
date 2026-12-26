@@ -162,7 +162,7 @@ internal class OutboundMessenger(
         // benefits from a session that is opening while its crypto session lands. The knock is
         // not a request — the keeper's target gate decides whether the peer is surely online and
         // worth an expensive open.
-        webRtcLinks.nudge(target)
+        webRtcLinks.nudge()
 
         val binaryEnvelope = try {
             buildEnvelope(target, payload)

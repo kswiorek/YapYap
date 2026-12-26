@@ -117,6 +117,9 @@ internal fun parseNetworkLiveness(data: String): Boolean? =
         else -> null
     }
 
+/** Whether an `ORCONN` event says that a connection to a relay stands, with or without the `650 ORCONN` prefix. */
+internal fun isRelayConnected(data: String): Boolean = "CONNECTED" in tokenizeTorLine(data)
+
 private fun tokenizeTorLine(data: String): List<String> {
     val tokens = mutableListOf<String>()
     val current = StringBuilder()

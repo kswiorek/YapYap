@@ -38,6 +38,7 @@ data class YapColors(
     val brandHover: Color, // YapAccent.pinkHover (was #4452bb)
     val brandActive: Color, // YapAccent.pinkActive (was #3a48a3)
     val brandSubtle: Color, // YapAccent.pinkSubtle (was --brand-360 #8ca0fd)
+    val onBrand: Color, // text and icons on brand
     val statusOnline: Color, // --status-online #3d9e60 a=1.0
     val statusIdle: Color, // --text-status-idle #ffcb6e a=1.0
     val statusDnd: Color, // --text-status-dnd #dc4247 a=1.0
@@ -59,6 +60,7 @@ data class YapColors(
     val scrim: Color, // --background-scrim #000000 a=0.7216
     val scrollbarThumb: Color, // --scrollbar-thin-thumb #767780 a=1.0
     val codeBg: Color, // inline code and code blocks
+    val codeBorder: Color, // the outline of a code block
     val spoilerBg: Color, // an unrevealed spoiler
     val mentionRowBg: Color, // a message that mentions me (#f8a300 @ 8 %)
     val buttonOutline: Color, // the hairline around a secondary button
@@ -131,6 +133,7 @@ val YapDarkColors = YapColors(
     brandHover = YapAccent.pinkHover,
     brandActive = YapAccent.pinkActive,
     brandSubtle = YapAccent.pinkSubtle,
+    onBrand = Color(0xFFFFFFFF),
     statusOnline = Color(0xFF3D9E60),
     statusIdle = Color(0xFFFFCB6E),
     statusDnd = Color(0xFFDC4247),
@@ -151,7 +154,8 @@ val YapDarkColors = YapColors(
     mentionFg = YapAccent.mentionFg,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
-    codeBg = Color(0xFF242429),
+    codeBg = Color(0xFF222327),
+    codeBorder = Color(0xFF46474F),
     spoilerBg = Color(0xFF202024),
     mentionRowBg = Color(0x14F8A300),
     buttonOutline = Color(0x14FFFFFF),
@@ -186,6 +190,7 @@ val YapLightColors = YapColors(
     brandHover = YapAccent.pinkHover,
     brandActive = YapAccent.pinkActive,
     brandSubtle = YapAccent.pinkSubtle,
+    onBrand = Color(0xFF060607),
     statusOnline = Color(0xFF3D9E60),
     statusIdle = Color(0xFFB07A1E),
     statusDnd = Color(0xFFDC4247),
@@ -206,7 +211,8 @@ val YapLightColors = YapColors(
     mentionFg = YapAccent.mentionFgOnLight,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
-    codeBg = Color(0xFFEBEBED),
+    codeBg = Color(0xFFDDE0E6),
+    codeBorder = Color(0xFFC4C8D0),
     spoilerBg = Color(0xFFD4D5D9),
     mentionRowBg = Color(0x1FF8A300),
     buttonOutline = Color(0x1F000000),

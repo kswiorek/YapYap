@@ -57,7 +57,7 @@ Components read individual fields; only the settings screens write.
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
-| Appearance                                                     | **mostly ready**                                    | Theme (dark), accent, density, message display, text size, motion are real; light/custom themes are stubs. |
+| Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
 | Advanced                                                       | **ready**                                           | Data dir, log level, reset.                                                                                |
@@ -85,7 +85,7 @@ No editable fields — changing identity is a network event, not a setting.
 | Desktop notifications             | switch  | on                                                  |
 | Notification sound                | switch  | on                                                  |
 | Show unread badges                | switch  | on                                                  |
-| Show mention badges               | switch  | on *(mentions aren't a backend feature — see note)* |
+| Show mention badges               | switch  | on; counts unread mentions on rooms, spaces, inbox  |
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
 | In the background                 | chips   | Push (Android only; Periodic, Always on the others) |
@@ -128,16 +128,12 @@ Android):
 | UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
 | Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
 
-> **Note:** YapYap has no mention system yet. Render the mention rows with the `Soon` chip rather
-> than hiding them, so the notification model stays visible as it fills in.
-
 ### 3.3 Chat
 
 | Row                  | Control                       | Default    |
 |----------------------|-------------------------------|------------|
 | Send with Enter      | switch (off = Ctrl/Cmd+Enter) | on         |
 | Show character count | switch                        | on         |
-| Message display      | segmented: Cozy / Compact     | Cozy       |
 | Font size            | slider 14–20 → `body` scale   | 16         |
 | UI zoom              | slider 80–150 %               | 100        |
 | Timestamps           | dropdown: 12h / 24h           | 24h        |
@@ -147,8 +143,9 @@ Android):
 
 | Row                                              | Control                                                | Default       | Alpha?                                    |
 |--------------------------------------------------|--------------------------------------------------------|---------------|-------------------------------------------|
-| Theme                                            | segmented: Dark / Light / System                       | Dark          | dark only                                 |
-| Accent colour                                    | 6 swatches (blurple, green, yellow, red, purple, teal) | blurple       | yes                                       |
+| Theme                                            | swatches: Dark / Light / Custom dark / Custom light    | Dark          | yes                                       |
+| Follow the system                                | switch: between the dark and light of the chosen kind  | off           | yes                                       |
+| Custom palette (shown for a custom theme)        | 7 colours in a picker, from the shipped palette        | none changed  | yes; the rest derives (`CustomPalette.kt`) |
 | Density                                          | segmented: Default / Compact                           | Default       | yes                                       |
 | Chat message display                             | segmented: Cozy / Compact                              | Cozy          | yes                                       |
 | Space between message groups                     | slider 0–24                                            | 16            | yes                                       |
@@ -159,21 +156,18 @@ Android):
 | Enable high contrast                             | switch                                                 | off           | yes                                       |
 | Saturation                                       | slider 0–100 %                                         | 100           | yes                                       |
 | Show member list by default                      | switch (≥ 1024 dp only)                                | on for groups | yes                                       |
-| Sidebar width                                    | slider 240–360                                         | 300           | yes                                       |
+| Sidebar width                                    | no row: drag the room list's right edge, 240–360       | 300           | yes                                       |
 | Show user avatars                                | switch                                                 | on            | **gated** — avatars are generated for now |
 | Show emoji reactions                             | switch                                                 | on            | gated (no reactions yet)                  |
 | Show embeds and link previews                    | switch                                                 | on            | gated                                     |
 | Show spoiler content                             | switch                                                 | off           | gated                                     |
 | Open threads in split view                       | switch                                                 | off           | gated                                     |
-| Preview emoji / mentions / markdown while typing | switch                                                 | on            | gated (needs the parser)                  |
+| Preview (the composer's own checkbox)            | checkbox, only while the text has formatting           | off           | yes; remembered, no settings row          |
 | Convert emoticons to emoji                       | switch                                                 | on            | gated                                     |
 
 Rows marked **stub** render with the `Soon` chip (`03-ux-patterns.md` §8.1) and answer with the
 "coming in a later build" toast. They are visible on purpose: the settings page should look stable
 as features land, not grow a new row every sprint.
-
-`Theme` must be honoured by the theme layer from day one even though Light is a stub — otherwise
-you'll retrofit every colour.
 
 ### 3.4a Voice & Video
 

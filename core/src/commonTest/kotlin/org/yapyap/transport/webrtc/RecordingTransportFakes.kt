@@ -117,6 +117,11 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         openChannelPeers.add(peer)
     }
 
+    /** Peers whose open session has lost its connection for now. */
+    val inDoubt = mutableSetOf<PeerId>()
+
+    override fun isInDoubt(key: PeerId): Boolean = key in inDoubt
+
     /** Simulates the envelope data channel closing for [peer]; hasSession(peer) becomes false. */
     fun simulateEnvelopeChannelClosed(peer: PeerId) {
         openChannelPeers.remove(peer)
@@ -253,6 +258,8 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     override suspend fun handleRemoteSignal(signal: WebRtcSignal) {
         handleRemoteSignalCalls.add(signal)
     }
+
+    override fun isInDoubt(target: PeerId): Boolean = false
 
     override fun isCurrent(signal: WebRtcSignal): Boolean = true
 

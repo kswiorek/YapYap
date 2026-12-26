@@ -116,7 +116,7 @@ Evidence:
   vs ~8 platform interfaces supplied via wiring/Platform.kt.
 - 3 of 3 actual files use the `.jvm.kt` suffix: DataDirLock.jvm.kt, OrchestratorFactory.jvm.kt,
   TorBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmConfigFileWatcher,
-  JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory); androidMain's are
+  JvmNetworkMonitor, desktopKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory); androidMain's are
   `Android*`-prefixed (AndroidKeystoreKeyringSessionFactory, AndroidEncryptedDriverFactory, AndroidNetworkMonitor,
   AndroidFileAccess, AndroidMediaNative).
 - docs/guide.md §5 and docs/history/av/plan.md phase 1: "A platform supplies primitives, never components."

@@ -9,12 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +24,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -56,22 +56,25 @@ import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.isConfirmKeyPress
 import org.yapyap.gui.composer.ComposerEdit
+import org.yapyap.gui.composer.ComposerPreview
 import org.yapyap.gui.composer.ComposerSuggestion
 import org.yapyap.gui.composer.Emoji
 import org.yapyap.gui.composer.EmojiPicker
 import org.yapyap.gui.composer.EmojiPickerPopup
 import org.yapyap.gui.composer.MentionCandidate
+import org.yapyap.gui.composer.PreviewToggle
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.composer.SuggestionPopup
 import org.yapyap.gui.composer.activeQuery
 import org.yapyap.gui.composer.applySuggestion
 import org.yapyap.gui.composer.insertText
 import org.yapyap.gui.composer.suggestionsFor
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceTransformation
 import org.yapyap.gui.mentions.keepReferencesWhole
 import org.yapyap.gui.platform.touchInput
-import org.yapyap.gui.theme.YapRadius
+import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import yapyap.composeapp.generated.resources.Res
@@ -108,6 +111,8 @@ private val ReplyIconSize = 12.dp
  * Typing `@`, `#` or `:xx` at a word start opens an autocomplete popup over [members], [rooms] or the
  * emoji table; while it is open Up/Down/Enter/Tab/Esc drive it and Enter never sends. The emoji
  * picker is a popup above the composer, and a sheet on a Compact window.
+ *
+ * While the text has formatting a small checkbox offers a preview of it above the input; the choice is a preference.
  */
 @Composable
 fun ChatComposer(
@@ -134,8 +139,8 @@ fun ChatComposer(
         BasicText(
             stringResource(Res.string.composer_read_only),
             style = yapType.bodySm.copy(color = colors.textMuted),
-            modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgSurface)
-                .padding(horizontal = 12.dp, vertical = if (touch) 14.dp else 10.dp),
+            modifier = modifier.bottomCard(colors.bgSurface).wrapContentHeight()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         )
         return
     }
@@ -204,115 +209,129 @@ fun ChatComposer(
         }
     }
 
-    val topRadius = if (reply == null) YapRadius.sm else 0.dp
-    val inputShape = RoundedCornerShape(topRadius, topRadius, YapRadius.sm, YapRadius.sm)
+    val preferences = LocalUiPreferences.current
+    val prefs by preferences.prefs.collectAsState()
+    val formatted = remember(field.text) { DiscordMarkdownTransformer.hasFormatting(field.text) }
+    val previewed = formatted && prefs.chat.previewFormatting
+
     Box(modifier) {
         Column {
-            reply?.let { ReplyBar(it, onCancelReply, if (touch) TouchTarget else LineHeight) }
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(inputShape)
-                    .background(colors.bgSurface)
-                    .padding(horizontal = if (touch) 0.dp else 12.dp, vertical = if (touch) 0.dp else 8.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Plus,
-                    stringResource(Res.string.desc_attach),
-                    onAttach,
-                    Modifier.padding(end = if (touch) 0.dp else 8.dp).size(buttonSize),
-                    size = iconSize,
-                    tint = colors.textMuted,
-                    padding = (buttonSize - iconSize) / 2,
-                )
-                BasicTextField(
-                    value = field,
-                    onValueChange = { edited ->
-                        val next = keepReferencesWhole(field, edited)
-                        if (fits(next.text)) {
-                            field = next
-                            if (next.text != value) onValueChange(next.text)
-                        }
-                    },
-                    visualTransformation = references,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.weight(1f).heightIn(min = buttonSize, max = 160.dp)
-                        .focusRequester(focus)
-                        .onPreviewKeyEvent { ev ->
-                            // Key-down only: press and release would both act. Numpad Enter is its own key.
-                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            if (suggestions.isNotEmpty()) {
-                                when {
-                                    ev.key == Key.DirectionDown -> selected = (current + 1) % suggestions.size
-                                    ev.key == Key.DirectionUp -> selected =
-                                        (current - 1 + suggestions.size) % suggestions.size
-
-                                    isConfirmKeyPress(ev.key) || ev.key == Key.Tab -> pick(suggestions[current])
-                                    ev.key == Key.Escape -> dismissedAt = active?.start
-                                    else -> return@onPreviewKeyEvent false
-                                }
-                                return@onPreviewKeyEvent true
-                            }
-                            if (reply != null && ev.key == Key.Escape) {
-                                onCancelReply()
-                                return@onPreviewKeyEvent true
-                            }
-                            if (!isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
-                            val send = if (sendWithEnter) !ev.isShiftPressed else ev.isCtrlPressed || ev.isMetaPressed
-                            when {
-                                send -> onSend()
-                                // The text field's key mapping has no command for Shift+Enter: the newline is ours.
-                                ev.isShiftPressed -> apply(
-                                    insertText(field.text, field.selection.start, field.selection.end, "\n"),
-                                )
-
-                                else -> return@onPreviewKeyEvent false
-                            }
-                            true
-                        },
-                    textStyle = yapType.bodyMd.copy(color = colors.textDefault),
-                    cursorBrush = SolidColor(colors.textDefault),
-                    decorationBox = { inner ->
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                            if (field.text.isEmpty()) {
-                                BasicText(
-                                    stringResource(Res.string.chat_composer_hint, title),
-                                    style = yapType.bodyMd.copy(color = colors.textPlaceholder),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                )
-                val used = field.text.encodeToByteArray().size
-                if (showCharCount && used > maxBytes * 0.9) {
-                    BasicText(
-                        "$used / $maxBytes",
-                        style = yapType.bodyXs.copy(color = if (used > maxBytes) colors.danger else colors.textMuted),
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-                YapIconButton(
-                    FontAwesomeIcons.Regular.Smile,
-                    stringResource(Res.string.desc_emoji_picker),
-                    ::toggleEmoji,
-                    Modifier.padding(start = if (touch) 0.dp else 8.dp).size(buttonSize),
-                    size = iconSize,
-                    tint = if (pickerOpen) colors.textStrong else colors.textMuted,
-                    padding = (buttonSize - iconSize) / 2,
-                )
-                if (touch) {
+            if (previewed) ComposerPreview(field.text, members, rooms)
+            Column(Modifier.bottomCard(colors.bgSurface, minHeight = 0.dp)) {
+                reply?.let { ReplyBar(it, onCancelReply, if (touch) TouchTarget else LineHeight) }
+                Row(
+                    // With one line the box is as tall as the user panel beside it.
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = if (touch) 0.dp else 12.dp, vertical = if (touch) 0.dp else 16.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
                     YapIconButton(
-                        FontAwesomeIcons.Solid.PaperPlane,
-                        stringResource(Res.string.desc_send),
-                        onSend,
-                        Modifier.size(buttonSize),
+                        FontAwesomeIcons.Solid.Plus,
+                        stringResource(Res.string.desc_attach),
+                        onAttach,
+                        Modifier.padding(end = if (touch) 0.dp else 8.dp).size(buttonSize),
                         size = iconSize,
-                        tint = if (field.text.isNotBlank() || hasAttachments) colors.brand else colors.textMuted,
+                        tint = colors.textMuted,
                         padding = (buttonSize - iconSize) / 2,
                     )
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { edited ->
+                            val next = keepReferencesWhole(field, edited)
+                            if (fits(next.text)) {
+                                field = next
+                                if (next.text != value) onValueChange(next.text)
+                            }
+                        },
+                        visualTransformation = references,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        modifier = Modifier.weight(1f).heightIn(min = buttonSize, max = 160.dp)
+                            .focusRequester(focus)
+                            .onPreviewKeyEvent { ev ->
+                                // Key-down only: press and release would both act. Numpad Enter is its own key.
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (suggestions.isNotEmpty()) {
+                                    when {
+                                        ev.key == Key.DirectionDown -> selected = (current + 1) % suggestions.size
+                                        ev.key == Key.DirectionUp -> selected =
+                                            (current - 1 + suggestions.size) % suggestions.size
+
+                                        isConfirmKeyPress(ev.key) || ev.key == Key.Tab -> pick(suggestions[current])
+                                        ev.key == Key.Escape -> dismissedAt = active?.start
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                                if (reply != null && ev.key == Key.Escape) {
+                                    onCancelReply()
+                                    return@onPreviewKeyEvent true
+                                }
+                                if (!isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
+                                val send = if (sendWithEnter) !ev.isShiftPressed else ev.isCtrlPressed || ev.isMetaPressed
+                                when {
+                                    send -> onSend()
+                                    // The text field's key mapping has no command for Shift+Enter: the newline is ours.
+                                    ev.isShiftPressed -> apply(
+                                        insertText(field.text, field.selection.start, field.selection.end, "\n"),
+                                    )
+
+                                    else -> return@onPreviewKeyEvent false
+                                }
+                                true
+                            },
+                        textStyle = yapType.bodyMd.copy(color = colors.textDefault),
+                        cursorBrush = SolidColor(colors.textDefault),
+                        decorationBox = { inner ->
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                if (field.text.isEmpty()) {
+                                    BasicText(
+                                        stringResource(Res.string.chat_composer_hint, title),
+                                        style = yapType.bodyMd.copy(color = colors.textPlaceholder),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    val used = field.text.encodeToByteArray().size
+                    if (showCharCount && used > maxBytes * 0.9) {
+                        BasicText(
+                            "$used / $maxBytes",
+                            style = yapType.bodyXs.copy(color = if (used > maxBytes) colors.danger else colors.textMuted),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    if (formatted) {
+                        PreviewToggle(
+                            checked = previewed,
+                            onCheckedChange = { on ->
+                                preferences.update { it.copy(chat = it.chat.copy(previewFormatting = on)) }
+                            },
+                            modifier = Modifier.padding(start = 8.dp).heightIn(min = buttonSize),
+                        )
+                    }
+                    YapIconButton(
+                        FontAwesomeIcons.Regular.Smile,
+                        stringResource(Res.string.desc_emoji_picker),
+                        ::toggleEmoji,
+                        Modifier.padding(start = if (touch) 0.dp else 8.dp).size(buttonSize),
+                        size = iconSize,
+                        tint = if (pickerOpen) colors.textStrong else colors.textMuted,
+                        padding = (buttonSize - iconSize) / 2,
+                    )
+                    if (touch) {
+                        YapIconButton(
+                            FontAwesomeIcons.Solid.PaperPlane,
+                            stringResource(Res.string.desc_send),
+                            onSend,
+                            Modifier.size(buttonSize),
+                            size = iconSize,
+                            tint = if (field.text.isNotBlank() || hasAttachments) colors.brand else colors.textMuted,
+                            padding = (buttonSize - iconSize) / 2,
+                        )
+                    }
                 }
             }
         }
@@ -340,7 +359,6 @@ private fun ReplyBar(target: ReplyTarget, onCancel: () -> Unit, buttonSize: Dp) 
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = YapRadius.sm, topEnd = YapRadius.sm))
             .background(colors.bgSurfaceHigh)
             .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

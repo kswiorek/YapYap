@@ -4,7 +4,7 @@ import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.JvmConfigFileWatcher
 import org.yapyap.crypto.FileKeyringSessionFactory
-import org.yapyap.crypto.JavaKeyringSessionFactory
+import org.yapyap.crypto.desktopKeyringSessionFactory
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
 import org.yapyap.logging.FileAppLogger
@@ -56,7 +56,7 @@ public actual class OrchestratorFactory(
             ),
             platform = JvmPlatform(
                 keyringSessionFactory = keyFile?.let { FileKeyringSessionFactory(nioPathOf(it)) }
-                    ?: JavaKeyringSessionFactory(keyringNamespace),
+                    ?: desktopKeyringSessionFactory(keyringNamespace),
                 logConfig = LogConfig(
                     minLevel = if (debugLog) LogLevel.DEBUG else LogLevel.INFO,
                     toFile = mode != NodeMode.HEADLESS_RELAY,

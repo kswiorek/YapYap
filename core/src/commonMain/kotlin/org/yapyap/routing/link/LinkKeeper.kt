@@ -73,8 +73,8 @@ internal sealed interface SessionOutcome {
  * drops sooner counts as one more failed open (a flapping peer backs off instead of being
  * re-opened every few seconds), and being connected does not clear failures until the link has
  * been up that long. Nothing is attempted while [ready] is false; becoming ready (e.g. the
- * network came back), [worksAgain] and a nudge with `resetBackoff` clear backoff. Transport-agnostic: the
- * transport-specific reactions go in [onOpened] / [onFailed].
+ * network came back), [worksAgain] and [forgetFailures] clear backoff. Transport-agnostic: the transport-specific
+ * reactions go in [onOpened] / [onFailed].
  *
  * The whole policy is the wiring. The router runs one instance for Tor (every active peer) and
  * one for WebRTC (only peers it is sure are online and expects traffic with — a WebRTC open
@@ -138,8 +138,8 @@ internal class LinkKeeper(
     private val peers = mutableMapOf<PeerId, PeerState>()
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
 
-    /** How often [worksAgain] fired; guarded by [lock]. */
-    private var proofs = 0L
+    /** How often [forgetFailures] ran, so an open can tell whether it began before; guarded by [lock]. */
+    private var timesForgotten = 0L
 
     @Volatile
     private var isReady = false
@@ -150,14 +150,11 @@ internal class LinkKeeper(
             launch {
                 ready.distinctUntilChanged().collect { nowReady ->
                     isReady = nowReady
-                    if (nowReady) nudgeAll(resetBackoff = true)
+                    if (nowReady) forgetFailures()
                 }
             }
             launch {
-                worksAgain.collect {
-                    lock.withLock { proofs++ }
-                    nudgeAll(resetBackoff = true)
-                }
+                worksAgain.collect { forgetFailures() }
             }
             launch {
                 // A link that was stable is re-opened promptly; one that flapped backs off.
@@ -200,20 +197,25 @@ internal class LinkKeeper(
     }
 
     /**
-     * Re-evaluates [peer] now. Any component that needed a link it did not have knocks here —
+     * Opens what is due now. Any component that needed a link it did not have knocks here —
      * a due outbox entry, a candidate ask with no candidate connected, a send or typing tick
-     * that wants the fast path — and passes the default: the only evidence is that the link was
-     * missing, so their backoff schedule stays. [resetBackoff] only on fresh evidence the peer
-     * is reachable (see [org.yapyap.routing.presence.PresenceService.announceOnline]).
+     * that wants the fast path. The only evidence is that the link was missing, so the backoff
+     * schedule stays; on fresh evidence that peers are reachable, see [forgetFailures].
      */
-    suspend fun nudge(peer: PeerId, resetBackoff: Boolean = false) {
-        if (resetBackoff) lock.withLock { peers[peer]?.clearBackoff() }
+    fun nudge() {
         wakeups.trySend(Unit)
     }
 
-    suspend fun nudgeAll(resetBackoff: Boolean) {
-        if (resetBackoff) lock.withLock { peers.values.forEach { it.clearBackoff() } }
-        wakeups.trySend(Unit)
+    /**
+     * What failed before now says nothing any more (the network is back, the user came online): every peer is tried
+     * again at once, and an open already under way gets no backoff if it fails.
+     */
+    suspend fun forgetFailures() {
+        lock.withLock {
+            timesForgotten++
+            peers.values.forEach { it.clearBackoff() }
+        }
+        nudge()
     }
 
     /**
@@ -319,7 +321,7 @@ internal class LinkKeeper(
             }
             return
         }
-        val proofsBefore = lock.withLock { proofs }
+        val forgottenBefore = lock.withLock { timesForgotten }
         var outcome: SessionStatus? = null
         val connected = try {
             coroutineScope {
@@ -358,7 +360,7 @@ internal class LinkKeeper(
             val delay = lock.withLock {
                 val state = peers[peer] ?: return@withLock null
                 state.opening = false
-                if (proofs != proofsBefore) {
+                if (timesForgotten != forgottenBefore) {
                     state.clearBackoff()
                     return@withLock Duration.ZERO
                 }

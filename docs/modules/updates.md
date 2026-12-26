@@ -326,7 +326,8 @@ follow from the invariants.
 
 ### 4.5 macOS and Android
 
-- **macOS:** Intel only for now (GitHub's arm64 runners are rarely available, 2026-12-22); a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install.
+- **macOS:** Intel only for now (GitHub's arm64 runners are rarely available, 2026-12-22); a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install,
+  and one Keychain prompt (guide §7).
   Replacing the app bundle in place (a download made by our own client may not be quarantined) can be tried later.
 - **Android:** a notification linking to the release. Off in an F-Droid build, which updates the app itself and flags
   apps that check on their own.

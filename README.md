@@ -33,7 +33,8 @@ Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
   macOS builds are ad-hoc signed but not notarized yet: after copying YapYap to Applications, the first launch needs
   approval in **System Settings → Privacy & Security → Open Anyway** (or
   `xattr -dr com.apple.quarantine /Applications/YapYap.app`); later launches are normal. Because the signature is
-  ad-hoc, macOS may ask again to allow YapYap to use your Keychain after installing a new version. Screen-share sound
+  ad-hoc, macOS asks once for your password to let YapYap use your Keychain after installing a new version: pick
+  **Always Allow**. Screen-share sound
   is not captured on macOS (the share goes out silent and that setting is hidden).
   On Fedora, add the repository once and Discover or `dnf upgrade` keeps YapYap current:
 

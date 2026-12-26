@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -40,6 +39,7 @@ import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogFrame
 import org.yapyap.gui.components.YapFormDialog
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -122,9 +122,9 @@ fun AddMembersDialog(
                     val expanded = expandedFor == account.accountId
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(YapRadius.sm))
-                            .background(colors.modSubtle)
-                            .clickable { expandedFor = if (expanded) null else account.accountId }
+                            .yapClickable(resting = colors.modSubtle) {
+                                expandedFor = if (expanded) null else account.accountId
+                            }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -154,7 +154,7 @@ fun AddMembersDialog(
                     listOf(RoomMemberRole.MEMBER, RoomMemberRole.ADMIN).forEach { option ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable {
+                                .yapClickable {
                                     selected = selected + (account.accountId to option)
                                     expandedFor = null
                                 }

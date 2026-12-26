@@ -52,7 +52,7 @@ internal interface TorTransport : SessionTransport<TorEndpoint> {
     /**
      * Sends over the first usable of: the stream [via] (a reply on the stream a packet
      * arrived on), a session to [target], a stream dialed now (joining a dial already under
-     * way). [budget] caps how long that dial may keep retrying (null: the session dial
+     * way), or a stream of [target]'s own adopted while that dial runs. [budget] caps how long that dial may keep retrying (null: the session dial
      * budget). Throws the dial's failure when no stream comes up.
      */
     suspend fun send(

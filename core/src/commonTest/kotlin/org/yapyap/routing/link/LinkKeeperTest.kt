@@ -184,14 +184,14 @@ class LinkKeeperTest {
     }
 
     @Test
-    fun nudgeWithReset_skipsTheBackoff() = runTest {
+    fun forgetFailures_skipsTheBackoff() = runTest {
         val h = harness(listOf(bob), reachable = emptySet())
         advanceTimeBy(2.seconds)
         runCurrent()
         assertEquals(1, h.sessions.opens.size)
 
         h.sessions.reachable += bob
-        h.keeper.nudge(bob, resetBackoff = true)
+        h.keeper.forgetFailures()
         runCurrent()
         assertEquals(2, h.sessions.opens.size, "fresh evidence the peer is up: try now")
         advanceTimeBy(2.seconds)
@@ -215,7 +215,7 @@ class LinkKeeperTest {
         advanceTimeBy(2.seconds)
         runCurrent()
         h.targets += carol
-        h.keeper.nudgeAll(resetBackoff = false)
+        h.keeper.nudge()
         runCurrent()
         assertTrue(carol in h.sessions.opens)
     }
@@ -261,7 +261,7 @@ class LinkKeeperTest {
         runCurrent()
         // The link comes back on its own (peer dialed us) while the penalty is pending.
         h.sessions.set(alice, SessionPhase.CONNECTED)
-        h.keeper.nudgeAll(resetBackoff = false)
+        h.keeper.nudge()
         runCurrent()
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
@@ -301,11 +301,7 @@ class LinkKeeperTest {
 
     @Test
     fun openThatBeganBeforeItWorkedAgain_failsWithoutABackoff() = runTest {
-        val h = harness(listOf(bob), reachable = emptySet())
-        h.sessions.openTime = 5.seconds
-        h.keeper.nudge(bob, resetBackoff = true)
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        val h = harnessWithOpenUnderWay()
         val before = h.sessions.opens.size
 
         h.worksAgain.value++
@@ -314,5 +310,32 @@ class LinkKeeperTest {
         runCurrent()
 
         assertEquals(before + 1, h.sessions.opens.size, "it began while nothing could work")
+    }
+
+    @Test
+    fun openUnderWayWhenItBecomesReady_failsWithoutABackoff() = runTest {
+        val h = harnessWithOpenUnderWay()
+        val before = h.sessions.opens.size
+
+        h.ready.value = false
+        runCurrent()
+        h.ready.value = true
+        runCurrent()
+        h.sessions.reachable += bob
+        h.sessions.set(bob, SessionPhase.FAILED)
+        runCurrent()
+
+        assertEquals(before + 1, h.sessions.opens.size, "it began before the network was back")
+    }
+
+    /** An open to [bob] has been going on for a second and takes four more. */
+    private fun TestScope.harnessWithOpenUnderWay(): Harness {
+        val h = harness(listOf(bob), reachable = emptySet(), ready = false)
+        h.sessions.openTime = 5.seconds
+        h.ready.value = true
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(1, h.sessions.inFlight)
+        return h
     }
 }

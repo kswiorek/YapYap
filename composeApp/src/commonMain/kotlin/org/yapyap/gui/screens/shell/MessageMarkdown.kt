@@ -2,18 +2,19 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -47,8 +48,6 @@ import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
 import com.mikepenz.markdown.compose.Markdown
 import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.components.markdownComponents
-import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
-import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.model.DefaultMarkdownColors
 import com.mikepenz.markdown.model.DefaultMarkdownTypography
 import com.mikepenz.markdown.model.markdownAnnotator
@@ -71,6 +70,7 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.onSecondaryPress
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.markdown.DiscordSpanStyles
+import org.yapyap.gui.markdown.SpoilerRun
 import org.yapyap.gui.markdown.TokenRun
 import org.yapyap.gui.markdown.withDiscordSpans
 import org.yapyap.gui.markdown.withSearchHighlight
@@ -124,16 +124,16 @@ fun MessageMarkdown(
     val colors = yapColors
     val prefs by LocalUiPreferences.current.prefs.collectAsState()
     val transformed = remember(raw) { DiscordMarkdownTransformer.transform(raw) }
-    var spoilersRevealed by remember(raw) { mutableStateOf(false) }
+    var revealed by remember(raw) { mutableStateOf(emptySet<Int>()) }
     val currentOnRoomRef by rememberUpdatedState(onRoomRef)
     val unknownName = stringResource(Res.string.mention_unknown_name)
     val unknownRoom = stringResource(Res.string.mention_unknown_room)
     val timestamps = rememberTimestampFormatter(prefs.chat.timestamps24h)
-    val spans = remember(names, roomNames, spoilersRevealed, colors, unknownName, unknownRoom, timestamps) {
+    val spans = remember(names, roomNames, revealed, colors, unknownName, unknownRoom, timestamps) {
         discordSpanStyles(
-            colors, names, roomNames, unknownName, unknownRoom, timestamps, spoilersRevealed,
+            colors, names, roomNames, unknownName, unknownRoom, timestamps, revealed,
             onRoomRef = { currentOnRoomRef(it) },
-            onReveal = { spoilersRevealed = true },
+            onReveal = { revealed = revealed + it },
         )
     }
     val type = yapType
@@ -174,8 +174,7 @@ private val messageComponents = markdownComponents(
     horizontalRule = { SourceText(it) },
     table = { SourceText(it) },
     image = { SourceText(it) },
-    codeFence = { MarkdownCodeFence(it.content, it.node, block = { code, language, _ -> CodeBlock(code, language) }) },
-    codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, language, _ -> CodeBlock(code, language) }) },
+    codeFence = { CodeFence(it) },
 )
 
 /** One block's inline content, built by the library and finished with the Discord spans. */
@@ -274,28 +273,67 @@ private fun linkAt(text: AnnotatedString, layout: TextLayoutResult, x: Float, y:
     return text.getLinkAnnotations(offset, offset + 1).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Url)?.url }
 }
 
-/** A code block: monospace on the code background, scrolling sideways, its language and a copy button. */
+/** A fence's code, read line by line: in a quote the source between two lines holds the quote's marks. */
 @Composable
-private fun CodeBlock(code: String, language: String?) {
+private fun CodeFence(model: MarkdownComponentModel) {
+    val parts = model.node.children.dropWhile { it.type != MarkdownTokenTypes.EOL }.drop(1)
+    val code = parts.joinToString("") {
+        when (it.type) {
+            MarkdownTokenTypes.CODE_FENCE_CONTENT -> it.getTextInNode(model.content)
+            MarkdownTokenTypes.EOL -> "\n"
+            else -> ""
+        }
+    }.removeSuffix("\n")
+    val info = model.node.findChildOfType(MarkdownTokenTypes.FENCE_LANG)?.getTextInNode(model.content)?.toString()
+    val (language, spoiler) = DiscordMarkdownTransformer.fenceInfo(info)
+    CodeBlock(code, language, spoiler?.let(LocalDiscordSpans.current.spoiler))
+}
+
+/**
+ * A code block: monospace on the code background, its lines wrapped, with its language and a copy button. In a hidden
+ * [spoiler] it is one covered area that a click reveals.
+ */
+@Composable
+private fun CodeBlock(code: String, language: String?, spoiler: SpoilerRun?) {
     val colors = yapColors
     val shape = RoundedCornerShape(6.dp)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val hidden = spoiler?.reveal as? LinkAnnotation.Clickable
+    val touch = touchInput()
     Box(
         Modifier.fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(shape)
-            .background(colors.codeBg)
-            .border(1.dp, colors.borderNormal, shape)
-            .hoverable(hover),
+            .background(if (hidden == null) colors.codeBg else colors.spoilerBg)
+            .border(1.dp, colors.codeBorder, shape)
+            .hoverable(hover)
+            .then(
+                if (hidden == null) {
+                    Modifier
+                } else {
+                    Modifier.clickable { hidden.linkInteractionListener?.onClick(hidden) }
+                },
+            ),
     ) {
-        BasicText(
-            code,
-            style = yapType.bodySm.copy(color = colors.textDefault, fontFamily = FontFamily.Monospace),
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
-        )
-        // Touch has no hover to reveal the copy button: it always shows there.
-        if (hovered || touchInput()) {
+        // Touch has no hover to reveal the copy button: it always shows there, beside the code.
+        Column(Modifier.padding(start = 12.dp, end = if (touch) 40.dp else 12.dp, top = 8.dp, bottom = 8.dp)) {
+            val ink = if (hidden == null) colors.textDefault else Color.Transparent
+            if (!language.isNullOrBlank()) {
+                DisableSelection {
+                    BasicText(
+                        language,
+                        style = yapType.bodyXs.copy(color = if (hidden == null) colors.textMuted else ink),
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+            }
+            val text = @Composable {
+                BasicText(code, style = yapType.bodySm.copy(color = ink, fontFamily = FontFamily.Monospace))
+            }
+            if (hidden == null) text() else DisableSelection { text() }
+        }
+        if (hidden == null && (hovered || touch)) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp)
                     .clip(RoundedCornerShape(4.dp)).background(colors.bgSurfaceHigh),
@@ -308,12 +346,6 @@ private fun CodeBlock(code: String, language: String?) {
                     tint = colors.iconHover,
                 )
             }
-        } else if (!language.isNullOrBlank()) {
-            BasicText(
-                language,
-                style = yapType.bodyXs.copy(color = colors.textMuted),
-                modifier = Modifier.align(Alignment.TopEnd).padding(horizontal = 8.dp, vertical = 6.dp),
-            )
         }
     }
 }
@@ -337,7 +369,8 @@ private fun messageTypography(colors: YapColors, type: YapType): DefaultMarkdown
         text = body,
         code = type.bodySm.copy(color = colors.textDefault, fontFamily = FontFamily.Monospace),
         inlineCode = body.copy(fontFamily = FontFamily.Monospace),
-        quote = body,
+        // Only the bar beside a quote takes this colour; its text is a paragraph.
+        quote = body.copy(color = colors.borderStrong),
         paragraph = body,
         ordered = body,
         bullet = body,
@@ -355,19 +388,23 @@ private fun discordSpanStyles(
     unknownName: String,
     unknownRoom: String,
     timestamps: (seconds: Long, style: Char) -> String,
-    spoilersRevealed: Boolean,
+    revealed: Set<Int>,
     onRoomRef: (RoomId) -> Unit,
-    onReveal: () -> Unit,
+    onReveal: (Int) -> Unit,
 ): DiscordSpanStyles {
     val pill = SpanStyle(color = colors.mentionFg, background = colors.mentionBg, fontWeight = FontWeight.Medium)
     return DiscordSpanStyles(
         underline = SpanStyle(textDecoration = TextDecoration.Underline),
-        spoiler = if (spoilersRevealed) {
-            SpanStyle(background = colors.bgSurfaceHigh)
-        } else {
-            SpanStyle(color = Color.Transparent, background = colors.spoilerBg)
+        spoiler = { number ->
+            if (number in revealed) {
+                SpoilerRun(SpanStyle(background = colors.bgSurfaceHigh), reveal = null)
+            } else {
+                SpoilerRun(
+                    SpanStyle(color = Color.Transparent, background = colors.spoilerBg),
+                    LinkAnnotation.Clickable("spoiler") { onReveal(number) },
+                )
+            }
         },
-        spoilerLink = if (spoilersRevealed) null else LinkAnnotation.Clickable("spoiler") { onReveal() },
         token = { payload ->
             when {
                 payload == DiscordMarkdownTransformer.TOKEN_EVERYONE -> TokenRun("@everyone", pill)

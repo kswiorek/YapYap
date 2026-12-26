@@ -54,7 +54,7 @@ internal data class RouterConfig(
     /** How often our microphone's level is read while the loudness gate needs it: 20× a second. */
     val callInputLevelInterval: Duration = 50.milliseconds,
     /**
-     * After Tor's cached "not found" for an online peer was dropped, retry that
+     * After Tor's cached lookup of an online peer was dropped, retry that
      * peer's outbox this soon instead of after the normal backoff.
      */
     val onionRefreshRetryDelay: Duration = 10.seconds,

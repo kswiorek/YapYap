@@ -130,3 +130,24 @@ Evidence:
 val openSheet = LocalOpenSheet.current
 openSheet { dismiss -> YapActionList(items, dismiss) { SheetHeader() } }
 ```
+
+### Highlights go through yapClickable
+
+A clickable row, link or small button that lights up uses `Modifier.yapClickable` (`gui/components/YapClickable.kt`): it
+clips, paints the hover, pressed and selected colours and takes the click, so a highlight never has square corners. Rows
+use its default shape, text links and small buttons `YapLinkShape`; `resting` is the colour of a button that has one
+without the pointer. Don't pair a bare `clickable` with an unclipped element: its default indication paints a square.
+
+A highlight it can't draw (a menu row on the accent, an image under a click, a message row whose toolbar draws a shadow
+outside a clip) still has `YapRadius` corners: a `clip` before the `background` and `clickable`, or the shape passed to
+`background`. Strips that run from edge to edge of a pane (a banner) stay square.
+
+Sources: owner decision (2026-12-25), code · confidence 95.
+Evidence:
+
+- `NavItem`, `YapRadioRow`, `SpacePane`, `ReplyPreview`, `ScreenPicker` and `EmojiPicker` use it; `MessageRow` and
+  `YapContextMenu` round their own.
+
+```kotlin
+Row(Modifier.fillMaxWidth().yapClickable(selected = open) { onOpen() }.padding(8.dp)) { … }
+```

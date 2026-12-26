@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.YapLinkShape
+import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
@@ -117,7 +118,8 @@ internal fun ReplyPreview(
                     LocalReferenceNames.current
                 ).ifEmpty { stringResource(Res.string.reply_attachment_only) }
                 Row(
-                    Modifier.weight(1f).clickable(enabled = onJump != null) { onJump?.invoke(quote.item) },
+                    Modifier.weight(1f)
+                        .yapClickable(YapLinkShape, enabled = onJump != null) { onJump?.invoke(quote.item) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     YapAvatar(quote.item.accountId, author, size = 16.dp)

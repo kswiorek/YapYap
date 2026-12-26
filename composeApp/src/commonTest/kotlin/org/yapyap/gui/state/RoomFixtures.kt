@@ -71,7 +71,7 @@ object RoomFixtures {
             muted = false,
             hidden = false,
             unread = false,
-            mentionDot = false,
+            mentions = 0,
             title = details.name,
             placement = placement,
         )
