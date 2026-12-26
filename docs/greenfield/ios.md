@@ -11,7 +11,7 @@ a system that does not let it keep running in the background.
 v1 is an iPhone that joins a network (by QR too), exchanges messages with the other devices over Tor and WebRTC, and
 sends, receives, opens and saves files. It notifies locally while its node runs.
 
-Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, animated GIFs, an App Store release, installable builds from CI.
+Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, an App Store release, installable builds from CI.
 
 ## Decisions
 
@@ -96,6 +96,8 @@ A box is ticked when its result was seen, not when its code was written.
 - [ ] Joining a network by QR
 - [ ] Messages both ways over Tor, and over WebRTC
 - [ ] A file both ways, opened and saved
+- [x] A GIF link plays in the message
+- [ ] An attached GIF plays in the message
 - [ ] Off screen and back, twice: Tor starts again
 - [ ] Wi-Fi to cellular and back
 - [x] The app closed and opened again
