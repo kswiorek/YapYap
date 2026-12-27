@@ -30,6 +30,10 @@
     <string name="settings_message_text_always">Always</string>
     <string name="settings_message_text_unlocked">Not on the lock screen</string>
     <string name="settings_message_text_never">Never</string>
+    <string name="settings_notif_blocked">Android blocks YapYap's notifications</string>
+    <string name="settings_notif_blocked_desc">You won't be told of new messages or calls until you allow them</string>
+    <string name="settings_notif_blocked_open">Open settings</string>
+    <string name="settings_notif_blocked_failed">This phone opened no notification settings</string>
     <string name="settings_notify_focused">Notify while focused</string>
     <string name="settings_notify_focused_desc">Alert even when the window is in front</string>
     <string name="settings_keys_switcher">Ctrl/Cmd+K</string>

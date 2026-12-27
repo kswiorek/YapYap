@@ -106,6 +106,9 @@ raises a new one, since a desktop shows no popup for a replaced one. Linux gets 
 (`org.freedesktop.Notifications`), Windows and macOS as a tray balloon. macOS shows them only
 once the user allows them; the tray icon is added at the start, so that it asks then and not with the first message.
 
+On Android the pane starts with a notice while the system blocks the app's notifications (`BlockedNotificationsRow`), and a
+button that opens Android's screen for them: Android stops showing its permission dialog after two refusals.
+
 The desktop rows show where the session has an `InputMonitor`, the phone rows where `Capabilities.pushNotifications` is
 set. What they do is in [`../mobile/push-notifications.md`](../mobile/push-notifications.md) §3.3 and §5. *Not on the lock
 screen* replaces the text of a message that comes while the phone is locked or its screen is off; one shown before the lock keeps its text
