@@ -14,25 +14,20 @@ import org.yapyap.protocol.envelopes.BootstrapPayload
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
-import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.BootstrapPacketEvent
-import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.NodeActivity
-import org.yapyap.routing.router.OwnDevices
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.Presence
-import org.yapyap.routing.router.Push
 import org.yapyap.routing.router.RelayStatus
-import org.yapyap.routing.router.Router
 import org.yapyap.routing.router.TypingIndicatorEvent
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -91,19 +86,4 @@ internal open class NoopPresence : Presence {
     override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()
     override fun localTorEndpoint(): TorEndpoint = TorEndpoint("local.onion", 80)
     override suspend fun announceOnline() = Unit
-}
-
-/** [Router] built from no-op services; pass the ones a test observes or drives. */
-internal open class NoopRouter(
-    override val messages: MessageCarrier = NoopMessageCarrier(),
-    override val bootstrap: BootstrapCarrier = NoopBootstrapCarrier(),
-    override val presence: Presence = NoopPresence(),
-    override val files: FileCarrier = NoopFileCarrier(),
-    override val calls: CallCarrier = NoopCallCarrier(),
-    override val push: Push = FakePush(),
-    override val ownDevices: OwnDevices = FakeOwnDevices(),
-) : Router {
-    override suspend fun start() = Unit
-    override suspend fun stop() = Unit
-    override fun isRunning(): Boolean = true
 }

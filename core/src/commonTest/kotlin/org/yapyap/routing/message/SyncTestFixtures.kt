@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,28 +35,20 @@ import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.SyncPeerPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
-import org.yapyap.routing.router.AccountPushReport
-import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.MessageAck
-import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
-import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.RecordingPushWakes
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 /** [InboundMessagePipeline] whose [ingestResults] can be driven manually. */
 internal class FakeInboundMessagePipeline : InboundMessagePipeline {
@@ -172,44 +163,6 @@ internal class RecordingSyncPayloadProvider(
         return messages
     }
 }
-
-/** Router stand-in for orchestrator-side sync tests: records what the coordinator asks of it. */
-internal class RecordingSyncRouter {
-    val started = mutableListOf<Pair<SyncId, Instant>>()
-    val reopened = mutableListOf<Pair<SyncId, AccountId>>()
-    val sent = mutableListOf<Pair<AccountId, DagPayload>>()
-    val ended = mutableListOf<SyncId>()
-
-    val messages: MessageCarrier = object : NoopMessageCarrier() {
-        override val incomingMessages: Flow<DagPayload> = MutableSharedFlow()
-        override val deliveries: Flow<MessageAck> = emptyFlow()
-        override val typingIndicators: Flow<TypingIndicatorEvent> = MutableSharedFlow()
-        override val frontiers: Flow<PingFrontiers> = emptyFlow()
-
-        override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) {
-            started += syncId to firstAttemptAt
-        }
-
-        override suspend fun endSync(syncId: SyncId) {
-            ended += syncId
-        }
-
-        override suspend fun reopenSync(syncId: SyncId, account: AccountId) {
-            reopened += syncId to account
-        }
-
-        override suspend fun sendMessage(
-            target: AccountId,
-            payload: DagPayload,
-            audience: Audience,
-            wakePhones: Boolean,
-        ): AccountPushReport {
-            sent += target to payload
-            return super.sendMessage(target, payload, audience, wakePhones)
-        }
-    }
-}
-
 
 /** [SyncPeerPolicy] that always returns a fixed device (or null when not set). */
 internal class FixedSyncPeerPolicy(

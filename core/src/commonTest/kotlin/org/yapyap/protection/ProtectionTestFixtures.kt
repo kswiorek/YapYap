@@ -1,7 +1,5 @@
 package org.yapyap.protection
 
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
@@ -16,8 +14,6 @@ import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.crypto.e2ee.CryptoPeers
-import org.yapyap.crypto.keys.EncryptionKeyPair
-import org.yapyap.crypto.keys.SigningKeyPair
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protection.envelope.FileProtection
 import org.yapyap.protection.envelope.MessageProtection
@@ -27,7 +23,6 @@ import org.yapyap.protection.envelope.RatchetSealer
 import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
 import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
@@ -36,15 +31,12 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileManifest
-import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
-import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
-import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.uuid.Uuid
 
@@ -109,30 +101,6 @@ internal fun sampleFileSeal(key: SealKey): FileSeal =
         ),
         key = key,
     )
-
-/**
- * Local signing key plus two distinct [PeerId]s for source/target roles.
- */
-internal suspend fun samplePeerTriplet(crypto: DefaultCryptoProvider): Triple<SigningKeyPair, PeerId, PeerId> {
-    val localSigning = crypto.generateSigningKeyPair()
-    val sourcePeer = crypto.peerIdFromPublicKey(localSigning.publicKey)
-    val remoteSigning = crypto.generateSigningKeyPair()
-    val targetPeer = crypto.peerIdFromPublicKey(remoteSigning.publicKey)
-    return Triple(localSigning, sourcePeer, targetPeer)
-}
-
-internal suspend fun deviceRecordFor(
-    crypto: DefaultCryptoProvider,
-    signingKeys: SigningKeyPair,
-    encryptionKeys: EncryptionKeyPair,
-): DeviceIdentity {
-    val peerId = crypto.peerIdFromPublicKey(signingKeys.publicKey)
-    return DeviceIdentity(
-        deviceId = peerId,
-        signingKey = signingKeys.publicKey,
-        encryptionKey = encryptionKeys.publicKey,
-    )
-}
 
 /** One ratchet sealer per direction over real crypto sessions between two fresh test peers. */
 internal data class RatchetPair(
@@ -239,65 +207,4 @@ internal suspend fun sampleFileProtectionPair(peers: CryptoPeers): FileProtectio
         sourcePeer = ratchets.sourcePeer,
         targetPeer = ratchets.targetPeer,
     )
-}
-
-/**
- * No crypto — content passes through in the clear, for routing-adjacent contract tests only.
- * Chunk "ciphertext" is the plaintext plus [FileProtection.CHUNK_OVERHEAD_BYTES] of padding,
- * so every size a relay or receiver checks matches the real protection's.
- */
-internal class PassthroughFileProtection : FileProtection {
-    override suspend fun seal(seal: FileSeal, target: PeerId): ByteArray = seal.encode()
-
-    override suspend fun openSeal(content: ByteArray, origin: PeerId): FileSeal = FileSeal.decode(content)
-
-    override suspend fun encryptChunk(
-        sealId: ContentId,
-        key: SealKey,
-        offset: Long,
-        plaintext: ByteArray,
-    ): ByteArray = plaintext + ByteArray(FileProtection.CHUNK_OVERHEAD_BYTES)
-
-    override suspend fun decryptChunk(
-        sealId: ContentId,
-        key: SealKey,
-        offset: Long,
-        ciphertext: ByteArray,
-    ): ByteArray =
-        ciphertext.copyOfRange(0, ciphertext.size - FileProtection.CHUNK_OVERHEAD_BYTES)
-
-    override suspend fun sealRequest(request: FileRequest, target: PeerId): ByteArray = request.encode()
-
-    override suspend fun openRequest(content: ByteArray, source: PeerId): FileRequest =
-        FileRequest.decode(content)
-
-    override fun generateSealKey(): SealKey = SealKey(ByteArray(32))
-}
-
-/** No crypto — the payload rides in the clear, for routing-adjacent contract tests only. */
-internal class PassthroughMessageProtection : MessageProtection {
-    override val sessionRestarts: Flow<PeerId> = emptyFlow()
-
-    override suspend fun seal(
-        payload: org.yapyap.protocol.envelopes.MessagePayload,
-        finalTarget: PeerId,
-    ): ByteArray = payload.encode()
-
-    override suspend fun open(
-        content: ByteArray,
-        origin: PeerId,
-    ): org.yapyap.protocol.envelopes.MessagePayload =
-        org.yapyap.protocol.envelopes.MessagePayload.decode(content)
-}
-
-/** No crypto — the signal payload rides in the clear, for routing-adjacent contract tests only. */
-internal class PassthroughSignalProtection : WebRtcSignalProtection {
-    override suspend fun seal(signal: WebRtcSignal): ByteArray = signal.payload
-
-    override suspend fun open(
-        content: ByteArray,
-        header: SignalHeader,
-        source: PeerId,
-        target: PeerId,
-    ): WebRtcSignal = header.signal(source, target, payload = content)
 }

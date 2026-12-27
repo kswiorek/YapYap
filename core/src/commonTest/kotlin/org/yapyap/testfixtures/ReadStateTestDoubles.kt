@@ -17,8 +17,6 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.PendingSyncRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.sync.SyncCoordinator
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
@@ -94,7 +92,7 @@ internal fun readTracker(
 internal fun quietReadTracker(): ReadTracker = readTracker(
     messages = FakeMessageRepository(),
     rooms = FakeRoomRepository(),
-    localIdentity = FakeIdentityResolver(AccountId("quiet-account"), PeerId("quiet-device")),
+    localIdentity = FakeIdentities(),
     pipeline = FakeInboundMessagePipeline(),
     dagEngine = FakeDagEngine(),
 )

@@ -102,11 +102,6 @@ internal suspend fun seedPeerDevice(
     )
 }
 
-internal suspend fun seedLocalAndRemoteDevices(database: YapYapDatabase) {
-    seedLocalAccountAndDevice(database, FixtureAccountId, FixtureDevicePeerId)
-    seedPeerDevice(database, FixtureAccountId, FixtureRemotePeerId, FixtureTorEndpoint)
-}
-
 /** READ | WRITE | REACT: what an ACTIVE member holds under the standalone default settings. */
 internal const val StandardAccessMask: Int = 1 or 2 or 4
 

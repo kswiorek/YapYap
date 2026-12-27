@@ -1,5 +1,11 @@
 package org.yapyap.orchestrator.push
 
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Instant
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -8,45 +14,33 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.NotifyMyPhone
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
-import org.yapyap.testfixtures.FakeIdentityResolver
-import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakePush
-import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.NoopGlobalEventProjector
 import org.yapyap.testfixtures.RecordingReadStateCarrier
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.readTracker
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 /** When a desktop gets the user's phones woken (docs/modules/mobile/push-notifications.md §5.3, walkthroughs 3–5 and 9). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PhoneHandoverTest {
-    private val me = AccountId("me")
+    private val world = ChatWorld()
+    private val room = world.room
     private val alice = AccountId("alice")
-    private val room = RoomId(Uuid.random())
-    private val rooms = FakeRoomRepository(mapOf(room to listOf(me, alice)))
-    private val messages = FakeMessageRepository().also { it.roomRepository = rooms }
     private val pipeline = FakeInboundMessagePipeline()
     private val carrier = RecordingReadStateCarrier()
     private val ownDevices = FakeOwnDevices()
     private val push = FakePush()
     private val config = MutableStateFlow(OrchestratorConfig(unreadRecountDelay = Duration.ZERO))
     private val tracker = readTracker(
-        messages, rooms, FakeIdentityResolver(me, PeerId("my-desktop")),
+        world.messages, world.rooms, FakeIdentities(PeerId("my-desktop"), world.me),
         pipeline = pipeline,
         dagEngine = FakeDagEngine(),
         globalEvents = object : NoopGlobalEventProjector() {
@@ -56,10 +50,14 @@ class PhoneHandoverTest {
         config = config.value,
     )
     private val handover = PhoneHandover(ownDevices, push, tracker, config)
-    private var lastSecond = 100L
+
+    @AfterTest
+    fun closeDb() = world.close()
 
     /** A desktop whose user is [active]; null says nothing, as on a phone. */
-    private fun TestScope.start(active: Boolean? = true) {
+    private suspend fun TestScope.start(active: Boolean? = true) {
+        world.join()
+        world.join(alice)
         tracker.start(backgroundScope)
         handover.start(backgroundScope)
         active?.let(handover::setActive)
@@ -68,18 +66,7 @@ class PhoneHandoverTest {
 
     /** A message arrives and the notifier finds it worth an alert. */
     private suspend fun TestScope.arrive(): MessageId {
-        val payload = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = room,
-            senderAccountId = alice,
-            prevIds = emptyList(),
-            createdAt = epochSeconds(lastSecond++),
-            text = "hello",
-            threadRoot = null,
-            authorDeviceId = PeerId("author"),
-            authorSignature = byteArrayOf(1),
-        )
-        messages.insert(payload, isOrphaned = false, ancestryComplete = true, VerificationState.VERIFIED)
+        val payload = world.store(world.text(alice))
         pipeline.emit(IngestResult.Inserted(payload))
         runCurrent()
         handover.onAlertable(room, listOf(payload.messageId))
