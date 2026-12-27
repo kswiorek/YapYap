@@ -60,12 +60,13 @@ class DesktopUpdaterTest {
         val launcher = dir.resolve("My App")
         launcher.writeText("#!/bin/sh\nprintf '%s|' \"\$@\" > '$result'\n")
         launcher.toFile().setExecutable(true)
-        val old = ProcessBuilder("sleep", "1").start()
+        val old = ProcessBuilder("cat").start() // runs until its input is closed
 
         val started = ProcessBuilder(
             DesktopUpdater.restartCommand(old.pid(), launcher, listOf("--data-dir", "/tmp/a b")),
         ).start()
         assertFalse(started.waitFor(500, TimeUnit.MILLISECONDS))
+        old.outputStream.close()
 
         assertTrue(started.waitFor(10, TimeUnit.SECONDS))
         assertEquals("--data-dir|/tmp/a b|", result.readText())

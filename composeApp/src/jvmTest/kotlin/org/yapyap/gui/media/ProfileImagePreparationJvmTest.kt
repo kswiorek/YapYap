@@ -52,16 +52,13 @@ class ProfileImagePreparationJvmTest {
 
     @Test
     fun resizeProfileImage_notAnImage_isNullOrThrows() {
-        val result = runCatching { resizeProfileImage(byteArrayOf(1, 2, 3), ProfileImageKind.Avatar) }
-
-        assertNull(result.getOrNull())
-    }
-
-    @Test
-    fun resizeProfileImage_textFile_isNullOrThrows() {
-        val text = "hello, this is not a picture\n".repeat(50).encodeToByteArray()
-
-        assertNull(runCatching { resizeProfileImage(text, ProfileImageKind.Avatar) }.getOrNull())
+        val inputs = mapOf(
+            "three bytes" to byteArrayOf(1, 2, 3),
+            "a text file" to "hello, this is not a picture\n".repeat(50).encodeToByteArray(),
+        )
+        for ((name, bytes) in inputs) {
+            assertNull(runCatching { resizeProfileImage(bytes, ProfileImageKind.Avatar) }.getOrNull(), name)
+        }
     }
 
     @Test

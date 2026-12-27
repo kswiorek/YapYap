@@ -1,30 +1,21 @@
 package org.yapyap.gui.session
 
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
-import org.yapyap.orchestrator.NodeMode
-import org.yapyap.wiring.OrchestratorFactory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.files.Path
+import org.yapyap.gui.state.awaitSignal
+import org.yapyap.orchestrator.NodeMode
+import org.yapyap.wiring.OrchestratorFactory
 
 /** What the session says of its user, without a node: none is created before [YapSession.start]. */
 class YapSessionTest {
-    private class FakeInput : InputMonitor {
-        val idle = MutableStateFlow(false)
-        override val locked = MutableStateFlow(false)
-        override fun idle(after: Duration): Flow<Boolean> = idle
-    }
-
-    private val input = FakeInput()
+    private val input = FakeInputMonitor()
     private val sessions = mutableListOf<YapSession>()
 
     private fun session(monitor: InputMonitor?): YapSession {
@@ -47,12 +38,11 @@ class YapSessionTest {
         assertTrue(session.onDesktop)
         assertTrue(session.watched.value)
         input.locked.value = true
-        withTimeout(5.seconds) { session.watched.first { !it } }
+        awaitSignal { session.watched.first { !it } }
         input.locked.value = false
-        withTimeout(5.seconds) { session.watched.first { it } }
-        input.idle.value = true
-        withTimeout(5.seconds) { session.watched.first { !it } }
-        Unit
+        awaitSignal { session.watched.first { it } }
+        input.idleFor.value = 1.hours
+        assertFalse(awaitSignal { session.watched.first { !it } })
     }
 
     @Test

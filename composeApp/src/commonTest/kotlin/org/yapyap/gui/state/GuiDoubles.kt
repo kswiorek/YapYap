@@ -178,12 +178,14 @@ class FakeOrchestratorRuntime(
     rooms: RoomService? = null,
     spaces: SpaceService? = null,
     friends: FriendService? = null,
+    activity: StateFlow<NodeActivity>? = null,
 ) : OrchestratorRuntime {
     private val givenMessaging = messaging
     private val givenIdentity = identity
     private val givenRooms = rooms
     private val givenSpaces = spaces
     private val givenFriends = friends
+    private val givenActivity = activity
 
     override val messaging: MessagingService get() = givenMessaging ?: error(UNUSED)
     override val identity: IdentityService get() = givenIdentity ?: error(UNUSED)
@@ -200,5 +202,5 @@ class FakeOrchestratorRuntime(
     override val push: PushService get() = error(UNUSED)
     override val hosting: HostingService get() = error(UNUSED)
     override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
-    override val activity: StateFlow<NodeActivity> get() = error(UNUSED)
+    override val activity: StateFlow<NodeActivity> get() = givenActivity ?: error(UNUSED)
 }

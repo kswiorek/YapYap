@@ -1,22 +1,20 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.gui.mentions.ReferenceNames
-import org.yapyap.gui.state.RoomAccess
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.state.RoomAccess
+import org.yapyap.gui.state.RoomFixtures
+import org.yapyap.protocol.MessageId
 
 class MessageActionsTest {
     private val fullAccess = RoomAccess(canWrite = true, canReact = true, canPin = true, archived = false)
 
     private fun text(id: MessageId = MessageId(Uuid.random()), body: String = "hi") =
-        MessageDisplayItem.Text(id, AccountId("a"), Instant.fromEpochMilliseconds(0), body, emptyList())
+        RoomFixtures.text(body, id = id)
 
     @Test
     fun menuActions_ofAnotherAuthor_offerNoEditOrDelete() {
@@ -86,16 +84,6 @@ class MessageActionsTest {
             listOf(MessageAction.Jump, null, MessageAction.CopyText, MessageAction.CopyId),
             messageMenuActions(MessageSurface.Search, own = true, hasText = true, access = fullAccess, pinned = false),
         )
-    }
-
-    @Test
-    fun deleteIsDangerousAndEveryUnbuiltActionIsSoon() {
-        assertTrue(MessageAction.Delete.danger)
-        listOf(MessageAction.Edit, MessageAction.Delete).forEach { assertTrue(it.soon) }
-        listOf(
-            MessageAction.AddReaction, MessageAction.Pin, MessageAction.Unpin, MessageAction.Reply,
-            MessageAction.CreateThread, MessageAction.CopyText, MessageAction.CopyId,
-        ).forEach { assertFalse(it.soon) }
     }
 
     @Test

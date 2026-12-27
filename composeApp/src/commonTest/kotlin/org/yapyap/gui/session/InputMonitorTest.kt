@@ -1,27 +1,18 @@
 package org.yapyap.gui.session
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.NotificationPrefs
 import org.yapyap.gui.screens.settings.FakePushService
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InputMonitorTest {
-    private class FakeInputMonitor : InputMonitor {
-        val idleFor = MutableStateFlow(Duration.ZERO)
-        override val locked = MutableStateFlow(false)
-        override fun idle(after: Duration): Flow<Boolean> = idleFor.map { it >= after }
-    }
-
     private val monitor = FakeInputMonitor()
     private val prefs = MutableStateFlow(NotificationPrefs())
 
