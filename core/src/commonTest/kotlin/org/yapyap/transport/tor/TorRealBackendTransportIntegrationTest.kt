@@ -1,5 +1,7 @@
 package org.yapyap.transport.tor
 
+import org.yapyap.transport.testEnvelope
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.transport.tor.backend.TOR_MAX_PAYLOAD_BYTES
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -7,16 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.logging.AppLog
-import org.yapyap.protocol.PacketType
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.testfixtures.PrintingAppLogger
-import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.backend.TorHealth
@@ -28,11 +22,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * Exercising [org.yapyap.transport.tor.backend.KmpTorBackend] and [DefaultTorTransport] against a real local Tor process.
@@ -41,6 +33,8 @@ import kotlin.uuid.Uuid
  */
 class TorRealBackendTransportIntegrationTest {
 
+    private val dirs = TempDirs()
+
     @BeforeTest
     fun installLogger() = AppLog.init(PrintingAppLogger())
 
@@ -48,8 +42,7 @@ class TorRealBackendTransportIntegrationTest {
     fun resetLogger() = AppLog.reset()
     @Test
     fun defaultTorTransport_withKmpTorBackend_sendsToSelfAndDecodesIncoming() = runBlocking {
-        val tempDir = Path(SystemTemporaryDirectory, "yapyap-tor-it-${Uuid.random()}")
-        SystemFileSystem.createDirectories(tempDir)
+        val tempDir = dirs.create("yapyap-tor-it")
         val backend = KmpTorBackend(
             torStateRootPath = tempDir,
             config = MutableStateFlow(
@@ -59,21 +52,7 @@ class TorRealBackendTransportIntegrationTest {
             ),
         )
         val transport = DefaultTorTransport(backend = backend)
-        val local = PeerId("0".repeat(64))
-        val remote = PeerId("1".repeat(64))
-        val t0 = epochSeconds(1_700_000_000L)
-        val out = BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = t0,
-            expiresAt = t0 + 1.hours,
-            source = local,
-            target = remote,
-            routingHeader = MessageHeader(origin = local, finalTarget = remote).encode(),
-            content = byteArrayOf(0x0a, 0x0b, 0x0c),
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
+        val out = testEnvelope(content = byteArrayOf(0x0a, 0x0b, 0x0c))
         try {
             val localEndpoint = transport.start()
             // Dialing an onion before its descriptor is uploaded makes Tor cache
@@ -105,14 +84,13 @@ class TorRealBackendTransportIntegrationTest {
             Unit
         } finally {
             runCatching { transport.stop() }
-            runCatching { deleteRecursively(tempDir) }
+            runCatching { dirs.deleteAll() }
         }
     }
 
     @Test
     fun defaultTorTransport_sendsMaximumSizeMessage() = runBlocking {
-        val tempDir = Path(SystemTemporaryDirectory, "yapyap-tor-it-${Uuid.random()}")
-        SystemFileSystem.createDirectories(tempDir)
+        val tempDir = dirs.create("yapyap-tor-it")
         val backend = KmpTorBackend(
             torStateRootPath = tempDir,
             config = MutableStateFlow(
@@ -122,25 +100,9 @@ class TorRealBackendTransportIntegrationTest {
             ),
         )
         val transport = DefaultTorTransport(backend = backend)
-        val local = PeerId("0".repeat(64))
-        val remote = PeerId("1".repeat(64))
-        val t0 = epochSeconds(1_700_000_000L)
-        val routingHeader = MessageHeader(origin = local, finalTarget = remote).encode()
-        val payload = ByteArray(
-            TOR_MAX_PAYLOAD_BYTES - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size
-        )
-        val out = BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = t0,
-            expiresAt = t0 + 1.hours,
-            source = local,
-            target = remote,
-            routingHeader = routingHeader,
-            content = payload,
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
+        // The largest content that still fits in a frame.
+        val overhead = testEnvelope(content = ByteArray(0)).encode().size
+        val out = testEnvelope(content = ByteArray(TOR_MAX_PAYLOAD_BYTES - overhead))
         try {
             val localEndpoint = transport.start()
             // Dialing an onion before its descriptor is uploaded makes Tor cache
@@ -168,14 +130,7 @@ class TorRealBackendTransportIntegrationTest {
             assertEquals(out.content.size, received.envelope.content.size)
         } finally {
             runCatching { transport.stop() }
-            runCatching { deleteRecursively(tempDir) }
+            runCatching { dirs.deleteAll() }
         }
-    }
-
-    private fun deleteRecursively(path: Path) {
-        if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
-            SystemFileSystem.list(path).forEach { deleteRecursively(it) }
-        }
-        SystemFileSystem.delete(path, mustExist = false)
     }
 }

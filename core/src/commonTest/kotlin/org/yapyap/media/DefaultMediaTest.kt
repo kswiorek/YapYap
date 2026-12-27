@@ -185,20 +185,6 @@ class DefaultMediaTest {
     }
 
     @Test
-    fun closeSource_knownSource_closesTrackAndLocalBecomesNull() = runTest {
-        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        val track = FakeTrack("mic")
-        val source = media.addLocal(track)
-
-        media.closeSource(source)
-
-        runCurrent()
-
-        assertTrue(track.closed)
-        assertNull(media.local(source))
-    }
-
-    @Test
     fun closeSource_unknownSource_leavesOtherTracksOpen() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("mic")
@@ -804,6 +790,16 @@ class DefaultMediaTest {
 
         assertTrue(track.closed)
         assertNull(media.local(source))
+
+        // The call service closes a source through CallMedia instead.
+        val mic = FakeTrack("mic")
+        val micSource = media.addLocal(mic)
+
+        media.closeSource(micSource)
+        runCurrent()
+
+        assertTrue(mic.closed)
+        assertNull(media.local(micSource))
     }
 
     @Test

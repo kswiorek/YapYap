@@ -47,14 +47,6 @@ class SettingsTest {
     }
 
     @Test
-    fun derive_appliesUserOverride() {
-        val field = userNumberField()
-        val newValue = defaultNumber(field) + 1
-        val runtime = derive(mapOf(field.id to ConfigValue.Number(newValue)), RuntimeConfig())
-        assertEquals(newValue, (field.read(runtime) as ConfigValue.Number).value)
-    }
-
-    @Test
     fun everyUserNumberSetting_roundTripsAndReachesTheConfig() {
         for (field in FIELDS.filterIsInstance<NumberField>().filter { it.source == FieldSource.USER }) {
             val newValue = defaultNumber(field) + 1
