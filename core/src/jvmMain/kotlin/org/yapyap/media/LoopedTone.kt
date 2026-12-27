@@ -1,37 +1,46 @@
 package org.yapyap.media
 
 import dev.onvoid.webrtc.media.audio.AudioDevice
-import dev.onvoid.webrtc.media.audio.AudioPlayer
+import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 
 /**
  * [samples], one channel at [TONE_SAMPLE_RATE], played over and over beside the call's own audio. The call's audio
- * module plays only what connections receive, so this has a player of its own.
+ * module plays only what connections receive, so this has a module of its own.
  */
 internal class LoopedTone(private val samples: ShortArray) {
-    private var player: AudioPlayer? = null
+    private var module: AudioDeviceModule? = null
 
-    // Frames handed out; the player's thread counts them, and one player runs at a time.
+    // Frames handed out; the module's thread counts them, and one module plays at a time.
     @Volatile
     private var played = 0L
 
     /** Plays on [device] from here on, going on where it was; plays nowhere when it throws. */
     fun moveTo(device: AudioDevice) {
         stop()
-        val next = AudioPlayer()
-        next.setAudioDevice(device)
-        next.setAudioSource { buffer, frames, bytesPerFrame, _, rate -> fill(buffer, frames, bytesPerFrame, rate) }
-        player = next
+        val next = AudioDeviceModule()
+        module = next
         try {
-            next.start()
+            next.setPlayoutDevice(device)
+            next.setAudioSource { buffer, frames, bytesPerFrame, _, rate -> fill(buffer, frames, bytesPerFrame, rate) }
+            next.initPlayout()
+            next.startPlayout()
         } catch (e: Exception) {
             stop()
             throw e
         }
     }
 
+    /**
+     * On Linux the module's thread may still be asking for a block after the module stopped, above all while a tone
+     * starts, and disposing frees our source under it, which crashes the app (webrtc-java's AudioPlayer does just
+     * that). Nothing tells when the thread is done, so it gets [LAST_BLOCK_MS].
+     */
     fun stop() {
-        player?.stop()
-        player = null
+        val playing = module ?: return
+        module = null
+        playing.stopPlayout()
+        Thread.sleep(LAST_BLOCK_MS)
+        playing.dispose()
     }
 
     private fun fill(buffer: ByteArray, frames: Int, bytesPerFrame: Int, rate: Int): Int {
@@ -46,5 +55,10 @@ internal class LoopedTone(private val samples: ShortArray) {
         }
         played = start + frames
         return frames
+    }
+
+    private companion object {
+        // Several of the 10 ms blocks the module plays.
+        const val LAST_BLOCK_MS = 50L
     }
 }
