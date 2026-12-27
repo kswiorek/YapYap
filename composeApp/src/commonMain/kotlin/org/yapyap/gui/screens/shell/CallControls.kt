@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -188,9 +189,10 @@ fun CallControl(
         CallControlStyle.Neutral -> Triple(colors.bgSurfaceHighest, colors.bgAccent, colors.textDefault)
         CallControlStyle.Active -> Triple(colors.textStrong, colors.textSubtle, colors.bgApp)
         CallControlStyle.Toggled -> Triple(
-            colors.danger.copy(alpha = 0.18f),
-            colors.danger.copy(alpha = 0.28f),
-            colors.danger
+            // Solid, since a button may be over a video.
+            colors.danger.copy(alpha = 0.18f).compositeOver(colors.bgRaised),
+            colors.danger.copy(alpha = 0.28f).compositeOver(colors.bgRaised),
+            colors.danger,
         )
 
         CallControlStyle.Danger -> Triple(colors.danger, colors.dangerHover, Color.White)

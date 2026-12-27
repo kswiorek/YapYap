@@ -701,10 +701,11 @@ public interface MicTest : AutoCloseable {
 3. **Id lifetimes.** A `LocalSourceId` lives from `open` until it is closed. A `RemoteStreamId` lives as long as one
    inbound track: a reconnect or a new track gives a new id in `current`, and the GUI's renderer, keyed by the id,
    re-attaches. Leaving removes it. Ids are never reused.
-4. **Cameras are watched while the call view is visible.** As in Discord, cameras show without asking: the GUI
-   calls `watch(account, CAMERA)` for every camera while its call view is on screen, split, full or over the whole
-   window, and stops when it is not, which also saves upload while the user is in the call but looking elsewhere.
-   Screens stay an explicit "Watch stream".
+4. **Cameras are watched while they show.** As in Discord, cameras show without asking: the GUI calls
+   `watch(account, CAMERA)` for every camera while its call view is on screen, split, full or over the whole window,
+   and for the one in the small window elsewhere ([`gui/12-call-screen.md`](../gui/12-call-screen.md)). It stops for
+   the rest, and for all while the app is off screen, which saves the senders' upload. Screens stay an explicit "Watch
+   stream", which closing the small window ends, together with their sound: the two are watched as one.
 5. **Speaking** is the GUI's call for others: the core reports levels, the GUI picks the threshold. Our own ring
    follows voice activity (`AudioLevels.selfSpeaking`) while the mode is voice activity, and the key while it is
    push-to-talk (its key heard anywhere on the desktop while in a call: the portal's global shortcuts on Wayland, a
@@ -746,7 +747,8 @@ public interface MicTest : AutoCloseable {
     beside or below it), the whole call view shown over the window, or a stream popped out to its own OS window with
     fullscreen ([`gui/12-call-screen.md`](../gui/12-call-screen.md)). Watching is held by
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
-    window closes when the stream ends or the call is left. Mobile has no windows and no pop-out.
+    window closes when the stream ends or the call is left. Mobile has no windows of its own and no pop-out; the small
+    window over the rest of the app is on every platform, and Android's own takes over off screen.
 11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the
     next share's default), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's,
     §9) and the upload budget. They reach `media` through `Media.setVideoSettings` and apply to the next attached track.

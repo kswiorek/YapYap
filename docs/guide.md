@@ -548,7 +548,8 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
   indicator; camera and screen share work on the desktop (with desktop sound) and on Android (without), behind the `voice`/`video`/
   `screenShare` capabilities (on). On webrtc-java 1.0.2 they also have per-user and stream volume, a stream
-  viewer (focus, whole window, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
+  viewer (focus, whole window, pop-out window; a small window over the rest of the app, on Android over other apps),
+  encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android's
   calls have no voice detector (the capability is off there);
   iOS media is not built, and its GUI shows no calls (`voice` is off).

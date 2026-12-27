@@ -3,8 +3,8 @@
 One view of a call for phones and the desktop. Everyone is a tile, the call's buttons are at the bottom, and the rest is
 in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `media.showVideo`
 ([`av/design.md`](../av/design.md) §12.4). **Not built yet:** turning a video
-([issue 54](https://github.com/kswiorek/YapYap/issues/54)) and the picture-in-picture view
-([issue 51](https://github.com/kswiorek/YapYap/issues/51)).
+([issue 54](https://github.com/kswiorek/YapYap/issues/54)) and the system's small window on iOS
+([issue 52](https://github.com/kswiorek/YapYap/issues/52)).
 
 ## What the user sees
 
@@ -36,7 +36,8 @@ phone held sideways the large video fills the screen and the controls fade until
 |---|---|
 | The call's DM or group room | **Split** by default: chat on the left, call on the right |
 | The call's voice channel | **Full** by default: the call takes everything right of the room list |
-| Any other room, in the space or outside | That room alone. Until issue 51 only the call bar shows the call, and a camera stops being watched |
+| Any other room, in the space or outside | That room, with the call's video in the small window |
+| Another app (Android) | The call's video in the system's picture-in-picture window |
 | A live call we are not in | A slim bar above the chat: who is there, and Join. A voice channel shows the full view with Join in place of the buttons |
 
 - **Switching:** a button changes between split and full, remembered per room. The whole-window button hides the room list
@@ -45,6 +46,25 @@ phone held sideways the large video fills the screen and the controls fade until
   remembered for all rooms. The chat keeps at least 300 dp and the call 400 dp.
 - **Too narrow for both** (always on a phone): one at a time. The chat then has a slim bar that returns to the call.
 - **Member list:** in the split it opens over the chat, never as a third column.
+
+### The small window
+
+One video of the call goes on over the rest of the app while the call's own view does not show.
+
+- **Which video:** the large one, else a watched screen, else the camera of whoever talks, else anybody's, and our own
+  last. A new talker has to speak for 1.5 s first. A popped-out screen stays in its window. Without a video there is
+  no small window.
+- **Moving it:** it can be dragged anywhere inside the app, and its place is remembered as a part of the way across, so it
+  fits any window size. It takes the shape of its video and always the same area.
+- **Its buttons:** back to the call, close, mute and leave. They show under a pointer, or for a while after a tap. A
+  click on the video goes back to the call; with touch the button does.
+- **Closed**, it stays away until the call's view has been open again. The screens we watch stop then, with their sound,
+  unless they have a window of their own.
+
+**On Android, leaving the app** with a video in the call turns it into the system's picture-in-picture window. The system
+draws its own close and expand buttons there, and mute and leave are ours. Expanding goes back to the call. Closing
+leaves the call running with sound only, and Android then takes our camera away. If the video goes away and none
+follows within 5 s, or the call ends, the window closes.
 
 ### The call bar
 
@@ -84,18 +104,31 @@ Each question is answered once. The views below differ only in which pieces they
 | `CallControls` | composable | The buttons in a row. `CallBar` uses the same single ones (`MuteControl` and the others) |
 | `CallTray` | composable | The settings of the large video and the people |
 | `BareVideo` | composable | A video whole on black: the popped-out window, and a phone on its side |
+| `ControlsOverVideo`, `rememberFadingControls` | composable | Controls over a video, and when touch shows them |
+| `smallVideo(...)` | pure function | The one video the small windows show, picked from the `CallTile`s |
+| `SmallCallSpot`, `smallCallSize` | plain numbers | Where the small window is, and how large |
+| `SmallCallWindow` | composable | The small window inside the app |
+| `PictureInPicture` | platform interface | The system's small window: it is offered a picture and says when it shows |
 | `CallView` | composable | The four parts of the call view together |
 
 | View | Tiles | Arranged by | Controls | Tray |
 |---|---|---|---|---|
 | Full, split, phone | all | `arrangeTiles` | all | yes |
 | Popped-out window | `BareVideo` | – | – | the video's part |
+| Small window | `BareVideo` | dragged | mute, leave, back to the call, close | – |
+| System's small window | `BareVideo` | the system | mute, leave | – |
 | Call bar | – | – | mute, deafen, camera, stop sharing | – |
 
-- **No platform code.** What a platform lacks is a missing capability, as today: `windows` null hides pop out, and
-  `outputControl` null shows deafen in the bar instead. iOS gets the view with its calls.
-- **State stays in `CallController`:** the large video (`focused`) and the popped-out ones. The per-room choice and
-  the border are saved in `UiPreferences`; whether the chat shows in place of the call, and the whole window, are not.
+- **No platform code** but the system's small window. What a platform lacks is a missing capability: `windows` null
+  hides pop out, `outputControl` null shows deafen in the bar instead, and `LocalPictureInPicture` null leaves only the
+  small window inside the app. iOS gets the view and that window with its calls.
+- **The system's window** shows the app itself on Android (`ActivityPictureInPicture`), so while it is `active` the shell
+  covers everything with the video. iOS draws frames into a window of the system's instead: `active` stays false there,
+  and its implementation has to get the video, and keep it watched, off screen.
+- **State stays in `CallController`:** the large video (`focused`), the popped-out ones and the `talker`. The per-room
+  choice, the border and the small window's place are saved in `UiPreferences`; whether the chat shows in place of the
+  call, the whole window, and that the small window was closed, are not.
 - **Watching cameras:** `MainShell` tells `showCameras` from the placement, not the view itself, so going between split,
-  full and the whole window does not restart a video.
+  full and the whole window does not restart a video. Off screen nothing is composed, so the app's lifecycle
+  (`setOnScreen`) stops them there.
 - **Size of a frame:** `VideoView` reports the shape of what it draws.

@@ -11,6 +11,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.yapyap.gui.state.CallLayout
+import org.yapyap.gui.state.SmallCallSpot
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
 import org.yapyap.media.VideoCodec
@@ -135,6 +136,8 @@ data class AppearancePrefs(
     val sidePanelWidth: Int = 340,
     /** What part of the pane the call takes beside its chat; the user drags the border between them to change it. */
     val callShare: Float = 2f / 3,
+    /** Where the user dragged the small window of a call to. */
+    val smallCallSpot: SmallCallSpot = SmallCallSpot(),
     /** Global interface scale in percent (75–200): applied via LocalDensity at the app root. */
     val uiZoom: Int = 100,
 )

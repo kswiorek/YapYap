@@ -19,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.LocalPlatformContext
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.days
@@ -70,10 +72,12 @@ import org.yapyap.gui.media.prepareProfileImage
 import org.yapyap.gui.media.yapImageLoader
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.platform.LocalPictureInPicture
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.askCameraPermission
 import org.yapyap.gui.platform.pickImage
+import org.yapyap.gui.platform.pictureInPictureActive
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.friends.FriendsHome
@@ -88,6 +92,7 @@ import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallLayout
 import org.yapyap.gui.state.CallPlacement
 import org.yapyap.gui.state.CallRoom
+import org.yapyap.gui.state.CallTileOptions
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.ImageSourceCache
 import org.yapyap.gui.state.LocalImageSources
@@ -104,16 +109,19 @@ import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.SearchController
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
+import org.yapyap.gui.state.TILE_SHAPE
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.callPlacement
+import org.yapyap.gui.state.callTiles
 import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.state.shownCameras
+import org.yapyap.gui.state.smallVideo
 import org.yapyap.gui.state.splitCallWidth
 import org.yapyap.gui.state.splitFits
 import org.yapyap.gui.theme.yapColors
@@ -125,6 +133,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import yapyap.composeapp.generated.resources.Res
@@ -205,6 +214,8 @@ fun MainShell(
     ) {
         Box(modifier.fillMaxSize()) {
             ShellContent(session, runtime, transportStatus, directLinkStatus, Modifier.fillMaxSize())
+            // Over the shell, so they would cover the call's video too.
+            if (pictureInPictureActive()) return@Box
             lightbox?.let { Lightbox(it, fileActions, onClose = { lightbox = null }) }
             sheet?.let { content -> YapBottomSheet(onDismiss = { sheet = null }) { content(this) { sheet = null } } }
         }
@@ -329,6 +340,15 @@ private fun ShellContent(
     val poppedOut by calls.poppedOut.collectAsState()
     val mediaStalled by calls.mediaStalled.collectAsState()
     val windows = LocalStreamWindows.current
+    val talker by calls.talker.collectAsState()
+    // Nobody sees a camera while the app is off screen. The app's lifecycle says it: nothing is composed there.
+    LifecycleStartEffect(calls) {
+        calls.setOnScreen(true)
+        onStopOrDispose { calls.setOnScreen(false) }
+    }
+    // The system shows the app as a small window over other apps, so only the call's video is drawn.
+    val pictureInPicture = LocalPictureInPicture.current
+    val inPicture = pictureInPictureActive()
     val ringing by calls.ringing.collectAsState()
     // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
     val allItems by roomsController.items.collectAsState()
@@ -538,6 +558,36 @@ private fun ShellContent(
     var chatAsked by remember(selected, currentCall?.roomId == selected) { mutableStateOf(false) }
     // The call view covers the whole window.
     var wholeCall by remember(selected, currentCall?.roomId == selected) { mutableStateOf(false) }
+    fun openCall() {
+        val roomId = currentCall?.roomId ?: return
+        chatAsked = false
+        select(roomId)
+    }
+    // The video that goes on in a small window while the call's view does not show, until the user closes it.
+    var smallClosed by remember(currentCall?.roomId) { mutableStateOf(false) }
+    val smallVideo = currentCall?.takeIf { voice && !smallClosed }?.let { call ->
+        val options = CallTileOptions(call.self, localId, videoCalls, screenShare, poppedOut, previewOwnScreen = false)
+        smallVideo(callTiles(liveCalls[call.roomId]?.participants.orEmpty(), options), focused, talker, localId)
+    }
+    var smallShape by remember(smallVideo) { mutableFloatStateOf(TILE_SHAPE) }
+    val drawSmallVideo: @Composable (Modifier) -> Unit = { videoModifier ->
+        BareVideo(
+            video = smallVideo?.let { videoFor(it, currentCall, localId) },
+            show = callVideos.show,
+            mirrored = smallVideo?.account == localId && callVideos.selfMirrored,
+            modifier = videoModifier,
+            onShape = { smallShape = it },
+        )
+    }
+    val smallActions = SmallCallActions(
+        expand = ::openCall,
+        close = {
+            smallClosed = true
+            calls.stopWatchingStreams()
+        },
+        mute = calls::toggleMute,
+        leave = calls::leave,
+    )
     // What the open room shows of its call. A room of a space holds none but its own voice channel's.
     val callRoom = selectedItem?.takeIf { voice }?.details?.let { details ->
         CallRoom(
@@ -804,7 +854,7 @@ private fun ShellContent(
                     CallBar(
                         roomTitle = allItems.firstOrNull { it.details.roomId == call.roomId }?.title ?: "",
                         call = call,
-                        onOpenRoom = { select(call.roomId) },
+                        onOpenRoom = ::openCall,
                         onMute = calls::toggleMute,
                         onDeafen = calls::toggleDeafen,
                         onCamera = if (videoCalls) calls::toggleCamera else null,
@@ -923,15 +973,17 @@ private fun ShellContent(
             // A large video on a phone's side takes the whole window by itself.
             val lowScreen = touchInput() && maxHeight < LOW_SCREEN && focused != null
             val callWhole = callViewed && (wholeCall || lowScreen)
-            // Cameras are watched while a call view shows them (docs/modules/av/design.md §12.4.4), and moving that view
-            // between a pane and the whole window does not stop them.
-            val cameras = if (callViewed && videoCalls && callRoom?.joined == true) {
-                shownCameras(liveCalls[selected]?.participants.orEmpty(), localId)
-            } else {
-                emptySet()
+            val ownCallViewed = callViewed && callRoom?.joined == true
+            // Also after the system's window was closed over the call's view: this runs once the app is on screen again.
+            LaunchedEffect(ownCallViewed, smallClosed) { if (ownCallViewed) smallClosed = false }
+            // Cameras are watched while a call view or the small window shows them (docs/modules/av/design.md §12.4.4),
+            // and moving that view between a pane and the whole window does not stop them.
+            val cameras = when {
+                !videoCalls -> emptySet()
+                ownCallViewed && !inPicture -> shownCameras(liveCalls[selected]?.participants.orEmpty(), localId)
+                else -> setOfNotNull(smallVideo?.takeIf { it.kind == SourceKind.CAMERA }?.account) - setOfNotNull(localId)
             }
             LaunchedEffect(cameras) { calls.showCameras(cameras) }
-            DisposableEffect(calls) { onDispose { calls.showCameras(emptySet()) } }
             fun callShown(item: RoomListItem) = CallShown(
                 roomId = item.details.roomId,
                 title = item.title,
@@ -1312,6 +1364,20 @@ private fun ShellContent(
                 BackPressHandler { if (wholeCall) wholeCall = false else focused?.let(calls::toggleFocus) }
                 callView(chatItem, null, Modifier.fillMaxSize().swallowTaps())
             }
+            currentCall?.self?.takeIf { smallVideo != null && !ownCallViewed && !inPicture }?.let { self ->
+                SmallCallWindow(
+                    video = drawSmallVideo,
+                    shape = smallShape,
+                    self = self,
+                    actions = smallActions,
+                    spot = prefs.appearance.smallCallSpot,
+                    onSpot = { spot ->
+                        session.prefsController.update {
+                            it.copy(appearance = it.appearance.copy(smallCallSpot = spot))
+                        }
+                    },
+                )
+            }
             windows?.let { streams ->
                 PoppedOutStreams(
                     windows = streams,
@@ -1424,6 +1490,17 @@ private fun ShellContent(
             },
             onCancelOnboardingConfirmed = cancelOnboarding,
         )
+        pictureInPicture?.let {
+            OfferPicture(
+                it,
+                inCall = currentCall != null,
+                hasVideo = smallVideo != null,
+                shape = smallShape,
+                muted = currentCall?.self?.let { self -> self.muted || !self.microphone } == true,
+                actions = smallActions,
+            )
+        }
+        if (inPicture) drawSmallVideo(Modifier.fillMaxSize())
     }
 }
 

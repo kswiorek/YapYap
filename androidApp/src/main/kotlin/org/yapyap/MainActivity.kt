@@ -10,6 +10,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -20,7 +21,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.yapyap.gui.platform.ActivityPictureInPicture
 import org.yapyap.gui.platform.DocumentRequests
+import org.yapyap.gui.platform.LocalPictureInPicture
 import org.yapyap.gui.platform.PermissionRequests
 import org.yapyap.gui.platform.QrScanRequests
 import org.yapyap.gui.platform.ScreenCaptureRequests
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
         PermissionRequests.register(this)
         ScreenCaptureRequests.register(this)
         QrScanRequests.register(this)
+        ActivityPictureInPicture.register(this)
         if (savedInstanceState == null) {
             RoomIntents.open(session, intent)
             CallIntents.answer(session, intent)
@@ -64,7 +68,7 @@ class MainActivity : ComponentActivity() {
             val prefs by session.prefsController.prefs.collectAsState()
             val dark = resolveDarkTheme(prefs.appearance.theme)
             SideEffect { applySystemBars(dark) }
-            App(session)
+            CompositionLocalProvider(LocalPictureInPicture provides ActivityPictureInPicture) { App(session) }
         }
     }
 

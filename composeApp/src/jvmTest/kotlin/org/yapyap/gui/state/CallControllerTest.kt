@@ -253,6 +253,7 @@ class CallControllerTest {
         transmitting: Boolean = true,
         published: Map<SourceKind, LocalSourceId> = emptyMap(),
         microphone: Boolean = true,
+        watching: Map<AccountId, Set<SourceKind>> = emptyMap(),
     ) = CurrentCall(
         roomId = roomId,
         self = SelfCallState(
@@ -260,7 +261,7 @@ class CallControllerTest {
             deafened = false,
             transmitting = transmitting,
             published = published,
-            watching = emptyMap(),
+            watching = watching,
             microphone = microphone,
         ),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
@@ -810,6 +811,86 @@ class CallControllerTest {
             listOf(Triple(alice, SourceKind.CAMERA, true), Triple(alice, SourceKind.CAMERA, false)),
             service.watches,
         )
+    }
+
+    @Test
+    fun setOnScreen_appLeavesTheScreen_camerasStopUntilItReturns() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call(watching = mapOf(alice to setOf(SourceKind.CAMERA)))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        controller.showCameras(setOf(alice))
+        startController(controller)
+
+        controller.setOnScreen(false)
+        runCurrent()
+        service.current.value = call()
+        runCurrent()
+        controller.setOnScreen(true)
+        runCurrent()
+
+        assertEquals(
+            listOf(Triple(alice, SourceKind.CAMERA, false), Triple(alice, SourceKind.CAMERA, true)),
+            service.watches,
+        )
+    }
+
+    @Test
+    fun stopWatchingStreams_poppedOutScreen_isKept() = runTest {
+        val bob = AccountId("b")
+        val service = RecordingCallService()
+        service.current.value =
+            call(watching = mapOf(alice to setOf(SourceKind.SCREEN, SourceKind.CAMERA), bob to setOf(SourceKind.SCREEN)))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        controller.popOut(CallVideoKey(bob, SourceKind.SCREEN))
+
+        controller.stopWatchingStreams()
+        runCurrent()
+
+        assertEquals(listOf(Triple(alice, SourceKind.SCREEN, false)), service.watches)
+    }
+
+    @Test
+    fun talker_shortRemark_keepsWhoSpokeBefore() = runTest {
+        val bob = AccountId("b")
+        val bobPeer = PeerId("q")
+        val service = RecordingCallService()
+        service.current.value = call().let {
+            it.copy(peers = it.peers + CallPeer(bob, bobPeer, PeerConnectionState.CONNECTED, emptyMap()))
+        }
+        service.calls.value = mapOf(
+            roomId to RoomCall(
+                roomId,
+                listOf(alice, bob).map {
+                    CallParticipant(
+                        it, Instant.fromEpochSeconds(1), muted = false, deafened = false, camera = true,
+                        streaming = false, watchers = emptyMap(),
+                    )
+                },
+                since = Instant.fromEpochSeconds(1),
+            ),
+        )
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+        fun loud(vararg peers: PeerId) {
+            service.audioLevels.value =
+                AudioLevels(self = 0f, selfSpeaking = false, peers = peers.associateWith { 0.5f })
+        }
+
+        loud(alicePeer)
+        advanceTimeBy(400.milliseconds)
+        assertNull(controller.talker.value)
+        repeat(8) {
+            loud(alicePeer)
+            service.audioLevels.value = service.audioLevels.value.copy(self = it / 1000f)
+            advanceTimeBy(300.milliseconds)
+        }
+        assertEquals(alice, controller.talker.value)
+
+        loud(bobPeer)
+        advanceTimeBy(300.milliseconds)
+        service.audioLevels.value = AudioLevels.NONE
+        advanceTimeBy(5000.milliseconds)
+        assertEquals(alice, controller.talker.value)
     }
 
     @Test

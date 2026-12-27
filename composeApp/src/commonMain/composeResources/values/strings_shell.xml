@@ -47,6 +47,7 @@
     <string name="call_layout_full">Hide the chat</string>
     <string name="call_whole">Fill the window</string>
     <string name="call_whole_exit">Show the room list</string>
+    <string name="call_small_close">Close the video</string>
     <string name="call_return">Back to the call</string>
     <string name="call_camera_on">Turn on camera</string>
     <string name="call_camera_off">Turn off camera</string>

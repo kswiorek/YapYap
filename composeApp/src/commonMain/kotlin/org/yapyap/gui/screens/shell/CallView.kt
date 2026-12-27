@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -265,17 +266,20 @@ fun CallView(
                 onToggleWhole = null,
                 whole = false,
             )
-            FadingControls(
-                video = { onTap ->
+            var controlsShown by rememberFadingControls()
+            ControlsOverVideo(
+                shown = controlsShown,
+                video = {
                     BareVideo(
                         videoOf(stage),
                         videos.show,
                         mirrored(stage),
-                        Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onTap),
+                        Modifier.fillMaxSize()
+                            .clickable(interactionSource = null, indication = null) { controlsShown = !controlsShown },
                     )
                 },
                 top = { CallHeader(shown, people, null, small) },
-                bottom = { controls(Modifier.padding(bottom = 12.dp)) },
+                bottom = { controls(Modifier.padding(top = 12.dp, bottom = 12.dp)) },
             )
             return@BoxWithConstraints
         }
@@ -488,10 +492,16 @@ private fun CallStatus(shown: CallShown, localId: AccountId?) {
 
 /** A video whole on black with nothing over it, or that it is waited for. */
 @Composable
-internal fun BareVideo(video: Video?, show: ShowVideo, mirrored: Boolean, modifier: Modifier) {
+internal fun BareVideo(
+    video: Video?,
+    show: ShowVideo,
+    mirrored: Boolean,
+    modifier: Modifier,
+    onShape: (Float) -> Unit = {},
+) {
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (video != null) {
-            VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = false)
+            VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = false, onShape = onShape)
         } else {
             BasicText(
                 stringResource(Res.string.call_share_waiting),
@@ -501,28 +511,35 @@ internal fun BareVideo(video: Video?, show: ShowVideo, mirrored: Boolean, modifi
     }
 }
 
-/** [video] with [top] and [bottom] over it, which fade after a while and come back at a tap. */
+/** Whether the controls over a video show, for touch: at first and from each time it is set, for a while. */
 @Composable
-private fun FadingControls(
-    video: @Composable (onTap: () -> Unit) -> Unit,
+internal fun rememberFadingControls(): MutableState<Boolean> {
+    val shown = remember { mutableStateOf(true) }
+    LaunchedEffect(shown.value) {
+        if (shown.value) {
+            delay(CONTROLS_SHOWN)
+            shown.value = false
+        }
+    }
+    return shown
+}
+
+/** [video] with [top] and [bottom] over it while [shown]. */
+@Composable
+internal fun ControlsOverVideo(
+    shown: Boolean,
+    video: @Composable () -> Unit,
     top: @Composable () -> Unit,
     bottom: @Composable () -> Unit,
 ) {
-    var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(visible) {
-        if (visible) {
-            delay(CONTROLS_SHOWN)
-            visible = false
-        }
-    }
     Box(Modifier.fillMaxSize()) {
-        video { visible = !visible }
-        AnimatedVisibility(visible, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
+        video()
+        AnimatedVisibility(shown, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxWidth().background(yapColors.scrim)) { top() }
         }
-        AnimatedVisibility(visible, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
             Box(
-                Modifier.fillMaxWidth().background(yapColors.scrim).padding(top = 12.dp),
+                Modifier.fillMaxWidth().background(yapColors.scrim),
                 contentAlignment = Alignment.Center,
             ) { bottom() }
         }
