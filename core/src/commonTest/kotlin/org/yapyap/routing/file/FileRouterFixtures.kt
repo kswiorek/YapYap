@@ -6,14 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.crypto.identity.LocalKeys
-import org.yapyap.crypto.identity.LocalSignedPreKey
-import org.yapyap.crypto.keys.EncryptionPrivateKey
-import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapKeySource
-import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protection.envelope.BootstrapProtection
 import org.yapyap.protection.envelope.FileProtection
@@ -38,7 +33,6 @@ import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
-import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SyncPayload
@@ -47,7 +41,6 @@ import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
@@ -61,35 +54,21 @@ import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.port.SyncPayloadProvider
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.NoopCallPresence
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.store.DefaultFileIncomingStore
-import org.yapyap.routing.store.DefaultFilePullAttemptStore
-import org.yapyap.routing.store.DefaultFileSealStore
-import org.yapyap.routing.store.DefaultFileTransferStore
-import org.yapyap.routing.store.DefaultPacketDeduplicator
-import org.yapyap.routing.store.DefaultPacketOutbox
-import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.OutboxEntry
 import org.yapyap.routing.store.OutboxTag
-import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
 import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakePushGatewayCredentials
-import org.yapyap.testfixtures.RecordingFcmClient
-import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -295,42 +274,6 @@ internal class ScriptablePlaintext(
         openImpl(fileId, fromOffset)
 }
 
-/** Map-backed packet dedup for tests that don't need the SQL implementation. */
-internal class MapPacketDeduplicator : PacketDeduplicator {
-    private val seen = mutableSetOf<Pair<Uuid, PeerId>>()
-    private val nacks = mutableMapOf<Pair<Uuid, PeerId>, PacketNackReason>()
-    private val opened = mutableMapOf<Pair<Uuid, PeerId>, ContentId>()
-    private val lock = Mutex()
-
-    override suspend fun firstSeen(
-        packetId: Uuid,
-        sourceDeviceId: PeerId,
-        receivedAt: kotlin.time.Instant,
-    ): Boolean = lock.withLock { seen.add(packetId to sourceDeviceId) }
-
-    override suspend fun clearPacket(packetId: Uuid, sourceDeviceId: PeerId) {
-        lock.withLock {
-            seen.remove(packetId to sourceDeviceId)
-            opened.remove(packetId to sourceDeviceId)
-        }
-    }
-
-    override suspend fun markNacked(packetId: Uuid, sourceDeviceId: PeerId, nackReason: PacketNackReason) {
-        lock.withLock { nacks[packetId to sourceDeviceId] = nackReason }
-    }
-
-    override suspend fun getNackReason(packetId: Uuid, sourceDeviceId: PeerId): PacketNackReason? =
-        lock.withLock { nacks[packetId to sourceDeviceId] }
-
-    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) {
-        lock.withLock { opened[packetId to sourceDeviceId] = contentId }
-    }
-
-    override suspend fun wasOpened(contentId: ContentId): Boolean = lock.withLock { contentId in opened.values }
-
-    override suspend fun prune(receivedBefore: kotlin.time.Instant) = Unit
-}
-
 /** Sync providers with nothing to say (these tests never sync). */
 internal class EmptySyncPayload : SyncPayloadProvider {
     override suspend fun syncRequest(syncId: SyncId): SyncPayload.Request? = null
@@ -380,61 +323,6 @@ internal fun jvmRoutingContext(
         clock = clock,
         routerConfig = MutableStateFlow(routerConfig),
     )
-}
-
-/** A DefaultRouter over real SQL stores on [db], for jvmTests that drive the full router. */
-internal fun jvmRouterUnderTest(
-    ctx: RoutingContext,
-    db: YapYapDatabase,
-    identity: JvmRouterIdentity,
-    ingest: FileIngestPort = RefusingIngest(),
-    requests: FileRequestSource = RefusingRequests(),
-    plaintext: FilePlaintextSource = ScriptablePlaintext(),
-): DefaultRouter = DefaultRouter(
-    ctx = ctx,
-    routes = identity,
-    packetDeduplicator = DefaultPacketDeduplicator(db),
-    packetOutbox = DefaultPacketOutbox(db),
-    peerAvailabilityStore = org.yapyap.routing.presence.FakePeerAvailabilityStore(),
-    syncAttemptStore = DefaultSyncAttemptStore(db),
-    syncPayloadProvider = EmptySyncPayload(),
-    frontierSnapshotProvider = EmptyFrontiers(),
-    spaceOffers = null,
-    readStates = null,
-    callPresenceSnapshotProvider = NoopCallPresence(),
-    fileIngest = ingest,
-    fileRequests = requests,
-    filePlaintext = plaintext,
-    fileSealStore = DefaultFileSealStore(db),
-    fileTransferStore = DefaultFileTransferStore(db),
-    fileIncomingStore = DefaultFileIncomingStore(db),
-    filePullAttemptStore = DefaultFilePullAttemptStore(db),
-    fcm = RecordingFcmClient(),
-    webPush = RecordingWebPushClient(),
-    pushGatewayCredentials = FakePushGatewayCredentials(),
-)
-
-internal fun jvmAvailabilityRegistry(
-    clock: FakeClock,
-    routerConfig: RouterConfig,
-): PeerAvailabilityRegistry = PeerAvailabilityRegistry(
-    clock = clock,
-    routerConfig = MutableStateFlow(routerConfig),
-    store = org.yapyap.routing.presence.FakePeerAvailabilityStore(),
-)
-
-internal class TestPeerKeys(
-    private val localSigning: SigningPrivateKey,
-    private val localEncryption: EncryptionPrivateKey,
-    private val localSpk: LocalSignedPreKey,
-) : LocalKeys {
-    override suspend fun localDeviceSigningKey(): SigningPrivateKey = localSigning
-    override suspend fun localDeviceEncryptionKey(): EncryptionPrivateKey = localEncryption
-    override suspend fun localAccountSigningKey(): SigningPrivateKey =
-        error("no account key in tests")
-
-    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
-        localSpk.takeIf { it.id == id }
 }
 
 /** In-memory packet outbox mirroring the SQL semantics the transfer engine relies on. */

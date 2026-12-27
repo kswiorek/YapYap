@@ -1,138 +1,98 @@
 package org.yapyap.routing.outbound
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import org.yapyap.protocol.PacketType
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.testfixtures.FakeClock
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.virtualClock
 import kotlin.test.Test
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
+import kotlin.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class RetryLoopTest {
 
-    private val targetPeer =
-        PeerId("outboxlooptargetcccccccccccccccccccccccccccccccccccccccccccccccccc")
+    private val start = epochSeconds(1_000)
 
-    @Test
-    fun runIn_processDueFailure_doesNotStopLoop() = runBlocking {
-        var calls = 0
-        val outbox = TrackingPacketOutbox()
+    /** The virtual time of every pass the loop made, in milliseconds. */
+    private val passes = mutableListOf<Long>()
+
+    private fun TestScope.loop(
+        maxIdlePoll: Duration,
+        earliestRetryAt: () -> Instant? = { null },
+        processDue: () -> Unit = {},
+    ): RetryLoop {
         val loop = RetryLoop(
-            earliestPendingRetryAt = { outbox.earliestPendingRetryAt() },
-            clock = FakeClock(epochSeconds(1_000L)),
+            earliestPendingRetryAt = { earliestRetryAt() },
+            clock = virtualClock(start),
             processDue = {
-                calls++
-                if (calls == 1) {
-                    error("boom")
-                }
+                passes += currentTime
+                processDue()
             },
-            maxIdlePoll = MutableStateFlow(1.seconds),
+            maxIdlePoll = MutableStateFlow(maxIdlePoll),
         )
+        loop.runIn(backgroundScope)
+        runCurrent()
+        return loop
+    }
 
-        val scope = CoroutineScope(SupervisorJob())
-        val job = loop.runIn(scope)
-        delay(2_500.milliseconds)
-        job.cancel()
-        scope.cancel()
-
-        assertTrue(calls >= 2, "expected retry loop to survive processDue failure, calls=$calls")
+    private fun TestScope.passTime(time: Duration) {
+        advanceTimeBy(time)
+        runCurrent()
     }
 
     @Test
-    fun runIn_processDueKeepsFailingWithRowsDue_waitsBetweenTries() = runBlocking {
-        var calls = 0
-        val outbox = TrackingPacketOutbox()
-        seedFutureOutboxEntry(outbox, nextRetryAt = 1_000L)
-        val loop = RetryLoop(
-            earliestPendingRetryAt = { outbox.earliestPendingRetryAt() },
-            clock = FakeClock(epochSeconds(1_000L)),
-            processDue = {
-                calls++
-                error("disk full")
-            },
-            maxIdlePoll = MutableStateFlow(200.milliseconds),
-        )
+    fun runIn_processDueFailure_doesNotStopLoop() = runTest {
+        var failed = false
+        loop(maxIdlePoll = 1.seconds) {
+            if (!failed) {
+                failed = true
+                error("boom")
+            }
+        }
 
-        val scope = CoroutineScope(SupervisorJob())
-        val job = loop.runIn(scope)
-        delay(1.seconds)
-        job.cancel()
-        scope.cancel()
+        passTime(2_500.milliseconds)
 
-        assertTrue(calls in 2..6, "a pass that fails is tried again after the idle poll, calls=$calls")
+        assertEquals(listOf(0L, 1_000L, 2_000L), passes)
     }
 
     @Test
-    fun notifyChanged_wakesBeforeIdleTimeout() = runBlocking {
-        var calls = 0
-        val outbox = TrackingPacketOutbox()
-        seedFutureOutboxEntry(outbox, nextRetryAt = 99_999L)
+    fun runIn_processDueKeepsFailingWithRowsDue_waitsBetweenTries() = runTest {
+        loop(maxIdlePoll = 200.milliseconds, earliestRetryAt = { start }) { error("disk full") }
 
-        val loop = RetryLoop(
-            earliestPendingRetryAt = { outbox.earliestPendingRetryAt() },
-            clock = FakeClock(epochSeconds(1_000L)),
-            processDue = { calls++ },
-            maxIdlePoll = MutableStateFlow(60.seconds),
-        )
+        passTime(1.seconds)
 
-        val scope = CoroutineScope(SupervisorJob())
-        val job = loop.runIn(scope)
-        delay(300.milliseconds)
+        assertEquals(listOf(0L, 200L, 400L, 600L, 800L, 1_000L), passes)
+    }
+
+    @Test
+    fun notifyChanged_wakesBeforeIdleTimeout() = runTest {
+        val loop = loop(maxIdlePoll = 60.seconds, earliestRetryAt = { epochSeconds(99_999) })
+        passTime(300.milliseconds)
+
         loop.notifyChanged()
-        delay(300.milliseconds)
-        job.cancel()
-        scope.cancel()
+        runCurrent()
 
-        assertTrue(calls >= 2, "expected notifyChanged to wake loop early, calls=$calls")
+        assertEquals(listOf(0L, 300L), passes)
     }
 
     @Test
-    fun sleepsUntilEarliestRetryAt() = runBlocking {
-        var calls = 0
-        val outbox = TrackingPacketOutbox()
-        seedFutureOutboxEntry(outbox, nextRetryAt = 1_003L)
+    fun sleepsUntilEarliestRetryAt() = runTest {
+        var retryAt: Instant? = start + 3.seconds
+        // The row is dealt with once the loop passes at its time.
+        loop(maxIdlePoll = 60.seconds, earliestRetryAt = { retryAt }) { if (currentTime >= 3_000) retryAt = null }
 
-        val loop = RetryLoop(
-            earliestPendingRetryAt = { outbox.earliestPendingRetryAt() },
-            clock = FakeClock(epochSeconds(1_000L)),
-            processDue = { calls++ },
-            maxIdlePoll = MutableStateFlow(60.seconds),
-        )
+        passTime(2_999.milliseconds)
+        assertEquals(listOf(0L), passes)
+        passTime(1.milliseconds)
 
-        val scope = CoroutineScope(SupervisorJob())
-        val job = loop.runIn(scope)
-        delay(3_500.milliseconds)
-        job.cancel()
-        scope.cancel()
-
-        assertTrue(calls >= 2, "expected loop to wake near earliest retry time, calls=$calls")
-    }
-
-    private suspend fun seedFutureOutboxEntry(outbox: TrackingPacketOutbox, nextRetryAt: Long) {
-        outbox.enqueue(
-            envelope = BinaryEnvelope(
-                packetId = Uuid.random(),
-                packetType = PacketType.MESSAGE,
-                dispositionRequested = true,
-                createdAt = epochSeconds(1_000L),
-                expiresAt = epochSeconds(9_999L),
-                source = targetPeer,
-                target = targetPeer,
-                routingHeader = byteArrayOf(0x01),
-                content = ByteArray(0),
-                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-            ),
-            nextRetryAt = epochSeconds(nextRetryAt),
-        )
+        assertEquals(listOf(0L, 3_000L), passes)
     }
 }

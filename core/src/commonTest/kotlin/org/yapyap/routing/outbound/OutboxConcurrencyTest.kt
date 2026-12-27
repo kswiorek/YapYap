@@ -3,48 +3,26 @@ package org.yapyap.routing.outbound
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.link.StaleLookups
-import org.yapyap.routing.policy.LinkPreferencePolicy
-import org.yapyap.routing.policy.NoRelaySelection
-import org.yapyap.routing.presence.FakePeerAvailabilityStore
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.testTorPeers
-import org.yapyap.routing.store.DueOutboxRow
-import org.yapyap.routing.store.OutboxEntry
-import org.yapyap.routing.store.PacketOutbox
-import org.yapyap.testfixtures.FakeClock
+import org.yapyap.routing.router.testEnvelope
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.testfixtures.virtualClock
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 /**
  * The outbox has no processing round to wait for: a slow send (an offline peer can
@@ -59,34 +37,22 @@ class OutboxConcurrencyTest {
     private val fastPeer = PeerId("concurrencyfastcccccccccccccccccccccccccccccccccccccccccccccccccccc")
     private val slowTor = TorEndpoint("slow.onion", 80)
     private val fastTor = TorEndpoint("fast.onion", 80)
-    private val nowSeconds = 10_000L
+    private val now = epochSeconds(10_000)
 
-    private class CountingOutbox(val delegate: TrackingPacketOutbox = TrackingPacketOutbox()) :
-        PacketOutbox by delegate {
-        var listDueIdsCalls = 0
-        var getByPacketIdCalls = 0
-        override suspend fun listDueIds(
-            now: Instant,
-            nonFileLimit: Int,
-            fileLimit: Int,
-            excludeTargets: Collection<PeerId>,
-        ): List<DueOutboxRow> {
-            listDueIdsCalls++
-            return delegate.listDueIds(now, nonFileLimit, fileLimit, excludeTargets)
-        }
-        override suspend fun getByPacketId(packetId: Uuid): OutboxEntry? {
-            getByPacketIdCalls++
-            return delegate.getByPacketId(packetId)
-        }
-    }
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
 
     private inner class Harness(
-        val tor: RecordingTorTransport,
-        val outbox: CountingOutbox,
-        val clock: FakeClock,
-        val processor: OutboxProcessor,
+        val kernel: KernelHarness,
         val slowGate: CompletableDeferred<Unit>,
     ) {
+        val tor get() = kernel.tor
+        val outbox get() = kernel.outbox
+        val processor get() = kernel.processor
+        val clock get() = kernel.clock
+
         suspend fun enqueue(target: PeerId, targetEndpoint: TorEndpoint? = null) =
             processor.enqueueAndWake(envelope(target), clock.now(), targetEndpoint = targetEndpoint)
 
@@ -94,78 +60,28 @@ class OutboxConcurrencyTest {
     }
 
     private suspend fun TestScope.harness(
-        online: (PeerId) -> Boolean = { true },
         routerConfig: RouterConfig = RouterConfig(retryLoopMaxIdlePoll = 60.seconds),
         startLoop: Boolean = true,
     ): Harness {
-        val tor = RecordingTorTransport()
+        val kernel = KernelHarness(
+            identity = FakeIdentities(
+                localDeviceId = local,
+                devices = mapOf(AccountId("concurrency-account") to listOf(slowPeer, fastPeer)),
+                torEndpoints = mapOf(slowPeer to slowTor, fastPeer to fastTor),
+            ),
+            stores = stores,
+            clock = virtualClock(now),
+            config = routerConfig,
+        )
         val slowGate = CompletableDeferred<Unit>()
-        tor.beforeSend = { target, _ -> if (target == slowTor) slowGate.await() }
-        val outbox = CountingOutbox()
-        val clock = FakeClock(epochSeconds(nowSeconds))
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = local,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-            ),
-            peersByAccount = mapOf(AccountId("concurrency-account") to listOf(slowPeer, fastPeer)),
-            torByPeer = mutableMapOf(slowPeer to slowTor, fastPeer to fastTor),
-        )
-        val configFlow = MutableStateFlow(routerConfig)
-        val webRtc = RecordingWebRtcTransport()
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = local,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = configFlow,
-        )
-        val registry = PeerAvailabilityRegistry(clock, configFlow, FakePeerAvailabilityStore())
-        for (peer in listOf(slowPeer, fastPeer)) {
-            if (online(peer)) registry.markReachable(peer, clock.now())
-        }
-        val processor = OutboxProcessor(
-            ctx = ctx,
-            dispatcher = EnvelopeDispatcher(ctx),
-            transportPolicy = LinkPreferencePolicy(configFlow),
-            packetOutbox = outbox,
-            maxIdlePoll = MutableStateFlow(routerConfig.retryLoopMaxIdlePoll),
-            peerAvailabilityRegistry = registry,
-            linkKeeper = LinkKeeper(
-                name = "concurrency-test",
-                sessions = ctx.torPeers,
-                targets = { emptyList() },
-                ready = flowOf(false),
-                config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
-                clock = clock,
-            ),
-            staleLookups = StaleLookups(ctx, registry),
-            relaySelection = NoRelaySelection,
-        )
-        if (startLoop) processor.runIn(backgroundScope)
+        kernel.tor.beforeSend = { target, _ -> if (target == slowTor) slowGate.await() }
+        for (peer in listOf(slowPeer, fastPeer)) kernel.registry.markReachable(peer, kernel.clock.now())
+        if (startLoop) kernel.processor.runIn(backgroundScope)
         runCurrent()
-        return Harness(tor, outbox, clock, processor, slowGate)
+        return Harness(kernel, slowGate)
     }
 
-    private fun envelope(target: PeerId, type: PacketType = PacketType.MESSAGE) = BinaryEnvelope(
-        packetId = Uuid.random(),
-        packetType = type,
-        dispositionRequested = true,
-        createdAt = epochSeconds(nowSeconds),
-        expiresAt = epochSeconds(nowSeconds + 3_600),
-        source = local,
-        target = target,
-        routingHeader = byteArrayOf(1, 2, 3),
-        content = ByteArray(0),
-        signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-    )
+    private fun envelope(target: PeerId) = testEnvelope(source = local, target = target)
 
     @Test
     fun slowSend_doesNotDelayEntriesQueuedBehindIt() = runTest {
@@ -195,7 +111,7 @@ class OutboxConcurrencyTest {
         h.enqueue(slowPeer)
         runCurrent()
         // Long past its retry time while the first send still hangs.
-        h.clock.advanceBy(10.minutes)
+        advanceTimeBy(10.minutes)
         h.processor.wake()
         runCurrent()
         advanceTimeBy(5.seconds)
@@ -226,6 +142,8 @@ class OutboxConcurrencyTest {
     fun globalCap_limitsSendsAcrossPeers() = runTest {
         val h = harness(routerConfig = RouterConfig(retryLoopMaxIdlePoll = 60.seconds, outboxMaxInFlight = 1))
         h.enqueue(slowPeer)
+        // Its send takes the slot before the second is queued: the outbox does not send in the order of queuing.
+        runCurrent()
         h.enqueue(fastPeer)
         runCurrent()
         assertEquals(0, h.sendsTo(fastTor), "the only slot is taken by the slow send")
@@ -257,7 +175,7 @@ class OutboxConcurrencyTest {
         // The parked entry knocks at LinkKeeper.nudge (concrete class:
         // not capturable here — LinkKeeperTest covers nudge-driven opens); the park
         // itself is proven by the no-dial, no-attempt and recheck-delay asserts below.
-        val parked = h.outbox.delegate.listAllForTarget(slowPeer).single()
+        val parked = h.outbox.listAllForTarget(slowPeer).single()
         assertEquals(0L, parked.attempts, "a missing link is no attempt at this packet")
         assertEquals(h.clock.now() + RouterConfig().noLinkRecheckDelay, parked.nextRetryAt)
     }

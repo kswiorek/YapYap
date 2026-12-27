@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
@@ -148,6 +150,22 @@ internal class RecordingTorTransport(
             throw it
         }
         synchronized(sendsGuard) { sends.add(target to envelope) }
+        sendCount.update { it + 1 }
+    }
+
+    private val sendCount = MutableStateFlow(0)
+
+    /**
+     * Waits, without spinning, until at least [count] non-heartbeat sends went out that match [predicate], and returns
+     * those there are by then. For sends from real threads, under a `withTimeout` of the caller's.
+     */
+    suspend fun awaitSends(
+        count: Int = 1,
+        predicate: (BinaryEnvelope) -> Boolean = { true },
+    ): List<Pair<TorEndpoint, BinaryEnvelope>> {
+        fun matching() = sendsExcludingHeartbeat().filter { predicate(it.second) }
+        sendCount.first { matching().size >= count }
+        return matching()
     }
 
     /** [sends] excluding heartbeat envelopes (ping / log-off), for assertions on message traffic. */

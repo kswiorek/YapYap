@@ -9,16 +9,21 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.routing.router.KernelHarness
+import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RetryClass
-import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -116,49 +121,29 @@ class OutboxSchedulingTest {
 
     @Test
     fun markerUsesMessageDelay_chunkUsesFlat() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val outbox = DefaultPacketOutbox(db)
-        val now = epochSeconds(10_000L)
-        val peer = PeerId("r23peeraaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        val tor = org.yapyap.transport.tor.RecordingTorTransport()
-        val identity = org.yapyap.routing.router.FakeIdentityResolverForRouter(
-            localDevice = org.yapyap.protocol.identity.DeviceIdentity(
-                peer,
-                org.yapyap.protocol.identity.SigningPublicKey(byteArrayOf(1)),
-                org.yapyap.protocol.identity.EncryptionPublicKey(byteArrayOf(2)),
-            ),
-            torByPeer = mutableMapOf(peer to TorEndpoint("peer.onion", 80)),
-        )
-        val processor = org.yapyap.routing.router.outboxProcessorUnderTest(
-            tor = tor,
-            outbox = outbox,
-            identity = identity,
-            clock = FakeClock(now),
-        )
-        val markerId = Uuid.random()
-        outbox.enqueue(
-            envelope(markerId, peer, 10_000L, PacketType.FILE),
-            nextRetryAt = now,
-            tag = OutboxTag.FileTransfer(TransferId(Uuid.random())),
-            retryClass = RetryClass.STANDARD,
-        )
-        val chunkId = Uuid.random()
-        outbox.enqueue(
-            envelope(chunkId, peer, 10_000L, PacketType.FILE),
-            nextRetryAt = now,
-            tag = OutboxTag.FileTransfer(TransferId(Uuid.random())),
-            retryClass = RetryClass.FLAT,
-        )
-        // First attempt to record baseline, then retry to observe the delay branch.
-        outbox.recordAttempt(markerId, now, now)
-        outbox.recordAttempt(chunkId, now, now)
-        processor.processDue()
-        val markerNext = outbox.getByPacketId(markerId)?.nextRetryAt
-        val chunkNext = outbox.getByPacketId(chunkId)?.nextRetryAt
-        // Chunk retries at the flat file delay; marker follows the message schedule (Tor 60s here).
-        assertEquals(now + org.yapyap.routing.router.RouterConfig().fileChunkRetryDelay, chunkNext)
-        assertTrue(markerNext != null && markerNext != chunkNext, "marker uses message schedule, not flat")
+        TestStores().use { stores ->
+            val now = epochSeconds(10_000)
+            val peer = PeerId("r23peer-a")
+            val h = KernelHarness(
+                FakeIdentities(localDeviceId = peer, torEndpoints = mapOf(peer to TorEndpoint("peer.onion", 80))),
+                stores,
+            )
+            val (markerId, chunkId) = listOf(RetryClass.STANDARD, RetryClass.FLAT).map { retryClass ->
+                val row = envelope(Uuid.random(), peer, 10_000L, PacketType.FILE)
+                val tag = OutboxTag.FileTransfer(TransferId(Uuid.random()))
+                h.outbox.enqueue(row, nextRetryAt = now, tag = tag, retryClass = retryClass)
+                // First attempt to record baseline, then retry to observe the delay branch.
+                h.outbox.recordAttempt(row.packetId, now, now)
+                row.packetId
+            }
+
+            h.processor.processDue()
+
+            val markerNext = assertNotNull(h.outbox.row(markerId)).nextRetryAt
+            // Chunk retries at the flat file delay; marker follows the message schedule (Tor 60s here).
+            assertEquals(now + RouterConfig().fileChunkRetryDelay, h.outbox.row(chunkId)?.nextRetryAt)
+            assertNotEquals(now + RouterConfig().fileChunkRetryDelay, markerNext, "marker uses message schedule, not flat")
+        }
     }
 
     @Test

@@ -1,12 +1,22 @@
 package org.yapyap.routing.router
 
-
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -15,7 +25,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
-import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.OrchestratorConfig
@@ -30,25 +39,21 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
-import org.yapyap.testfixtures.RecordingFcmClient
-import org.yapyap.testfixtures.RecordingWebPushClient
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
@@ -59,16 +64,6 @@ import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * Two [org.yapyap.routing.router.DefaultRouter] instances over real [DefaultTorTransport]/[KmpTorBackend] and real WebRTC stacks.
@@ -89,12 +84,12 @@ class DefaultRouterLiveIntegrationTest {
     private val bobPeer =
         PeerId("routerbobbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
-    private fun localDevice(peer: PeerId): DeviceIdentity =
-        DeviceIdentity(
-            deviceId = peer,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        )
+    private fun identity(
+        device: PeerId,
+        account: AccountId,
+        other: AccountId,
+        otherDevice: PeerId,
+    ) = FakeIdentities(device, account, devices = mapOf(other to listOf(otherDevice)))
 
     private fun sampleText(): DagPayload.Text =
         DagPayload.Text(
@@ -154,28 +149,16 @@ class DefaultRouterLiveIntegrationTest {
                 )
             )
 
-        val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
-        val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
-
-        val aliceIdentity =
-            FakeIdentityResolverForRouter(
-                localDevice = localDevice(alicePeer),
-                peersByAccount = mapOf(bobAccount to listOf(bobPeer)),
-                torByPeer = aliceTorMap,
-            )
-        val bobIdentity =
-            FakeIdentityResolverForRouter(
-                localDevice = localDevice(bobPeer),
-                // Bob must know Alice's device: the Sprint 4 unknown-device policy drops
-                // non-BOOTSTRAP packets from devices with no row, so without this entry
-                // her MESSAGE would be silently skipped and the test would time out.
-                peersByAccount = mapOf(AccountId("alice-acct") to listOf(alicePeer)),
-                torByPeer = bobTorMap,
-            )
+        val aliceIdentity = identity(alicePeer, AccountId("alice-acct"), bobAccount, bobPeer)
+        // Bob must know Alice's device: packets other than BOOTSTRAP from devices with no row are dropped, so without
+        // this entry her MESSAGE would be silently skipped and the test would time out.
+        val bobIdentity = identity(bobPeer, bobAccount, AccountId("alice-acct"), alicePeer)
+        val aliceStores = routerStores()
+        val bobStores = routerStores()
 
         val clock = FakeClock(epochSeconds(10_000L))
-        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, NoopCallPresence())
-        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, NoopCallPresence())
+        val aliceRouter = buildRouter(aliceIdentity, aliceStores, aliceTorTransport, aliceWebRtc, clock, NoopCallPresence())
+        val bobRouter = buildRouter(bobIdentity, bobStores, bobTorTransport, bobWebRtc, clock, NoopCallPresence())
 
         try {
             bobRouter.start()
@@ -189,8 +172,8 @@ class DefaultRouterLiveIntegrationTest {
                 bobRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
             }
 
-            aliceTorMap[bobPeer] = bobIdentity.resolveTorEndpointForDevice(bobPeer)!!
-            bobTorMap[alicePeer] = aliceIdentity.resolveTorEndpointForDevice(alicePeer)!!
+            aliceIdentity.setTorEndpoint(bobPeer, assertNotNull(bobIdentity.resolveTorEndpointForDevice(bobPeer)))
+            bobIdentity.setTorEndpoint(alicePeer, assertNotNull(aliceIdentity.resolveTorEndpointForDevice(alicePeer)))
             // The Tor link keeper already tried each peer when Tor became Ready — before the
             // endpoints above were known — and backed off on the FakeClock, which never
             // advances, so it would never retry and the message would park with "No open
@@ -205,10 +188,7 @@ class DefaultRouterLiveIntegrationTest {
                 withTimeout(420_000L.milliseconds) {
                     coroutineScope {
                         val waitMsg =
-                            async {
-                                bobRouter.messages.incomingMessages.first()
-                            }
-                        delay(300L.milliseconds)
+                            async(start = CoroutineStart.UNDISPATCHED) { bobRouter.messages.incomingMessages.first() }
                         aliceRouter.messages.sendMessage(bobAccount, outbound, Audience.USERS)
                         waitMsg.await()
                     }
@@ -223,6 +203,8 @@ class DefaultRouterLiveIntegrationTest {
             runCatching { bobRouter.stop() }
             aliceEngine.close()
             bobEngine.close()
+            aliceStores.close()
+            bobStores.close()
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
         }
@@ -266,23 +248,10 @@ class DefaultRouterLiveIntegrationTest {
                 )
             )
 
-        val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
-        val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
-
-        val aliceIdentity =
-            FakeIdentityResolverForRouter(
-                localDevice = localDevice(alicePeer),
-                peersByAccount = mapOf(bobAccount to listOf(bobPeer)),
-                torByPeer = aliceTorMap,
-                localAccount = aliceAccount,
-            )
-        val bobIdentity =
-            FakeIdentityResolverForRouter(
-                localDevice = localDevice(bobPeer),
-                peersByAccount = mapOf(aliceAccount to listOf(alicePeer)),
-                torByPeer = bobTorMap,
-                localAccount = bobAccount,
-            )
+        val aliceIdentity = identity(alicePeer, aliceAccount, bobAccount, bobPeer)
+        val bobIdentity = identity(bobPeer, bobAccount, aliceAccount, alicePeer)
+        val aliceStores = routerStores()
+        val bobStores = routerStores()
 
         // Real transports run in real time, so presence expiry and ringing use the wall clock.
         val clock = Clock.System
@@ -291,8 +260,8 @@ class DefaultRouterLiveIntegrationTest {
         val aliceLocalCall = LocalCallState(callRoomRepository(room, aliceAccount, bobAccount), clock, aliceConfig)
         val bobLocalCall = LocalCallState(callRoomRepository(room, aliceAccount, bobAccount), clock, bobConfig)
 
-        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, aliceLocalCall)
-        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, bobLocalCall)
+        val aliceRouter = buildRouter(aliceIdentity, aliceStores, aliceTorTransport, aliceWebRtc, clock, aliceLocalCall)
+        val bobRouter = buildRouter(bobIdentity, bobStores, bobTorTransport, bobWebRtc, clock, bobLocalCall)
 
         val serviceScope = CoroutineScope(SupervisorJob())
         val aliceRooms = callRoomRepository(room, aliceAccount, bobAccount)
@@ -336,8 +305,8 @@ class DefaultRouterLiveIntegrationTest {
                 bobRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
             }
 
-            aliceTorMap[bobPeer] = bobIdentity.resolveTorEndpointForDevice(bobPeer)!!
-            bobTorMap[alicePeer] = aliceIdentity.resolveTorEndpointForDevice(alicePeer)!!
+            aliceIdentity.setTorEndpoint(bobPeer, assertNotNull(bobIdentity.resolveTorEndpointForDevice(bobPeer)))
+            bobIdentity.setTorEndpoint(alicePeer, assertNotNull(aliceIdentity.resolveTorEndpointForDevice(alicePeer)))
             aliceRouter.presence.announceOnline()
             bobRouter.presence.announceOnline()
 
@@ -363,6 +332,8 @@ class DefaultRouterLiveIntegrationTest {
             runCatching { bobRouter.stop() }
             aliceEngine.close()
             bobEngine.close()
+            aliceStores.close()
+            bobStores.close()
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
         }
@@ -374,50 +345,29 @@ class DefaultRouterLiveIntegrationTest {
         }
 
     private fun buildRouter(
-        identity: FakeIdentityResolverForRouter,
+        identity: FakeIdentities,
+        stores: TestStores,
         tor: TorTransport,
         webRtc: WebRtcTransport,
         clock: Clock,
         callPresence: CallPresenceSnapshotProvider,
-    ): DefaultRouter {
-        val torPeers = testTorPeers(identity, tor)
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = identity.localDeviceId,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = torPeers,
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = MutableStateFlow(RouterConfig()),
-        )
-        return DefaultRouter(
-            ctx = ctx,
-            routes = identity,
-            packetDeduplicator = InMemoryPacketDeduplicator(),
-            packetOutbox = TrackingPacketOutbox(),
-            peerAvailabilityStore = FakePeerAvailabilityStore(),
-            syncAttemptStore = InMemorySyncAttemptStore(),
-            syncPayloadProvider = FakeSyncPayloadProvider(),
-            frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-            spaceOffers = null,
-            readStates = null,
-            callPresenceSnapshotProvider = callPresence,
-            fileIngest = RefusingFilePorts(),
-            fileRequests = RefusingFilePorts(),
-            filePlaintext = FakeFilePlaintextSource(),
-            fileSealStore = InMemoryFileSealStore(),
-            fileTransferStore = InMemoryFileTransferStore(),
-            fileIncomingStore = InMemoryFileIncomingStore(),
-            filePullAttemptStore = InMemoryFilePullAttemptStore(),
-            fcm = RecordingFcmClient(),
-            webPush = RecordingWebPushClient(),
-            pushGatewayCredentials = FakePushGatewayCredentials(),
-        )
-    }
+    ): DefaultRouter = assembleRouter(
+        ctx = testRoutingContext(identity, tor, webRtc, clock),
+        routes = identity,
+        dedup = stores.deduplicator,
+        outbox = stores.outbox,
+        availability = FakePeerAvailabilityStore(),
+        syncAttempts = stores.syncAttempts,
+        syncPayloads = FakeSyncPayloadProvider(),
+        files = RefusingFilePorts(),
+        requests = RefusingFilePorts(),
+        plaintext = FakeFilePlaintextSource(),
+        seals = stores.fileSeals,
+        transfers = stores.fileTransfers,
+        incoming = stores.fileIncoming,
+        pullAttempts = stores.filePullAttempts,
+        callPresence = callPresence,
+    )
 
     private fun deleteRecursively(path: Path) {
         if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {

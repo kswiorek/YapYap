@@ -2,24 +2,18 @@
 
 package org.yapyap.routing.router
 
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.Flow
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.InternalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.CryptoException
-import org.yapyap.crypto.e2ee.CryptoPeerLocks
-import org.yapyap.crypto.e2ee.CryptoSessionConfig
-import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.TestPeerIdentity
-import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
-import org.yapyap.crypto.e2ee.session.X3dhHandshake
-import org.yapyap.crypto.e2ee.testCryptoLimits
-import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
@@ -29,71 +23,31 @@ import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.crypto.signature.DefaultSignatureProvider
-import org.yapyap.crypto.store.BootstrapKeySource
-import org.yapyap.protection.envelope.BootstrapProtection
-import org.yapyap.protection.envelope.FileProtection
-import org.yapyap.protection.envelope.HopProtection
-import org.yapyap.protection.envelope.MessageProtection
-import org.yapyap.protection.envelope.RatchetFileProtection
-import org.yapyap.protection.envelope.RatchetMessageProtection
-import org.yapyap.protection.envelope.RatchetSealer
-import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
-import org.yapyap.protection.envelope.SignedHopProtection
-import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.FileManifest
-import org.yapyap.protocol.envelopes.FileRequest
-import org.yapyap.protocol.envelopes.FileSeal
-import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.SignalHeader
-import org.yapyap.protocol.envelopes.SyncPayload
-import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.protocol.envelopes.UnsignedEnvelope
-import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
-import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.candidate.CandidateEntry
 import org.yapyap.routing.candidate.CandidateLedger
-import org.yapyap.routing.file.port.FileAppendResult
-import org.yapyap.routing.file.port.FileCoverage
-import org.yapyap.routing.file.port.FileIngestPort
-import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FilePlaintextSource
-import org.yapyap.routing.file.port.FileRefusalReason
-import org.yapyap.routing.file.port.FileRequestSource
-import org.yapyap.routing.file.port.PlaintextStream
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.link.TorPeerSessions
-import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.port.SyncPayloadProvider
-import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.OutboxProcessor
-import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.store.AdmitResult
 import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.FileIncomingStore
@@ -121,161 +75,16 @@ import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.routing.store.SyncAttemptStore
 import org.yapyap.routing.store.relayReservedBytes
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakePushGatewayCredentials
-import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
-import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
-import org.yapyap.testfixtures.RecordingFcmClient
-import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
-/** Hop layer that signs with a zeroed signature and verifies everything. */
-internal class FakeHopProtection(
-    private val crypto: CryptoProvider = DefaultCryptoProvider(),
-) : HopProtection {
-    override suspend fun sign(envelope: UnsignedEnvelope): BinaryEnvelope =
-        envelope.signed(ByteArray(BinaryEnvelope.SIGNATURE_BYTES))
-
-    override suspend fun verify(envelope: BinaryEnvelope): Boolean = true
-
-    override suspend fun contentId(content: ByteArray): ContentId = ContentId(crypto.sha256(content))
-}
-
-/** Plaintext message content: encode/decode with the real codec, no crypto. */
-internal class FakeMessageProtection : MessageProtection {
-    override val sessionRestarts = MutableSharedFlow<PeerId>(extraBufferCapacity = 8)
-
-    override suspend fun seal(payload: MessagePayload, finalTarget: PeerId): ByteArray = payload.encode()
-
-    override suspend fun open(content: ByteArray, origin: PeerId): MessagePayload = MessagePayload.decode(content)
-}
-
-/** Plaintext signal content: the payload rides in the clear. */
-internal class FakeWebRtcSignalProtection : WebRtcSignalProtection {
-    override suspend fun seal(signal: WebRtcSignal): ByteArray = signal.payload
-
-    override suspend fun open(
-        content: ByteArray,
-        header: SignalHeader,
-        source: PeerId,
-        target: PeerId,
-    ): WebRtcSignal = header.signal(source, target, payload = content)
-}
-
-/**
- * No real crypto — seals/REQUESTs ride as their encodings, chunk "ciphertext" is the
- * plaintext plus [FileProtection.CHUNK_OVERHEAD_BYTES] of padding so every size a relay
- * or receiver checks matches the real protection's.
+/*
+ * Doubles that only the tests of routing/file, call, link, presence, push, own and the orchestrator still use. Each has a
+ * replacement: FakeIdentities for the identity resolvers, the real stores of TestStores for the in-memory ones,
+ * RouterHarness and KernelHarness for the builders. Delete each as its last user moves.
  */
-internal class FakeFileProtection : FileProtection {
-    override suspend fun seal(seal: FileSeal, target: PeerId): ByteArray = seal.encode()
-
-    override suspend fun openSeal(content: ByteArray, origin: PeerId): FileSeal = FileSeal.decode(content)
-
-    override suspend fun encryptChunk(
-        sealId: ContentId,
-        key: SealKey,
-        offset: Long,
-        plaintext: ByteArray,
-    ): ByteArray = plaintext + ByteArray(FileProtection.CHUNK_OVERHEAD_BYTES)
-
-    override suspend fun decryptChunk(
-        sealId: ContentId,
-        key: SealKey,
-        offset: Long,
-        ciphertext: ByteArray,
-    ): ByteArray =
-        ciphertext.copyOfRange(0, ciphertext.size - FileProtection.CHUNK_OVERHEAD_BYTES)
-
-    override suspend fun sealRequest(request: FileRequest, target: PeerId): ByteArray = request.encode()
-
-    override suspend fun openRequest(content: ByteArray, source: PeerId): FileRequest =
-        FileRequest.decode(content)
-
-    override fun generateSealKey(): SealKey = SealKey(ByteArray(32))
-}
-
-internal fun passthroughProtections(
-    crypto: CryptoProvider = DefaultCryptoProvider(),
-    file: FileProtection = FakeFileProtection(),
-    keySource: BootstrapKeySource = BootstrapKeySource { null },
-): EnvelopeProtections = EnvelopeProtections(
-    hop = FakeHopProtection(crypto),
-    signal = FakeWebRtcSignalProtection(),
-    message = FakeMessageProtection(),
-    bootstrap = BootstrapProtection(crypto, keySource),
-    file = file,
-)
-
-internal fun PassthroughFakeEnvelopeProtectionService(
-    crypto: CryptoProvider = DefaultCryptoProvider(),
-    fileProtection: FileProtection = FakeFileProtection(),
-): EnvelopeProtections = passthroughProtections(crypto, fileProtection)
-
-/**
- * Wraps [delegate]'s message protection and tracks how many [MessageProtection.seal] calls
- * overlap in time. Used to verify multi-peer fan-out runs concurrently rather than sequentially.
- */
-internal class ConcurrencyTrackingEnvelopeProtectionService(
-    delegate: EnvelopeProtections,
-    private val protectDelayMillis: Long = 200,
-) {
-    private val protectStatsMutex = Mutex()
-    private var activeProtects = 0
-    var maxConcurrentProtects = 0
-        private set
-
-    private inner class TrackingMessageProtection(
-        private val inner: MessageProtection,
-    ) : MessageProtection {
-        override val sessionRestarts: Flow<PeerId> = inner.sessionRestarts
-
-        override suspend fun seal(payload: MessagePayload, finalTarget: PeerId): ByteArray {
-            protectStatsMutex.withLock {
-                activeProtects++
-                if (activeProtects > maxConcurrentProtects) {
-                    maxConcurrentProtects = activeProtects
-                }
-            }
-            try {
-                delay(protectDelayMillis.milliseconds)
-                return inner.seal(payload, finalTarget)
-            } finally {
-                protectStatsMutex.withLock {
-                    activeProtects--
-                }
-            }
-        }
-
-        override suspend fun open(content: ByteArray, origin: PeerId): MessagePayload = inner.open(content, origin)
-    }
-
-    val protections: EnvelopeProtections = EnvelopeProtections(
-        hop = delegate.hop,
-        signal = delegate.signal,
-        message = TrackingMessageProtection(delegate.message),
-        bootstrap = delegate.bootstrap,
-        file = delegate.file,
-    )
-}
-
-/** Router transport tests have no pending syncs: nothing to ask for, nothing served. */
-internal class FakeSyncPayloadProvider : SyncPayloadProvider {
-    override suspend fun syncRequest(syncId: SyncId): SyncPayload.Request? = null
-
-    override suspend fun syncCandidates(syncId: SyncId): List<AccountId> = emptyList()
-
-    override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = emptyList()
-
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> =
-        emptyList()
-}
 
 /** In-memory [SyncAttemptStore], mirroring the SQL semantics. */
 internal class InMemorySyncAttemptStore : SyncAttemptStore {
@@ -506,17 +315,6 @@ internal class InMemoryFileTransferStore : FileTransferStore {
     fun all(): List<OutgoingTransfer> = rows.values.toList()
 }
 
-/** Scriptable [FilePlaintextSource] for pusher tests. */
-internal class FakeFilePlaintextSource(
-    var describeImpl: (FileId) -> FileManifest? = { null },
-    var openImpl: (FileId, Long) -> PlaintextStream? = { _, _ -> null },
-) : FilePlaintextSource {
-    override suspend fun describe(fileId: FileId): FileManifest? = describeImpl(fileId)
-
-    override suspend fun open(fileId: FileId, fromOffset: Long): PlaintextStream? =
-        openImpl(fileId, fromOffset)
-}
-
 /** In-memory [FilePullAttemptStore], mirroring the SQL semantics. */
 internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
     private data class Row(
@@ -676,30 +474,6 @@ internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
     )
 }
 
-/** All three file ports in one test double, so a fake can be passed for each. */
-internal interface FakeFilePorts : FileIngestPort, FileRequestSource
-
-/** File ports for tests without a receive engine: declines everything cleanly. */
-internal class RefusingFilePorts : FakeFilePorts {
-    override suspend fun checkOffer(offer: FileManifest): FileOfferVerdict =
-        FileOfferVerdict.Refuse(FileRefusalReason.NO_SPACE)
-
-    override suspend fun ingest(
-        fileId: FileId,
-        byteOffset: Long,
-        plaintext: ByteArray,
-    ): FileIngestResult =
-        FileIngestResult.Refused
-
-    override suspend fun append(fileId: FileId, offset: Long, bytes: ByteArray): FileAppendResult =
-        FileAppendResult.NoSpace
-
-    override suspend fun heldCoverage(fileId: FileId): FileCoverage? = null
-    override suspend fun requestCandidates(fileId: FileId): List<AccountId> = emptyList()
-    override suspend fun canServe(fileId: FileId, requester: AccountId): Boolean = false
-    override suspend fun requestTotalBytes(fileId: FileId): Long? = null
-}
-
 /** In-memory [FileIncomingStore], mirroring the SQL semantics. */
 internal class InMemoryFileIncomingStore : FileIncomingStore {
     private val seals = linkedMapOf<ContentId, IncomingSeal>()
@@ -817,7 +591,6 @@ internal class InMemoryFileIncomingStore : FileIncomingStore {
     }
 }
 
-
 internal class InMemoryPacketDeduplicator : PacketDeduplicator {
     private val seen = mutableSetOf<Pair<PeerId, Uuid>>()
     private val nackReasons = mutableMapOf<Pair<PeerId, Uuid>, PacketNackReason>()
@@ -851,47 +624,6 @@ internal class InMemoryPacketDeduplicator : PacketDeduplicator {
 
     override suspend fun prune(receivedBefore: Instant) {
         // No-op for router contract tests
-    }
-}
-
-internal class RecordingPacketDeduplicator(private val delegate: PacketDeduplicator) : PacketDeduplicator {
-    private val lock = SynchronizedObject()
-    val firstSeenCalls = mutableListOf<Triple<Uuid, PeerId, Instant>>()
-    val firstSeenResults = mutableListOf<Boolean>()
-    val markNackedCalls = mutableListOf<Triple<Uuid, PeerId, PacketNackReason>>()
-
-    override suspend fun firstSeen(packetId: Uuid, sourceDeviceId: PeerId, receivedAt: Instant): Boolean {
-        synchronized(lock) { firstSeenCalls.add(Triple(packetId, sourceDeviceId, receivedAt)) }
-        val result = delegate.firstSeen(packetId, sourceDeviceId, receivedAt)
-        synchronized(lock) { firstSeenResults.add(result) }
-        return result
-    }
-
-    override suspend fun clearPacket(
-        packetId: Uuid,
-        sourceDeviceId: PeerId
-    ) {
-        delegate.clearPacket(
-            packetId = packetId,
-            sourceDeviceId = sourceDeviceId,
-        )
-    }
-
-    override suspend fun markNacked(packetId: Uuid, sourceDeviceId: PeerId, nackReason: PacketNackReason) {
-        synchronized(lock) { markNackedCalls.add(Triple(packetId, sourceDeviceId, nackReason)) }
-        delegate.markNacked(packetId, sourceDeviceId, nackReason)
-    }
-
-    override suspend fun getNackReason(packetId: Uuid, sourceDeviceId: PeerId): PacketNackReason? =
-        delegate.getNackReason(packetId, sourceDeviceId)
-
-    override suspend fun markOpened(packetId: Uuid, sourceDeviceId: PeerId, contentId: ContentId) =
-        delegate.markOpened(packetId, sourceDeviceId, contentId)
-
-    override suspend fun wasOpened(contentId: ContentId): Boolean = delegate.wasOpened(contentId)
-
-    override suspend fun prune(receivedBefore: Instant) {
-        delegate.prune(receivedBefore)
     }
 }
 
@@ -1362,70 +1094,6 @@ internal class E2eeIdentityResolverForRouter(
     override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
 }
 
-internal data class E2eeRouterTestStack(
-    val peer: TestPeerIdentity,
-    val identity: E2eeIdentityResolverForRouter,
-    val protection: EnvelopeProtections,
-)
-
-internal fun buildE2eeRouterStack(
-    local: TestPeerIdentity,
-    remote: TestPeerIdentity,
-    peersByAccount: Map<AccountId, List<PeerId>>,
-    torByPeer: MutableMap<PeerId, TorEndpoint>,
-    clock: Clock = FakeClock(epochSeconds(10_000L)),
-    crypto: CryptoProvider = DefaultCryptoProvider(),
-    bootstrapKeySource: BootstrapKeySource = BootstrapKeySource { null },
-): E2eeRouterTestStack {
-    val identity = E2eeIdentityResolverForRouter(
-        local = local,
-        peers = mapOf(remote.device.deviceId to remote),
-        peersByAccount = peersByAccount,
-        torByPeer = torByPeer,
-        crypto = crypto,
-    )
-    val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
-    val sessionManager = DefaultCryptoSessionManager(
-        crypto = crypto,
-        x3dh = X3dhHandshake(crypto),
-        sessionStore = MapBackedCryptoSessionStore(oneTimePreKeys),
-        localIdentity = identity,
-        localKeys = identity,
-        peerKeys = identity,
-        oneTimePreKeys = oneTimePreKeys,
-        peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
-        clock = clock,
-        cryptoLimits = testCryptoLimits(),
-        sessionConfig = MutableStateFlow(
-            CryptoSessionConfig()
-        ),
-        peerLocks = CryptoPeerLocks(),
-    )
-    val signatureProvider = DefaultSignatureProvider(identity, identity, crypto)
-    val ratchet = RatchetSealer(sessionManager)
-    val protection = EnvelopeProtections(
-        hop = SignedHopProtection(signatureProvider, crypto),
-        signal = RatchetWebRtcSignalProtection(ratchet),
-        message = RatchetMessageProtection(ratchet),
-        bootstrap = BootstrapProtection(crypto, bootstrapKeySource),
-        file = RatchetFileProtection(ratchet, crypto),
-    )
-    return E2eeRouterTestStack(
-        peer = local,
-        identity = identity,
-        protection = protection,
-    )
-}
-
-internal class FakeFrontierSnapshotProvider : FrontierSnapshotProvider {
-    override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> = emptyList()
-}
-
-/** Call presence snapshot with no calls in progress, for router tests that never touch calls. */
-internal class NoopCallPresence : CallPresenceSnapshotProvider {
-    override suspend fun callPresenceFor(account: AccountId): List<SystemPayload.CallPresence> = emptyList()
-}
-
 internal fun testRoutingContext(
     identity: FakeIdentityResolverForRouter,
     tor: TorTransport,
@@ -1433,27 +1101,13 @@ internal fun testRoutingContext(
     clock: Clock,
     routerConfig: RouterConfig,
     protections: EnvelopeProtections,
-    fileChunkSize: Int = 220 * 1024,
-): RoutingContext {
-    val torPeers = testTorPeers(identity, tor)
-    return RoutingContext(
-        localIdentity = identity,
-        localDeviceId = identity.localDeviceId,
-        devices = identity,
-        torTransport = tor,
-        webRtcTransport = webRtc,
-        torPeers = torPeers,
-        transportLimits = testTransportLimits(),
-        fileLimits = FileLimits(
-            chunkSizeBytes = fileChunkSize,
-            largeFileFrameBytes = fileChunkSize,
-            maxSealBytes = 64 * 1024
-        ),
-        envelopeProtections = protections,
-        clock = clock,
-        routerConfig = MutableStateFlow(routerConfig),
-    )
-}
+    fileChunkSize: Int = TEST_CHUNK_BYTES,
+): RoutingContext = buildRoutingContext(
+    identity, identity.localDeviceId, identity.knownTorEndpoints, tor, webRtc, clock, routerConfig, protections, fileChunkSize,
+)
+
+internal fun testTorPeers(identity: FakeIdentityResolverForRouter, tor: TorTransport): TorPeerSessions =
+    boundTorPeers(identity, tor, identity.knownTorEndpoints)
 
 internal fun testRoutingContext(
     identity: E2eeIdentityResolverForRouter,
@@ -1462,78 +1116,13 @@ internal fun testRoutingContext(
     clock: Clock,
     routerConfig: RouterConfig,
     protections: EnvelopeProtections,
-    fileChunkSize: Int = 220 * 1024,
-): RoutingContext {
-    val torPeers = testTorPeers(identity, tor)
-    return RoutingContext(
-        localIdentity = identity,
-        localDeviceId = identity.localDeviceId,
-        devices = identity,
-        torTransport = tor,
-        webRtcTransport = webRtc,
-        torPeers = torPeers,
-        transportLimits = testTransportLimits(),
-        fileLimits = FileLimits(
-            chunkSizeBytes = fileChunkSize,
-            largeFileFrameBytes = fileChunkSize,
-            maxSealBytes = 64 * 1024
-        ),
-        envelopeProtections = protections,
-        clock = clock,
-        routerConfig = MutableStateFlow(routerConfig),
-    )
-}
+    fileChunkSize: Int = TEST_CHUNK_BYTES,
+): RoutingContext = buildRoutingContext(
+    identity, identity.localDeviceId, identity.knownTorEndpoints, tor, webRtc, clock, routerConfig, protections, fileChunkSize,
+)
 
-internal fun e2eeRouterUnderTest(
-    stack: E2eeRouterTestStack,
-    tor: RecordingTorTransport,
-    webRtc: RecordingWebRtcTransport = RecordingWebRtcTransport(),
-    dedup: PacketDeduplicator = InMemoryPacketDeduplicator(),
-    outbox: PacketOutbox = TrackingPacketOutbox(),
-    clock: Clock = FakeClock(epochSeconds(10_000L)),
-    routerConfig: RouterConfig = RouterConfig(),
-    syncPayloadProvider: SyncPayloadProvider = FakeSyncPayloadProvider(),
-    filePorts: FakeFilePorts = RefusingFilePorts(),
-    fileSealStore: FileSealStore = InMemoryFileSealStore(),
-    fileTransferStore: FileTransferStore = InMemoryFileTransferStore(),
-    fileIncomingStore: FileIncomingStore = InMemoryFileIncomingStore(),
-    fileRequestAttemptStore: FilePullAttemptStore = InMemoryFilePullAttemptStore(),
-    plaintextSource: FilePlaintextSource = FakeFilePlaintextSource(),
-    fileChunkSize: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(220 * 1024),
-): DefaultRouter {
-    val ctx = testRoutingContext(
-        identity = stack.identity,
-        tor = tor,
-        webRtc = webRtc,
-        clock = clock,
-        routerConfig = routerConfig,
-        protections = stack.protection,
-        fileChunkSize = fileChunkSize.value,
-    )
-    return DefaultRouter(
-        ctx = ctx,
-        routes = stack.identity,
-        packetDeduplicator = dedup,
-        packetOutbox = outbox,
-        peerAvailabilityStore = FakePeerAvailabilityStore(),
-        syncAttemptStore = InMemorySyncAttemptStore(),
-        syncPayloadProvider = syncPayloadProvider,
-        frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-        spaceOffers = null,
-        readStates = null,
-        callPresenceSnapshotProvider = NoopCallPresence(),
-        fileIngest = filePorts,
-        fileRequests = filePorts,
-        filePlaintext = plaintextSource,
-        fileSealStore = fileSealStore,
-        fileTransferStore = fileTransferStore,
-        fileIncomingStore = fileIncomingStore,
-        filePullAttemptStore = fileRequestAttemptStore,
-        fcm = RecordingFcmClient(),
-        webPush = RecordingWebPushClient(),
-        pushGatewayCredentials = FakePushGatewayCredentials(),
-    )
-}
+internal fun testTorPeers(identity: E2eeIdentityResolverForRouter, tor: TorTransport): TorPeerSessions =
+    boundTorPeers(identity, tor, identity.knownTorEndpoints)
 
 internal fun outboxProcessorUnderTest(
     tor: TorTransport = RecordingTorTransport(),
@@ -1543,41 +1132,12 @@ internal fun outboxProcessorUnderTest(
     clock: Clock = FakeClock(epochSeconds(10_000L)),
     routerConfig: RouterConfig = RouterConfig(),
     relaySelection: RelaySelectionPolicy = NoRelaySelection,
-): OutboxProcessor {
-    val ctx = testRoutingContext(
-        identity = identity,
-        tor = tor,
-        webRtc = webRtc,
-        clock = clock,
-        routerConfig = routerConfig,
-        protections = passthroughProtections(),
-        fileChunkSize = 220 * 1024,
-    )
-    val peerAvailabilityRegistry = PeerAvailabilityRegistry(
-        clock = clock,
-        routerConfig = MutableStateFlow(routerConfig),
-        store = FakePeerAvailabilityStore(),
-    )
-    val linkKeeper = LinkKeeper(
-        name = "Tor-test",
-        sessions = ctx.torPeers,
-        targets = { emptyList() },
-        ready = kotlinx.coroutines.flow.flowOf(false),
-        config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
-        clock = clock,
-    )
-    return OutboxProcessor(
-        ctx = ctx,
-        dispatcher = EnvelopeDispatcher(ctx),
-        transportPolicy = LinkPreferencePolicy(MutableStateFlow(routerConfig)),
-        packetOutbox = outbox,
-        maxIdlePoll = MutableStateFlow(routerConfig.retryLoopMaxIdlePoll),
-        peerAvailabilityRegistry = peerAvailabilityRegistry,
-        linkKeeper = linkKeeper,
-        staleLookups = StaleLookups(ctx, peerAvailabilityRegistry),
-        relaySelection = relaySelection,
-    )
-}
+): OutboxProcessor = RoutingKernel(
+    ctx = testRoutingContext(identity, tor, webRtc, clock, routerConfig, passthroughProtections()),
+    packetOutbox = outbox,
+    dedup = InMemoryPacketDeduplicator(),
+    relaySelection = relaySelection,
+).outboxProcessor
 
 internal fun defaultRouterUnderTest(
     tor: TorTransport = RecordingTorTransport(),
@@ -1595,63 +1155,20 @@ internal fun defaultRouterUnderTest(
     fileIncomingStore: FileIncomingStore = InMemoryFileIncomingStore(),
     fileRequestAttemptStore: FilePullAttemptStore = InMemoryFilePullAttemptStore(),
     plaintextSource: FilePlaintextSource = FakeFilePlaintextSource(),
-    fileChunkSize: kotlinx.coroutines.flow.StateFlow<Int> = kotlinx.coroutines.flow.MutableStateFlow(220 * 1024),
-): DefaultRouter {
-    val ctx = testRoutingContext(
-        identity = identity,
-        tor = tor,
-        webRtc = webRtc,
-        clock = clock,
-        routerConfig = routerConfig,
-        protections = envelopeProtections,
-        fileChunkSize = fileChunkSize.value,
-    )
-    return DefaultRouter(
-        ctx = ctx,
-        routes = identity,
-        packetDeduplicator = dedup,
-        packetOutbox = outbox,
-        peerAvailabilityStore = FakePeerAvailabilityStore(),
-        syncAttemptStore = InMemorySyncAttemptStore(),
-        syncPayloadProvider = syncPayloadProvider,
-        frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-        spaceOffers = null,
-        readStates = null,
-        callPresenceSnapshotProvider = NoopCallPresence(),
-        fileIngest = filePorts,
-        fileRequests = filePorts,
-        filePlaintext = plaintextSource,
-        fileSealStore = fileSealStore,
-        fileTransferStore = fileTransferStore,
-        fileIncomingStore = fileIncomingStore,
-        filePullAttemptStore = fileRequestAttemptStore,
-        fcm = RecordingFcmClient(),
-        webPush = RecordingWebPushClient(),
-        pushGatewayCredentials = FakePushGatewayCredentials(),
-    )
-}
-
-/**
- * [TorPeerSessions] over [tor] with every endpoint [identity] knows already bound, as the link
- * keeper's dials would bind them: the recording transports report a session to any endpoint
- * without a dial, so nothing else would bind it.
- */
-internal fun testTorPeers(identity: FakeIdentityResolverForRouter, tor: TorTransport): TorPeerSessions =
-    TorPeerSessions(identity, tor).apply {
-        identity.knownTorEndpoints.forEach { (peer, endpoint) ->
-            bind(
-                peer,
-                endpoint
-            )
-        }
-    }
-
-internal fun testTorPeers(identity: E2eeIdentityResolverForRouter, tor: TorTransport): TorPeerSessions =
-    TorPeerSessions(identity, tor).apply {
-        identity.knownTorEndpoints.forEach { (peer, endpoint) ->
-            bind(
-                peer,
-                endpoint
-            )
-        }
-    }
+    fileChunkSize: StateFlow<Int> = MutableStateFlow(TEST_CHUNK_BYTES),
+): DefaultRouter = assembleRouter(
+    ctx = testRoutingContext(identity, tor, webRtc, clock, routerConfig, envelopeProtections, fileChunkSize.value),
+    routes = identity,
+    dedup = dedup,
+    outbox = outbox,
+    availability = FakePeerAvailabilityStore(),
+    syncAttempts = InMemorySyncAttemptStore(),
+    syncPayloads = syncPayloadProvider,
+    files = filePorts,
+    requests = filePorts,
+    plaintext = plaintextSource,
+    seals = fileSealStore,
+    transfers = fileTransferStore,
+    incoming = fileIncomingStore,
+    pullAttempts = fileRequestAttemptStore,
+)

@@ -1,10 +1,14 @@
 package org.yapyap.routing.message
 
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -18,18 +22,11 @@ import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SessionRestartPayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
-import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.FakeMessageProtection
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.routing.router.RouterLifecycle
-import org.yapyap.testfixtures.RecordingPushWakes
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
+import org.yapyap.routing.router.KernelHarness
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 
 /** The peer has to hear from us before it can use the session we started anew with it. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -37,31 +34,23 @@ class SessionRestartTest {
     private val localDevice = PeerId("restart-local-device")
     private val remoteDevice = PeerId("restart-remote-device")
 
-    private val local = buildSyncRoutingStack(
-        localDevice = testDeviceIdentity(localDevice),
-        peersByAccount = mapOf(AccountId("restart-remote-account") to listOf(remoteDevice)),
-        torByPeer = mutableMapOf(remoteDevice to TorEndpoint("restart-remote.onion", 80)),
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
+
+    private val local = KernelHarness(
+        FakeIdentities(
+            localDevice,
+            devices = mapOf(AccountId("restart-remote-account") to listOf(remoteDevice)),
+            torEndpoints = mapOf(remoteDevice to TorEndpoint("restart-remote.onion", 80)),
+        ),
+        stores,
     )
-    private val remote = buildSyncRoutingStack(localDevice = testDeviceIdentity(remoteDevice))
+    private val remote = KernelHarness(FakeIdentities(remoteDevice), stores)
 
     private suspend fun TestScope.restartSessionWith(peer: PeerId) {
-        val service = MessageService(
-            ctx = local.ctx,
-            lifecycle = RouterLifecycle().apply { markStarted() },
-            outboxProcessor = local.outboxProcessor,
-            systemSender = local.systemSender,
-            syncAttemptStore = InMemorySyncAttemptStore(),
-            syncProvider = RecordingSyncPayloadProvider(),
-            spaceOffers = null,
-            readStates = null,
-            peerPolicy = DefaultSyncPeerPolicy(local.ctx),
-            maxIdlePoll = MutableStateFlow(1.seconds),
-            torLinkKeeper = local.torLinkKeeper,
-            webRtcLinkKeeper = local.webRtcLinkKeeper,
-            frontiers = emptyFlow(),
-            pushWakes = RecordingPushWakes(),
-            packetDeduplicator = InMemoryPacketDeduplicator(),
-        )
+        val service = local.messageService(syncProvider = RecordingSyncPayloadProvider())
         service.runIn(CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)))
         assertIs<FakeMessageProtection>(local.ctx.envelopeProtections.message).sessionRestarts.emit(peer)
     }
@@ -84,9 +73,9 @@ class SessionRestartTest {
 
     @Test
     fun handle_sessionRestart_isAckedAndIsNoUserTraffic() = runTest {
-        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), NoInbound, InMemoryPacketDeduplicator())
+        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), NoInbound, stores.deduplicator)
 
-        val result = handler.handle(remote.outboundMessenger.buildEnvelope(localDevice, SessionRestartPayload(), 90.seconds))
+        val result = handler.handle(remote.messenger.buildEnvelope(localDevice, SessionRestartPayload(), 90.seconds))
 
         assertEquals(InboundHandleResult.Success(userTraffic = false), result)
     }

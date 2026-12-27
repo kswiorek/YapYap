@@ -1,13 +1,15 @@
 package org.yapyap.routing.bootstrap
 
-
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.minutes
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapKeySource
@@ -26,25 +28,14 @@ import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.BootstrapPacketEvent
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.passthroughProtections
-import org.yapyap.routing.router.testTorPeers
+import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.minutes
-import kotlin.uuid.Uuid
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class BootstrapInboundHandlerTest {
@@ -58,34 +49,14 @@ class BootstrapInboundHandlerTest {
         PeerId("otherdeviceffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
     private val now = epochSeconds(10_000L)
 
-    private fun localDeviceRecord(): DeviceIdentity =
-        DeviceIdentity(
-            deviceId = newcomerDevice,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        )
-
-    private fun routingContext(activeSecret: ByteArray?): RoutingContext {
-        val protections = passthroughProtections(crypto = crypto, keySource = BootstrapKeySource { activeSecret })
-        val local = localDeviceRecord()
-        val identity = FakeIdentityResolverForRouter(localDevice = local)
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = local.deviceId,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = protections,
-            clock = FakeClock(now),
-            routerConfig = MutableStateFlow(RouterConfig()),
-        )
-        return ctx
-    }
+    private fun routingContext(
+        activeSecret: ByteArray?,
+        identity: FakeIdentities = FakeIdentities(newcomerDevice),
+    ): RoutingContext = testRoutingContext(
+        identity,
+        clock = FakeClock(now),
+        protections = passthroughProtections(crypto = crypto, keySource = BootstrapKeySource { activeSecret }),
+    )
 
     private suspend fun deviceRecord(deviceId: PeerId): DeviceIdentity {
         val signing = crypto.generateSigningKeyPair()
@@ -200,31 +171,6 @@ class BootstrapInboundHandlerTest {
     }
 
     @Test
-    fun handle_wrongTarget_rejectedWrongTarget_noEmit() = runTest {
-        val secret = ByteArray(32) { 5 }
-        val ctx = routingContext(secret)
-        val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
-        val received = subscribe(packets)
-        val handler = handlerUnderTest(ctx, packets)
-
-        val payload = sampleIntro(sponsorDevice)
-        val result = handler.handle(
-            binaryEnvelope(
-                protectedEnvelope(payload, sponsorDevice, otherDevice, secret),
-                sponsorDevice,
-                otherDevice
-            ),
-        )
-
-        // Wrong-target is enforced by the inbound processor before dispatch (it NACKs
-        // WRONG_TARGET without reaching the handler); the handler itself opens by content
-        // and emits, so a direct call succeeds.
-        assertIs<InboundHandleResult.Success>(result)
-        advanceUntilIdle()
-        assertEquals(1, received.size)
-    }
-
-    @Test
     fun handle_badBootstrapEnvelope_rejectedDecodeFailed() = runTest {
         val ctx = routingContext(ByteArray(32) { 5 })
         val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
@@ -310,14 +256,14 @@ class BootstrapInboundHandlerTest {
 
     @Test
     fun handle_recoveryRequest_activeAccount_emitsEvent_andSuccess() = runTest {
-        val ctx = routingContext(activeSecret = null)
+        val identity = FakeIdentities(newcomerDevice)
+        val ctx = routingContext(activeSecret = null, identity)
         val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
         val received = subscribe(packets)
         val handler = handlerUnderTest(ctx, packets)
 
         val payload = sampleRecoveryRequest(otherDevice)
-        (ctx.devices as FakeIdentityResolverForRouter)
-            .accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
+        identity.accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
         val result = handler.handle(
             binaryEnvelope(
                 protectedEnvelope(payload, otherDevice, newcomerDevice, secret = null),
@@ -336,14 +282,14 @@ class BootstrapInboundHandlerTest {
     fun handle_recoveryRequest_ownSessionActive_declined_noEmit() = runTest {
         // This node is itself mid-onboarding — the onboarding session armed through the
         // protection service doubles as the responder-side decline signal.
-        val ctx = routingContext(activeSecret = ByteArray(32) { 9 })
+        val identity = FakeIdentities(newcomerDevice)
+        val ctx = routingContext(activeSecret = ByteArray(32) { 9 }, identity)
         val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
         val received = subscribe(packets)
         val handler = handlerUnderTest(ctx, packets)
 
         val payload = sampleRecoveryRequest(otherDevice)
-        (ctx.devices as FakeIdentityResolverForRouter)
-            .accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
+        identity.accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
         val result = handler.handle(
             binaryEnvelope(
                 protectedEnvelope(payload, otherDevice, newcomerDevice, secret = null),
@@ -359,14 +305,14 @@ class BootstrapInboundHandlerTest {
 
     @Test
     fun handle_recoveryRequest_bannedAccount_declined_noEmit() = runTest {
-        val ctx = routingContext(activeSecret = null)
+        val identity = FakeIdentities(newcomerDevice)
+        val ctx = routingContext(activeSecret = null, identity)
         val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
         val received = subscribe(packets)
         val handler = handlerUnderTest(ctx, packets)
 
         val payload = sampleRecoveryRequest(otherDevice)
-        (ctx.devices as FakeIdentityResolverForRouter)
-            .accountStatuses[payload.account.accountId] = IdentityStatus.BANNED
+        identity.accountStatuses[payload.account.accountId] = IdentityStatus.BANNED
         val result = handler.handle(
             binaryEnvelope(
                 protectedEnvelope(payload, otherDevice, newcomerDevice, secret = null),
@@ -405,13 +351,13 @@ class BootstrapInboundHandlerTest {
 
     @Test
     fun handle_recoveryRequest_badSignature_rejectedProtectionFailed() = runTest {
-        val ctx = routingContext(activeSecret = null)
+        val identity = FakeIdentities(newcomerDevice)
+        val ctx = routingContext(activeSecret = null, identity)
         val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
         val handler = handlerUnderTest(ctx, packets)
 
         val payload = sampleRecoveryRequest(otherDevice).copy(accountSignature = ByteArray(64) { 1 })
-        (ctx.devices as FakeIdentityResolverForRouter)
-            .accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
+        identity.accountStatuses[payload.account.accountId] = IdentityStatus.ACTIVE
         val result = handler.handle(
             binaryEnvelope(
                 protectedEnvelope(payload, otherDevice, newcomerDevice, secret = null),
