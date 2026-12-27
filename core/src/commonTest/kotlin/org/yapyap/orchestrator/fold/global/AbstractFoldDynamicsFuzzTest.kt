@@ -20,7 +20,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.uuid.Uuid
 
 /**
  * Dynamics fuzzer for the restart loop (§3/§6.2): drives the real core
@@ -74,32 +73,15 @@ private fun genWorld(seed: Int): FuzzWorld {
     val admins = mutableSetOf(0)
     if (r.nextBoolean()) admins.add(1 + r.nextInt(nAccounts - 1))
 
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, FoldNode>()
-    val ancestors = HashMap<MessageId, Set<MessageId>>()
+    val world = FoldWorld()
+    val order = world.order
     fun emit(
         author: Int,
         event: GlobalEventPayload?,
         anc: Set<MessageId>,
         unsupported: Boolean = false,
         senderAccount: Int = deviceAccount.getValue(author),
-    ): MessageId {
-        val id = MessageId(Uuid.random())
-        order.add(id)
-        nodes[id] = FoldNode(
-            id = id,
-            authorDeviceId = fuzzDevice(author),
-            senderAccountId = fuzzAccount(senderAccount),
-            prevIds = anc.toList(),
-            authorSignature = byteArrayOf(0x01),
-            signingBytes = byteArrayOf(0x02),
-            event = event,
-            unsupported = unsupported,
-            derivationOk = true,
-        )
-        ancestors[id] = anc
-        return id
-    }
+    ): MessageId = world.append(fuzzDevice(author), event, fuzzAccount(senderAccount), anc, unsupported)
 
     fun frontier(): Set<MessageId> = order.toSet()
 
@@ -286,8 +268,8 @@ private fun genWorld(seed: Int): FuzzWorld {
     }
     return FuzzWorld(
         order = order,
-        nodes = nodes,
-        ancestors = ancestors,
+        nodes = world.nodes,
+        ancestors = world.ancestors,
         genesis = GenesisInfo(genesisId, fuzzAccount(0)),
         genesisKey = GenesisKey(fuzzDevice(0), fuzzKey(0, 2)),
         attacker = fuzzDevice(attacker),

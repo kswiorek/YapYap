@@ -38,7 +38,7 @@ import org.yapyap.routing.router.DeviceRouteStore
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class FakeIdentities(
-    val localDeviceId: PeerId = PeerId("local-device"),
+    var localDeviceId: PeerId = PeerId("local-device"),
     var localAccountId: AccountId = AccountId("local-account"),
     /** Each account's devices. The local device is listed only where a test wants it to be. */
     devices: Map<AccountId, List<PeerId>> = emptyMap(),
