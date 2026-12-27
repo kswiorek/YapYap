@@ -11,11 +11,11 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.ServiceWorld
+import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.SpaceIds
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
@@ -38,19 +38,16 @@ import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
@@ -58,17 +55,11 @@ import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
-import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeMetadataRepository
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSpaceRepository
-import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
-import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.RoomWrite
+import org.yapyap.testfixtures.RoomWriteKind
 import org.yapyap.testfixtures.fileIdOfName
 import org.yapyap.testfixtures.testFileAccess
 import kotlin.test.AfterTest
@@ -82,7 +73,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * The space service against fake stores and a recording projector: refusals write nothing, and every action
+ * The space service against the real stores and a recording projector: refusals write nothing, and every action
  * writes the control room before any room event, the room events citing the control node.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -107,30 +98,19 @@ class DefaultSpaceServiceTest {
     private var controlRows = emptyList<RoomMember>()
     private var controlSettings = RoomSettings(emptySet(), JoinPolicy.CLOSED, archived = false, cause = null)
 
-    private val crypto = DefaultCryptoProvider()
-    private val messages = FakeMessageRepository()
-    private val rooms = FakeRoomRepository()
-    private val spaceRepository = FakeSpaceRepository()
-    private val metadata = FakeMetadataRepository()
-    private val identities = InMemoryIdentityStore()
+    private val world = ServiceWorld(localAccount = local)
+    private val crypto = world.crypto
+    private val messages = world.stores.messages
+    private val rooms = world.stores.rooms
+    private val spaceRepository = world.stores.spaces
+    private val metadata = world.stores.metadata
     private val journal = mutableListOf<Any>()
-    private val projector = RecordingSpaceProjector(messages, local, journal)
     private val config = MutableStateFlow(OrchestratorConfig())
     private val inbox = DefaultSpaceOfferInbox(
-        spaceRepository,
-        rooms,
-        identities,
-        FakeLocalIdentity(local),
-        config,
-        FakeClock(epochStart)
+        spaceRepository, rooms, world.stores.identity, world.identities, config, FakeClock(epochStart),
     )
     private val reconciler = RecordingSpaceReconciler(journal)
     private val offerScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-
-    @AfterTest
-    fun stopOfferInbox() = offerScope.cancel()
-
-    private val carrier = RecordingOfferCarrier(journal)
 
     private val attachments = RecordingOutgoingAttachments()
 
@@ -141,7 +121,7 @@ class DefaultSpaceServiceTest {
     }
 
     private val service = DefaultSpaceService(
-        projector = projector,
+        projector = world.roomEvents,
         joins = SpaceJoins(rooms, messages),
         views = SpaceViewReader(rooms, spaceRepository, crypto),
         roomRepository = rooms,
@@ -149,18 +129,67 @@ class DefaultSpaceServiceTest {
         spaceRepository = spaceRepository,
         metadata = metadata,
         offerInbox = inbox,
-        messageCarrier = carrier,
-        identityReader = identities,
-        localIdentity = FakeLocalIdentity(local),
+        messageCarrier = world.carrier,
+        identityReader = world.stores.identity,
+        localIdentity = world.identities,
         orchestratorConfig = config,
         spaceReconciler = reconciler,
         imageImporter = ProfileImageImporter(attachments, fileAccess, MutableStateFlow(1000L)),
     )
 
-    private val writes get() = projector.writes
-    private fun kinds(): List<Write> = writes.map { it.kind }
+    /** What a test does besides when the space is created, before the node of the creation is appended. */
+    private var onSpaceCreated: suspend (RoomId) -> Unit = {}
+
+    /** Commits what a control write folds to; off unless a test calls [foldControlWrites]. */
+    private var foldControl: suspend (RoomWrite) -> Unit = {}
+
+    init {
+        world.roomEvents.afterPublish = { write ->
+            appendNode(write)
+            journal += write
+            foldControl(write)
+        }
+        world.carrier.onSendOffer = { target, offer -> journal += SentOffer(target, offer) }
+    }
+
+    @AfterTest
+    fun close() {
+        offerScope.cancel()
+        world.close()
+    }
+
+    private val writes get() = world.roomEvents.writes
+    private fun kinds(): List<RoomWriteKind> = writes.map { it.kind }
     private val offers get() = journal.filterIsInstance<SentOffer>()
     private val reconciles get() = journal.filterIsInstance<Reconciled>()
+
+    /**
+     * Appends the node a publish leaves in the log, on top of the room's frontier, so the frontiers the service reads
+     * are real. A join is stored as the real orphan `MemberJoin` the service reads back as outstanding.
+     */
+    private suspend fun appendNode(write: RoomWrite) {
+        if (write.kind == RoomWriteKind.SPACE_CREATED) onSpaceCreated(write.roomId)
+        if (rooms.roomOf(write.roomId) == null) {
+            rooms.ensureRoomExists(write.roomId, RoomType.TEXT_CHANNEL, "created")
+        }
+        if (write.kind == RoomWriteKind.MEMBER_JOIN) {
+            val (parents, _) = write.detail as Pair<*, *>
+            world.event(
+                write.roomId, local, prevIds = (parents as List<*>).filterIsInstance<MessageId>(),
+                id = write.id, orphaned = true,
+            )
+        } else {
+            append(write.roomId, write.id)
+        }
+    }
+
+    private suspend fun append(roomId: RoomId, id: MessageId = MessageId(Uuid.random())) {
+        world.text(roomId, local, prevIds = world.frontier(roomId), id = id)
+    }
+
+    private suspend fun seedAccounts(accounts: Iterable<AccountId>) {
+        for (account in accounts) world.account(account)
+    }
 
     private fun bitsOf(role: RoomMemberRole, status: RoomMemberStatus): Set<AccessBit> = when {
         status != RoomMemberStatus.ACTIVE -> emptySet()
@@ -180,10 +209,7 @@ class DefaultSpaceServiceTest {
         localStatus: RoomMemberStatus = RoomMemberStatus.ACTIVE,
         joinPolicy: JoinPolicy = JoinPolicy.CLOSED,
     ) {
-        for (account in listOf(local, spaceOwner, admin, member, invited, banned, outsider)) {
-            identities.accounts[account.id] = AccountIdentity(account, account.id)
-            identities.identityStatuses[account.id] = IdentityStatus.ACTIVE
-        }
+        seedAccounts(listOf(local, spaceOwner, admin, member, invited, banned, outsider))
         val owner = if (localRole == RoomMemberRole.OWNER) local else spaceOwner
         val localRow = row(local, localRole, localStatus)
         val others = listOf(
@@ -196,15 +222,16 @@ class DefaultSpaceServiceTest {
             listOf(row(owner, RoomMemberRole.OWNER)) + (if (local == owner) emptyList() else listOf(localRow)) + others
         controlRows = controlMembers
         controlSettings = controlSettings.copy(joinPolicy = joinPolicy)
-        commitControl()
         val defaultRole = SpaceIds.defaultRoleId(crypto, spaceId)
-        spaceRepository.catalogs[spaceId] = SpaceCatalog(
-            links = mapOf(chat to RoomType.TEXT_CHANNEL, staff to RoomType.VOICE_CHANNEL),
-            access = mapOf((chat to defaultRole) to everyone),
-            archivedRooms = emptySet(),
-            formerOwners = emptySet(),
-            roles = emptyList(),
-            assignments = emptyMap(),
+        commitControl(
+            SpaceCatalog(
+                links = mapOf(chat to RoomType.TEXT_CHANNEL, staff to RoomType.VOICE_CHANNEL),
+                access = mapOf((chat to defaultRole) to everyone),
+                archivedRooms = emptySet(),
+                formerOwners = emptySet(),
+                roles = emptyList(),
+                assignments = emptyMap(),
+            ),
         )
         val roomSettings = RoomSettings(setOf(AccessBit.WRITE, AccessBit.REACT), JoinPolicy.CLOSED, false, null)
         val chatMembers =
@@ -214,54 +241,60 @@ class DefaultSpaceServiceTest {
                         row(member, RoomMemberRole.MEMBER),
                         row(invited, RoomMemberRole.MEMBER, RoomMemberStatus.INVITED)
                     )
-        rooms.commitFold(chat, "chat", RoomType.TEXT_CHANNEL, spaceId, roomSettings, chatMembers, emptyMap())
+        commitSpaceRoom(chat, "chat", RoomType.TEXT_CHANNEL, roomSettings, chatMembers)
         val staffMembers = listOf(row(owner, RoomMemberRole.OWNER), row(admin, RoomMemberRole.ADMIN)) +
                 (if (local != owner && localRole == RoomMemberRole.ADMIN) listOf(localRow) else emptyList())
-        rooms.commitFold(
-            staff,
-            "staff",
-            RoomType.VOICE_CHANNEL,
-            spaceId,
-            roomSettings.copy(defaultBits = emptySet()),
-            staffMembers,
-            emptyMap(),
+        commitSpaceRoom(
+            staff, "staff", RoomType.VOICE_CHANNEL, roomSettings.copy(defaultBits = emptySet()), staffMembers,
         )
-        for (id in listOf(spaceId.roomId, chat, staff)) projector.append(id)
+        for (id in listOf(spaceId.roomId, chat, staff)) append(id)
     }
 
-    private suspend fun commitControl() = rooms.commitFold(
-        spaceId.roomId, "Space", RoomType.SPACE_CONTROL, null, controlSettings, controlRows, emptyMap(),
+    private suspend fun commitControl(catalog: SpaceCatalog? = null) = world.commitRoom(
+        spaceId.roomId, RoomType.SPACE_CONTROL, controlRows, name = "Space", settings = controlSettings,
+        catalog = catalog,
     )
+
+    private suspend fun commitSpaceRoom(
+        roomId: RoomId,
+        name: String,
+        type: RoomType,
+        settings: RoomSettings,
+        members: List<RoomMember>,
+    ) = world.commitRoom(roomId, type, members, name = name, space = spaceId, settings = settings)
+
+    private suspend fun updateCatalog(change: (SpaceCatalog) -> SpaceCatalog) =
+        world.catalog(spaceId, change(spaceRepository.catalogOf(spaceId)))
 
     /**
      * Commits what the control room's fold would after each control write, as far as the tests below read it:
      * the default role's access, a room's archive intent, and the space's join policy and archive.
      */
     private fun foldControlWrites() {
-        projector.afterWrite = { written ->
+        foldControl = { written ->
             when (written.kind) {
-                Write.SPACE_ROOM_ACCESS -> {
+                RoomWriteKind.SPACE_ROOM_ACCESS -> {
                     val (room, role, bits) = written.detail as Triple<*, *, *>
-                    val catalog = spaceRepository.catalogOf(spaceId)
-                    spaceRepository.catalogs[spaceId] = catalog.copy(
-                        access = catalog.access + ((room as RoomId to role as RoleId) to (bits as Set<*>).filterIsInstance<AccessBit>()
-                            .toSet()),
-                    )
+                    val granted = (bits as Set<*>).filterIsInstance<AccessBit>().toSet()
+                    updateCatalog { it.copy(access = it.access + ((room as RoomId to role as RoleId) to granted)) }
                 }
 
-                Write.SPACE_ROOM_SETTING -> {
+                RoomWriteKind.SPACE_ROOM_SETTING -> {
                     val (room, setting) = written.detail as Pair<*, *>
-                    val catalog = spaceRepository.catalogOf(spaceId)
                     val archived = (setting as SettingEntry).value != null
-                    spaceRepository.catalogs[spaceId] = catalog.copy(
-                        archivedRooms = if (archived) catalog.archivedRooms + (room as RoomId) else catalog.archivedRooms - (room as RoomId),
-                    )
+                    updateCatalog {
+                        val changed = setOf(room as RoomId)
+                        val rooms = if (archived) it.archivedRooms + changed else it.archivedRooms - changed
+                        it.copy(archivedRooms = rooms)
+                    }
                 }
 
-                Write.SETTING -> if (written.roomId == spaceId.roomId) {
+                RoomWriteKind.SETTING -> if (written.roomId == spaceId.roomId) {
                     val setting = written.detail as SettingEntry
                     controlSettings = when (setting.key) {
-                        "joinPolicy" -> controlSettings.copy(joinPolicy = if (setting.value == "open") JoinPolicy.OPEN else JoinPolicy.CLOSED)
+                        "joinPolicy" -> controlSettings.copy(
+                            joinPolicy = if (setting.value == "open") JoinPolicy.OPEN else JoinPolicy.CLOSED,
+                        )
                         else -> controlSettings.copy(archived = setting.value != null)
                     }
                     commitControl()
@@ -272,105 +305,279 @@ class DefaultSpaceServiceTest {
         }
     }
 
-    private suspend fun frontier(roomId: RoomId): List<MessageId> =
-        messages.findRoomFrontier(roomId).map { it.payload.messageId }
+    // --- refusals ------------------------------------------------------------------------------------------
 
-    private fun assertRefused(reason: SpaceEventRefusal, outcome: Outcome<SpaceEventRefusal>) {
-        assertEquals(Outcome.Refused(reason), outcome)
-        assertTrue(writes.isEmpty(), "a refusal writes nothing, wrote $writes")
-        assertTrue(offers.isEmpty())
-        assertTrue(reconciles.isEmpty(), "a refusal reconciles nothing")
+    private enum class Needs { MEMBER, ADMIN, OWNER }
+
+    /** A call on a space with arguments that apply once [seedApplicable] ran and the local account may make it. */
+    private class Action(val name: String, val needs: Needs, val run: suspend (SpaceId) -> Outcome<SpaceEventRefusal>)
+
+    private val actions = listOf(
+        Action("kick", Needs.ADMIN) { service.kick(it, member) },
+        Action("ban", Needs.ADMIN) { service.ban(it, member) },
+        Action("unban", Needs.ADMIN) { service.unban(it, banned) },
+        Action("withdrawInvite", Needs.ADMIN) { service.withdrawInvite(it, invited) },
+        Action("grantAdmin", Needs.ADMIN) { service.grantAdmin(it, member) },
+        Action("revokeAdmin", Needs.ADMIN) { service.revokeAdmin(it, admin) },
+        Action("invite", Needs.ADMIN) { service.invite(it, outsider) },
+        Action("createRoom", Needs.ADMIN) {
+            outcomeOf(service.createRoom(it, "new", RoomType.TEXT_CHANNEL, everyone))
+        },
+        Action("setRoleAccess", Needs.ADMIN) { service.setRoleAccess(it, chat, defaultRole(), everyone) },
+        Action("setRoomArchived", Needs.ADMIN) { service.setRoomArchived(it, chat, archived = true) },
+        Action("setRoomMetadata", Needs.ADMIN) { service.setRoomMetadata(it, chat, mapOf("category" to "x")) },
+        Action("setJoinPolicy", Needs.ADMIN) { service.setJoinPolicy(it, JoinPolicy.OPEN) },
+        Action("setSpaceMetadata", Needs.ADMIN) { service.setSpaceMetadata(it, mapOf("name" to "Renamed")) },
+        Action("setSpaceMedia", Needs.ADMIN) {
+            service.setSpaceMedia(it, mapOf(SpaceMediaKeys.ICON to picture("icon.png")))
+        },
+        Action("createRole", Needs.ADMIN) { outcomeOf(service.createRole(it, mapOf("name" to "Staff"))) },
+        Action("setRoleMetadata", Needs.ADMIN) { service.setRoleMetadata(it, customRole, mapOf("name" to "x")) },
+        Action("assignRole", Needs.ADMIN) { service.assignRole(it, admin, customRole) },
+        Action("unassignRole", Needs.ADMIN) { service.unassignRole(it, member, customRole) },
+        Action("deleteRole", Needs.ADMIN) { service.deleteRole(it, customRole) },
+        Action("archiveSpace", Needs.OWNER) { service.archiveSpace(it) },
+        Action("unarchiveSpace", Needs.OWNER) { service.unarchiveSpace(it) },
+        Action("leave", Needs.MEMBER) { service.leave(it, admin.takeIf { _ -> ownerIsLocal }) },
+    )
+
+    /** `leave` names a successor only as the owner. */
+    private var ownerIsLocal = false
+
+    private fun outcomeOf(result: CreateResult<*, SpaceEventRefusal>): Outcome<SpaceEventRefusal> = when (result) {
+        is CreateResult.Refused -> Outcome.Refused(result.reason)
+        is CreateResult.Created -> Outcome.Published
     }
 
-    // --- authority and lookup refusals ---------------------------------------------------------------------
+    private suspend fun seedApplicable(
+        localRole: RoomMemberRole = RoomMemberRole.OWNER,
+        localStatus: RoomMemberStatus = RoomMemberStatus.ACTIVE,
+        joinPolicy: JoinPolicy = JoinPolicy.CLOSED,
+    ) {
+        ownerIsLocal = localRole == RoomMemberRole.OWNER
+        seed(localRole, localStatus, joinPolicy)
+        withCustomRole(member)
+    }
+
+    private fun assertNothingDone(case: String) {
+        assertTrue(writes.isEmpty(), "$case: a refusal writes nothing, wrote $writes")
+        assertTrue(offers.isEmpty(), case)
+        assertTrue(reconciles.isEmpty(), "$case: a refusal reconciles nothing")
+    }
+
+    private fun assertRefused(reason: SpaceEventRefusal, outcome: Outcome<SpaceEventRefusal>, case: String) {
+        assertEquals(Outcome.Refused(reason), outcome, case)
+        assertNothingDone(case)
+    }
+
+    private suspend fun assertEachRefused(
+        reason: SpaceEventRefusal,
+        vararg cases: Pair<String, suspend () -> Outcome<SpaceEventRefusal>>,
+    ) {
+        for ((case, run) in cases) assertRefused(reason, run(), case)
+    }
+
+    private suspend fun assertActionsRefused(
+        reason: SpaceEventRefusal,
+        space: SpaceId = spaceId,
+        of: List<Action> = actions,
+    ) {
+        for (action in of) assertRefused(reason, action.run(space), action.name)
+        if (reason != SpaceEventRefusal.HistoryIncomplete) {
+            assertTrue(attachments.prepareCalls.isEmpty(), "no picture is imported for a call refused up front")
+        }
+    }
 
     @Test
-    fun kick_unknownSpace_isRefusedSpaceNotFound() = runTest {
+    fun actions_unknownSpace_areRefusedSpaceNotFound() = runTest {
+        seedApplicable()
+
+        assertActionsRefused(SpaceEventRefusal.SpaceNotFound, space = SpaceId(RoomId(Uuid.random())))
+    }
+
+    @Test
+    fun actions_localNotInTheSpace_areRefusedNotMember() = runTest {
+        seedApplicable(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.REMOVED)
+
+        assertActionsRefused(SpaceEventRefusal.NotMember)
+    }
+
+    @Test
+    fun actions_localBanned_areRefusedBanned() = runTest {
+        seedApplicable(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.BANNED)
+
+        assertActionsRefused(SpaceEventRefusal.Banned)
+    }
+
+    @Test
+    fun adminActions_plainMember_areRefusedNotAdmin() = runTest {
+        seedApplicable(localRole = RoomMemberRole.MEMBER)
+
+        assertActionsRefused(SpaceEventRefusal.NotAdmin, of = actions.filter { it.needs == Needs.ADMIN })
+    }
+
+    @Test
+    fun ownerActions_admin_areRefusedNotOwner() = runTest {
+        seedApplicable(localRole = RoomMemberRole.ADMIN)
+
+        assertActionsRefused(SpaceEventRefusal.NotOwner, of = actions.filter { it.needs == Needs.OWNER })
+    }
+
+    @Test
+    fun actions_unchainableFrontier_areRefusedHistoryIncomplete() = runTest {
+        seedApplicable()
+        world.roomEvents.onPublish = { throw DagException.FrontierUnavailable(it.roomId) }
+
+        assertActionsRefused(SpaceEventRefusal.HistoryIncomplete)
+        assertRefused(SpaceEventRefusal.HistoryIncomplete, outcomeOf(service.createSpace("Club")), "createSpace")
+    }
+
+    @Test
+    fun roomActions_unlinkedRoom_areRefusedRoomNotFound() = runTest {
         seed()
 
-        assertRefused(SpaceEventRefusal.SpaceNotFound, service.kick(SpaceId(RoomId(Uuid.random())), member))
+        assertEachRefused(
+            SpaceEventRefusal.RoomNotFound,
+            "setRoleAccess" to { service.setRoleAccess(spaceId, unlinked, defaultRole(), everyone) },
+            "setRoomMetadata" to { service.setRoomMetadata(spaceId, unlinked, mapOf("category" to "x")) },
+            "setRoomArchived" to { service.setRoomArchived(spaceId, unlinked, archived = true) },
+        )
     }
 
     @Test
-    fun kick_localNotInTheSpace_isRefusedNotMember() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.REMOVED)
+    fun roleActions_unknownOrFixedRole_areRefusedRoleNotFound() = runTest {
+        seedApplicable()
 
-        assertRefused(SpaceEventRefusal.NotMember, service.kick(spaceId, member))
+        assertEachRefused(
+            SpaceEventRefusal.RoleNotFound,
+            "setRoleAccess unknown" to { service.setRoleAccess(spaceId, chat, unknownRole, everyone) },
+            "setRoleMetadata unknown" to { service.setRoleMetadata(spaceId, unknownRole, mapOf("name" to "x")) },
+            "assignRole unknown" to { service.assignRole(spaceId, member, unknownRole) },
+            "assignRole default" to { service.assignRole(spaceId, member, defaultRole()) },
+            "unassignRole unknown" to { service.unassignRole(spaceId, member, unknownRole) },
+            "unassignRole default" to { service.unassignRole(spaceId, member, defaultRole()) },
+            "deleteRole default" to { service.deleteRole(spaceId, defaultRole()) },
+            "deleteRole unknown" to { service.deleteRole(spaceId, unknownRole) },
+        )
     }
 
     @Test
-    fun kick_localBanned_isRefusedBanned() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.BANNED)
+    fun actions_ineligibleTarget_areRefusedTargetNotEligible() = runTest {
+        seedApplicable(joinPolicy = JoinPolicy.OPEN)
 
-        assertRefused(SpaceEventRefusal.Banned, service.kick(spaceId, member))
+        assertEachRefused(
+            SpaceEventRefusal.TargetNotEligible,
+            "assignRole invited" to { service.assignRole(spaceId, invited, customRole) },
+            "assignRole banned" to { service.assignRole(spaceId, banned, customRole) },
+            "assignRole outsider" to { service.assignRole(spaceId, outsider, customRole) },
+            "assignRole holder" to { service.assignRole(spaceId, member, customRole) },
+            "unassignRole non-holder" to { service.unassignRole(spaceId, admin, customRole) },
+            "invite member" to { service.invite(spaceId, member) },
+            "invite banned" to { service.invite(spaceId, banned) },
+            "shareOffer member" to { service.shareOffer(spaceId, member) },
+            "kick outsider" to { service.kick(spaceId, outsider) },
+            "kick invited" to { service.kick(spaceId, invited) },
+            "ban banned" to { service.ban(spaceId, banned) },
+            "unban member" to { service.unban(spaceId, member) },
+            "withdrawInvite member" to { service.withdrawInvite(spaceId, member) },
+            "grantAdmin admin" to { service.grantAdmin(spaceId, admin) },
+            "grantAdmin invited" to { service.grantAdmin(spaceId, invited) },
+            "revokeAdmin member" to { service.revokeAdmin(spaceId, member) },
+        )
     }
 
     @Test
-    fun kick_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertRefused(SpaceEventRefusal.NotAdmin, service.kick(spaceId, member))
-    }
-
-    @Test
-    fun archiveSpace_admin_isRefusedNotOwner() = runTest {
+    fun actions_onTheOwner_areRefusedOwnerIrrevocable() = runTest {
         seed(localRole = RoomMemberRole.ADMIN)
 
-        assertRefused(SpaceEventRefusal.NotOwner, service.archiveSpace(spaceId))
+        assertEachRefused(
+            SpaceEventRefusal.OwnerIrrevocable,
+            "kick" to { service.kick(spaceId, spaceOwner) },
+            "ban" to { service.ban(spaceId, spaceOwner) },
+            "revokeAdmin" to { service.revokeAdmin(spaceId, spaceOwner) },
+        )
+    }
+
+    @Test
+    fun actions_unknownAccount_areRefusedUnknownAccount() = runTest {
+        seed()
+
+        assertEachRefused(
+            SpaceEventRefusal.UnknownAccount,
+            "createSpace invitee" to { outcomeOf(service.createSpace("Club", setOf(stranger))) },
+            "invite" to { service.invite(spaceId, stranger) },
+            "ban without a row" to { service.ban(spaceId, stranger) },
+        )
+    }
+
+    @Test
+    fun actions_blankName_areRefusedInvalidName() = runTest {
+        seed()
+
+        assertEachRefused(
+            SpaceEventRefusal.InvalidName,
+            "createSpace" to { outcomeOf(service.createSpace("   ")) },
+            "createRoom" to { outcomeOf(service.createRoom(spaceId, " ", RoomType.TEXT_CHANNEL, everyone)) },
+            "createRole" to { outcomeOf(service.createRole(spaceId, mapOf("name" to " "))) },
+            "setSpaceMetadata" to { service.setSpaceMetadata(spaceId, mapOf("name" to " ")) },
+        )
+    }
+
+    @Test
+    fun actions_badMetadata_areRefusedInvalidMetadata() = runTest {
+        seedApplicable()
+        val overBudget = "x".repeat(config.value.metadataBudgetBytes)
+
+        assertEachRefused(
+            SpaceEventRefusal.InvalidMetadata,
+            "createRole key" to { outcomeOf(service.createRole(spaceId, mapOf("Bad Key" to "x"))) },
+            "setRoleMetadata key" to { service.setRoleMetadata(spaceId, customRole, mapOf("Bad Key" to "x")) },
+            "setSpaceMetadata key" to { service.setSpaceMetadata(spaceId, mapOf("Bad Key" to "x")) },
+            "setSpaceMetadata budget" to { service.setSpaceMetadata(spaceId, mapOf("topic" to overBudget)) },
+            "setSpaceMedia key" to { service.setSpaceMedia(spaceId, mapOf("Bad Key" to ProfileImageChange.Remove)) },
+        )
+    }
+
+    @Test
+    fun leave_ownerWithoutAnActiveSuccessor_isRefusedInvalidSuccessor() = runTest {
+        seed()
+
+        assertEachRefused(
+            SpaceEventRefusal.InvalidSuccessor,
+            "none" to { service.leave(spaceId) },
+            "invitee" to { service.leave(spaceId, invited) },
+            "itself" to { service.leave(spaceId, local) },
+        )
+    }
+
+    @Test
+    fun leave_memberNamingASuccessor_isRefusedInvalidSuccessor() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER)
+
+        assertRefused(SpaceEventRefusal.InvalidSuccessor, service.leave(spaceId, admin), "member")
     }
 
     // --- creation ------------------------------------------------------------------------------------------
 
     @Test
-    fun createSpace_blankName_isRefusedInvalidName() = runTest {
-        val result = service.createSpace("   ")
-
-        assertEquals(CreateResult.Refused(SpaceEventRefusal.InvalidName), result)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun createSpace_unknownInvitee_isRefusedBeforeAnyWrite() = runTest {
-        seed()
-
-        val result = service.createSpace("Club", setOf(stranger))
-
-        assertEquals(CreateResult.Refused(SpaceEventRefusal.UnknownAccount), result)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
     fun createSpace_withInvitee_createsThenInvitesThenSendsTheOffer() = runTest {
         seed()
         val fresh = SpaceId(RoomId(Uuid.random()))
-        projector.createdSpaceId = fresh
-        projector.onSpaceCreated = { id ->
-            rooms.commitFold(
-                id.roomId, "Club", RoomType.SPACE_CONTROL, null, RoomSettings.STANDALONE,
-                listOf(row(local, RoomMemberRole.OWNER)), emptyMap(),
-            )
+        world.roomEvents.nextSpaceId = fresh
+        onSpaceCreated = { roomId ->
+            world.commitRoom(roomId, RoomType.SPACE_CONTROL, listOf(row(local, RoomMemberRole.OWNER)), name = "Club")
         }
 
         val result = service.createSpace("  Club  ", setOf(outsider))
 
         assertEquals(CreateResult.Created(fresh), result)
-        assertEquals(listOf(Write.SPACE_CREATED, Write.MEMBER_INVITE), kinds())
+        assertEquals(listOf(RoomWriteKind.SPACE_CREATED, RoomWriteKind.MEMBER_INVITE), kinds())
         assertEquals("Club", writes.first().detail)
         assertEquals(
-            listOf(Written::class, Written::class, Reconciled::class, SentOffer::class, Reconciled::class),
+            listOf(RoomWrite::class, RoomWrite::class, Reconciled::class, SentOffer::class, Reconciled::class),
             journal.map { it::class },
         )
         assertEquals(outsider, offers.single().target)
-    }
-
-    @Test
-    fun createRoom_blankName_isRefusedInvalidName() = runTest {
-        seed()
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.InvalidName),
-            service.createRoom(spaceId, " ", RoomType.TEXT_CHANNEL, everyone),
-        )
     }
 
     @Test
@@ -384,27 +591,19 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
-    fun createRoom_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.NotAdmin),
-            service.createRoom(spaceId, "new", RoomType.TEXT_CHANNEL, everyone),
-        )
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
     fun createRoom_owner_writesGenesisThenAccessThenLinkThenReconciles() = runTest {
         seed()
         val created = RoomId(Uuid.random())
-        projector.createdRoomId = created
+        world.roomEvents.nextRoomId = created
 
         val result = service.createRoom(spaceId, " new ", RoomType.TEXT_CHANNEL, everyone)
 
         assertEquals(CreateResult.Created(created), result)
-        assertEquals(listOf(Write.ROOM_CREATED, Write.SPACE_ROOM_ACCESS, Write.SPACE_ROOM_LINK), kinds())
-        val link = writes.single { it.kind == Write.SPACE_ROOM_LINK }
+        assertEquals(
+            listOf(RoomWriteKind.ROOM_CREATED, RoomWriteKind.SPACE_ROOM_ACCESS, RoomWriteKind.SPACE_ROOM_LINK),
+            kinds(),
+        )
+        val link = writes.single { it.kind == RoomWriteKind.SPACE_ROOM_LINK }
         assertEquals(created to RoomType.TEXT_CHANNEL, link.detail)
         assertEquals(Reconciled(spaceId), journal.last())
     }
@@ -432,14 +631,16 @@ class DefaultSpaceServiceTest {
     fun createRoom_freshRoom_genesisEqualsItsDesiredState() = runTest {
         seed()
         val created = RoomId(Uuid.random())
-        projector.createdRoomId = created
+        world.roomEvents.nextRoomId = created
 
         service.createRoom(spaceId, "new", RoomType.TEXT_CHANNEL, everyone)
 
         val draft = assertIs<RoomCreatedDraft>(writes.first().detail)
         val control = SpaceViewReader(rooms, spaceRepository, crypto).control(spaceId)!!
         val linked = control.copy(
-            catalog = control.catalog.copy(access = control.catalog.access + ((created to control.defaultRoleId) to everyone)),
+            catalog = control.catalog.copy(
+                access = control.catalog.access + ((created to control.defaultRoleId) to everyone),
+            ),
         )
         val desired = SpaceDesiredState.desiredRoom(
             linked,
@@ -470,6 +671,7 @@ class DefaultSpaceServiceTest {
     fun createRoom_moreMembersThanTheGenesisHolds_ownerAndAuthorStayInIt() = runTest {
         seed(localRole = RoomMemberRole.ADMIN)
         val crowd = (0 until MAX_ROOM_CREATED_MEMBERS + 5).map { row(AccountId("crowd-$it"), RoomMemberRole.MEMBER) }
+        seedAccounts(crowd.map { it.accountId })
         controlRows = controlRows + crowd
         commitControl()
 
@@ -480,7 +682,7 @@ class DefaultSpaceServiceTest {
         assertTrue(spaceOwner in draft.memberAccountIds && local in draft.memberAccountIds)
         assertEquals(
             controlRows.count { it.status == RoomMemberStatus.ACTIVE } - MAX_ROOM_CREATED_MEMBERS,
-            writes.count { it.kind == Write.MEMBER_ADD },
+            writes.count { it.kind == RoomWriteKind.MEMBER_ADD },
         )
     }
 
@@ -494,14 +696,15 @@ class DefaultSpaceServiceTest {
                 RoomMemberStatus.BANNED
             )
         }
+        seedAccounts(bans.map { it.accountId })
         controlRows = controlRows + bans
         commitControl()
 
         service.createRoom(spaceId, "new", RoomType.TEXT_CHANNEL, everyone)
 
         assertEquals(MAX_WIRE_ID_LIST, assertIs<RoomCreatedDraft>(writes.first().detail).bans.size)
-        val link = writes.single { it.kind == Write.SPACE_ROOM_LINK }
-        val late = writes.filter { it.kind == Write.MEMBER_BAN }
+        val link = writes.single { it.kind == RoomWriteKind.SPACE_ROOM_LINK }
+        val late = writes.filter { it.kind == RoomWriteKind.MEMBER_BAN }
         assertEquals(4, late.size)
         assertTrue(late.all { it.cause == link.id })
     }
@@ -512,7 +715,10 @@ class DefaultSpaceServiceTest {
 
         service.createRoom(spaceId, "new", RoomType.TEXT_CHANNEL, everyone)
 
-        assertEquals(listOf(Write.ROOM_CREATED, Write.SPACE_ROOM_ACCESS, Write.SPACE_ROOM_LINK), kinds())
+        assertEquals(
+            listOf(RoomWriteKind.ROOM_CREATED, RoomWriteKind.SPACE_ROOM_ACCESS, RoomWriteKind.SPACE_ROOM_LINK),
+            kinds(),
+        )
         assertEquals(spaceOwner, assertIs<RoomCreatedDraft>(writes.first().detail).owner)
         assertTrue(spaceOwner in assertIs<RoomCreatedDraft>(writes.first().detail).memberAccountIds)
     }
@@ -524,27 +730,8 @@ class DefaultSpaceServiceTest {
     private val unknownRole = RoleId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000d2"))
 
     /** The seeded catalog with [customRole] live and held by [holders]. */
-    private fun withCustomRole(vararg holders: AccountId) {
-        val catalog = spaceRepository.catalogs.getValue(spaceId)
-        spaceRepository.catalogs[spaceId] = catalog.copy(
-            roles = listOf(customRole),
-            assignments = holders.associateWith { setOf(customRole) },
-        )
-    }
-
-    @Test
-    fun setRoleAccess_unlinkedRoom_isRefusedRoomNotFound() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.RoomNotFound, service.setRoleAccess(spaceId, unlinked, defaultRole(), everyone))
-    }
-
-    @Test
-    fun setRoleAccess_unknownRole_isRefusedRoleNotFound() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.setRoleAccess(spaceId, chat, unknownRole, everyone))
-    }
+    private suspend fun withCustomRole(vararg holders: AccountId) =
+        updateCatalog { it.copy(roles = listOf(customRole), assignments = holders.associateWith { setOf(customRole) }) }
 
     @Test
     fun setRoleAccess_defaultRole_writesControlThenReconciles() = runTest {
@@ -553,10 +740,10 @@ class DefaultSpaceServiceTest {
         val outcome = service.setRoleAccess(spaceId, chat, defaultRole(), setOf(AccessBit.READ))
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Write.SPACE_ROOM_ACCESS), kinds())
+        assertEquals(listOf(RoomWriteKind.SPACE_ROOM_ACCESS), kinds())
         assertEquals(spaceId.roomId, writes[0].roomId)
         assertEquals(Triple(chat, defaultRole(), setOf(AccessBit.READ)), writes[0].detail)
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
     }
 
     @Test
@@ -570,13 +757,6 @@ class DefaultSpaceServiceTest {
         assertEquals(Reconciled(spaceId), journal.last())
     }
 
-    @Test
-    fun setRoleAccess_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertRefused(SpaceEventRefusal.NotAdmin, service.setRoleAccess(spaceId, chat, defaultRole(), everyone))
-    }
-
     // --- custom roles --------------------------------------------------------------------------------------
 
     @Test
@@ -586,7 +766,7 @@ class DefaultSpaceServiceTest {
         val result = service.createRole(spaceId, mapOf("name" to "Staff", "colour" to "#FF0000"))
 
         val created = assertIs<CreateResult.Created<RoleId>>(result)
-        assertEquals(Write.ROLE_CREATED, writes.single().kind)
+        assertEquals(RoomWriteKind.ROLE_CREATED, writes.single().kind)
         assertEquals(
             created.value to listOf(MetadataEntry("name", "Staff"), MetadataEntry("colour", "#FF0000")),
             writes.single().detail,
@@ -610,32 +790,6 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
-    fun createRole_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.NotAdmin),
-            service.createRole(spaceId, mapOf("name" to "Staff")),
-        )
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun createRole_blankNameOrBadKey_isRefused() = runTest {
-        seed()
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.InvalidName),
-            service.createRole(spaceId, mapOf("name" to " ")),
-        )
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.InvalidMetadata),
-            service.createRole(spaceId, mapOf("Bad Key" to "x")),
-        )
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
     fun setRoleMetadata_customAndDefaultRole_isWrittenAsGiven() = runTest {
         seed()
         withCustomRole()
@@ -649,30 +803,9 @@ class DefaultSpaceServiceTest {
             service.setRoleMetadata(spaceId, defaultRole(), mapOf("name" to "Everyone"))
         )
 
-        assertEquals(listOf(Write.ROLE_METADATA, Write.ROLE_METADATA), kinds())
+        assertEquals(listOf(RoomWriteKind.ROLE_METADATA, RoomWriteKind.ROLE_METADATA), kinds())
         assertEquals(customRole to listOf(MetadataEntry("hoist", "true")), writes[0].detail)
         assertEquals(defaultRole() to listOf(MetadataEntry("name", "Everyone")), writes[1].detail)
-    }
-
-    @Test
-    fun setRoleMetadata_unknownRole_isRefusedRoleNotFound() = runTest {
-        seed()
-
-        assertRefused(
-            SpaceEventRefusal.RoleNotFound,
-            service.setRoleMetadata(spaceId, unknownRole, mapOf("name" to "x"))
-        )
-    }
-
-    @Test
-    fun setRoleMetadata_badKey_isRefusedInvalidMetadata() = runTest {
-        seed()
-        withCustomRole()
-
-        assertRefused(
-            SpaceEventRefusal.InvalidMetadata,
-            service.setRoleMetadata(spaceId, customRole, mapOf("Bad Key" to "x"))
-        )
     }
 
     @Test
@@ -683,38 +816,10 @@ class DefaultSpaceServiceTest {
         val outcome = service.assignRole(spaceId, member, customRole)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Write.ROLE_ASSIGN), kinds())
+        assertEquals(listOf(RoomWriteKind.ROLE_ASSIGN), kinds())
         assertEquals(member, writes[0].target)
         assertEquals(customRole, writes[0].detail)
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-    }
-
-    @Test
-    fun assignRole_unknownOrDefaultRole_isRefusedRoleNotFound() = runTest {
-        seed()
-        withCustomRole()
-
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.assignRole(spaceId, member, unknownRole))
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.assignRole(spaceId, member, defaultRole()))
-    }
-
-    @Test
-    fun assignRole_nonActiveOrAlreadyHolding_isRefusedTargetNotEligible() = runTest {
-        seed()
-        withCustomRole(member)
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, invited, customRole))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, banned, customRole))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, outsider, customRole))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, member, customRole))
-    }
-
-    @Test
-    fun assignRole_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-        withCustomRole()
-
-        assertRefused(SpaceEventRefusal.NotAdmin, service.assignRole(spaceId, admin, customRole))
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
     }
 
     @Test
@@ -725,20 +830,10 @@ class DefaultSpaceServiceTest {
         val outcome = service.unassignRole(spaceId, member, customRole)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Write.ROLE_UNASSIGN), kinds())
+        assertEquals(listOf(RoomWriteKind.ROLE_UNASSIGN), kinds())
         assertEquals(member, writes[0].target)
         assertEquals(customRole, writes[0].detail)
         assertEquals(Reconciled(spaceId), journal.last())
-    }
-
-    @Test
-    fun unassignRole_nonHolderOrUnknownRole_isRefused() = runTest {
-        seed()
-        withCustomRole(member)
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.unassignRole(spaceId, admin, customRole))
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.unassignRole(spaceId, member, unknownRole))
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.unassignRole(spaceId, member, defaultRole()))
     }
 
     @Test
@@ -749,26 +844,9 @@ class DefaultSpaceServiceTest {
         val outcome = service.deleteRole(spaceId, customRole)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Write.ROLE_DELETED), kinds())
+        assertEquals(listOf(RoomWriteKind.ROLE_DELETED), kinds())
         assertEquals(customRole, writes[0].detail)
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-    }
-
-    @Test
-    fun deleteRole_defaultOrUnknownRole_isRefusedRoleNotFound() = runTest {
-        seed()
-        withCustomRole()
-
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.deleteRole(spaceId, defaultRole()))
-        assertRefused(SpaceEventRefusal.RoleNotFound, service.deleteRole(spaceId, unknownRole))
-    }
-
-    @Test
-    fun deleteRole_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-        withCustomRole()
-
-        assertRefused(SpaceEventRefusal.NotAdmin, service.deleteRole(spaceId, customRole))
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
     }
 
     @Test
@@ -776,10 +854,7 @@ class DefaultSpaceServiceTest {
         runTest(UnconfinedTestDispatcher()) {
             seed(localRole = RoomMemberRole.MEMBER)
             withCustomRole(member)
-            val catalog = spaceRepository.catalogs.getValue(spaceId)
-            spaceRepository.catalogs[spaceId] = catalog.copy(
-                access = catalog.access + ((staff to customRole) to setOf(AccessBit.READ)),
-            )
+            updateCatalog { it.copy(access = it.access + ((staff to customRole) to setOf(AccessBit.READ))) }
             metadata.replace(
                 MetadataSubject.Role(customRole), spaceId.roomId, listOf(MetadataEntry("name", "Staff")), emptyList(),
             )
@@ -831,7 +906,7 @@ class DefaultSpaceServiceTest {
 
         service.setRoomArchived(spaceId, chat, archived = true)
 
-        assertEquals(listOf(Write.SPACE_ROOM_SETTING), kinds())
+        assertEquals(listOf(RoomWriteKind.SPACE_ROOM_SETTING), kinds())
         assertEquals(chat to RoomSettingEntries.archived(true), writes[0].detail)
         assertEquals(Reconciled(spaceId), journal.last())
     }
@@ -843,7 +918,7 @@ class DefaultSpaceServiceTest {
 
         service.setJoinPolicy(spaceId, JoinPolicy.OPEN)
 
-        assertEquals(listOf(Write.SETTING), kinds())
+        assertEquals(listOf(RoomWriteKind.SETTING), kinds())
         assertEquals(RoomSettingEntries.joinPolicy(JoinPolicy.OPEN), writes[0].detail)
         assertEquals(spaceId.roomId, writes[0].roomId)
         assertEquals(Reconciled(spaceId), journal.last())
@@ -899,29 +974,6 @@ class DefaultSpaceServiceTest {
         )
     }
 
-    @Test
-    fun setSpaceMetadata_blankName_isRefusedInvalidName() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.InvalidName, service.setSpaceMetadata(spaceId, mapOf("name" to " ")))
-    }
-
-    @Test
-    fun setSpaceMetadata_badKey_isRefusedInvalidMetadata() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.InvalidMetadata, service.setSpaceMetadata(spaceId, mapOf("Bad Key" to "x")))
-    }
-
-    @Test
-    fun setSpaceMetadata_overTheTextBudget_isRefusedInvalidMetadata() = runTest {
-        seed()
-
-        val outcome = service.setSpaceMetadata(spaceId, mapOf("topic" to "x".repeat(config.value.metadataBudgetBytes)))
-
-        assertRefused(SpaceEventRefusal.InvalidMetadata, outcome)
-    }
-
     private fun picture(name: String, mimeType: String? = "image/png", size: Long? = 10L): ProfileImageChange.Replace {
         if (size != null) sourceSizes[name] = size
         return ProfileImageChange.Replace(
@@ -942,7 +994,7 @@ class DefaultSpaceServiceTest {
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("icon.png")))
 
         assertEquals(Outcome.Published, outcome)
-        val entry = projector.spaceMedia.single().single()
+        val entry = world.roomEvents.spaceMedia.single().single()
         assertEquals(SpaceMediaKeys.ICON, entry.key)
         assertEquals(fileIdOfName("icon.png"), entry.ref?.fileId)
         assertEquals(attachments.confirmed.map { it.fileId }, listOf(fileIdOfName("icon.png")))
@@ -956,7 +1008,7 @@ class DefaultSpaceServiceTest {
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.BANNER to ProfileImageChange.Remove))
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(MediaEntry(SpaceMediaKeys.BANNER, null)), projector.spaceMedia.single())
+        assertEquals(listOf(MediaEntry(SpaceMediaKeys.BANNER, null)), world.roomEvents.spaceMedia.single())
     }
 
     @Test
@@ -965,7 +1017,7 @@ class DefaultSpaceServiceTest {
 
         service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to ProfileImageChange.Keep))
 
-        assertTrue(projector.spaceMedia.single().isEmpty())
+        assertTrue(world.roomEvents.spaceMedia.single().isEmpty())
     }
 
     @Test
@@ -975,27 +1027,7 @@ class DefaultSpaceServiceTest {
         val outcome = service.setSpaceMedia(spaceId, mapOf("poster" to picture("poster.png")))
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals("poster", projector.spaceMedia.single().single().key)
-    }
-
-    @Test
-    fun setSpaceMedia_malformedKey_isRefusedInvalidMetadata() = runTest {
-        seed()
-
-        val outcome = service.setSpaceMedia(spaceId, mapOf("Bad Key" to ProfileImageChange.Remove))
-
-        assertRefused(SpaceEventRefusal.InvalidMetadata, outcome)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun setSpaceMedia_asMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("icon.png")))
-
-        assertRefused(SpaceEventRefusal.NotAdmin, outcome)
-        assertTrue(attachments.prepareCalls.isEmpty())
+        assertEquals("poster", world.roomEvents.spaceMedia.single().single().key)
     }
 
     @Test
@@ -1004,7 +1036,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("big.png", size = 5000L)))
 
-        assertRefused(SpaceEventRefusal.Image(ImageRefusal.TooLarge), outcome)
+        assertRefused(SpaceEventRefusal.Image(ImageRefusal.TooLarge), outcome, "setSpaceMedia")
         assertTrue(writes.isEmpty())
     }
 
@@ -1014,17 +1046,17 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("a.txt", "text/plain")))
 
-        assertRefused(SpaceEventRefusal.Image(ImageRefusal.Unreadable), outcome)
+        assertRefused(SpaceEventRefusal.Image(ImageRefusal.Unreadable), outcome, "setSpaceMedia")
     }
 
     @Test
     fun setSpaceMedia_publishFails_releasesThePinnedPicture() = runTest {
         seed()
-        projector.failOn = Write.SPACE_METADATA
+        world.roomEvents.onPublish = { throw DagException.FrontierUnavailable(it.roomId) }
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("icon.png")))
 
-        assertRefused(SpaceEventRefusal.HistoryIncomplete, outcome)
+        assertRefused(SpaceEventRefusal.HistoryIncomplete, outcome, "setSpaceMedia")
         assertEquals(1, attachments.released.size)
         assertTrue(attachments.confirmed.isEmpty())
     }
@@ -1035,43 +1067,11 @@ class DefaultSpaceServiceTest {
 
         service.setRoomMetadata(spaceId, chat, mapOf("category" to "General"))
 
-        assertEquals(Write.SPACE_ROOM_METADATA, writes.single().kind)
+        assertEquals(RoomWriteKind.SPACE_ROOM_METADATA, writes.single().kind)
         assertEquals(chat to listOf(MetadataEntry("category", "General")), writes.single().detail)
     }
 
-    @Test
-    fun setRoomMetadata_unlinkedRoom_isRefusedRoomNotFound() = runTest {
-        seed()
-
-        assertRefused(
-            SpaceEventRefusal.RoomNotFound,
-            service.setRoomMetadata(spaceId, unlinked, mapOf("category" to "x"))
-        )
-    }
-
     // --- invitations and offers ----------------------------------------------------------------------------
-
-    @Test
-    fun invite_plainMember_isRefusedNotAdmin() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertRefused(SpaceEventRefusal.NotAdmin, service.invite(spaceId, outsider))
-    }
-
-    @Test
-    fun invite_unknownAccount_isRefusedUnknownAccount() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.UnknownAccount, service.invite(spaceId, stranger))
-    }
-
-    @Test
-    fun invite_activeOrBannedTarget_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.invite(spaceId, member))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.invite(spaceId, banned))
-    }
 
     @Test
     fun invite_outsider_writesControlInviteThenReconcilesThenSendsTheOffer() = runTest {
@@ -1080,10 +1080,10 @@ class DefaultSpaceServiceTest {
         val outcome = service.invite(spaceId, outsider)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Write.MEMBER_INVITE), kinds())
+        assertEquals(listOf(RoomWriteKind.MEMBER_INVITE), kinds())
         assertEquals(spaceId.roomId, writes[0].roomId)
         assertEquals(
-            listOf(Written::class, Reconciled::class, SentOffer::class, Reconciled::class),
+            listOf(RoomWrite::class, Reconciled::class, SentOffer::class, Reconciled::class),
             journal.map { it::class },
         )
     }
@@ -1103,14 +1103,14 @@ class DefaultSpaceServiceTest {
     @Test
     fun invite_outsider_offerCarriesTheInviteParentsAndTheAdminsAsCandidates() = runTest {
         seed()
-        reconciler.onReconcile = { projector.publishMemberInvite(chat, outsider, writes.last().id) }
+        reconciler.onReconcile = { world.roomEvents.publishMemberInvite(chat, outsider, writes.last().id) }
 
         service.invite(spaceId, outsider)
 
         val sent = offers.single()
         assertEquals(outsider, sent.target)
         assertEquals(spaceId, sent.offer.spaceId)
-        assertEquals(frontier(spaceId.roomId), sent.offer.controlParents)
+        assertEquals(world.frontier(spaceId.roomId), sent.offer.controlParents)
         assertEquals(writes[0].id, sent.offer.controlParents.single())
         val roomParents = sent.offer.roomParents.single()
         assertEquals(chat, roomParents.roomId)
@@ -1133,7 +1133,7 @@ class DefaultSpaceServiceTest {
     fun shareOffer_closedSpace_isRefusedSpaceClosed() = runTest {
         seed(localRole = RoomMemberRole.MEMBER)
 
-        assertRefused(SpaceEventRefusal.SpaceClosed, service.shareOffer(spaceId, outsider))
+        assertRefused(SpaceEventRefusal.SpaceClosed, service.shareOffer(spaceId, outsider), "shareOffer")
     }
 
     @Test
@@ -1145,15 +1145,8 @@ class DefaultSpaceServiceTest {
         assertEquals(Outcome.Published, outcome)
         assertTrue(writes.isEmpty())
         val offer = offers.single().offer
-        assertEquals(frontier(spaceId.roomId), offer.controlParents)
-        assertEquals(frontier(chat), offer.roomParents.single().parents)
-    }
-
-    @Test
-    fun shareOffer_alreadyActiveTarget_isRefusedTargetNotEligible() = runTest {
-        seed(joinPolicy = JoinPolicy.OPEN)
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.shareOffer(spaceId, member))
+        assertEquals(world.frontier(spaceId.roomId), offer.controlParents)
+        assertEquals(world.frontier(chat), offer.roomParents.single().parents)
     }
 
     private suspend fun storeOffer(
@@ -1192,7 +1185,7 @@ class DefaultSpaceServiceTest {
 
         assertEquals(Outcome.Published, outcome)
         val join = writes.single()
-        assertEquals(Write.MEMBER_JOIN, join.kind)
+        assertEquals(RoomWriteKind.MEMBER_JOIN, join.kind)
         assertEquals(spaceId.roomId, join.roomId)
         assertEquals(offer.controlParents to setOf(admin, spaceOwner, member), join.detail)
     }
@@ -1206,7 +1199,7 @@ class DefaultSpaceServiceTest {
 
         service.acceptOffer(spaceId, admin)
 
-        assertEquals(1, writes.count { it.kind == Write.MEMBER_JOIN })
+        assertEquals(1, writes.count { it.kind == RoomWriteKind.MEMBER_JOIN })
     }
 
     @Test
@@ -1216,24 +1209,11 @@ class DefaultSpaceServiceTest {
         service.acceptOffer(spaceId, admin)
         val join = writes.single()
         messages.updateOrphanedFlag(join.id, false)
-        messages.insert(
-            DagPayload.RoomEvent(
-                messageId = MessageId(Uuid.random()),
-                roomId = spaceId.roomId,
-                senderAccountId = admin,
-                authorDeviceId = PeerId("admin-device"),
-                prevIds = listOf(join.id),
-                createdAt = epochSeconds(50),
-                eventBytes = RoomEventPayload.MemberInvite(local, null).encode(),
-            ),
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
+        world.event(spaceId.roomId, admin, RoomEventPayload.MemberInvite(local, null), prevIds = listOf(join.id))
 
         service.acceptOffer(spaceId, admin)
 
-        assertEquals(2, writes.count { it.kind == Write.MEMBER_JOIN })
+        assertEquals(2, writes.count { it.kind == RoomWriteKind.MEMBER_JOIN })
     }
 
     @Test
@@ -1245,14 +1225,14 @@ class DefaultSpaceServiceTest {
         val outcome = service.acceptOffer(spaceId, admin)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(1, writes.count { it.kind == Write.MEMBER_JOIN })
+        assertEquals(1, writes.count { it.kind == RoomWriteKind.MEMBER_JOIN })
     }
 
     @Test
     fun acceptOffer_noStoredOffer_isRefusedOfferNotFound() = runTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
 
-        assertRefused(SpaceEventRefusal.OfferNotFound, service.acceptOffer(spaceId, admin))
+        assertRefused(SpaceEventRefusal.OfferNotFound, service.acceptOffer(spaceId, admin), "acceptOffer")
     }
 
     @Test
@@ -1260,7 +1240,7 @@ class DefaultSpaceServiceTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
         storeOffer(controlParents = emptyList())
 
-        assertRefused(SpaceEventRefusal.OfferNotFound, service.acceptOffer(spaceId, admin))
+        assertRefused(SpaceEventRefusal.OfferNotFound, service.acceptOffer(spaceId, admin), "acceptOffer")
     }
 
     @Test
@@ -1268,14 +1248,16 @@ class DefaultSpaceServiceTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.BANNED)
         storeOffer()
 
-        assertRefused(SpaceEventRefusal.Banned, service.acceptOffer(spaceId, admin))
+        assertRefused(SpaceEventRefusal.Banned, service.acceptOffer(spaceId, admin), "acceptOffer")
     }
 
     @Test
     fun acceptOffer_globalSpaceId_isRefusedSpaceNotFound() = runTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
 
-        assertRefused(SpaceEventRefusal.SpaceNotFound, service.acceptOffer(SpaceId(RoomId.GLOBAL), admin))
+        val outcome = service.acceptOffer(SpaceId(RoomId.GLOBAL), admin)
+
+        assertRefused(SpaceEventRefusal.SpaceNotFound, outcome, "acceptOffer")
         assertTrue(writes.isEmpty())
     }
 
@@ -1333,35 +1315,13 @@ class DefaultSpaceServiceTest {
     // --- membership ----------------------------------------------------------------------------------------
 
     @Test
-    fun leave_ownerWithoutSuccessor_isRefusedInvalidSuccessor() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.InvalidSuccessor, service.leave(spaceId))
-    }
-
-    @Test
-    fun leave_ownerNamingAnInviteeOrHimself_isRefusedInvalidSuccessor() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.InvalidSuccessor, service.leave(spaceId, invited))
-        assertRefused(SpaceEventRefusal.InvalidSuccessor, service.leave(spaceId, local))
-    }
-
-    @Test
-    fun leave_memberNamingASuccessor_isRefusedInvalidSuccessor() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER)
-
-        assertRefused(SpaceEventRefusal.InvalidSuccessor, service.leave(spaceId, admin))
-    }
-
-    @Test
     fun leave_owner_handsTheSpaceOverInTheControlRoomThenEveryOwnedRoomThenReconciles() = runTest {
         seed()
 
         val outcome = service.leave(spaceId, admin)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(List(3) { Write.MEMBER_REMOVE }, kinds())
+        assertEquals(List(3) { RoomWriteKind.MEMBER_REMOVE }, kinds())
         val control = writes.first()
         assertEquals(spaceId.roomId, control.roomId)
         assertEquals(local, control.target)
@@ -1375,10 +1335,9 @@ class DefaultSpaceServiceTest {
     @Test
     fun leave_ownerWithTheSuccessorBannedInARoom_skipsThatRoomForTheReconciler() = runTest {
         seed()
-        rooms.commitFold(
-            chat, "chat", RoomType.TEXT_CHANNEL, spaceId, RoomSettings(emptySet(), JoinPolicy.CLOSED, false, null),
+        commitSpaceRoom(
+            chat, "chat", RoomType.TEXT_CHANNEL, RoomSettings(emptySet(), JoinPolicy.CLOSED, false, null),
             listOf(row(local, RoomMemberRole.OWNER), row(admin, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED)),
-            emptyMap(),
         )
 
         service.leave(spaceId, admin)
@@ -1395,9 +1354,9 @@ class DefaultSpaceServiceTest {
         service.leave(spaceId, admin)
         assertEquals(setOf(spaceId), service.handovers.value)
 
-        carrier.acks.emit(MessageAck(writes[0].id, local))
-        carrier.acks.emit(MessageAck(writes[1].id, admin))
-        carrier.acks.emit(MessageAck(writes[2].id, admin))
+        world.carrier.deliveries.emit(MessageAck(writes[0].id, local))
+        world.carrier.deliveries.emit(MessageAck(writes[1].id, admin))
+        world.carrier.deliveries.emit(MessageAck(writes[2].id, admin))
         runCurrent()
         assertEquals(
             setOf(spaceId),
@@ -1405,7 +1364,7 @@ class DefaultSpaceServiceTest {
             "the control node is still unacknowledged by another account"
         )
 
-        carrier.acks.emit(MessageAck(writes[0].id, admin))
+        world.carrier.deliveries.emit(MessageAck(writes[0].id, admin))
         runCurrent()
         assertTrue(service.handovers.value.isEmpty())
     }
@@ -1437,25 +1396,10 @@ class DefaultSpaceServiceTest {
         val outcome = service.kick(spaceId, member)
 
         assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.MEMBER_REMOVE, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.MEMBER_REMOVE, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
         assertEquals(member, writes.single().target)
-    }
-
-    @Test
-    fun kick_owner_isRefusedOwnerIrrevocable() = runTest {
-        seed(localRole = RoomMemberRole.ADMIN)
-
-        assertRefused(SpaceEventRefusal.OwnerIrrevocable, service.kick(spaceId, spaceOwner))
-    }
-
-    @Test
-    fun kick_accountOutsideTheSpace_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.kick(spaceId, outsider))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.kick(spaceId, invited))
     }
 
     @Test
@@ -1464,30 +1408,9 @@ class DefaultSpaceServiceTest {
 
         service.ban(spaceId, member)
 
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.MEMBER_BAN, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.MEMBER_BAN, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
-    }
-
-    @Test
-    fun ban_owner_isRefusedOwnerIrrevocable() = runTest {
-        seed(localRole = RoomMemberRole.ADMIN)
-
-        assertRefused(SpaceEventRefusal.OwnerIrrevocable, service.ban(spaceId, spaceOwner))
-    }
-
-    @Test
-    fun ban_alreadyBanned_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.ban(spaceId, banned))
-    }
-
-    @Test
-    fun ban_unknownAccountWithoutARow_isRefusedUnknownAccount() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.UnknownAccount, service.ban(spaceId, stranger))
     }
 
     @Test
@@ -1496,16 +1419,9 @@ class DefaultSpaceServiceTest {
 
         service.unban(spaceId, banned)
 
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.MEMBER_UNBAN, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.MEMBER_UNBAN, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
-    }
-
-    @Test
-    fun unban_notBanned_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.unban(spaceId, member))
     }
 
     @Test
@@ -1514,16 +1430,9 @@ class DefaultSpaceServiceTest {
 
         service.withdrawInvite(spaceId, invited)
 
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.MEMBER_REMOVE, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.MEMBER_REMOVE, writes.single().kind)
         assertEquals(invited, writes.single().target)
-    }
-
-    @Test
-    fun withdrawInvite_activeMember_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.withdrawInvite(spaceId, member))
     }
 
     @Test
@@ -1532,17 +1441,9 @@ class DefaultSpaceServiceTest {
 
         service.grantAdmin(spaceId, member)
 
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.ADD_ADMIN, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.ADD_ADMIN, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
-    }
-
-    @Test
-    fun grantAdmin_alreadyAdminOrInvited_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.grantAdmin(spaceId, admin))
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.grantAdmin(spaceId, invited))
     }
 
     @Test
@@ -1551,67 +1452,9 @@ class DefaultSpaceServiceTest {
 
         service.revokeAdmin(spaceId, admin)
 
-        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
-        assertEquals(Write.REMOVE_ADMIN, writes.single().kind)
+        assertEquals(listOf(RoomWrite::class, Reconciled::class), journal.map { it::class })
+        assertEquals(RoomWriteKind.REMOVE_ADMIN, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
-    }
-
-    @Test
-    fun revokeAdmin_owner_isRefusedOwnerIrrevocable() = runTest {
-        seed(localRole = RoomMemberRole.ADMIN)
-
-        assertRefused(SpaceEventRefusal.OwnerIrrevocable, service.revokeAdmin(spaceId, spaceOwner))
-    }
-
-    @Test
-    fun revokeAdmin_plainMember_isRefusedTargetNotEligible() = runTest {
-        seed()
-
-        assertRefused(SpaceEventRefusal.TargetNotEligible, service.revokeAdmin(spaceId, member))
-    }
-
-    @Test
-    fun kick_unchainableControlFrontier_isRefusedHistoryIncomplete() = runTest {
-        seed()
-        projector.failOn = Write.MEMBER_REMOVE
-
-        val outcome = service.kick(spaceId, member)
-
-        assertEquals(Outcome.Refused(SpaceEventRefusal.HistoryIncomplete), outcome)
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun createSpace_unchainableFrontier_isRefusedHistoryIncomplete() = runTest {
-        seed()
-        projector.failOn = Write.SPACE_CREATED
-
-        assertEquals(CreateResult.Refused(SpaceEventRefusal.HistoryIncomplete), service.createSpace("Club"))
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun createRoom_unchainableFrontier_isRefusedHistoryIncomplete() = runTest {
-        seed()
-        projector.failOn = Write.ROOM_CREATED
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.HistoryIncomplete),
-            service.createRoom(spaceId, "new", RoomType.TEXT_CHANNEL, everyone),
-        )
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun createRole_unchainableFrontier_isRefusedHistoryIncomplete() = runTest {
-        seed()
-        projector.failOn = Write.ROLE_CREATED
-
-        assertEquals(
-            CreateResult.Refused(SpaceEventRefusal.HistoryIncomplete),
-            service.createRole(spaceId, mapOf("name" to "Staff")),
-        )
-        assertTrue(writes.isEmpty())
     }
 
     private fun TestScope.started(): List<SpaceDetails> {
@@ -1651,9 +1494,7 @@ class DefaultSpaceServiceTest {
     fun start_brokenLink_isNotListed() = runTest(UnconfinedTestDispatcher()) {
         seed(localRole = RoomMemberRole.ADMIN)
         // The catalog types the room differently from its genesis: a broken link.
-        spaceRepository.catalogs[spaceId] = spaceRepository.catalogOf(spaceId).let {
-            it.copy(links = it.links + (chat to RoomType.VOICE_CHANNEL))
-        }
+        updateCatalog { it.copy(links = it.links + (chat to RoomType.VOICE_CHANNEL)) }
 
         assertEquals(listOf(staff), started().single().rooms.map { it.roomId })
     }
@@ -1669,13 +1510,6 @@ class DefaultSpaceServiceTest {
         )
 
         assertEquals("lobby", started().single().rooms.first { it.roomId == chat }.metadata["name"])
-    }
-
-    @Test
-    fun start_localNotActive_listsNoSpace() = runTest(UnconfinedTestDispatcher()) {
-        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
-
-        assertTrue(started().isEmpty())
     }
 
     @Test

@@ -2,15 +2,12 @@ package org.yapyap.orchestrator.space
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.ServiceWorld
 import org.yapyap.orchestrator.dag.SpaceIds
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
@@ -26,18 +23,12 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
-import org.yapyap.protocol.envelopes.SettingEntry
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSpaceRepository
-import org.yapyap.testfixtures.InMemoryIdentityStore
-import org.yapyap.testfixtures.NoopRoomEventProjector
+import org.yapyap.testfixtures.RoomWrite
+import org.yapyap.testfixtures.RoomWriteKind
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -51,77 +42,6 @@ private val BOB = AccountId("bob")
 
 private val READ_WRITE = setOf(AccessBit.READ, AccessBit.WRITE)
 
-private class FakeLocalIdentity(private val account: AccountId) : LocalIdentity {
-    override suspend fun getLocalDeviceIdentity(): DeviceIdentity = error("not used")
-    override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
-    override suspend fun getLocalDeviceId(): PeerId = PeerId("device-of-${account.id}")
-    override suspend fun getLocalAccountId(): AccountId = account
-}
-
-/** One publish call the reconciler made: [detail] holds what the kind adds (successor, setting, parents and candidates). */
-private data class Published(
-    val kind: String,
-    val roomId: RoomId,
-    val target: AccountId? = null,
-    val cause: MessageId? = null,
-    val detail: Any? = null,
-)
-
-/** Records the publishes the reconciler uses; a join leaves its node in the message store like the real projector. */
-private class RecordingRoomEventProjector(
-    private val messages: FakeMessageRepository,
-    private val local: AccountId,
-) : NoopRoomEventProjector() {
-    val calls = mutableListOf<Published>()
-
-    private fun record(call: Published): MessageId {
-        calls += call
-        return MessageId(Uuid.random())
-    }
-
-    override suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
-        record(Published("add", roomId, targetAccountId, cause))
-
-    override suspend fun publishMemberRemove(
-        roomId: RoomId,
-        targetAccountId: AccountId,
-        successorAccountId: AccountId?,
-        cause: MessageId?,
-    ): MessageId = record(Published("remove", roomId, targetAccountId, cause, successorAccountId))
-
-    override suspend fun publishSetting(roomId: RoomId, setting: SettingEntry, cause: MessageId?): MessageId =
-        record(Published("setting", roomId, null, cause, setting))
-
-    override suspend fun publishMemberJoin(
-        roomId: RoomId,
-        parents: List<MessageId>,
-        candidates: Set<AccountId>,
-    ): MessageId {
-        val id = record(Published("join", roomId, local, null, parents to candidates))
-        messages.insert(
-            DagPayload.RoomEvent(
-                messageId = id,
-                roomId = roomId,
-                senderAccountId = local,
-                authorDeviceId = PeerId("device-of-${local.id}"),
-                prevIds = parents,
-                createdAt = epochSeconds(5000),
-                eventBytes = RoomEventPayload.MemberJoin().encode(),
-            ),
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
-        return id
-    }
-}
-
-private suspend fun spaceOffer(h: Harness, controlParents: List<MessageId>, rooms: Map<RoomId, List<MessageId>>) {
-    h.spaceRepository.upsertOffer(
-        StoredSpaceOffer(h.spaceId, OWNER, controlParents, rooms, listOf(OWNER), null, epochSeconds(900)),
-    )
-}
-
 private fun row(
     account: AccountId,
     status: RoomMemberStatus = RoomMemberStatus.ACTIVE,
@@ -129,37 +49,53 @@ private fun row(
     cause: MessageId? = null,
 ) = RoomMember(account, role, status, causeNodeId = cause)
 
+/** A write of the reconciler that takes a member out of [roomId]. */
+private fun remove(roomId: RoomId, target: AccountId, cause: MessageId?, successor: AccountId? = null) =
+    RoomWrite(RoomWriteKind.MEMBER_REMOVE, roomId, target, cause, successor)
+
+private fun add(roomId: RoomId, target: AccountId, cause: MessageId?) =
+    RoomWrite(RoomWriteKind.MEMBER_ADD, roomId, target, cause)
+
+private fun join(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) =
+    RoomWrite(RoomWriteKind.MEMBER_JOIN, roomId, detail = parents to candidates)
+
+/** The reconciler of [local]'s device over the real stores; a join it writes leaves its node in the log. */
 private class Harness(val local: AccountId) {
     val clock = FakeClock(epochSeconds(1000))
-    val roomRepository = FakeRoomRepository()
-    val spaceRepository = FakeSpaceRepository()
-    val messages = FakeMessageRepository()
+    val world = ServiceWorld(localAccount = local, localDevice = PeerId("device-of-${local.id}"))
+    val spaceRepository = world.stores.spaces
     val config = MutableStateFlow(OrchestratorConfig())
-    val changes = MutableSharedFlow<RoomStateChange>()
-    val projector = RecordingRoomEventProjector(messages, local)
-    val crypto = DefaultCryptoProvider()
+    val changes = world.roomEvents.changes
+    val writes = world.roomEvents.writes
     val spaceId = SpaceId(RoomId(Uuid.random()))
     val reconciler = DefaultSpaceReconciler(
-        roomEventProjector = projector,
-        roomRepository = roomRepository,
+        roomEventProjector = world.roomEvents,
+        roomRepository = world.stores.rooms,
         spaceRepository = spaceRepository,
         offerInbox = DefaultSpaceOfferInbox(
-            spaceRepository,
-            roomRepository,
-            InMemoryIdentityStore(),
-            FakeLocalIdentity(local),
-            config,
-            clock
+            spaceRepository, world.stores.rooms, world.stores.identity, world.identities, config, clock,
         ),
-        messageRepository = messages,
-        joins = SpaceJoins(roomRepository, messages),
-        localIdentity = FakeLocalIdentity(local),
-        views = SpaceViewReader(roomRepository, spaceRepository, crypto),
+        messageRepository = world.stores.messages,
+        joins = SpaceJoins(world.stores.rooms, world.stores.messages),
+        localIdentity = world.identities,
+        views = SpaceViewReader(world.stores.rooms, spaceRepository, world.crypto),
         orchestratorConfig = config,
         roomChanges = changes,
         clock = clock,
     )
-    private var nodeCount = 0L
+
+    init {
+        world.roomEvents.afterPublish = { write ->
+            if (write.kind == RoomWriteKind.MEMBER_JOIN) {
+                val (parents, _) = write.detail as Pair<*, *>
+                node(write.roomId, local, prevIds = (parents as List<*>).filterIsInstance<MessageId>(), id = write.id)
+            }
+        }
+    }
+
+    private suspend fun accounts(accounts: Iterable<AccountId>) {
+        for (account in accounts) world.account(account)
+    }
 
     /** The space: its control room rows and its catalog; [access] is the default role's bits per room. */
     suspend fun space(
@@ -167,19 +103,15 @@ private class Harness(val local: AccountId) {
         access: Map<RoomId, Set<AccessBit>> = emptyMap(),
         formerOwners: Set<AccountId> = emptySet(),
     ) {
-        roomRepository.commitFold(
-            roomId = spaceId.roomId,
+        accounts(listOf(OWNER, ME, ALICE, BOB))
+        val role = SpaceIds.defaultRoleId(world.crypto, spaceId)
+        world.commitRoom(
+            spaceId.roomId,
+            RoomType.SPACE_CONTROL,
+            members,
             name = "space",
-            type = RoomType.SPACE_CONTROL,
-            spaceId = null,
             settings = RoomSettings(emptySet(), JoinPolicy.CLOSED, false, null),
-            members = members,
-            boundaries = emptyMap(),
-        )
-        val role = SpaceIds.defaultRoleId(crypto, spaceId)
-        spaceRepository.replaceCatalog(
-            spaceId,
-            SpaceCatalog(
+            catalog = SpaceCatalog(
                 links = access.keys.associateWith { RoomType.TEXT_CHANNEL },
                 access = access.mapKeys { (roomId, _) -> roomId to role },
                 archivedRooms = emptySet(),
@@ -190,18 +122,15 @@ private class Harness(val local: AccountId) {
         )
     }
 
-    suspend fun room(roomId: RoomId, members: List<RoomMember>) {
-        roomRepository.commitFold(
-            roomId = roomId,
-            name = "room",
-            type = RoomType.TEXT_CHANNEL,
-            spaceId = spaceId,
-            settings = RoomSettings(setOf(AccessBit.WRITE), JoinPolicy.CLOSED, false, null),
-            members = members,
-            boundaries = emptyMap(),
-        )
-    }
+    suspend fun room(roomId: RoomId, members: List<RoomMember>) = world.commitRoom(
+        roomId,
+        RoomType.TEXT_CHANNEL,
+        members,
+        space = spaceId,
+        settings = RoomSettings(setOf(AccessBit.WRITE), JoinPolicy.CLOSED, false, null),
+    )
 
+    /** Stores a node; a room not held yet gets the bare row its first node would give it. */
     suspend fun node(
         roomId: RoomId,
         author: AccountId,
@@ -210,21 +139,10 @@ private class Harness(val local: AccountId) {
         id: MessageId = MessageId(Uuid.random()),
         orphaned: Boolean = false,
     ): MessageId {
-        messages.insert(
-            DagPayload.RoomEvent(
-                messageId = id,
-                roomId = roomId,
-                senderAccountId = author,
-                authorDeviceId = PeerId("device-of-${author.id}"),
-                prevIds = prevIds,
-                createdAt = epochSeconds(++nodeCount),
-                eventBytes = event.encode(),
-            ),
-            isOrphaned = orphaned,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
-        return id
+        if (world.stores.rooms.roomOf(roomId) == null) {
+            world.stores.rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "room")
+        }
+        return world.event(roomId, author, event, prevIds, id, orphaned).messageId
     }
 
     suspend fun controlHead(author: AccountId): MessageId = node(spaceId.roomId, author)
@@ -233,9 +151,10 @@ private class Harness(val local: AccountId) {
         inviter: AccountId,
         roomParents: Map<RoomId, List<MessageId>>,
         candidates: List<AccountId> = listOf(OWNER, local),
+        controlParents: List<MessageId> = emptyList(),
     ) {
         spaceRepository.upsertOffer(
-            StoredSpaceOffer(spaceId, inviter, emptyList(), roomParents, candidates, null, epochSeconds(900)),
+            StoredSpaceOffer(spaceId, inviter, controlParents, roomParents, candidates, null, epochSeconds(900)),
         )
     }
 
@@ -245,49 +164,59 @@ private class Harness(val local: AccountId) {
 class DefaultSpaceReconcilerTest {
 
     private val roomId = RoomId(Uuid.random())
+    private val harnesses = mutableListOf<Harness>()
+
+    private fun harness(local: AccountId) = Harness(local).also { harnesses += it }
+
+    @AfterTest
+    fun closeWorlds() = harnesses.forEach { it.world.close() }
 
     @Test
     fun reconcile_adminDevice_executesCorrectionsWithTheControlHeadAsCause() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER)))
         val head = h.controlHead(OWNER)
 
         h.reconcile()
 
-        assertEquals(listOf(Published("add", roomId, ALICE, head)), h.projector.calls)
+        assertEquals(listOf(add(roomId, ALICE, head)), h.writes)
     }
 
     @Test
     fun reconcile_roomAtDesiredState_writesNothing() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)))
         h.controlHead(OWNER)
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
     }
 
     @Test
     fun reconcile_roomSettingsAhead_publishesSettingNarrowingFirst() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)), mapOf(roomId to setOf(AccessBit.READ)))
-        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)))
+        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER)))
         val head = h.controlHead(OWNER)
 
         h.reconcile()
 
-        val call = h.projector.calls.single()
-        assertEquals("setting", call.kind)
-        assertEquals(head, call.cause)
-        assertEquals("defaultBits", (call.detail as SettingEntry).key)
+        val narrowing = RoomSettingEntries.defaultBits(setOf(AccessBit.READ))
+        assertEquals(
+            listOf(
+                RoomWrite(RoomWriteKind.SETTING, roomId, cause = head, detail = narrowing),
+                add(roomId, ALICE, head),
+            ),
+            h.writes,
+        )
     }
 
     @Test
     fun reconcile_nonAdmin_executesOnlyItsOwnJoin() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB), row(ALICE)),
             mapOf(roomId to READ_WRITE),
@@ -299,14 +228,14 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(
-            listOf(Published("join", roomId, BOB, null, listOf(genesis) to setOf(OWNER))),
-            h.projector.calls,
+            listOf(join(roomId, listOf(genesis), setOf(OWNER))),
+            h.writes,
         )
     }
 
     @Test
     fun reconcile_nonAdminOutOfTheSpace_leavesItsRoomWithoutWaitingForTheGrace() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
             mapOf(roomId to READ_WRITE),
@@ -316,12 +245,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, BOB, head, null)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, BOB, head)), h.writes)
     }
 
     @Test
     fun reconcile_roomOwnerOutOfTheSpace_handsTheRoomOverToTheSpaceOwner() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
             mapOf(roomId to READ_WRITE),
@@ -332,25 +261,29 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, BOB, head, ALICE)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, BOB, head, ALICE)), h.writes)
     }
 
     @Test
     fun reconcile_roomMemberCauseNotHeld_writesNothingUntilTheStaleWaitElapses() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         val unknownCause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE, cause = unknownCause)))
-        h.controlHead(OWNER)
+        val head = h.controlHead(OWNER)
 
         h.reconcile()
+        assertEquals(emptyList(), h.writes)
 
-        assertEquals(emptyList(), h.projector.calls)
+        h.clock.advanceBy(h.config.value.staleCauseWait)
+        h.reconcile()
+
+        assertEquals(listOf(remove(roomId, ALICE, head)), h.writes)
     }
 
     @Test
     fun reconcile_roomOwnerOutOfTheSpaceWhileSpaceOwnerNotInTheRoom_handsOverAnyway() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
             mapOf(roomId to READ_WRITE),
@@ -361,12 +294,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, BOB, head, ALICE)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, BOB, head, ALICE)), h.writes)
     }
 
     @Test
     fun reconcile_roomOwnerStillInTheSpaceButNotItsOwner_handsTheRoomOver() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB)),
             mapOf(roomId to READ_WRITE),
@@ -377,12 +310,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, BOB, head, ALICE)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, BOB, head, ALICE)), h.writes)
     }
 
     @Test
     fun reconcile_roomOwnerWhoseSpaceOwnerIsBannedInTheRoom_writesNothing() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
             mapOf(roomId to READ_WRITE),
@@ -393,12 +326,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
     }
 
     @Test
     fun reconcile_causeNeverArrives_correctsAfterTheWaitWithoutSyncing() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         val unknownCause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE, cause = unknownCause)))
@@ -408,17 +341,17 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
         h.clock.advanceBy(wait - 1.seconds)
         h.reconcile()
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
 
         h.clock.advanceBy(1.seconds)
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, ALICE, head, null)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, ALICE, head)), h.writes)
     }
 
     @Test
     fun reconcile_causeHeldFromAnotherRoom_doesNotHoldTheCorrectionBack() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         val foreign = h.node(RoomId(Uuid.random()), ALICE)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE, cause = foreign)))
@@ -426,12 +359,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, ALICE, head, null)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, ALICE, head)), h.writes)
     }
 
     @Test
     fun reconcile_causeArrivesLater_writesTheCorrection() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         val cause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE, cause = cause)))
@@ -442,12 +375,12 @@ class DefaultSpaceReconcilerTest {
         val newHead = h.controlHead(OWNER)
         h.reconcile()
 
-        assertEquals(listOf(Published("remove", roomId, ALICE, newHead, null)), h.projector.calls)
+        assertEquals(listOf(remove(roomId, ALICE, newHead)), h.writes)
     }
 
     @Test
     fun reconcile_correctionAfterAnotherAccountsAction_waitsOutTheGrace() = runTest {
-        val h = Harness(ME)
+        val h = harness(ME)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ME, role = RoomMemberRole.ADMIN), row(ALICE)),
             mapOf(roomId to READ_WRITE),
@@ -456,20 +389,20 @@ class DefaultSpaceReconcilerTest {
         val head = h.controlHead(OWNER)
 
         h.reconcile()
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
 
         h.clock.advanceBy(29.seconds)
         h.reconcile()
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
 
         h.clock.advanceBy(1.seconds)
         h.reconcile()
-        assertEquals(listOf(Published("add", roomId, ALICE, head)), h.projector.calls)
+        assertEquals(listOf(add(roomId, ALICE, head)), h.writes)
     }
 
     @Test
     fun reconcile_correctionNoLongerPlanned_restartsItsGraceWhenItReturns() = runTest {
-        val h = Harness(ME)
+        val h = harness(ME)
         val members = listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ME, role = RoomMemberRole.ADMIN))
         h.space(members + row(ALICE), mapOf(roomId to READ_WRITE))
         h.room(roomId, members)
@@ -483,12 +416,12 @@ class DefaultSpaceReconcilerTest {
         h.space(members + row(ALICE), mapOf(roomId to READ_WRITE))
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
     }
 
     @Test
     fun reconcile_joinHeldRoomWithOutstandingJoin_doesNotJoinAgain() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)))
         val genesis = h.node(roomId, OWNER)
@@ -497,12 +430,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
     }
 
     @Test
     fun reconcile_orphanJoinOfAHeldRoom_isOutstandingEvenWithAForeignFrontier() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)))
         val genesis = h.node(roomId, OWNER)
@@ -512,41 +445,41 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
     }
 
     @Test
     fun reconcile_foldedJoinIgnoredAndThenAForeignNodeArrives_joinsAgainOnTheNewFrontier() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)))
         val genesis = h.node(roomId, OWNER)
         val ignoredJoin = h.node(roomId, BOB, RoomEventPayload.MemberJoin(), listOf(genesis))
         h.controlHead(OWNER)
         h.reconcile()
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
 
         val reopened = h.node(roomId, OWNER, RoomEventPayload.MemberInvite(BOB), listOf(ignoredJoin))
         h.reconcile()
 
-        assertEquals(listOf(Published("join", roomId, BOB, null, listOf(reopened) to setOf(OWNER))), h.projector.calls)
+        assertEquals(listOf(join(roomId, listOf(reopened), setOf(OWNER))), h.writes)
     }
 
     @Test
     fun reconcile_offeredRoomNotHeld_joinsOnTheOffersParentsPushedToTheOffersCandidates() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         val p1 = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.offer(OWNER, mapOf(roomId to listOf(p1)), candidates = listOf(OWNER, ALICE, BOB))
 
         h.reconcile()
 
-        assertEquals(listOf(Published("join", roomId, BOB, null, listOf(p1) to setOf(OWNER, ALICE))), h.projector.calls)
+        assertEquals(listOf(join(roomId, listOf(p1), setOf(OWNER, ALICE))), h.writes)
     }
 
     @Test
     fun reconcile_joinHeldRoomOnTheFrontier_joinsOnTheFrontierPushedToTheActiveMembers() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE), row(BOB, RoomMemberStatus.INVITED)))
         val genesis = h.node(roomId, OWNER)
@@ -555,14 +488,14 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(
-            listOf(Published("join", roomId, BOB, null, listOf(genesis) to setOf(OWNER, ALICE))),
-            h.projector.calls,
+            listOf(join(roomId, listOf(genesis), setOf(OWNER, ALICE))),
+            h.writes,
         )
     }
 
     @Test
     fun reconcile_offeredRooms_joinsEachLinkedOneAndDeletesTheOffer() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         val room2 = RoomId(Uuid.random())
         val unlinked = RoomId(Uuid.random())
         val p1 = MessageId(Uuid.random())
@@ -577,17 +510,17 @@ class DefaultSpaceReconcilerTest {
 
         assertEquals(
             listOf(
-                Published("join", roomId, BOB, null, listOf(p1) to setOf(OWNER)),
-                Published("join", room2, BOB, null, listOf(p2) to setOf(OWNER)),
+                join(roomId, listOf(p1), setOf(OWNER)),
+                join(room2, listOf(p2), setOf(OWNER)),
             ),
-            h.projector.calls,
+            h.writes,
         )
         assertEquals(emptyList(), h.spaceRepository.offers())
     }
 
     @Test
     fun reconcile_offeredRoomWithLocalJoinOutstanding_isNotJoinedTwice() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         val room2 = RoomId(Uuid.random())
         val p1 = MessageId(Uuid.random())
         val p2 = MessageId(Uuid.random())
@@ -600,16 +533,16 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("join", room2, BOB, null, listOf(p2) to setOf(OWNER))), h.projector.calls)
+        assertEquals(listOf(join(room2, listOf(p2), setOf(OWNER))), h.writes)
         assertEquals(emptyList(), h.spaceRepository.offers())
     }
 
     @Test
     fun reconcile_offeredRoomMissingFromTheCatalog_keepsTheOfferUntilTheControlViewReachesIt() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         val missingParent = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), emptyMap())
-        spaceOffer(h, controlParents = listOf(missingParent), rooms = mapOf(roomId to listOf(MessageId(Uuid.random()))))
+        h.offer(OWNER, mapOf(roomId to listOf(MessageId(Uuid.random()))), controlParents = listOf(missingParent))
 
         h.reconcile()
         assertEquals(1, h.spaceRepository.offers().size)
@@ -617,15 +550,15 @@ class DefaultSpaceReconcilerTest {
         h.node(h.spaceId.roomId, OWNER, id = missingParent)
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
         assertEquals(emptyList(), h.spaceRepository.offers())
     }
 
     @Test
     fun reconcile_offeredRoomWithoutParents_keepsTheOffer() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
-        spaceOffer(h, controlParents = emptyList(), rooms = mapOf(roomId to emptyList()))
+        h.offer(OWNER, mapOf(roomId to emptyList()))
 
         h.reconcile()
 
@@ -634,7 +567,7 @@ class DefaultSpaceReconcilerTest {
 
     @Test
     fun reconcile_offerBeforeTheControlJoin_joinsNothing() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)),
             mapOf(roomId to READ_WRITE)
@@ -643,13 +576,13 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
         assertEquals(1, h.spaceRepository.offers().size)
     }
 
     @Test
     fun reconcile_offerWithControlJoinStillOutstanding_joinsTheRooms() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         val p1 = MessageId(Uuid.random())
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)),
@@ -660,12 +593,12 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(Published("join", roomId, BOB, null, listOf(p1) to setOf(OWNER))), h.projector.calls)
+        assertEquals(listOf(join(roomId, listOf(p1), setOf(OWNER))), h.writes)
     }
 
     @Test
     fun reconcile_bannedControlRow_joinsNothing() = runTest {
-        val h = Harness(BOB)
+        val h = harness(BOB)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.BANNED)),
             mapOf(roomId to READ_WRITE)
@@ -674,23 +607,23 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
+        assertEquals(emptyList(), h.writes)
         assertEquals(1, h.spaceRepository.offers().size)
     }
 
     @Test
     fun reconcile_unknownSpace_doesNothing() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
 
         h.reconcile()
 
-        assertEquals(emptyList(), h.projector.calls)
-        assertNull(h.roomRepository.roomOf(h.spaceId.roomId))
+        assertEquals(emptyList(), h.writes)
+        assertNull(h.world.stores.rooms.roomOf(h.spaceId.roomId))
     }
 
     @Test
     fun stop_graceWakeupPending_cancelsTheWakeup() = runTest {
-        val h = Harness(ME)
+        val h = harness(ME)
         h.space(
             listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ME, role = RoomMemberRole.ADMIN), row(ALICE)),
             mapOf(roomId to READ_WRITE),
@@ -708,7 +641,7 @@ class DefaultSpaceReconcilerTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun start_spaceChangedOnTheFlow_runsAPassForThatSpace() = runTest {
-        val h = Harness(OWNER)
+        val h = harness(OWNER)
         h.reconciler.start(backgroundScope)
         runCurrent()
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE)), mapOf(roomId to READ_WRITE))
@@ -719,6 +652,6 @@ class DefaultSpaceReconcilerTest {
         runCurrent()
         h.reconciler.stop()
 
-        assertEquals(listOf(Published("add", roomId, ALICE, head)), h.projector.calls)
+        assertEquals(listOf(add(roomId, ALICE, head)), h.writes)
     }
 }

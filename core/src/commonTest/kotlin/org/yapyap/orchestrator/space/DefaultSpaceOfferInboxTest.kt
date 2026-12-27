@@ -3,7 +3,6 @@ package org.yapyap.orchestrator.space
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultRoomRepository
@@ -23,10 +22,9 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.routing.message.port.SpaceOfferVerdict
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -36,13 +34,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
-
-private class OfferTestLocalIdentity(private val account: AccountId) : LocalIdentity {
-    override suspend fun getLocalDeviceIdentity(): DeviceIdentity = error("not used")
-    override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
-    override suspend fun getLocalDeviceId(): PeerId = PeerId("device-of-${account.id}")
-    override suspend fun getLocalAccountId(): AccountId = account
-}
 
 class DefaultSpaceOfferInboxTest {
     private var connection: DatabaseConnection? = null
@@ -89,7 +80,7 @@ class DefaultSpaceOfferInboxTest {
             spaceRepository = repository,
             roomRepository = rooms,
             identity = identity,
-            localIdentity = OfferTestLocalIdentity(localAccount),
+            localIdentity = FakeIdentities(PeerId("device-of-${localAccount.id}"), localAccount),
             config = MutableStateFlow(config),
             clock = clock,
         )
@@ -101,8 +92,9 @@ class DefaultSpaceOfferInboxTest {
         val f = fixture().also { it.inbox.start(backgroundScope) }
         val alice = f.account("alice")
 
-        f.inbox.receive(offer(), alice)
+        val verdict = f.inbox.receive(offer(), alice)
 
+        assertEquals(SpaceOfferVerdict.Processed, verdict)
         val expected = StoredSpaceOffer(
             spaceId = space,
             inviter = alice,
@@ -217,13 +209,6 @@ class DefaultSpaceOfferInboxTest {
         assertEquals(SpaceOfferVerdict.NotReady, f.inbox.receive(offer(), alice))
 
         assertTrue(f.repository.offers().isEmpty())
-    }
-
-    @Test
-    fun receive_storedOffer_answersProcessed() = runTest {
-        val f = fixture().also { it.inbox.start(backgroundScope) }
-
-        assertEquals(SpaceOfferVerdict.Processed, f.inbox.receive(offer(), f.account("alice")))
     }
 
     @Test
