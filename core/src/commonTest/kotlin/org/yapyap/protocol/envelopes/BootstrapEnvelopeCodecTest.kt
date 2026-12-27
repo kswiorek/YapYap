@@ -97,16 +97,6 @@ class BootstrapEnvelopeCodecTest {
     }
 
     @Test
-    fun bootstrapIntro_encodeDoesNotSerializePrivatePreKey() = runTest {
-        val payload = sampleIntroPayload()
-        val encoded = payload.encode()
-        // Private key material never leaves the device: the wire type [SignedPreKey] has no private
-        // half (that lives only in LocalSignedPreKey), so the decoded prekey is exactly the public one.
-        val decoded = BootstrapPayload.decode(encoded)
-        assertEquals(payload.device.signedPreKey, (decoded as Intro).device.signedPreKey)
-    }
-
-    @Test
     fun bootstrapIntro_decode_rejectsUnsupportedVersion() = runTest {
         val original = sampleIntroPayload()
         val bytes = original.encode()

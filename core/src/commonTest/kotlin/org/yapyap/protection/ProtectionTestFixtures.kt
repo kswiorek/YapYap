@@ -2,19 +2,22 @@ package org.yapyap.protection
 
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
-import org.yapyap.crypto.CryptoException
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
+import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
+import org.yapyap.crypto.e2ee.TestPeerIdentity
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
-import org.yapyap.crypto.e2ee.managerForPeer
-import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.crypto.identity.LocalKeys
-import org.yapyap.crypto.identity.LocalSignedPreKey
-import org.yapyap.crypto.identity.PeerKeys
-import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.e2ee.testCryptoLimits
+import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
+import org.yapyap.crypto.e2ee.session.X3dhHandshake
+import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
+import org.yapyap.crypto.e2ee.CryptoPeers
 import org.yapyap.crypto.keys.EncryptionKeyPair
-import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningKeyPair
-import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protection.envelope.FileProtection
 import org.yapyap.protection.envelope.MessageProtection
@@ -25,35 +28,25 @@ import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
 import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
-import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SealKey
-import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
-import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
-import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKeyId
-import org.yapyap.routing.router.DeviceDirectory
-import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.uuid.Uuid
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 
 internal object FixturePeerIds {
     val A = PeerId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -149,26 +142,13 @@ internal data class RatchetPair(
     val targetPeer: PeerId,
 )
 
-internal suspend fun sampleRatchetPair(crypto: DefaultCryptoProvider): RatchetPair {
-    val senderPeer = buildTestPeerIdentity(crypto, "rp-sender")
-    val receiverPeer = buildTestPeerIdentity(crypto, "rp-receiver")
-    val senderSession = managerForPeer(
-        crypto = crypto,
-        local = senderPeer,
-        peer = receiverPeer,
-        sessionStore = MapBackedCryptoSessionStore(),
-    )
-    val receiverSession = managerForPeer(
-        crypto = crypto,
-        local = receiverPeer,
-        peer = senderPeer,
-        sessionStore = MapBackedCryptoSessionStore(),
-    )
+internal suspend fun sampleRatchetPair(peers: CryptoPeers): RatchetPair {
+    val (sender, receiver) = peers.pair()
     return RatchetPair(
-        sender = RatchetSealer(senderSession),
-        receiver = RatchetSealer(receiverSession),
-        sourcePeer = senderPeer.device.deviceId,
-        targetPeer = receiverPeer.device.deviceId,
+        sender = RatchetSealer(sender.manager),
+        receiver = RatchetSealer(receiver.manager),
+        sourcePeer = sender.id,
+        targetPeer = receiver.id,
     )
 }
 
@@ -179,13 +159,51 @@ internal data class MessageProtectionPair(
     val targetPeer: PeerId,
 )
 
-internal suspend fun sampleMessageProtectionPair(crypto: DefaultCryptoProvider): MessageProtectionPair {
-    val ratchets = sampleRatchetPair(crypto)
+internal suspend fun sampleMessageProtectionPair(peers: CryptoPeers): MessageProtectionPair {
+    val ratchets = sampleRatchetPair(peers)
     return MessageProtectionPair(
         sender = RatchetMessageProtection(ratchets.sender),
         receiver = RatchetMessageProtection(ratchets.receiver),
         sourcePeer = ratchets.sourcePeer,
         targetPeer = ratchets.targetPeer,
+    )
+}
+
+/**
+ * For tests outside this area, over in-memory stores: unlike [CryptoPeers] they take a frame from a device they have no
+ * record of.
+ */
+internal suspend fun sampleMessageProtectionPair(crypto: DefaultCryptoProvider): MessageProtectionPair {
+    val sender = buildTestPeerIdentity(crypto, "rp-sender")
+    val receiver = buildTestPeerIdentity(crypto, "rp-receiver")
+    return MessageProtectionPair(
+        sender = RatchetMessageProtection(RatchetSealer(memoryManager(crypto, sender, receiver))),
+        receiver = RatchetMessageProtection(RatchetSealer(memoryManager(crypto, receiver, sender))),
+        sourcePeer = sender.device.deviceId,
+        targetPeer = receiver.device.deviceId,
+    )
+}
+
+private fun memoryManager(
+    crypto: DefaultCryptoProvider,
+    local: TestPeerIdentity,
+    peer: TestPeerIdentity,
+): DefaultCryptoSessionManager {
+    val identities = FakeIdentities(local.device.deviceId, local = local, peers = listOf(peer), crypto = crypto)
+    val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
+    return DefaultCryptoSessionManager(
+        crypto = crypto,
+        x3dh = X3dhHandshake(crypto),
+        sessionStore = MapBackedCryptoSessionStore(oneTimePreKeys),
+        localIdentity = identities,
+        localKeys = identities,
+        peerKeys = identities,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
+        clock = FakeClock(epochSeconds(0)),
+        sessionConfig = MutableStateFlow(CryptoSessionConfig()),
+        cryptoLimits = testCryptoLimits(),
+        peerLocks = CryptoPeerLocks(),
     )
 }
 
@@ -196,8 +214,8 @@ internal data class SignalProtectionPair(
     val targetPeer: PeerId,
 )
 
-internal suspend fun sampleSignalProtectionPair(crypto: DefaultCryptoProvider): SignalProtectionPair {
-    val ratchets = sampleRatchetPair(crypto)
+internal suspend fun sampleSignalProtectionPair(peers: CryptoPeers): SignalProtectionPair {
+    val ratchets = sampleRatchetPair(peers)
     return SignalProtectionPair(
         sender = RatchetWebRtcSignalProtection(ratchets.sender),
         receiver = RatchetWebRtcSignalProtection(ratchets.receiver),
@@ -213,67 +231,14 @@ internal data class FileProtectionPair(
     val targetPeer: PeerId,
 )
 
-internal suspend fun sampleFileProtectionPair(crypto: DefaultCryptoProvider): FileProtectionPair {
-    val ratchets = sampleRatchetPair(crypto)
+internal suspend fun sampleFileProtectionPair(peers: CryptoPeers): FileProtectionPair {
+    val ratchets = sampleRatchetPair(peers)
     return FileProtectionPair(
-        sender = RatchetFileProtection(ratchets.sender, crypto),
-        receiver = RatchetFileProtection(ratchets.receiver, crypto),
+        sender = RatchetFileProtection(ratchets.sender, peers.crypto),
+        receiver = RatchetFileProtection(ratchets.receiver, peers.crypto),
         sourcePeer = ratchets.sourcePeer,
         targetPeer = ratchets.targetPeer,
     )
-}
-
-/**
- * Minimal fake: local signing private key plus optional peer lookup for verification.
- */
-internal class FakeIdentityResolverForProtection(
-    private val localSigningPrivateKey: SigningPrivateKey,
-    private val peerRecords: Map<PeerId, DeviceIdentity>,
-) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
-
-    override suspend fun getLocalDeviceIdentity(): DeviceIdentity = error("not used")
-
-    override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
-    override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? = IdentityStatus.ACTIVE
-    override suspend fun getAccountStatus(accountId: AccountId): IdentityStatus? = error("not used")
-
-    override suspend fun localDeviceSigningKey(): SigningPrivateKey = localSigningPrivateKey
-
-    override suspend fun localDeviceEncryptionKey(): EncryptionPrivateKey = error("not used")
-
-    override suspend fun localAccountSigningKey(): SigningPrivateKey = error("not used")
-    override suspend fun getLocalDeviceId(): PeerId = error("not used in test")
-    override suspend fun getLocalAccountId(): AccountId = error("not used in test")
-
-    override suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity =
-        peerRecords[deviceId] ?: throw CryptoException.MissingDeviceRecord(deviceId.id)
-
-    override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = null
-
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = emptyList()
-
-    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
-
-    override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = null
-
-    override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
-
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
-        error("not used in test")
-
-    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
-        error("not used")
-
-    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
-
-    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> = peerRecords.keys.toList()
-
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> = emptyList()
-
-    override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
-    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
-    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
 }
 
 /**

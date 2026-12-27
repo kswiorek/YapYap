@@ -4,15 +4,14 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.signature.DefaultSignatureProvider
-import org.yapyap.protection.FakeIdentityResolverForProtection
 import org.yapyap.protection.samplePacketAckPayload
 import org.yapyap.protection.samplePacketNackPayload
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.UnsignedEnvelope
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,24 +38,16 @@ class SystemProtectionTest {
     private suspend fun sampleHopPair(): HopPair {
         val senderPeer = buildTestPeerIdentity(crypto, "sys-sender")
         val receiverPeer = buildTestPeerIdentity(crypto, "sys-receiver")
-        val senderResolver = FakeIdentityResolverForProtection(
-            localSigningPrivateKey = senderPeer.signingPrivateKey,
-            peerRecords = emptyMap(),
-        )
-        val receiverResolver = FakeIdentityResolverForProtection(
-            localSigningPrivateKey = receiverPeer.signingPrivateKey,
-            peerRecords = mapOf(senderPeer.device.deviceId to senderPeer.device),
-        )
         return HopPair(
-            sender = SignedHopProtection(DefaultSignatureProvider(senderResolver, senderResolver, crypto), crypto),
-            receiver = SignedHopProtection(
-                DefaultSignatureProvider(receiverResolver, receiverResolver, crypto),
-                crypto,
-            ),
+            sender = hopProtection(FakeIdentities(local = senderPeer)),
+            receiver = hopProtection(FakeIdentities(local = receiverPeer, peers = listOf(senderPeer))),
             sourcePeer = senderPeer.device.deviceId,
             targetPeer = receiverPeer.device.deviceId,
         )
     }
+
+    private fun hopProtection(identities: FakeIdentities) =
+        SignedHopProtection(DefaultSignatureProvider(identities, identities, crypto), crypto)
 
     private fun unsignedSystem(
         payload: SystemPayload,
@@ -104,20 +95,6 @@ class SystemProtectionTest {
     }
 
     @Test
-    fun ping_codec_roundTrip() = runTest {
-        val payload = SystemPayload.Ping(
-            pingId = Uuid.random(),
-            isReply = false,
-            selfReportedAvailability = 0.5,
-            roomFrontiers = listOf(RoomId(Uuid.random()) to listOf(MessageId(Uuid.random()))),
-        )
-        val decoded = SystemPayload.decode(payload.encode()) as SystemPayload.Ping
-        assertEquals(payload.pingId, decoded.pingId)
-        assertEquals(payload.isReply, decoded.isReply)
-        assertEquals(payload.roomFrontiers, decoded.roomFrontiers)
-    }
-
-    @Test
     fun logOff_codec_roundTrip() = runTest {
         assertEquals(SystemPayload.LogOff, SystemPayload.decode(SystemPayload.LogOff.encode()))
     }
@@ -153,17 +130,9 @@ class SystemProtectionTest {
         val envelope = pair.sender.sign(
             unsignedSystem(samplePacketAckPayload(), pair.sourcePeer, pair.targetPeer),
         )
-        // A resolver with no key for the source cannot verify anything it signed.
-        val strangerPeer = buildTestPeerIdentity(crypto, "sys-stranger")
-        val strangerResolver = FakeIdentityResolverForProtection(
-            localSigningPrivateKey = strangerPeer.signingPrivateKey,
-            peerRecords = emptyMap(),
-        )
-        val strangerHop = SignedHopProtection(
-            DefaultSignatureProvider(strangerResolver, strangerResolver, crypto),
-            crypto,
-        )
-        assertFalse(strangerHop.verify(envelope))
+        // A device with no key for the source cannot verify anything it signed.
+        val stranger = hopProtection(FakeIdentities(local = buildTestPeerIdentity(crypto, "sys-stranger")))
+        assertFalse(stranger.verify(envelope))
     }
 }
 

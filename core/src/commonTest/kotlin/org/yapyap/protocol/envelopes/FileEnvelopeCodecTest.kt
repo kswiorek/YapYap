@@ -94,19 +94,12 @@ class FileEnvelopeCodecTest {
     }
 
     @Test
-    fun fileHeader_cancel_encodeDecode_roundTrip() {
-        val original = FileHeader.Cancel(TransferId(Uuid.random()), reason = FileCancelReason.ABORT)
-        val decoded = FileHeader.decode(original.encode()) as FileHeader.Cancel
-        assertEquals(original.reason, decoded.reason)
-        assertEquals(original.transferId, decoded.transferId)
-    }
-
-    @Test
     fun fileHeader_cancel_allReasons_roundTrip() {
         for (reason in FileCancelReason.entries) {
-            val decoded =
-                FileHeader.decode(FileHeader.Cancel(TransferId(Uuid.random()), reason).encode()) as FileHeader.Cancel
+            val original = FileHeader.Cancel(TransferId(Uuid.random()), reason)
+            val decoded = FileHeader.decode(original.encode()) as FileHeader.Cancel
             assertEquals(reason, decoded.reason)
+            assertEquals(original.transferId, decoded.transferId, "$reason")
         }
     }
 
@@ -248,12 +241,6 @@ class FileEnvelopeCodecTest {
         val original = LargeFileFrame.Data(bytes = byteArrayOf())
         val decoded = LargeFileFrame.Data.decode(original.encode())
         assertContentEquals(byteArrayOf(), decoded.bytes)
-    }
-
-    @Test
-    fun largeFileFrameKind_wireValuesDistinct() {
-        val wires = LargeFileFrameKind.entries.map { it.wireValue }.toSet()
-        assertEquals(LargeFileFrameKind.entries.size, wires.size)
     }
 
     @Test

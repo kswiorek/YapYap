@@ -82,9 +82,12 @@ class BootstrapSessionStoreTest {
         )
 
         assertNull(store.session())
+        assertNull(keyStore.getKey(KeySlot.BootstrapSession))
         assertNull(store.introKey())
-        // Repair path deleted the unreadable entry: a fresh setup starts clean.
-        assertNull(store.session())
+
+        val fresh = ByteArray(32) { 4 }
+        store.setActiveSecret(fresh, epochSeconds(10_000L))
+        assertContentEquals(fresh, store.introKey())
     }
 
     @Test

@@ -6,6 +6,7 @@ import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.EnvelopeObservability
 import org.yapyap.protocol.FieldSensitivity
 import org.yapyap.protocol.PacketType
+import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.BootstrapHeader
 import org.yapyap.protocol.envelopes.BootstrapSecurityScheme
@@ -32,6 +33,18 @@ import kotlin.uuid.Uuid
 class BaseProtectionObservabilityTest {
 
     private fun shape() = TransferShape(chunkSizeBytes = 64 * 1024, byteFrom = 0L, byteTo = 1000L)
+
+    private fun fileHeaders(): List<FileHeader> {
+        val transfer = TransferId(Uuid.random())
+        return listOf(
+            FileHeader.Offer(transfer, FixturePeerIds.A, FixturePeerIds.B, shape()),
+            FileHeader.Chunk(transfer, 0),
+            FileHeader.Ack(transfer, 0, emptyList()),
+            FileHeader.Cancel(transfer, FileCancelReason.DECLINED),
+            FileHeader.Complete(ContentId(ByteArray(32) { 9 })),
+            FileHeader.Request,
+        )
+    }
 
     @Test
     fun messageHeader_observableValues_matchPolicy() = runTest {
@@ -68,36 +81,18 @@ class BaseProtectionObservabilityTest {
 
     @Test
     fun fileHeaders_observableValues_stayInsidePolicy() = runTest {
-        val transfer = org.yapyap.protocol.TransferId(Uuid.random())
-        val headers: List<FileHeader> = listOf(
-            FileHeader.Offer(transfer, FixturePeerIds.A, FixturePeerIds.B, shape()),
-            FileHeader.Chunk(transfer, 0),
-            FileHeader.Ack(transfer, 0, emptyList()),
-            FileHeader.Cancel(transfer, FileCancelReason.DECLINED),
-            FileHeader.Complete(ContentId(ByteArray(32) { 9 })),
-            FileHeader.Request,
-        )
         val policyKeys = EnvelopeObservability.fileHeader.fields.keys
-        for (header in headers) {
+        for (header in fileHeaders()) {
             assertTrue(policyKeys.containsAll(header.observableValues().keys), "leak in $header")
         }
     }
 
     @Test
     fun fileHeaders_neverExposeProtectedFields() = runTest {
-        val transfer = org.yapyap.protocol.TransferId(Uuid.random())
-        val headers: List<FileHeader> = listOf(
-            FileHeader.Offer(transfer, FixturePeerIds.A, FixturePeerIds.B, shape()),
-            FileHeader.Chunk(transfer, 0),
-            FileHeader.Ack(transfer, 0, emptyList()),
-            FileHeader.Cancel(transfer, FileCancelReason.DECLINED),
-            FileHeader.Complete(ContentId(ByteArray(32) { 9 })),
-            FileHeader.Request,
-        )
         val protectedKeys = EnvelopeObservability.fileHeader.fields
             .filterValues { it == FieldSensitivity.PROTECTED }.keys
         assertTrue(protectedKeys.isNotEmpty(), "the file profile must keep PROTECTED content fields")
-        for (header in headers) {
+        for (header in fileHeaders()) {
             assertTrue(header.observableValues().keys.none { it in protectedKeys })
         }
     }

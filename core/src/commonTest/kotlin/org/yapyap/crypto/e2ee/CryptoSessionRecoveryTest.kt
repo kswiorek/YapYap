@@ -7,14 +7,14 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import org.yapyap.crypto.e2ee.maintenance.maintainPeerSessions
 import org.yapyap.crypto.e2ee.session.CryptoWireLimits
+import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
 import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionStatus
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.random.Random
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -29,48 +29,58 @@ import kotlin.time.Duration.Companion.minutes
 @OptIn(ExperimentalCoroutinesApi::class)
 class CryptoSessionRecoveryTest {
 
-    private val crypto = DefaultCryptoProvider()
-    private val codec = testCryptoWireCodec()
     private val clock = FakeClock(epochSeconds(1_000_000L))
+    private val peers = CryptoPeers(clock = clock)
+    private val crypto = peers.crypto
+    private val codec = testCryptoWireCodec()
 
-    /** The two devices by id: the tie-break depends on it, so tests of one direction run both ways round. */
-    private inner class Devices(val low: ManagerSide, val high: ManagerSide) {
-        val bothWays = listOf(low to high, high to low)
-    }
+    @AfterTest
+    fun closePeers() = peers.close()
 
-    private suspend fun devices(): Devices {
-        val alice = buildTestPeerIdentity(crypto, "alice")
-        val bob = buildTestPeerIdentity(crypto, "bob")
-        val (low, high) = listOf(alice, bob).sortedBy { it.device.deviceId.id }
-        return Devices(managerSide(crypto, low, high, clock = clock), managerSide(crypto, high, low, clock = clock))
+    /** Two fresh devices, the one with the lower id first: the tie-break between sessions depends on it. */
+    private suspend fun lowAndHigh(on: CryptoPeers = peers): Pair<CryptoDevice, CryptoDevice> {
+        val (low, high) = listOf(on.identity("alice"), on.identity("bob")).sortedBy { it.device.deviceId.id }
+        return on.device(low, high) to on.device(high, low)
     }
 
     /** Runs [test] on a fresh pair, once with the first device's id the lower and once the higher. */
-    private suspend fun bothWays(test: suspend (a: ManagerSide, b: ManagerSide) -> Unit) {
-        for (way in 0..1) {
-            val (a, b) = devices().bothWays[way]
-            test(a, b)
+    private suspend fun bothWays(test: suspend (a: CryptoDevice, b: CryptoDevice) -> Unit) {
+        for (lowFirst in listOf(true, false)) {
+            val (low, high) = lowAndHigh()
+            if (lowFirst) test(low, high) else test(high, low)
         }
     }
 
-    private suspend fun deliver(from: ManagerSide, to: ManagerSide, text: String = "m") {
+    /**
+     * [count] messages from [from] that never arrive. All but the first only advance the ratchet, which is what sending
+     * them does, without writing the session once for each.
+     */
+    private suspend fun burn(from: CryptoDevice, to: CryptoDevice, count: Int) {
+        from.send(to)
+        val session = from.canonical(to)!!
+        val ratchet = DoubleRatchetSession.fromState(crypto, session.ratchetState)
+        repeat(count - 1) { ratchet.encrypt(byteArrayOf(0)) }
+        from.store.save(session.copy(ratchetState = ratchet.snapshot()))
+    }
+
+    private suspend fun deliver(from: CryptoDevice, to: CryptoDevice, text: String = "m") {
         assertEquals(text, to.receive(from, from.send(to, text)).decodeToString())
     }
 
-    private suspend fun establish(a: ManagerSide, b: ManagerSide) {
+    private suspend fun establish(a: CryptoDevice, b: CryptoDevice) {
         deliver(a, b)
         deliver(b, a)
         deliver(a, b)
         clock.advanceBy(1.hours)
     }
 
-    private suspend fun assertFlowsBothWays(a: ManagerSide, b: ManagerSide) = repeat(3) {
+    private suspend fun assertFlowsBothWays(a: CryptoDevice, b: CryptoDevice) = repeat(3) {
         deliver(a, b, "a-to-b $it")
         deliver(b, a, "b-to-a $it")
     }
 
     /** What the router does with [org.yapyap.crypto.e2ee.manager.CryptoSessionManager.sessionRestarts]: the peers named. */
-    private fun TestScope.restartsOf(side: ManagerSide): Channel<Unit> {
+    private fun TestScope.restartsOf(side: CryptoDevice): Channel<Unit> {
         val restarts = Channel<Unit>(Channel.UNLIMITED)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler), CoroutineStart.UNDISPATCHED) {
             side.manager.sessionRestarts.collect { restarts.send(Unit) }
@@ -83,7 +93,7 @@ class CryptoSessionRecoveryTest {
         bothWays { a, b ->
             establish(a, b)
             val restarts = restartsOf(b)
-            repeat(CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1) { a.send(b) }
+            burn(a, b, CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1)
 
             assertFailsWith<CryptoSessionException> { b.receive(a, a.send(b)) }
 
@@ -96,7 +106,7 @@ class CryptoSessionRecoveryTest {
     @Test
     fun decrypt_firstMessagesLostBeyondWhatTheRatchetStepsOver_repairs() = runTest {
         bothWays { a, b ->
-            repeat(CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1) { a.send(b) }
+            burn(a, b, CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1)
 
             assertFailsWith<CryptoSessionException.MessageSkipExceeded> { b.receive(a, a.send(b)) }
 
@@ -121,12 +131,8 @@ class CryptoSessionRecoveryTest {
     @Test
     fun decrypt_handshakeOnAPrekeyWeNoLongerHold_repairs() = runTest {
         bothWays { a, b ->
-            val rotated = managerSide(
-                crypto,
-                buildTestPeerIdentity(crypto, "rotated").let { b.identity.copy(signedPreKey = it.signedPreKey) },
-                a.identity,
-                clock = clock,
-            )
+            val otherPreKey = peers.identity("rotated").signedPreKey
+            val rotated = peers.device(b.keys.copy(signedPreKey = otherPreKey), a.keys)
 
             assertFailsWith<CryptoSessionException.UnknownSignedPreKey> { rotated.receive(a, a.send(rotated)) }
 
@@ -139,10 +145,8 @@ class CryptoSessionRecoveryTest {
     fun decrypt_bothGaveUpAtOnce_converge() = runTest {
         bothWays { a, b ->
             establish(a, b)
-            repeat(CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1) {
-                a.send(b)
-                b.send(a)
-            }
+            burn(a, b, CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1)
+            burn(b, a, CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1)
             val fromA = a.send(b)
             val fromB = b.send(a)
             assertFailsWith<CryptoSessionException> { b.receive(a, fromA) }
@@ -155,7 +159,7 @@ class CryptoSessionRecoveryTest {
 
             assertFlowsBothWays(a, b)
             assertEquals(1, listOf(a to b, b to a).count { (x, y) ->
-                x.store.loadActiveCanonical(y.id)!!.meta.role == SessionRole.INITIATOR
+                x.canonical(y)!!.meta.role == SessionRole.INITIATOR
             })
         }
     }
@@ -164,11 +168,11 @@ class CryptoSessionRecoveryTest {
     fun decrypt_framesOfTheBrokenSessionKeepComing_theNewSessionStays() = runTest {
         bothWays { a, b ->
             establish(a, b)
-            repeat(CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1) { a.send(b) }
+            burn(a, b, CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP + 1)
             val held = List(5) { a.send(b) }
             assertFailsWith<CryptoSessionException> { b.receive(a, held[0]) }
             assertFlowsBothWays(b, a)
-            val generation = b.store.loadActiveCanonical(a.id)!!.meta.sessionGeneration
+            val generation = b.canonical(a)!!.meta.sessionGeneration
             val restarts = restartsOf(b)
 
             for (frame in held) {
@@ -177,15 +181,14 @@ class CryptoSessionRecoveryTest {
             }
 
             assertNull(restarts.tryReceive().getOrNull())
-            assertEquals(generation, b.store.loadActiveCanonical(a.id)!!.meta.sessionGeneration)
+            assertEquals(generation, b.canonical(a)!!.meta.sessionGeneration)
             assertFlowsBothWays(a, b)
         }
     }
 
     @Test
     fun decrypt_peersNewSessionDoesNotOpenEither_isNotAnsweredWithAnotherWithinTheCooldown() = runTest {
-        val devices = devices()
-        val (a, b) = devices.low to devices.high
+        val (a, b) = lowAndHigh()
         establish(a, b)
         b.store.deletePeer(a.id)
         val restarts = restartsOf(b)
@@ -205,8 +208,7 @@ class CryptoSessionRecoveryTest {
 
     @Test
     fun decrypt_garbledGeneration_doesNotUseUpTheCounter() = runTest {
-        val devices = devices()
-        val (a, b) = devices.low to devices.high
+        val (a, b) = lowAndHigh()
         establish(a, b)
         val garbled = codec.decodeSessionWireFrame(a.send(b)).copy(sessionGeneration = Int.MAX_VALUE)
 
@@ -227,13 +229,13 @@ class CryptoSessionRecoveryTest {
             deliver(b, a)
             deliver(a, b)
             b.receive(a, late)
-            val generation = b.store.loadActiveCanonical(a.id)!!.meta.sessionGeneration
+            val generation = b.canonical(a)!!.meta.sessionGeneration
             val restarts = restartsOf(b)
 
             assertFailsWith<CryptoSessionException.SupersededDhChain> { b.receive(a, late) }
 
             assertNull(restarts.tryReceive().getOrNull())
-            assertEquals(generation, b.store.loadActiveCanonical(a.id)!!.meta.sessionGeneration)
+            assertEquals(generation, b.canonical(a)!!.meta.sessionGeneration)
         }
     }
 
@@ -245,19 +247,19 @@ class CryptoSessionRecoveryTest {
             val fromB = b.send(a)
             a.receive(b, fromB)
             b.receive(a, a.send(b))
-            val working = b.store.loadActiveCanonical(a.id)!!.meta
+            val working = b.canonical(a)!!.meta
 
             assertEquals("late", b.receive(a, late).decodeToString())
 
-            val after = b.store.loadActiveCanonical(a.id)!!.meta
+            val after = b.canonical(a)!!.meta
             assertEquals(working.role to working.sessionGeneration, after.role to after.sessionGeneration)
 
             // One direction stays quiet for longer than superseded sessions are kept.
             repeat(5) {
                 clock.advanceBy(1.days)
                 deliver(a, b)
-                maintainPeerSessions(a.store, CryptoSessionConfig(), b.id, clock.now())
-                maintainPeerSessions(b.store, CryptoSessionConfig(), a.id, clock.now())
+                a.maintain(b)
+                b.maintain(a)
             }
             assertFlowsBothWays(b, a)
         }
@@ -272,7 +274,7 @@ class CryptoSessionRecoveryTest {
             assertFlowsBothWays(b, a)
 
             for ((x, y) in listOf(a to b, b to a)) {
-                val active = x.store.loadSessions(y.id).filter { it.meta.status == SessionStatus.ACTIVE }
+                val active = x.sessions(y).filter { it.meta.status == SessionStatus.ACTIVE }
                 assertTrue(active.single().canonical)
             }
         }
@@ -284,10 +286,11 @@ class CryptoSessionRecoveryTest {
      */
     @Test
     fun anyHistory_thenAWorkingNetwork_bothDirectionsOpenAgain() = runTest(timeout = 5.minutes) {
+        // In memory: the histories are thousands of messages, and the stores' own rules have their tests.
+        val inMemory = CryptoPeers(clock = clock, inMemoryStores = true)
         repeat(FUZZ_RUNS) { seed ->
             val random = Random(seed)
-            val devices = devices()
-            val sides = listOf(devices.low, devices.high)
+            val sides = lowAndHigh(inMemory).toList()
             val restarts = sides.map { restartsOf(it) }
             // Frames on their way to each side.
             val wires = List(2) { mutableListOf<ByteArray>() }
@@ -298,7 +301,12 @@ class CryptoSessionRecoveryTest {
             }
 
             suspend fun receive(to: Int, frame: ByteArray): Boolean {
-                val opened = runCatching { sides[to].receive(sides[1 - to], frame) }.isSuccess
+                val opened = try {
+                    sides[to].receive(sides[1 - to], frame)
+                    true
+                } catch (_: CryptoSessionException) {
+                    false
+                }
                 while (restarts[to].tryReceive().isSuccess) send(to)
                 return opened
             }
@@ -312,24 +320,25 @@ class CryptoSessionRecoveryTest {
                         ?.let { receive(side, it.removeAt(if (random.nextBoolean()) 0 else random.nextInt(it.size))) }
 
                     13 -> wires[side].clear()
-                    14 -> repeat(random.nextInt(200, 300)) { sides[side].send(peer) }.also { history.append("burn$side ") }
+                    14 -> {
+                        burn(sides[side], peer, random.nextInt(200, 300))
+                        history.append("burn$side ")
+                    }
                     15, 16 -> clock.advanceBy(random.nextInt(1, 48).hours)
                     17 -> {
                         clock.advanceBy(random.nextInt(3, 20).days)
                         wires.forEach { it.clear() }
-                        for (i in 0..1) maintainPeerSessions(sides[i].store, CryptoSessionConfig(), sides[1 - i].id, clock.now())
+                        for (i in 0..1) sides[i].maintain(sides[1 - i])
                         history.append("idle ")
                     }
 
-                    18 -> sides[side].store.loadSessions(peer.id).randomOrNull(random)?.let {
+                    18 -> sides[side].sessions(peer).randomOrNull(random)?.let {
                         sides[side].store.deleteSession(peer.id, it.meta.role, it.meta.sessionGeneration)
                         history.append("loseRow$side ")
                     }
 
                     19 -> if (random.nextInt(3) == 0) {
-                        sides[side].store.deletePeer(peer.id)
-                        sides[side].oneTimePreKeys.forgetPeer(peer.id)
-                        sides[side].peerOneTimePreKeys.forget(peer.id)
+                        sides[side].forget(peer)
                         history.append("loseAll$side ")
                     }
                 }

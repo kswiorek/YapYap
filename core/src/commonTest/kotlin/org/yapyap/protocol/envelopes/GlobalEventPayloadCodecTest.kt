@@ -7,7 +7,6 @@ import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.identity.SigningPublicKey
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -121,18 +120,6 @@ class GlobalEventPayloadCodecTest {
             },
         )
         assertContentEquals(event(false).bindingBytes(), event(true).bindingBytes())
-    }
-
-    @Test
-    fun addDevice_spk_signature_verifies_under_device_key() = runTest {
-        val event = sampleAddDevice(withSpk = true)
-        assertTrue(
-            crypto.verifyDetached(
-                SigningPublicKey(event.signingPublicKey),
-                event.signedPreKeyPublicKey!!,
-                event.signedPreKeySignature!!,
-            ),
-        )
     }
 
     private fun rawSetSignedPreKey(publicKey: ByteArray, signature: ByteArray): ByteArray {

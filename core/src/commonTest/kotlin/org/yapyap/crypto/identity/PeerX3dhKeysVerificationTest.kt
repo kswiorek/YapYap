@@ -12,9 +12,10 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.TestIdentityStack
+import org.yapyap.testfixtures.TestStores
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,10 +26,15 @@ import kotlin.test.assertNotNull
  * against the device signing key (chain authenticity itself is the fold's job).
  */
 class PeerX3dhKeysVerificationTest {
+    private val stores = TestStores()
+
+    @AfterTest
+    fun closeStores() = stores.close()
+
     @Test
     fun resolvePeerIdentityRecord_succeedsForStoredPeer() = runTest {
         val crypto = DefaultCryptoProvider()
-        val repo = InMemoryIdentityStore()
+        val repo = stores.identity
         val store = InMemoryKeyStore()
         val resolver = TestIdentityStack(crypto, repo, store)
         val accountId = AccountId("x3dh-account")
@@ -53,7 +59,7 @@ class PeerX3dhKeysVerificationTest {
     @Test
     fun resolvePeerPreKeyBundle_rejectsTamperedSpk() = runTest {
         val crypto = DefaultCryptoProvider()
-        val repo = InMemoryIdentityStore()
+        val repo = stores.identity
         val store = InMemoryKeyStore()
         val resolver = TestIdentityStack(crypto, repo, store)
         val accountId = AccountId("x3dh-account")

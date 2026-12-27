@@ -215,7 +215,7 @@ encrypted. They are bound to the ciphertext body via ChaCha20-Poly1305 AAD:
 
 Tampering with any header field causes AEAD verification failure rather than silent corruption.
 
-**Tests:** `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*` and
+**Tests:** `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*`, `decrypt_tamperedBody*` and
 `decrypt_outOfOrder_rejectsTamperedHeaderOnSkippedMessage`.
 
 ### Session lifecycle (supersede & maintenance)
@@ -433,7 +433,7 @@ or string lengths. Hostile frames could cause large allocations (partially mitig
 
 No runtime config threading — limits are protocol constants at the codec layer.
 
-**Tests:** `CryptoWireLimitsTest` — oversized session wire blob, DH key length, ratchet body length; round-trip sanity.
+**Tests:** `CryptoWireLimitsTest` — oversized session wire blob, DH key length, ratchet body length.
 
 #### 12. Identity / session reset — ✅ Closed (by design)
 

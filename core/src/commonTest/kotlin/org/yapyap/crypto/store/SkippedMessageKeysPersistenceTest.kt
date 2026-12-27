@@ -47,9 +47,7 @@ class SkippedMessageKeysPersistenceTest {
         turn(sender)
         val secondLost = loseThenDeliver(sender, lost = 150)
 
-        for (frame in firstLost + secondLost) {
-            assertContentEquals(PLAINTEXT, receive(frame))
-        }
+        assertOpensAll(firstLost + secondLost)
         assertTrue(storedState().skippedMessageKeys.isEmpty())
     }
 
@@ -61,9 +59,7 @@ class SkippedMessageKeysPersistenceTest {
         turn(sender)
         receive(sender.encrypt(PLAINTEXT))
 
-        for (frame in lost) {
-            assertContentEquals(PLAINTEXT, receive(frame))
-        }
+        assertOpensAll(lost)
     }
 
     @Test
@@ -88,15 +84,26 @@ class SkippedMessageKeysPersistenceTest {
 
         assertEquals(CryptoWireLimits.MAX_SKIPPED_KEYS_COUNT, storedState().skippedMessageKeys.size)
         // The first chain is gone, and what is left of the second is its newest messages.
-        for (frame in lostByChain[0] + lostByChain[1].first()) {
-            assertFailsWith<CryptoSessionException> { receive(frame) }
-        }
-        for (frame in listOf(lostByChain[1].last()) + lostByChain[2] + lostByChain[3]) {
-            assertContentEquals(PLAINTEXT, receive(frame))
-        }
+        val dropped = lostByChain[0] + lostByChain[1].first()
+        assertFailsWith<CryptoSessionException> { receive(dropped.first()) }
+        val loaded = load()
+        dropped.forEach { assertFailsWith<CryptoSessionException> { loaded.decrypt(it) } }
+        assertOpensAll(listOf(lostByChain[1].last()) + lostByChain[2] + lostByChain[3])
         // An opened message stays opened, and the session goes on.
         assertFailsWith<CryptoSessionException> { receive(lostByChain[3].last()) }
         assertContentEquals(PLAINTEXT, receive(sender.encrypt(PLAINTEXT)))
+    }
+
+    /**
+     * Opens every frame. The first and the last go through the store on their own, as a frame does in the app; the ones
+     * between share one loaded session, since writing several hundred keys back after each takes seconds.
+     */
+    private suspend fun assertOpensAll(frames: List<RatchetCiphertext>) {
+        assertContentEquals(PLAINTEXT, receive(frames.first()))
+        val receiver = load()
+        frames.subList(1, frames.lastIndex).forEach { assertContentEquals(PLAINTEXT, receiver.decrypt(it)) }
+        save(receiver)
+        assertContentEquals(PLAINTEXT, receive(frames.last()))
     }
 
     private suspend fun startConversation(): DoubleRatchetSession {
