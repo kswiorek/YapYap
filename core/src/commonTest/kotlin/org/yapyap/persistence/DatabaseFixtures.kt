@@ -150,6 +150,7 @@ internal class ChatWorld(
     val causalHolds = stores.causalHolds
     val pendingSyncs = stores.pendingSyncs
     val readTips = stores.readTips
+    val deliveries = stores.deliveries
     private var tick = 0L
 
     /** The account the world is seen from. */

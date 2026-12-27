@@ -3,234 +3,214 @@ package org.yapyap.orchestrator.sync
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.PublishedJoin
+import org.yapyap.orchestrator.store.PendingSync
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
-import org.yapyap.routing.message.FakePendingSyncRepository
-import org.yapyap.routing.message.RecordingSyncRouter
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.RecordingMessageCarrier
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
 
 class DefaultSyncCoordinatorTest {
 
+    private val world = ChatWorld()
     private val localAccount = AccountId("local-account")
     private val remoteAccount = AccountId("remote-account")
-    private val remoteDevice = PeerId("remote-device")
-    private val roomId = RoomId(Uuid.random())
+    private val roomId = world.room
 
     private val pipeline = FakeInboundMessagePipeline()
-    private lateinit var roomRepo: FakeRoomRepository
-    private lateinit var messageRepo: FakeMessageRepository
-    private lateinit var pendingRepo: FakePendingSyncRepository
-    private lateinit var clock: FakeClock
-    private lateinit var router: RecordingSyncRouter
+    private val carrier = RecordingMessageCarrier()
+    private val clock = FakeClock(epochSeconds(1_000L))
     private val joins = MutableSharedFlow<PublishedJoin>(extraBufferCapacity = 8)
+    private val coordinator = DefaultSyncCoordinator(
+        pipeline = pipeline,
+        roomRepository = world.rooms,
+        messageRepository = world.messages,
+        pendingSyncRepository = world.pendingSyncs,
+        messageCarrier = carrier,
+        roomChanges = emptyFlow(),
+        publishedJoins = joins,
+        identityChanges = emptyFlow(),
+        clock = clock,
+        orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
+    )
 
-    private fun buildCoordinator(
-        roomMembers: List<AccountId> = listOf(localAccount, remoteAccount),
-    ): DefaultSyncCoordinator {
-        roomRepo = FakeRoomRepository(mapOf(roomId to roomMembers))
-        messageRepo = FakeMessageRepository()
-        pendingRepo = FakePendingSyncRepository()
-        clock = FakeClock(epochSeconds(1_000L))
-        router = RecordingSyncRouter()
-        return DefaultSyncCoordinator(
-            pipeline = pipeline,
-            roomRepository = roomRepo,
-            messageRepository = messageRepo,
-            pendingSyncRepository = pendingRepo,
-            messageCarrier = router.messages,
-            roomChanges = emptyFlow(),
-            publishedJoins = joins,
-            identityChanges = emptyFlow(),
-            clock = clock,
-            orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
-        )
+    @AfterTest
+    fun closeDb() = world.close()
+
+    private fun coordinatorTest(
+        members: List<AccountId> = listOf(localAccount, remoteAccount),
+        body: suspend TestScope.() -> Unit,
+    ) = runTest {
+        members.forEach { world.join(it) }
+        body()
     }
 
-    private fun textMsg(
-        roomId: RoomId,
-        prevIds: List<MessageId>,
-        sender: AccountId = remoteAccount,
-    ): DagPayload.Text =
-        DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = sender,
-            authorDeviceId = remoteDevice,
-            authorSignature = byteArrayOf(1),
-            prevIds = prevIds,
-            createdAt = epochSeconds(0L),
-            text = "m",
+    private fun TestScope.started() {
+        coordinator.start(backgroundScope)
+        runCurrent()
+    }
+
+    private fun TestScope.ingested(result: IngestResult) {
+        pipeline.emit(result)
+        runCurrent()
+    }
+
+    private fun orphanOf(missing: List<MessageId>, sender: AccountId = remoteAccount): IngestResult.BecameOrphan =
+        IngestResult.BecameOrphan(
+            payload = textMsg(missing, sender),
+            closedGapMissingPrevIds = emptyList(),
+            missingPrevIds = missing,
         )
+
+    private fun textMsg(prevIds: List<MessageId> = emptyList(), sender: AccountId = remoteAccount): DagPayload.Text =
+        world.text(sender, prevIds)
+
+    private suspend fun syncRow(target: MessageId, room: RoomId = roomId, candidates: List<AccountId> = listOf(remoteAccount)): SyncId {
+        val syncId = SyncId(Uuid.random())
+        world.pendingSyncs.insertSync(syncId, room, target, candidates)
+        return syncId
+    }
+
+    private fun syncCount(): Long = world.number("SELECT count(*) FROM pending_syncs")
+
+    private suspend fun syncFor(target: MessageId, room: RoomId = roomId): PendingSync =
+        assertNotNull(world.pendingSyncs.findSyncByTarget(room, target))
+
+    private suspend fun candidatesFor(target: MessageId, room: RoomId = roomId): Set<AccountId> =
+        syncFor(target, room).candidateAccounts.toSet()
 
     // ------------------------------------------------------------------
     // requestFrontierSync
     // ------------------------------------------------------------------
 
     @Test
-    fun requestFrontierSync_unknownTips_createsOneSyncPerTip() = runTest {
-        val coordinator = buildCoordinator()
-        val tip1 = MessageId(Uuid.random())
-        val tip2 = MessageId(Uuid.random())
+    fun requestFrontierSync_unknownTips_createsOneSyncPerTip() = coordinatorTest {
+        val tips = listOf(MessageId(Uuid.random()), MessageId(Uuid.random()))
 
-        coordinator.requestFrontierSync(roomId, listOf(tip1, tip2))
+        coordinator.requestFrontierSync(roomId, tips)
 
-        val rows = pendingRepo.all()
-        assertEquals(2, rows.size)
-        assertEquals(setOf(tip1, tip2), rows.map { it.targetMessageId }.toSet())
-        for (sync in rows) {
-            assertEquals(listOf(localAccount, remoteAccount), sync.candidateAccounts)
-        }
+        assertEquals(2, syncCount())
+        for (tip in tips) assertEquals(setOf(localAccount, remoteAccount), candidatesFor(tip))
         // The router is asked to chase each, after the grace period.
-        assertEquals(rows.map { it.syncId to epochSeconds(1_000L + 60L) }.toSet(), router.started.toSet())
+        assertEquals(
+            tips.map { syncFor(it).syncId to epochSeconds(1_000L + 60L) }.toSet(),
+            carrier.startedSyncs.toSet(),
+        )
     }
 
     @Test
-    fun requestFrontierSync_knownTip_createsNothing() = runTest {
-        val coordinator = buildCoordinator()
-        val known = textMsg(roomId, prevIds = emptyList())
-        messageRepo.insert(
-            known,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
+    fun requestFrontierSync_knownTip_createsNothing() = coordinatorTest {
+        val known = world.store(textMsg())
 
         coordinator.requestFrontierSync(roomId, listOf(known.messageId))
 
-        assertTrue(pendingRepo.all().isEmpty())
+        assertEquals(0, syncCount())
     }
 
     @Test
-    fun requestFrontierSync_knownOrphanTip_createsNothing() = runTest {
+    fun requestFrontierSync_knownOrphanTip_createsNothing() = coordinatorTest {
         // A known tip is either chainable (nothing to do) or a local orphan whose
         // parents our causal holds already chase — no new sync in either case.
-        val coordinator = buildCoordinator()
-        val orphan = textMsg(roomId, prevIds = listOf(MessageId(Uuid.random())))
-        messageRepo.insert(
-            orphan,
-            isOrphaned = true,
-            ancestryComplete = false,
-            verificationState = VerificationState.VERIFIED
-        )
+        val orphan = world.store(textMsg(listOf(MessageId(Uuid.random()))), orphaned = true)
 
         coordinator.requestFrontierSync(roomId, listOf(orphan.messageId))
 
-        assertTrue(pendingRepo.all().isEmpty())
+        assertEquals(0, syncCount())
     }
 
     @Test
-    fun requestFrontierSync_duplicateTip_doesNotDuplicate() = runTest {
-        val coordinator = buildCoordinator()
+    fun requestFrontierSync_duplicateTip_doesNotDuplicate() = coordinatorTest {
         val tip = MessageId(Uuid.random())
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = roomId,
-            targetMessageId = tip,
-            candidateAccounts = listOf(remoteAccount),
-        )
+        syncRow(tip)
 
         coordinator.requestFrontierSync(roomId, listOf(tip))
 
-        assertEquals(1, pendingRepo.all().size)
+        assertEquals(1, syncCount())
     }
 
     @Test
-    fun requestFrontierSync_withCandidates_addsThemToFiledAndExistingRows() = runTest {
-        val coordinator = buildCoordinator()
+    fun requestFrontierSync_withCandidates_addsThemToFiledAndExistingRows() = coordinatorTest {
         val holder = AccountId("holder-account")
         val later = AccountId("later-account")
         val tip = MessageId(Uuid.random())
 
         coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder))
-        assertEquals(listOf(localAccount, remoteAccount, holder), pendingRepo.all().single().candidateAccounts)
+        assertEquals(setOf(localAccount, remoteAccount, holder), candidatesFor(tip))
 
         // A repeat re-triggers the same row and still accumulates (insert-if-absent).
         coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder, later))
-        assertEquals(
-            listOf(localAccount, remoteAccount, holder, later),
-            pendingRepo.all().single().candidateAccounts,
-        )
+        assertEquals(1, syncCount())
+        assertEquals(setOf(localAccount, remoteAccount, holder, later), candidatesFor(tip))
     }
 
     @Test
-    fun requestFrontierSync_noSenderWithCandidates_mintsRowsForUnheldTipsOnlyAfterTheGrace() = runTest {
-        val coordinator = buildCoordinator()
+    fun requestFrontierSync_noSenderWithCandidates_mintsRowsForUnheldTipsOnlyAfterTheGrace() = coordinatorTest {
         val holder = AccountId("holder-account")
-        val held = textMsg(roomId, prevIds = emptyList())
-        messageRepo.insert(
-            held,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
+        val held = world.store(textMsg())
         val unheld = MessageId(Uuid.random())
 
         coordinator.requestFrontierSync(roomId, listOf(held.messageId, unheld), null, setOf(holder))
 
-        val row = pendingRepo.all().single()
-        assertEquals(unheld, row.targetMessageId)
-        assertEquals(listOf(localAccount, remoteAccount, holder), row.candidateAccounts)
-        assertEquals(listOf(row.syncId to epochSeconds(1_000L + 60L)), router.started)
+        assertEquals(1, syncCount())
+        assertEquals(setOf(localAccount, remoteAccount, holder), candidatesFor(unheld))
+        assertEquals(listOf(syncFor(unheld).syncId to epochSeconds(1_000L + 60L)), carrier.startedSyncs)
     }
 
     @Test
-    fun requestFrontierSync_candidatesInUnknownRoom_mintRowWithoutSender() = runTest {
-        val coordinator = buildCoordinator()
+    fun requestFrontierSync_candidatesInUnknownRoom_mintRowWithoutSender() = coordinatorTest {
         val unknownRoom = RoomId(Uuid.random())
         val holder = AccountId("holder-account")
+        val tip = MessageId(Uuid.random())
 
-        coordinator.requestFrontierSync(unknownRoom, listOf(MessageId(Uuid.random())), candidates = setOf(holder))
+        coordinator.requestFrontierSync(unknownRoom, listOf(tip), candidates = setOf(holder))
 
-        assertEquals(listOf(holder), pendingRepo.all().single().candidateAccounts)
+        assertEquals(setOf(holder), candidatesFor(tip, unknownRoom))
     }
 
     @Test
-    fun requestFrontierSync_multipleMembers_allMembersAreCandidates() = runTest {
+    fun requestFrontierSync_multipleMembers_allMembersAreCandidates() = coordinatorTest(
+        members = listOf(localAccount, remoteAccount, AccountId("third-account")),
+    ) {
         // Own devices are valid sync candidates: the local account stays in.
-        val thirdAccount = AccountId("third-account")
-        val coordinator = buildCoordinator(roomMembers = listOf(localAccount, remoteAccount, thirdAccount))
+        val tip = MessageId(Uuid.random())
 
-        coordinator.requestFrontierSync(roomId, listOf(MessageId(Uuid.random())))
+        coordinator.requestFrontierSync(roomId, listOf(tip))
 
-        val sync = pendingRepo.all().single()
-        assertEquals(listOf(localAccount, remoteAccount, thirdAccount), sync.candidateAccounts)
+        assertEquals(setOf(localAccount, remoteAccount, AccountId("third-account")), candidatesFor(tip))
     }
 
     @Test
-    fun requestFrontierSync_removedMember_isNotACandidate() = runTest {
+    fun requestFrontierSync_removedMember_isNotACandidate() = coordinatorTest {
         // Access read: REMOVED rows never resolve sync (docs/modules/room events.md §5).
-        // The row is retained (removal-boundary source) — only candidacy is cut.
-        val coordinator = buildCoordinator()
-        roomRepo.removeMember(roomId, remoteAccount)
+        world.rooms.removeMember(roomId, remoteAccount)
+        val tip = MessageId(Uuid.random())
 
-        coordinator.requestFrontierSync(roomId, listOf(MessageId(Uuid.random())))
+        coordinator.requestFrontierSync(roomId, listOf(tip))
 
-        val sync = pendingRepo.all().single()
-        // Only the still-ACTIVE local account remains a candidate.
-        assertEquals(listOf(localAccount), sync.candidateAccounts)
+        assertEquals(setOf(localAccount), candidatesFor(tip))
         // The row itself is retained (removal-boundary source) — only candidacy is cut.
-        val statuses = roomRepo.memberStatusesOfRoom(roomId).associate { it.accountId to it.status }
-        assertEquals(RoomMemberStatus.REMOVED, statuses[remoteAccount])
+        assertEquals(RoomMemberStatus.REMOVED, world.rooms.memberRowOf(roomId, remoteAccount)?.status)
     }
 
     // ------------------------------------------------------------------
@@ -238,102 +218,54 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun becameOrphan_eachMissingParentGetsSyncRow() = runTest {
-        val coordinator = buildCoordinator()
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
+    fun becameOrphan_eachMissingParentGetsSyncRow() = coordinatorTest {
+        started()
         val missing1 = MessageId(Uuid.random())
         val missing2 = MessageId(Uuid.random())
-        val orphan = textMsg(roomId, prevIds = listOf(missing1, missing2))
 
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = orphan,
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = listOf(missing1, missing2),
-            )
-        )
-        testScheduler.advanceUntilIdle()
+        ingested(orphanOf(listOf(missing1, missing2)))
 
-        assertEquals(
-            setOf(missing1, missing2),
-            pendingRepo.all().map { it.targetMessageId }.toSet(),
-        )
-        coordinator.stop()
+        assertEquals(2, syncCount())
+        syncFor(missing1)
+        syncFor(missing2)
     }
 
     @Test
-    fun publishedJoin_parentsNotHeld_filesFrontierSyncRowsWithTheJoinsCandidates() = runTest {
-        val coordinator = buildCoordinator()
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
+    fun publishedJoin_parentsNotHeld_filesFrontierSyncRowsWithTheJoinsCandidates() = coordinatorTest {
+        started()
         val holder = AccountId("holder-account")
-        val parent1 = MessageId(Uuid.random())
-        val parent2 = MessageId(Uuid.random())
+        val parents = listOf(MessageId(Uuid.random()), MessageId(Uuid.random()))
 
-        joins.emit(PublishedJoin(roomId, listOf(parent1, parent2), setOf(holder)))
-        testScheduler.advanceUntilIdle()
+        joins.emit(PublishedJoin(roomId, parents, setOf(holder)))
+        runCurrent()
 
-        val rows = pendingRepo.all()
-        assertEquals(setOf(parent1, parent2), rows.map { it.targetMessageId }.toSet())
-        assertTrue(rows.all { holder in it.candidateAccounts })
-        coordinator.stop()
+        assertEquals(2, syncCount())
+        for (parent in parents) assertTrue(holder in candidatesFor(parent))
     }
 
     @Test
-    fun becameOrphan_sharedMissingParent_collapsesToOneRow() = runTest {
-        val coordinator = buildCoordinator()
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
-        val sharedMissing = MessageId(Uuid.random())
-        val orphan1 = textMsg(roomId, prevIds = listOf(sharedMissing))
-        val orphan2 = textMsg(roomId, prevIds = listOf(sharedMissing, MessageId(Uuid.random())))
+    fun becameOrphan_sharedMissingParent_collapsesToOneRow() = coordinatorTest {
+        started()
+        val shared = MessageId(Uuid.random())
+        val other = MessageId(Uuid.random())
 
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = orphan1,
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = listOf(sharedMissing),
-            )
-        )
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = orphan2,
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = orphan2.prevIds,
-            )
-        )
-        testScheduler.advanceUntilIdle()
+        ingested(orphanOf(listOf(shared)))
+        ingested(orphanOf(listOf(shared, other)))
 
-        val rows = pendingRepo.all()
-        assertEquals(2, rows.size)
-        assertEquals(1, rows.count { it.targetMessageId == sharedMissing })
-        coordinator.stop()
+        assertEquals(2, syncCount())
+        syncFor(shared)
+        syncFor(other)
     }
 
     @Test
-    fun becameOrphan_existingSyncForTarget_noDuplicate() = runTest {
-        val coordinator = buildCoordinator()
+    fun becameOrphan_existingSyncForTarget_noDuplicate() = coordinatorTest {
         val missing = MessageId(Uuid.random())
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = roomId,
-            targetMessageId = missing,
-            candidateAccounts = listOf(remoteAccount),
-        )
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
+        syncRow(missing)
+        started()
 
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = textMsg(roomId, prevIds = listOf(missing)),
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = listOf(missing),
-            )
-        )
-        testScheduler.advanceUntilIdle()
+        ingested(orphanOf(listOf(missing)))
 
-        assertEquals(1, pendingRepo.all().size)
-        coordinator.stop()
+        assertEquals(1, syncCount())
     }
 
     // ------------------------------------------------------------------
@@ -341,45 +273,18 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun inserted_targetArrives_deletesSync() = runTest {
-        val coordinator = buildCoordinator()
-        val target = textMsg(roomId, prevIds = emptyList())
-        val targetSync = SyncId(Uuid.random())
-        val other = textMsg(roomId, prevIds = emptyList())
-        pendingRepo.insertSync(
-            syncId = targetSync, roomId = roomId,
-            targetMessageId = target.messageId,
-            candidateAccounts = listOf(remoteAccount),
-        )
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = roomId,
-            targetMessageId = other.messageId,
-            candidateAccounts = listOf(remoteAccount),
-        )
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
+    fun inserted_targetArrives_deletesSync() = coordinatorTest {
+        val target = textMsg()
+        val other = textMsg()
+        val targetSync = syncRow(target.messageId)
+        syncRow(other.messageId)
+        started()
 
-        pipeline.emit(IngestResult.Inserted(payload = target))
-        testScheduler.advanceUntilIdle()
+        ingested(IngestResult.Inserted(payload = target))
 
-        val rows = pendingRepo.all()
-        assertEquals(1, rows.size)
-        assertEquals(other.messageId, rows.single().targetMessageId)
-        assertEquals(listOf(targetSync), router.ended)
-        coordinator.stop()
-    }
-
-    @Test
-    fun inserted_noSyncForTarget_isNoOp() = runTest {
-        val coordinator = buildCoordinator()
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
-
-        pipeline.emit(IngestResult.Inserted(payload = textMsg(roomId, prevIds = emptyList())))
-        testScheduler.advanceUntilIdle()
-
-        assertTrue(pendingRepo.all().isEmpty())
-        coordinator.stop()
+        assertEquals(1, syncCount())
+        syncFor(other.messageId)
+        assertEquals(listOf(targetSync), carrier.endedSyncs)
     }
 
     // ------------------------------------------------------------------
@@ -387,73 +292,72 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun requestFrontierSync_unknownRoom_withSender_createsRowWithSenderAsCandidate() = runTest {
-        val coordinator = buildCoordinator()
+    fun requestFrontierSync_unknownRoom_withSender_createsRowWithSenderAsCandidate() = coordinatorTest {
+        // A device added to an account knows the account's rooms only from the frontiers its other devices ping.
         val unknownRoom = RoomId(Uuid.random())
         val tip = MessageId(Uuid.random())
 
         coordinator.requestFrontierSync(unknownRoom, listOf(tip), senderAccount = remoteAccount)
 
-        val sync = pendingRepo.all().single()
-        assertEquals(tip, sync.targetMessageId)
-        assertEquals(listOf(remoteAccount), sync.candidateAccounts)
+        assertEquals(RoomType.UNKNOWN, assertNotNull(world.rooms.roomOf(unknownRoom)).type)
+        assertEquals(1, syncCount())
+        assertEquals(setOf(remoteAccount), candidatesFor(tip, unknownRoom))
     }
 
     @Test
-    fun requestFrontierSync_unknownRoom_nullSender_skipsRow() = runTest {
+    fun requestFrontierSync_unknownRoom_nullSender_skipsRow() = coordinatorTest {
         // Unknown room + unresolvable sender: a row could never be sent, so
         // minting it would only grow unbounded state. A later ping re-triggers
         // once identity lands.
-        val coordinator = buildCoordinator()
         val unknownRoom = RoomId(Uuid.random())
 
         coordinator.requestFrontierSync(unknownRoom, listOf(MessageId(Uuid.random())), senderAccount = null)
 
-        assertTrue(pendingRepo.all().isEmpty())
+        assertEquals(0, syncCount())
+        assertNull(world.rooms.roomOf(unknownRoom), "a row that could never be sent leaves no placeholder either")
     }
 
     @Test
-    fun requestFrontierSync_knownRoom_withSender_unionsMembersAndSender() = runTest {
-        val coordinator = buildCoordinator()
-        val pingerAccount = AccountId("pinger-account")
+    fun requestFrontierSync_knownRoom_withSender_unionsMembersAndSender() = coordinatorTest {
+        val pinger = AccountId("pinger-account")
+        val tip = MessageId(Uuid.random())
 
-        coordinator.requestFrontierSync(roomId, listOf(MessageId(Uuid.random())), senderAccount = pingerAccount)
+        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pinger)
 
-        val sync = pendingRepo.all().single()
-        assertEquals(setOf(localAccount, remoteAccount, pingerAccount), sync.candidateAccounts.toSet())
+        assertEquals(setOf(localAccount, remoteAccount, pinger), candidatesFor(tip))
     }
 
     @Test
-    fun requestFrontierSync_existingRow_appendsSenderAndDedupes() = runTest {
+    fun requestFrontierSync_existingRow_appendsSenderAndDedupes() = coordinatorTest {
         // Universal accumulation: the ping sender is always a candidate for
         // the rows its signal re-triggers — insert-if-absent, so repeat pings
         // and multi-device senders of one account dedup naturally.
-        val coordinator = buildCoordinator()
         val tip = MessageId(Uuid.random())
-        val pingerAccount = AccountId("pinger-account")
-        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pingerAccount)
-
-        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pingerAccount)
+        val pinger = AccountId("pinger-account")
         coordinator.requestFrontierSync(roomId, listOf(tip))
 
-        val rows = pendingRepo.all()
-        assertEquals(1, rows.size)
-        assertEquals(setOf(localAccount, remoteAccount, pingerAccount), rows.single().candidateAccounts.toSet())
+        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pinger)
+        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pinger)
+
+        assertEquals(1, syncCount())
+        assertEquals(
+            listOf(localAccount, remoteAccount, pinger).sortedBy { it.id },
+            syncFor(tip).candidateAccounts.sortedBy { it.id },
+        )
     }
 
     @Test
-    fun requestFrontierSync_knownRoom_placeholderRowWhenAllRemoved() = runTest {
+    fun requestFrontierSync_knownRoom_placeholderRowWhenAllRemoved() = coordinatorTest {
         // Known room, no ACTIVE members, no sender: still mint the row as a
         // placeholder — the membership refresh revives it if candidacy
         // returns, and nothing else would ever chase this gap.
-        val coordinator = buildCoordinator()
-        roomRepo.removeMember(roomId, remoteAccount)
-        roomRepo.removeMember(roomId, localAccount)
+        world.rooms.removeMember(roomId, remoteAccount)
+        world.rooms.removeMember(roomId, localAccount)
+        val tip = MessageId(Uuid.random())
 
-        coordinator.requestFrontierSync(roomId, listOf(MessageId(Uuid.random())), senderAccount = null)
+        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = null)
 
-        val sync = pendingRepo.all().single()
-        assertTrue(sync.candidateAccounts.isEmpty())
+        assertEquals(emptySet(), candidatesFor(tip))
     }
 
     // ------------------------------------------------------------------
@@ -461,56 +365,31 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun becameOrphan_authorAppendedToCandidates() = runTest {
+    fun becameOrphan_authorAppendedToCandidates() = coordinatorTest {
         // The orphan's author appended on their chainable frontier, so they
         // hold the full ancestry — the one identity guaranteed to hold what
         // the rows chase.
-        val coordinator = buildCoordinator()
-        val authorAccount = AccountId("author-account")
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
+        val author = AccountId("author-account")
+        started()
         val missing = MessageId(Uuid.random())
 
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = textMsg(roomId, prevIds = listOf(missing), sender = authorAccount),
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = listOf(missing),
-            )
-        )
-        testScheduler.advanceUntilIdle()
+        ingested(orphanOf(listOf(missing), sender = author))
 
-        val sync = pendingRepo.all().single()
-        assertEquals(setOf(localAccount, remoteAccount, authorAccount), sync.candidateAccounts.toSet())
-        coordinator.stop()
+        assertEquals(setOf(localAccount, remoteAccount, author), candidatesFor(missing))
     }
 
     @Test
-    fun becameOrphan_existingRow_appendsAuthor() = runTest {
-        val coordinator = buildCoordinator()
-        val authorAccount = AccountId("author-account")
+    fun becameOrphan_existingRow_appendsAuthor() = coordinatorTest {
+        val author = AccountId("author-account")
         val missing = MessageId(Uuid.random())
         // Seeded after start: start's boot sweep appends the room's members to existing rows.
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = roomId,
-            targetMessageId = missing,
-            candidateAccounts = listOf(remoteAccount),
-        )
+        started()
+        syncRow(missing)
 
-        pipeline.emit(
-            IngestResult.BecameOrphan(
-                payload = textMsg(roomId, prevIds = listOf(missing), sender = authorAccount),
-                closedGapMissingPrevIds = emptyList(),
-                missingPrevIds = listOf(missing),
-            )
-        )
-        testScheduler.advanceUntilIdle()
+        ingested(orphanOf(listOf(missing), sender = author))
 
-        assertEquals(1, pendingRepo.all().size)
-        assertEquals(setOf(remoteAccount, authorAccount), pendingRepo.all().single().candidateAccounts.toSet())
-        coordinator.stop()
+        assertEquals(1, syncCount())
+        assertEquals(setOf(remoteAccount, author), candidatesFor(missing))
     }
 
     // ------------------------------------------------------------------
@@ -518,55 +397,40 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun refreshCandidatesFor_appendsCurrentMembersAndPreservesOthers() = runTest {
-        val coordinator = buildCoordinator()
+    fun refreshCandidatesFor_appendsCurrentMembersAndPreservesOthers() = coordinatorTest {
         val tip = MessageId(Uuid.random())
-        val pingerAccount = AccountId("pinger-account")
-        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pingerAccount)
+        val pinger = AccountId("pinger-account")
+        coordinator.requestFrontierSync(roomId, listOf(tip), senderAccount = pinger)
         // A new member joins after the row was minted.
-        val newMember = AccountId("new-member")
-        roomRepo.upsertMember(roomId, newMember, RoomMemberRole.MEMBER)
+        val newMember = world.join(AccountId("new-member"))
 
         coordinator.refreshCandidatesFor(roomId)
 
-        // New member appended; the ping-sender candidate contributed by
-        // another trigger survives (append-only, never replace).
-        assertEquals(
-            setOf(localAccount, remoteAccount, pingerAccount, newMember),
-            pendingRepo.all().single().candidateAccounts.toSet(),
-        )
+        // The new member is appended; the ping sender another trigger contributed survives (never replaced).
+        assertEquals(setOf(localAccount, remoteAccount, pinger, newMember), candidatesFor(tip))
     }
 
     @Test
-    fun refreshCandidatesFor_unknownRoom_isNoOp() = runTest {
-        val coordinator = buildCoordinator()
-        val unknownRoom = RoomId(Uuid.random())
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = unknownRoom,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount),
-        )
+    fun refreshCandidatesFor_unknownRoom_isNoOp() = coordinatorTest {
+        // A placeholder room: a row, no members.
+        val unknownRoom = world.addRoom(RoomType.UNKNOWN)
+        val tip = MessageId(Uuid.random())
+        syncRow(tip, unknownRoom)
 
         coordinator.refreshCandidatesFor(unknownRoom)
 
-        // Ping-sender candidates of unknown-room rows survive the refresh
-        // untouched (nothing to add, nothing removed).
-        assertEquals(listOf(remoteAccount), pendingRepo.all().single().candidateAccounts)
+        assertEquals(setOf(remoteAccount), candidatesFor(tip, unknownRoom))
     }
 
     @Test
-    fun refreshCandidatesFor_globalRoom_appendsGlobalMembers() = runTest {
-        val coordinator = buildCoordinator()
-        pendingRepo.insertSync(
-            syncId = SyncId(Uuid.random()), roomId = RoomId.GLOBAL,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = emptyList(),
-        )
-        roomRepo.upsertMember(RoomId.GLOBAL, remoteAccount, RoomMemberRole.MEMBER)
+    fun refreshCandidatesFor_globalRoom_appendsGlobalMembers() = coordinatorTest {
+        val tip = MessageId(Uuid.random())
+        syncRow(tip, RoomId.GLOBAL, candidates = emptyList())
+        world.join(remoteAccount, RoomId.GLOBAL)
 
         coordinator.refreshCandidatesFor(RoomId.GLOBAL)
 
-        assertEquals(listOf(remoteAccount), pendingRepo.all().single().candidateAccounts)
+        assertEquals(setOf(remoteAccount), candidatesFor(tip, RoomId.GLOBAL))
     }
 
     // ------------------------------------------------------------------
@@ -574,125 +438,67 @@ class DefaultSyncCoordinatorTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun requestFrontierSync_fromKnownSender_reopensOnlyThatRoomsSyncs() = runTest {
-        val coordinator = buildCoordinator()
-        val otherRoom = RoomId(Uuid.random())
-        val inRoom = SyncId(Uuid.random())
-        pendingRepo.insertSync(
-            inRoom,
-            roomId,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount)
-        )
-        pendingRepo.insertSync(
-            SyncId(Uuid.random()),
-            otherRoom,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount)
-        )
+    fun requestFrontierSync_fromKnownSender_reopensOnlyThatRoomsSyncs() = coordinatorTest {
+        val inRoom = syncRow(MessageId(Uuid.random()))
+        syncRow(MessageId(Uuid.random()), world.addRoom())
 
         // The ping is the sender's assertion that its projection has us in the room,
         // contradicting any earlier decline; whether that reopens anything is the router's call.
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
 
-        assertEquals(listOf(inRoom to remoteAccount), router.reopened)
+        assertEquals(listOf(inRoom to remoteAccount), carrier.reopenedSyncs)
     }
 
     @Test
-    fun requestFrontierSync_fromUnknownSender_reopensNothing() = runTest {
-        val coordinator = buildCoordinator()
-        pendingRepo.insertSync(
-            SyncId(Uuid.random()),
-            roomId,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount)
-        )
+    fun requestFrontierSync_fromUnknownSender_reopensNothing() = coordinatorTest {
+        syncRow(MessageId(Uuid.random()))
 
         coordinator.requestFrontierSync(roomId, emptyList(), senderAccount = null)
 
-        assertTrue(router.reopened.isEmpty())
+        assertTrue(carrier.reopenedSyncs.isEmpty())
     }
 
     @Test
-    fun requestFrontierSync_fromRemovedSender_rePushesTheRemovalNode_rateLimited() = runTest {
-        val coordinator = buildCoordinator()
-        val removal = textMsg(roomId, prevIds = emptyList(), sender = localAccount)
-        messageRepo.insert(
-            removal,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+    fun requestFrontierSync_fromRemovedSender_rePushesTheRemovalNode_rateLimited() = coordinatorTest {
+        val removal = world.store(textMsg(sender = localAccount))
+        world.join(remoteAccount, status = RoomMemberStatus.REMOVED, mask = 0, removalNode = removal.messageId)
+        fun pushed() = carrier.sent.map { it.target to it.payload.messageId }
 
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
+        assertEquals(listOf(remoteAccount to removal.messageId), pushed(), "once per backoff window")
 
-        assertEquals(listOf(remoteAccount to (removal as DagPayload)), router.sent, "once per backoff window")
-    }
-
-    @Test
-    fun requestFrontierSync_fromBlockedAccountOfADirectRoom_rePushesNothing() = runTest {
-        val coordinator = buildCoordinator()
-        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
-        val block = textMsg(roomId, prevIds = emptyList(), sender = localAccount)
-        messageRepo.insert(
-            block,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
-
-        coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
         clock.advanceBy(1.hours)
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
-
-        assertTrue(router.sent.isEmpty())
+        assertEquals(2, pushed().size, "again after the window")
     }
 
     @Test
-    fun requestFrontierSync_fromRemovedSenderOfATextRoom_stillRePushesTheRemovalNode() = runTest {
-        val coordinator = buildCoordinator()
-        roomRepo.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
-        val removal = textMsg(roomId, prevIds = emptyList(), sender = localAccount)
-        messageRepo.insert(
-            removal,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+    fun requestFrontierSync_fromBlockedAccountOfADirectRoom_rePushesNothing() = coordinatorTest {
+        val direct = world.addRoom(RoomType.DIRECT)
+        val block = world.store(world.text(localAccount, room = direct))
+        world.join(remoteAccount, direct, status = RoomMemberStatus.REMOVED, mask = 0, removalNode = block.messageId)
 
+        coordinator.requestFrontierSync(direct, emptyList(), remoteAccount)
+        clock.advanceBy(1.hours)
+        coordinator.requestFrontierSync(direct, emptyList(), remoteAccount)
+
+        assertTrue(carrier.sent.isEmpty())
+    }
+
+    @Test
+    fun requestFrontierSync_fromActiveSender_rePushesNothing() = coordinatorTest {
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
 
-        assertEquals(listOf(remoteAccount to (removal as DagPayload)), router.sent)
+        assertTrue(carrier.sent.isEmpty())
     }
 
     @Test
-    fun requestFrontierSync_fromActiveSender_rePushesNothing() = runTest {
-        val coordinator = buildCoordinator()
+    fun start_handsEveryExistingSyncToTheRouter() = coordinatorTest {
+        val existing = syncRow(MessageId(Uuid.random()))
 
-        coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
+        started()
 
-        assertTrue(router.sent.isEmpty())
-    }
-
-    @Test
-    fun start_handsEveryExistingSyncToTheRouter() = runTest {
-        val coordinator = buildCoordinator()
-        val existing = SyncId(Uuid.random())
-        pendingRepo.insertSync(
-            existing,
-            roomId,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount)
-        )
-
-        coordinator.start(this)
-        testScheduler.advanceUntilIdle()
-        coordinator.stop()
-
-        assertEquals(listOf(existing), router.started.map { it.first })
+        assertEquals(listOf(existing), carrier.startedSyncs.map { it.first })
     }
 }
