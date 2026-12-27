@@ -118,7 +118,8 @@ selectDistinctPeerDeviceIds:
 SELECT DISTINCT peer_device_id
 FROM crypto_sessions;
 
--- The highest initiator generation this device ever used per peer. Rows are pruned, so the
+-- The generation this device's next initiator session to a peer must be above: the highest it ever
+-- used, or that of a session of the peer's it could not open. Rows are pruned, so the
 -- stored sessions alone could hand out a generation the peer still holds a responder row for.
 CREATE TABLE crypto_session_generations (
     peer_device_id TEXT AS PeerId NOT NULL PRIMARY KEY,

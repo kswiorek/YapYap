@@ -1,5 +1,6 @@
 package org.yapyap.protection.envelope
 
+import kotlinx.coroutines.flow.Flow
 import org.yapyap.crypto.e2ee.manager.CryptoSessionManager
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -14,6 +15,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * [ProtectionException] verdicts; a frame opened before is [ProtectionException.Duplicate].
  */
 internal class RatchetSealer(private val sessions: CryptoSessionManager) {
+    /** Peers to send something to, so that they learn of the new session ([CryptoSessionManager.sessionRestarts]). */
+    val sessionRestarts: Flow<PeerId> get() = sessions.sessionRestarts
+
     /** Encrypts [plaintext] to [target]; [what] names the content in logs. */
     suspend fun seal(plaintext: ByteArray, target: PeerId, what: String): ByteArray = try {
         sessions.encryptMessage(remoteDeviceId = target, bytes = plaintext)

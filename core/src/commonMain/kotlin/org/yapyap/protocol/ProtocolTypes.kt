@@ -196,7 +196,10 @@ public enum class MessagePayloadFamily(public val wireValue: Byte) {
     SPACE_OFFER(3),
 
     /** Read state: what the account has read, between its own devices. */
-    READ_STATE(4);
+    READ_STATE(4),
+
+    /** Nothing but its envelope: brings the peer the new session it is sealed on. */
+    SESSION_RESTART(5);
 
     internal companion object {
         fun fromWireValue(value: Byte): MessagePayloadFamily =

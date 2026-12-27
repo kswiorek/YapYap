@@ -383,7 +383,7 @@ class DefaultCryptoSessionStoreJvmTest {
     }
 
     @Test
-    fun nextInitiatorGeneration_responderRows_doNotCountTowardsTheInitiatorMark() = runTest {
+    fun nextInitiatorGeneration_isAboveThePeersSessions() = runTest {
         connection = openMemoryDatabase()
         val db = connection!!.database
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
@@ -391,7 +391,21 @@ class DefaultCryptoSessionStoreJvmTest {
         val store = DefaultCryptoSessionStore(db)
         store.save(sampleRecord(FixtureRemotePeerId, generation = 7, status = SessionStatus.ACTIVE, role = SessionRole.RESPONDER))
 
-        assertEquals(1, store.nextInitiatorGeneration(FixtureRemotePeerId))
+        assertEquals(8, store.nextInitiatorGeneration(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun raiseGenerationMark_raisesTheNextGeneration_andNeverLowersIt() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val store = DefaultCryptoSessionStore(db)
+
+        store.raiseGenerationMark(FixtureRemotePeerId, 5)
+        store.raiseGenerationMark(FixtureRemotePeerId, 3)
+
+        assertEquals(6, store.nextInitiatorGeneration(FixtureRemotePeerId))
     }
 
     @Test

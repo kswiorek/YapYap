@@ -186,7 +186,7 @@ Two rules shape the N list beyond tuning:
 |-------------------------------------------------------------------------|-----|--------|--------------------------------------------------------------------------------------------------------------------------------------|
 | `supersededSessionRetention`, `retiredSignedPreKeyRetention`            | —   | **N**  | must exceed the content lifetimes (`ConfigInvariants`); a policy raising a lifetime raises these in the same file, or it is rejected |
 | `signedPreKeyRotation`                                                  | —   | I      | a security cadence; changes with a release                                                                                           |
-| `canonicalIdleSupersede`, `supersedeRogueSessionsAfterSimultaneousInit` | —   | I      |                                                                                                                                      |
+| `canonicalIdleSupersede`, `sessionRestartCooldown`, `supersedeRogueSessionsAfterSimultaneousInit` | —   | I      |                                                                                                                                      |
 
 ### TorBackendConfig
 

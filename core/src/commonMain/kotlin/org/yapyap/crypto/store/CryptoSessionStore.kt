@@ -36,9 +36,13 @@ internal interface CryptoSessionStore {
 
     /**
      * Reserves the generation for our next initiator session to [peerDeviceId]: one above every
-     * generation we ever used with it, remembered across pruning so a number is never reused.
+     * generation we ever used with it, remembered across pruning so a number is never reused, and
+     * above every session of the peer's we hold, so that both ends can tell which one is newer.
      */
     suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int
+
+    /** Makes [nextInitiatorGeneration] hand out only numbers above [generation]; never lowers it. */
+    suspend fun raiseGenerationMark(peerDeviceId: PeerId, generation: Int)
 
     suspend fun markSuperseded(
         peerDeviceId: PeerId,

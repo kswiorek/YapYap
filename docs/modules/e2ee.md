@@ -85,13 +85,55 @@ peer (e.g. after idle supersede or a peer reset). Each generation is stored as a
 superseded ratchet state is retained for late decrypt until pruned. At most one row per peer is canonical: the one
 outbound messages use.
 
-- A handshake's generation counts the **peer's** initiator sessions, so it is compared only with our latest
-  RESPONDER generation for that peer: a higher one starts a new session, anything else decrypts on the stored ones.
-- Our initiator generations come from a per-peer high-water mark (`crypto_session_generations`), so pruning old rows
-  never hands out a number the peer may still hold a responder row for.
-- When the peer starts a new session, our older RESPONDER rows are superseded. The device-id tie-break decides only
-  a true simultaneous start (our own initiator session still unreplied); an established initiator session of ours
-  is one the peer abandoned, and is superseded.
+- A handshake opens a new session when its generation is above our latest RESPONDER generation for that peer; anything
+  else decrypts on the stored ones.
+- A new initiator session's generation is above **every** generation its device knows of for the pair: its own (a
+  per-peer high-water mark in `crypto_session_generations`, which outlives pruned rows) and the peer's. So a
+  handshake above our own session was started by a peer that knew ours and gave it up.
+- When the peer starts a new session, our older RESPONDER rows are superseded. Whether its session becomes the canonical
+  one is decided against our own canonical initiator session
+  (`SimultaneousInitPolicy.inboundResponderSessionIsCanonical`):
+
+| Our initiator session | The handshake's generation | Canonical |
+|---|---|---|
+| any | above ours | theirs |
+| unreplied (the two crossed) | below ours | ours; the peer decides the same from its side |
+| unreplied (the two crossed) | equal to ours | the session the higher device id started |
+| replied | below or equal | ours: the peer is using it, and this is a late first message. Once ours is older than `supersededSessionRetention` no message can be that late, so theirs |
+
+A session that loses is kept superseded, so what was sent on it still opens. (Versions up to 0.4.2-beta counted
+generations per role, and let a late first message replace the working session.)
+
+### Recovering a broken session
+
+A ratchet does not repair itself: once two devices disagree about it, every later message in that direction fails.
+That happens when more than 256 messages in a row never arrive, when one side no longer has the session (pruned, lost
+data), or when a handshake names a key its receiver no longer holds. Whoever **receives** a frame it can't open ends it
+(`DefaultCryptoSessionManager.giveUpSession`):
+
+1. It supersedes its own active session, so its next message to the peer starts a new one, ranked above the one that
+   failed. The failed frame's generation is not authenticated, so it raises the counter by at most 1000.
+2. `CryptoSessionManager.sessionRestarts` names the peer, and the router sends it a `SessionRestartPayload`: an empty
+   MESSAGE payload, held by relays like any message, that only carries the handshake. Without it a device that merely
+   listens (an incoming call) would never tell the peer.
+3. The peer opens the handshake, switches, and sends on the new session from then on. What it had sealed on the old one
+   is lost to the ratchet; the pull path fetches those messages again.
+
+It gives up for `NoSession`, `SessionCannotOpen`, `MessageSkipExceeded`, `DecryptionFailed`, `UnknownSignedPreKey`,
+`UnknownOneTimePreKey` and a handshake mismatch, but not for a `Replay`, for a `SupersededDhChain` (an old message whose
+key is gone; the session is fine) or for an oversized frame. Two limits keep it from doing so needlessly:
+
+- A frame of an **earlier** generation than our current session was most likely sealed before the peer learned of ours
+  (relays redeliver such frames for days). It counts only once ours is older than `supersededSessionRetention`.
+- Otherwise our current session must be older than `sessionRestartCooldown` (1 minute), so two devices that can't open
+  each other's sessions don't restart them in a loop.
+
+No wire change: a peer on an older version switches to the new session as to any other, and refuses the empty payload
+only after it has. It does not start a recovery itself, so what only it fails to open stays broken until it is updated;
+and one with the higher device id keeps its own session as long as that one is unreplied.
+
+**Fewer lost messages.** A WebRTC signal is sent once and never retried, so each one sealed for an unreachable peer is a
+number its ratchet must step over. `WebRtcSignaler` therefore connects first and seals after.
 
 ---
 
@@ -179,7 +221,8 @@ Tampering with any header field causes AEAD verification failure rather than sil
 ### Session lifecycle (supersede & maintenance)
 
 - **`ACTIVE` / `SUPERSEDED`** — `markSuperseded` is used after the simultaneous-init tie-break, a peer reset (inbound
-  `sessionGeneration` bump) and idle canonical supersede.
+  `sessionGeneration` bump), a frame of the peer's we could not open
+  ([Recovering a broken session](#recovering-a-broken-session)) and idle canonical supersede.
 - **Canonical invariant** — at most one canonical row per peer; partial unique index in `Crypto.sq`.
 - **`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; a new bootstrap
   bumps the generation instead of overwriting superseded rows.
@@ -232,7 +275,7 @@ exists) but the local session has the **wrong role**. Decrypt fails.
 **Common scenario:** Both users message each other while offline; both queues deliver "first messages" with
 `outerHandshake`.
 
-**Implemented:** Lexicographic device-id tie-break — lower ID becomes canonical **responder**; higher ID keeps canonical
+**Implemented:** The higher generation wins, and between equal ones a lexicographic device-id tie-break — lower ID becomes canonical **responder**; higher ID keeps canonical
 **initiator**. Rogue duplicate rows marked `SUPERSEDED` when `supersedeRogueSessionsAfterSimultaneousInit` is enabled (
 `CryptoSessionConfig`).
 
@@ -579,7 +622,7 @@ and `fileTransferTtl < supersededSessionRetention`.
 
 | Field               | Notes                                                             |
 |---------------------|-------------------------------------------------------------------|
-| `sessionGeneration` | Monotonic per peer and role; distinguishes successive bootstraps  |
+| `sessionGeneration` | Monotonic per peer pair; ranks successive bootstraps               |
 | `outerHandshake`    | Optional; present on initiator sends until peer replies           |
 | `ratchet`           | `RatchetCiphertext`                                               |
 
@@ -620,6 +663,7 @@ and `fileTransferTtl < supersededSessionRetention`.
 | `X3dhHandshakeTest`               | 3-DH / 4-DH shared secret agreement, SPK/OPK ID mismatch rejection                                                                                                             |
 | `DoubleRatchetSessionTest`        | Round-trip, bidirectional, out-of-order, snapshot restore, skip gap limit, header/body tamper rejection                                                                         |
 | `DefaultCryptoSessionManagerTest` | Bootstrap, `FOUR_DH` rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, generation reset, idle supersede, retention prune, `sessionGeneration`    |
+| `CryptoSessionRecoveryTest`       | Every way a session breaks repairs both ways round: too many lost messages, a lost first flight, missing sessions, an unknown prekey, both giving up at once; no needless or looping restarts; late first messages; random histories |
 | `CryptoMaintenanceTest`           | Banned peers' sessions deleted, active peers' kept                                                                                                                             |
 | `DefaultCryptoSessionStoreJvmTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
 | `SkippedMessageKeysPersistenceJvmTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
@@ -680,3 +724,4 @@ and `fileTransferTtl < supersededSessionRetention`.
 | 2026-12-01 | Key lifecycle phases 1–2 built: banned peers' sessions deleted by crypto maintenance; one session lane per peer (epoch-2 upgrade, `sessionEpoch`, the OPK pool and `OpkOfferBinding` removed; wire version 2). Session model, lifecycle, backlog 3–5, wire format and test tables rewritten. |
 | 2026-12-02 | Key lifecycle phases 3–4 built: SPK rotation (`SetSignedPreKey`, `SignedPreKeyStatus`, rotation + publisher, stale-SPK reset, `UnknownSignedPreKey`); OPKs reserved per peer for the next session's 4-DH handshake (`WithOpkOffer`, two crypto stores, atomic consumption, stale-offer reset, `UnknownOneTimePreKey`). |
 | 2026-12-21 | Skipped keys bounded per session by dropping the oldest, instead of failing the save (which broke a session after 256 turns or losses spread over chains); a chain without skipped keys leaves no tombstone. |
+| 2026-12-27 | Broken sessions recover: a device that can't open a peer's frame starts a new session and tells the peer (`sessionRestarts`, `SessionRestartPayload`). Generations rank the sessions of both sides, so a late first message no longer replaces a working session. Call signals are sealed only once connected. `SessionCannotOpen` says why each session failed. |

@@ -2,6 +2,8 @@
 
 package org.yapyap.routing.router
 
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,6 +149,8 @@ internal class FakeHopProtection(
 
 /** Plaintext message content: encode/decode with the real codec, no crypto. */
 internal class FakeMessageProtection : MessageProtection {
+    override val sessionRestarts = MutableSharedFlow<PeerId>(extraBufferCapacity = 8)
+
     override suspend fun seal(payload: MessagePayload, finalTarget: PeerId): ByteArray = payload.encode()
 
     override suspend fun open(content: ByteArray, origin: PeerId): MessagePayload = MessagePayload.decode(content)
@@ -230,6 +234,8 @@ internal class ConcurrencyTrackingEnvelopeProtectionService(
     private inner class TrackingMessageProtection(
         private val inner: MessageProtection,
     ) : MessageProtection {
+        override val sessionRestarts: Flow<PeerId> = inner.sessionRestarts
+
         override suspend fun seal(payload: MessagePayload, finalTarget: PeerId): ByteArray {
             protectStatsMutex.withLock {
                 activeProtects++

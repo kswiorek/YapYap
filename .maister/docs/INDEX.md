@@ -159,7 +159,8 @@ AAD, canonical session invariant with sessionGeneration and the crypto_session_g
 handshake re-attach until reply, wire metadata cross-validation (UnknownSignedPreKey/UnknownOneTimePreKey are PERMANENT),
 signed-prekey rotation via SetSignedPreKey (PENDING/ACTIVE/RETIRED, one ACTIVE per device), one-time prekeys reserved
 per peer device (one_time_prekeys.reserved_for, peer_one_time_prekeys offers), banned peers' sessions forgotten by crypto
-maintenance, device-id tie-break for simultaneous init, transactional ratchet decrypt, decode bounds as protocol
+maintenance, device-id tie-break for simultaneous init (higher generation first), a broken
+session recovers by itself (the receiver starts a new one and tells the peer), transactional ratchet decrypt, decode bounds as protocol
 constants, immutable device identity, cleartext outerHandshake as a conscious choice.
 
 ### Global Standards

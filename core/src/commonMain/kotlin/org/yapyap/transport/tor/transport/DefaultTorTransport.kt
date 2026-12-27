@@ -236,10 +236,7 @@ internal class DefaultTorTransport(
             sendOnSession(target, payload) -> "session"
             else -> {
                 dialAndAwait(target, budget)
-                if (!sendOnSession(target, payload)) {
-                    throw synchronized(lock) { dialFailures.remove(target) }
-                        ?: TransportException.TorException.SessionClosed("no Tor stream to ${target.onionAddress}")
-                }
+                if (!sendOnSession(target, payload)) throw dialFailure(target)
                 "dialed"
             }
         }
@@ -255,6 +252,18 @@ internal class DefaultTorTransport(
             ),
         )
     }
+
+    override suspend fun connect(target: TorEndpoint, budget: Duration?) {
+        check(started) { "Tor transport must be started before connecting" }
+        if (hasSession(target)) return
+        dialAndAwait(target, budget)
+        if (!hasSession(target)) throw dialFailure(target)
+    }
+
+    /** Why there is no session to [target] after a dial. */
+    private fun dialFailure(target: TorEndpoint): Exception =
+        synchronized(lock) { dialFailures.remove(target) }
+            ?: TransportException.TorException.SessionClosed("no Tor stream to ${target.onionAddress}")
 
     /**
      * Dials [target] (or joins a dial already under way) and waits for it to connect or fail, or for the far end's

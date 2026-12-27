@@ -129,6 +129,16 @@ internal class RecordingTorTransport(
         stopCalls++
     }
 
+    val connectCalls = mutableListOf<TorEndpoint>()
+
+    /** Runs at every [connect]: throw or suspend for a dial that fails or takes its time. */
+    var beforeConnect: (suspend (TorEndpoint) -> Unit)? = null
+
+    override suspend fun connect(target: TorEndpoint, budget: Duration?) {
+        connectCalls.add(target)
+        beforeConnect?.invoke(target)
+    }
+
     @OptIn(InternalCoroutinesApi::class)
     override suspend fun send(target: TorEndpoint, envelope: BinaryEnvelope, budget: Duration?, via: TorLinkId?) {
         sendsMutex.withLock { sendVias += via }
@@ -214,6 +224,7 @@ internal class ConcurrencyTrackingTorTransport(
     override suspend fun openSession(key: TorEndpoint) = Unit
     override suspend fun closeSession(key: TorEndpoint) = Unit
     override fun adoptInbound(link: TorLinkId, endpoint: TorEndpoint): Boolean = true
+    override suspend fun connect(target: TorEndpoint, budget: Duration?) = Unit
 
     private val sendStatsMutex = Mutex()
     private var activeSends = 0
