@@ -67,8 +67,8 @@ public interface Orchestrator {
     /**
      * Hands [save] a file with this device's whole log, oldest line first, and returns what it returns; the file is
      * deleted after that. Works in every state after the first [start], a failed one included. The log names people,
-     * devices, onion addresses and rooms. Throws when there is no log (a relay's goes to the console, a reset one is gone) or it
-     * cannot be copied.
+     * devices, onion addresses and rooms. Throws when there is no log (a relay's goes to the console, a reset one is
+     * gone) or it cannot be copied.
      */
     public suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean
 
