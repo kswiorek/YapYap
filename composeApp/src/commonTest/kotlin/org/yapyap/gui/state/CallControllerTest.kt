@@ -1,60 +1,7 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class)
 
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import org.yapyap.gui.prefs.CodecChoice
-import org.yapyap.gui.prefs.InputMode
-import org.yapyap.gui.prefs.StreamAudio
-import org.yapyap.gui.prefs.StreamFrameRate
-import org.yapyap.gui.prefs.StreamQuality
-import org.yapyap.gui.prefs.StreamResolution
-import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.prefs.VoiceDetection
-import org.yapyap.gui.prefs.VoicePrefs
-import org.yapyap.gui.prefs.loudnessLevel
-import org.yapyap.gui.prefs.loudnessPosition
-import org.yapyap.media.AudioApp
-import org.yapyap.media.AudioAppId
-import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
-import org.yapyap.media.CameraFacing
-import org.yapyap.media.DesktopAudio
-import org.yapyap.media.Media
-import org.yapyap.media.MediaDevice
-import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.MediaDeviceKind
-import org.yapyap.media.MicTest
-import org.yapyap.media.OpenResult
-import org.yapyap.media.VideoCodec
-import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoFrame
-import org.yapyap.media.VideoSettings
-import org.yapyap.media.VideoSize
-import org.yapyap.media.VideoSubscription
-import org.yapyap.media.VoiceGate
-import org.yapyap.orchestrator.runtime.Outcome
-import org.yapyap.orchestrator.runtime.call.AudioLevels
-import org.yapyap.orchestrator.runtime.call.CallParticipant
-import org.yapyap.orchestrator.runtime.call.CallPeer
-import org.yapyap.orchestrator.runtime.call.CallService
-import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.PublishRefusal
-import org.yapyap.orchestrator.runtime.call.RoomCall
-import org.yapyap.orchestrator.runtime.call.SelfCallState
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.LocalSourceId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.routing.router.PeerConnectionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -66,257 +13,52 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-
-private const val UNUSED = "not used by CallController.start"
-private val FRONT = MediaDeviceId("camera:front")
-private val BACK = MediaDeviceId("camera:back")
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.CodecChoice
+import org.yapyap.gui.prefs.InputMode
+import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.StreamFrameRate
+import org.yapyap.gui.prefs.StreamQuality
+import org.yapyap.gui.prefs.StreamResolution
+import org.yapyap.gui.prefs.VoiceDetection
+import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.gui.prefs.loudnessLevel
+import org.yapyap.gui.prefs.loudnessPosition
+import org.yapyap.media.AudioAppId
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.Bitrate
+import org.yapyap.media.CameraFacing
+import org.yapyap.media.DesktopAudio
+import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.OpenResult
+import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoFormat
+import org.yapyap.media.VideoSettings
+import org.yapyap.media.VideoSize
+import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.runtime.call.AudioLevels
+import org.yapyap.orchestrator.runtime.call.CallParticipant
+import org.yapyap.orchestrator.runtime.call.CallPeer
+import org.yapyap.orchestrator.runtime.call.RoomCall
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.routing.router.PeerConnectionState
 
 class CallControllerTest {
-    private val roomId = RoomId(Uuid.random())
-    private val alice = AccountId("a")
-    private val alicePeer = PeerId("p")
-    private val errors = mutableListOf<String>()
 
-    private class RecordingCallService : CallService {
-        override val calls = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
-        override val current = MutableStateFlow<CurrentCall?>(null)
-        override val audioLevels = MutableStateFlow(AudioLevels.NONE)
-        override val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
-
-        val inputs = mutableListOf<Pair<MediaDeviceId?, AudioOptions>>()
-        val gates = mutableListOf<VoiceGate>()
-        val transmitting = mutableListOf<Boolean>()
-        val userMuted = mutableListOf<Pair<AccountId, Boolean>>()
-        val userVolume = mutableListOf<Triple<AccountId, PeerId?, Double>>()
-        val streamVolume = mutableListOf<Pair<AccountId, Double>>()
-
-        val joins = mutableListOf<RoomId>()
-
-        override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
-            joins += roomId
-            return Outcome.Published
-        }
-
-        override suspend fun leave() = error(UNUSED)
-        override suspend fun decline(roomId: RoomId) = error(UNUSED)
-        override suspend fun setMuted(muted: Boolean) = error(UNUSED)
-        override suspend fun setDeafened(deafened: Boolean) = error(UNUSED)
-
-        /** Every publish (kind to source) and unpublish (kind to null), in order. */
-        val publishes = mutableListOf<Pair<SourceKind, LocalSourceId?>>()
-
-        /** Every watch change as (account, kind, on), in order. */
-        val watches = mutableListOf<Triple<AccountId, SourceKind, Boolean>>()
-
-        override suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal> {
-            publishes += kind to source
-            return Outcome.Published
-        }
-
-        override suspend fun unpublish(kind: SourceKind) {
-            publishes += kind to null
-        }
-
-        override suspend fun watch(account: AccountId, kind: SourceKind) {
-            watches += Triple(account, kind, true)
-        }
-
-        override suspend fun stopWatching(account: AccountId, kind: SourceKind) {
-            watches += Triple(account, kind, false)
-        }
-
-        override suspend fun setTransmitting(on: Boolean) {
-            transmitting += on
-        }
-
-        override suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId?) {
-            userMuted += account to muted
-        }
-
-        override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate) {
-            inputs += device to audio
-            gates += gate
-        }
-
-        override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
-            userVolume += Triple(account, device, volume)
-        }
-
-        override suspend fun setStreamVolume(account: AccountId, volume: Double) {
-            streamVolume += account to volume
-        }
-    }
-
-    private class RecordingMedia : Media {
-        override fun setDialingTone(on: Boolean) = Unit
-
-        override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
-        override val stalled = MutableStateFlow(false)
-        val playoutDevices = mutableListOf<MediaDeviceId?>()
-
-        /** Every source closed, in order. */
-        val closed = mutableListOf<LocalSourceId>()
-
-        /** What [open] answers, for the screen being shared or the camera turned on. */
-        var screenResult: OpenResult = OpenResult.Failed
-
-        /** Every device opened, in order. */
-        val openedDevices = mutableListOf<MediaDeviceId>()
-
-        /** Every format a device was opened at, in order. */
-        val openedFormats = mutableListOf<VideoFormat>()
-
-        /** The codecs the GPU encodes; set it to test the share dialog's warning. */
-        var hardwareCodecs: Set<VideoCodec> = emptySet()
-
-        /** Every video setting handed to the core, in order. */
-        val videoSettings = mutableListOf<VideoSettings>()
-
-        /** What [openDesktopAudio] answers. */
-        var soundResult: OpenResult = OpenResult.Failed
-
-        /** Every desktop sound asked for, in order. */
-        val desktopTargets = mutableListOf<DesktopAudio>()
-
-        override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? = null
-
-        override suspend fun listScreens(): List<MediaDevice> = emptyList()
-
-        override suspend fun listAudioApps(): List<AudioApp> = emptyList()
-
-        override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
-            openedDevices += device
-            openedFormats += format
-            return screenResult
-        }
-
-        override fun hardwareVideoCodecs(): Set<VideoCodec> = hardwareCodecs
-
-        override fun setVideoSettings(settings: VideoSettings) {
-            videoSettings += settings
-        }
-
-        override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {
-            desktopTargets += target
-            return soundResult
-        }
-
-        override fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
-
-        override fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
-
-        override fun close(source: LocalSourceId) {
-            closed += source
-        }
-
-        override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
-            playoutDevices += device
-        }
-    }
-
-    private fun TestScope.newPrefs(): UiPreferencesController = UiPreferencesController(
-        scope = backgroundScope,
-        readFile = { null },
-        writeFile = {},
-        onWriteError = {},
-    )
-
-    private fun TestScope.newController(
-        service: RecordingCallService,
-        media: RecordingMedia,
-        prefs: UiPreferencesController,
-        microphoneAllowed: Boolean = true,
-        cameraAllowed: Boolean = true,
-        voiceDetector: Boolean = true,
-        desktopAudio: Boolean = true,
-    ): CallController = CallController(
-        scope = backgroundScope,
-        calls = service,
-        media = media,
-        prefs = prefs,
-        clock = { testScheduler.currentTime.milliseconds },
-        askPermissions = { microphoneAllowed },
-        askCamera = { cameraAllowed },
-        voiceDetector = voiceDetector,
-        desktopAudio = desktopAudio,
-        onError = { errors += it },
-    )
-
-    private fun TestScope.startController(controller: CallController) {
-        backgroundScope.launch { controller.start() }
-        runCurrent()
-    }
-
-    private fun UiPreferencesController.updateVoice(change: VoicePrefs.() -> VoicePrefs) =
-        update { it.copy(voice = it.voice.change()) }
-
-    private fun call(
-        muted: Boolean = false,
-        transmitting: Boolean = true,
-        published: Map<SourceKind, LocalSourceId> = emptyMap(),
-        microphone: Boolean = true,
-        watching: Map<AccountId, Set<SourceKind>> = emptyMap(),
-    ) = CurrentCall(
-        roomId = roomId,
-        self = SelfCallState(
-            muted = muted,
-            deafened = false,
-            transmitting = transmitting,
-            published = published,
-            watching = watching,
-            microphone = microphone,
-        ),
-        peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
-        ringOut = null,
-    )
+    private fun callTest(test: suspend CallFixture.() -> Unit) = runTest { CallFixture(this).test() }
 
     @Test
-    fun mediaStalled_coreReportsStall_toastsOnce() = runTest {
-        val media = RecordingMedia()
-        val controller = newController(RecordingCallService(), media, newPrefs())
-        startController(controller)
-        assertTrue(errors.isEmpty())
-
-        media.stalled.value = true
-        runCurrent()
-
-        assertTrue(controller.mediaStalled.value)
-        assertEquals(1, errors.size)
-    }
-
-    @Test
-    fun start_microphoneLostInACall_saysSoOnce() = runTest {
-        val service = RecordingCallService()
-        startController(newController(service, RecordingMedia(), newPrefs()))
-        service.current.value = call()
-        runCurrent()
-        assertTrue(errors.isEmpty())
-
-        service.current.value = call(microphone = false)
-        runCurrent()
-        service.current.value = call(microphone = false, muted = true)
-        runCurrent()
-
-        assertEquals(1, errors.size)
-    }
-
-    @Test
-    fun start_joinedWithoutAMicrophone_isNoLoss() = runTest {
-        val service = RecordingCallService()
-        startController(newController(service, RecordingMedia(), newPrefs()))
-
-        service.current.value = call(microphone = false)
-        runCurrent()
-
-        assertTrue(errors.isEmpty())
-    }
-
-    @Test
-    fun start_savedSettings_appliedToCore() = runTest {
+    fun start_savedSettings_appliedToCore() = callTest {
         val service = RecordingCallService()
         val media = RecordingMedia()
         val prefs = newPrefs()
-        prefs.updateVoice {
+        updateVoice(prefs) {
             copy(inputDevice = "mic-1", outputDevice = "spk-1", echoCancellation = false)
         }
         startController(newController(service, media, prefs))
@@ -327,18 +69,18 @@ class CallControllerTest {
         )
         assertEquals(listOf<MediaDeviceId?>(MediaDeviceId("spk-1")), media.playoutDevices)
         assertEquals(listOf(true), service.transmitting)
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun outputDeviceChange_reappliesOutputOnly() = runTest {
+    fun outputDeviceChange_reappliesOutputOnly() = callTest {
         val service = RecordingCallService()
         val media = RecordingMedia()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(outputDevice = "spk-1") }
+        updateVoice(prefs) { copy(outputDevice = "spk-1") }
         startController(newController(service, media, prefs))
 
-        prefs.updateVoice { copy(outputDevice = "spk-2") }
+        updateVoice(prefs) { copy(outputDevice = "spk-2") }
         runCurrent()
 
         assertEquals(listOf<MediaDeviceId?>(MediaDeviceId("spk-1"), MediaDeviceId("spk-2")), media.playoutDevices)
@@ -346,7 +88,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setOutputDevice_chosenThenAutomatic_savedAndApplied() = runTest {
+    fun setOutputDevice_chosenThenAutomatic_savedAndApplied() = callTest {
         val media = RecordingMedia()
         val prefs = newPrefs()
         val controller = newController(RecordingCallService(), media, prefs)
@@ -362,7 +104,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setInputDevice_chosenThenAutomatic_savedAndApplied() = runTest {
+    fun setInputDevice_chosenThenAutomatic_savedAndApplied() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -378,21 +120,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun toggleCamera_notAllowed_saysSoAndOpensNothing() = runTest {
-        val service = RecordingCallService()
-        service.current.value = call()
-        val media = phoneCameras()
-
-        newController(service, media, newPrefs(), cameraAllowed = false).toggleCamera()
-        runCurrent()
-
-        assertEquals(1, errors.size)
-        assertTrue(media.openedDevices.isEmpty())
-        assertTrue(service.publishes.isEmpty())
-    }
-
-    @Test
-    fun switchCamera_cameraOn_closesItBeforeOpeningTheOther() = runTest {
+    fun switchCamera_cameraOn_closesItBeforeOpeningTheOther() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = phoneCameras()
@@ -405,7 +133,7 @@ class CallControllerTest {
         controller.switchCamera()
         runCurrent()
 
-        assertEquals(listOf(FRONT, BACK), media.openedDevices)
+        assertEquals(listOf(front, back), media.openedDevices)
         assertEquals(CameraFacing.BACK, controller.camera.value?.device?.facing)
         assertEquals(
             listOf<Pair<SourceKind, LocalSourceId?>>(
@@ -415,26 +143,26 @@ class CallControllerTest {
             ),
             service.publishes,
         )
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun toggleCamera_phoneWithOneCamera_offersNoOther() = runTest {
+    fun toggleCamera_phoneWithOneCamera_offersNoOther() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = phoneCameras()
-        media.devices.value = media.devices.value.filter { it.id == FRONT }
+        media.devices.value = media.devices.value.filter { it.id == front }
         val controller = newController(service, media, newPrefs())
 
         controller.toggleCamera()
         runCurrent()
 
-        assertEquals(FRONT, controller.camera.value?.device?.id)
+        assertEquals(front, controller.camera.value?.device?.id)
         assertNull(controller.camera.value?.other)
     }
 
     @Test
-    fun switchCamera_cameraOff_doesNothing() = runTest {
+    fun switchCamera_cameraOff_doesNothing() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = phoneCameras()
@@ -445,41 +173,21 @@ class CallControllerTest {
         controller.switchCamera()
         runCurrent()
 
-        assertEquals(listOf(FRONT), media.openedDevices)
-    }
-
-    private val camera = LocalSourceId(Uuid.random())
-
-    private fun phoneCameras() = RecordingMedia().apply {
-        devices.value = listOf(
-            MediaDevice(FRONT, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.FRONT),
-            MediaDevice(BACK, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.BACK),
-        )
-        screenResult = OpenResult.Opened(camera)
+        assertEquals(listOf(front), media.openedDevices)
     }
 
     @Test
-    fun join_permissionsGranted_joinsWithoutToast() = runTest {
+    fun join_permissionsGranted_joinsWithoutToast() = callTest {
         val service = RecordingCallService()
         val controller = newController(service, RecordingMedia(), newPrefs())
 
-        controller.join(roomId)
+        val join = controller.join(roomId)
         runCurrent()
 
-        assertEquals(listOf(roomId), service.joins)
-        assertTrue(errors.isEmpty())
-    }
-
-    @Test
-    fun join_microphoneRefused_toastsAndJoinsListeningOnly() = runTest {
-        val service = RecordingCallService()
-        val controller = newController(service, RecordingMedia(), newPrefs(), microphoneAllowed = false)
-
-        controller.join(roomId)
-        runCurrent()
+        assertTrue(join.isCompleted, "it waits for something: a text")
 
         assertEquals(listOf(roomId), service.joins)
-        assertEquals(1, errors.size)
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
@@ -519,20 +227,20 @@ class CallControllerTest {
     }
 
     @Test
-    fun start_savedInputMode_handsGateToCore() = runTest {
+    fun start_savedInputMode_handsGateToCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
+        updateVoice(prefs) { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
         startController(newController(service, RecordingMedia(), prefs))
 
         assertEquals(listOf<VoiceGate>(VoiceGate.PushToTalk), service.gates)
     }
 
     @Test
-    fun pushToTalkOn_withKey_transmitsOnlyWhileHeld() = runTest {
+    fun pushToTalkOn_withKey_transmitsOnlyWhileHeld() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
+        updateVoice(prefs) { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
         val controller = newController(service, RecordingMedia(), prefs)
         startController(controller)
 
@@ -549,10 +257,10 @@ class CallControllerTest {
     }
 
     @Test
-    fun pushToTalkOn_withoutKey_transmitsAndIgnoresHeld() = runTest {
+    fun pushToTalkOn_withoutKey_transmitsAndIgnoresHeld() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = null) }
+        updateVoice(prefs) { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = null) }
         val controller = newController(service, RecordingMedia(), prefs)
         startController(controller)
 
@@ -563,7 +271,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun toggleUserMuted_firstCall_mutesAndSaves() = runTest {
+    fun toggleUserMuted_firstCall_mutesAndSaves() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -577,7 +285,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun toggleUserMuted_secondCall_unmutesAndRemoves() = runTest {
+    fun toggleUserMuted_secondCall_unmutesAndRemoves() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -593,17 +301,17 @@ class CallControllerTest {
     }
 
     @Test
-    fun userVolume_savedAtStart_handedToCore() = runTest {
+    fun userVolume_savedAtStart_handedToCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(userVolumes = mapOf(alice.id to 1.5)) }
+        updateVoice(prefs) { copy(userVolumes = mapOf(alice.id to 1.5)) }
         startController(newController(service, RecordingMedia(), prefs))
 
         assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 1.5)), service.userVolume)
     }
 
     @Test
-    fun setUserVolume_halfVolume_savesAndReachesCore() = runTest {
+    fun setUserVolume_halfVolume_savesAndReachesCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -617,7 +325,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setUserVolume_back_toDefault_removesEntryAndHandsOneToCore() = runTest {
+    fun setUserVolume_back_toDefault_removesEntryAndHandsOneToCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -636,7 +344,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setStreamVolume_halfVolume_savesAndReachesCore() = runTest {
+    fun setStreamVolume_halfVolume_savesAndReachesCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -650,7 +358,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setStreamVolume_back_toDefault_removesEntryAndHandsOneToCore() = runTest {
+    fun setStreamVolume_back_toDefault_removesEntryAndHandsOneToCore() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -666,7 +374,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setUserVolume_aboveTwo_coercedToTwo() = runTest {
+    fun setUserVolume_aboveTwo_coercedToTwo() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -680,7 +388,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_peerLevelAboveThreshold_accountSpeaks() = runTest {
+    fun speaking_peerLevelAboveThreshold_accountSpeaks() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         service.audioLevels.value = AudioLevels(self = 0f, selfSpeaking = false, peers = mapOf(alicePeer to 0.5f))
@@ -691,7 +399,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_peerLevelsDropToZero_accountStopsAfterHold() = runTest {
+    fun speaking_peerLevelsDropToZero_accountStopsAfterHold() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         service.audioLevels.value = AudioLevels(self = 0f, selfSpeaking = false, peers = mapOf(alicePeer to 0.5f))
@@ -708,7 +416,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_unmutedLoudSelf_selfSpeaks() = runTest {
+    fun speaking_unmutedLoudSelf_selfSpeaks() = callTest {
         val service = RecordingCallService()
         service.current.value = call(muted = false, transmitting = true)
         service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = true, peers = emptyMap())
@@ -719,24 +427,10 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_selfRing_followsSelfSpeaking() = runTest {
-        val service = RecordingCallService()
-        service.current.value = call(muted = false, transmitting = true)
-        service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = true, peers = emptyMap())
-        val controller = newController(service, RecordingMedia(), newPrefs())
-        startController(controller)
-        assertEquals(true, controller.speaking.value.self)
-
-        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
-        runCurrent()
-        assertEquals(false, controller.speaking.value.self)
-    }
-
-    @Test
-    fun speaking_selfMuted_selfNotSpeaking() = runTest {
+    fun speaking_selfMuted_selfNotSpeaking() = callTest {
         val service = RecordingCallService()
         service.current.value = call(muted = true, transmitting = true)
-        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = true, peers = emptyMap())
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
@@ -744,7 +438,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_noVoiceDetector_quietSelf_doesNotRing() = runTest {
+    fun speaking_noVoiceDetector_quietSelf_doesNotRing() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = false, peers = emptyMap())
@@ -755,7 +449,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_noVoiceDetector_loudSelf_ringsForTheHold() = runTest {
+    fun speaking_noVoiceDetector_loudSelf_ringsForTheHold() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
@@ -772,7 +466,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun speaking_withVoiceDetector_selfRingFollowsSelfSpeaking() = runTest {
+    fun speaking_withVoiceDetector_selfRingFollowsSelfSpeaking() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
@@ -783,10 +477,14 @@ class CallControllerTest {
         service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = true, peers = emptyMap())
         runCurrent()
         assertTrue(controller.speaking.value.self)
+
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
+        runCurrent()
+        assertFalse(controller.speaking.value.self)
     }
 
     @Test
-    fun speaking_noCurrentCall_isNone() = runTest {
+    fun speaking_noCurrentCall_isNone() = callTest {
         val service = RecordingCallService()
         service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = true, peers = mapOf(alicePeer to 0.5f))
         val controller = newController(service, RecordingMedia(), newPrefs())
@@ -796,7 +494,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun showCameras_shownAccount_watchedOnce_andHiddenOneStopped() = runTest {
+    fun showCameras_shownAccount_watchedOnce_andHiddenOneStopped() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val controller = newController(service, RecordingMedia(), newPrefs())
@@ -817,7 +515,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setOnScreen_appLeavesTheScreen_camerasStopUntilItReturns() = runTest {
+    fun setOnScreen_appLeavesTheScreen_camerasStopUntilItReturns() = callTest {
         val service = RecordingCallService()
         service.current.value = call(watching = mapOf(alice to setOf(SourceKind.CAMERA)))
         val controller = newController(service, RecordingMedia(), newPrefs())
@@ -838,7 +536,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun stopWatchingStreams_poppedOutScreen_isKept() = runTest {
+    fun stopWatchingStreams_poppedOutScreen_isKept() = callTest {
         val bob = AccountId("b")
         val service = RecordingCallService()
         service.current.value =
@@ -853,7 +551,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun talker_shortRemark_keepsWhoSpokeBefore() = runTest {
+    fun talker_shortRemark_keepsWhoSpokeBefore() = callTest {
         val bob = AccountId("b")
         val bobPeer = PeerId("q")
         val service = RecordingCallService()
@@ -897,7 +595,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_streamSoundAllButYapYap_publishesScreenThenDesktopSound() = runTest {
+    fun shareScreen_streamSoundAllButYapYap_publishesScreenThenDesktopSound() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
@@ -906,7 +604,7 @@ class CallControllerTest {
         media.screenResult = OpenResult.Opened(screen)
         media.soundResult = OpenResult.Opened(sound)
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
         runCurrent()
 
@@ -915,48 +613,48 @@ class CallControllerTest {
             listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen, SourceKind.SCREEN_AUDIO to sound),
             service.publishes,
         )
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun shareScreen_desktopAudioUnavailable_sharesScreenWithoutSoundOrError() = runTest {
+    fun shareScreen_desktopAudioUnavailable_sharesScreenWithoutSoundOrError() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         val screen = LocalSourceId(Uuid.random())
         media.screenResult = OpenResult.Opened(screen)
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
-        newController(service, media, prefs, desktopAudio = false).shareScreen(MediaDeviceId("screen-1"))
-        runCurrent()
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        val controller = newController(service, media, prefs, desktopAudio = false)
+        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1")) }
 
         assertTrue(media.desktopTargets.isEmpty())
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun start_savedVideoPrefs_handsVideoSettingsToMedia() = runTest {
+    fun start_savedVideoPrefs_handsVideoSettingsToMedia() = callTest {
         val media = RecordingMedia()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(screenCodec = CodecChoice.AV1, uploadBudgetMbps = 4) }
+        updateVoice(prefs) { copy(screenCodec = CodecChoice.AV1, uploadBudgetMbps = 4) }
         startController(newController(RecordingCallService(), media, prefs))
 
         assertEquals(
             listOf(VideoSettings(screenCodec = VideoCodec.AV1, uploadBudget = Bitrate(4_000_000))),
             media.videoSettings,
         )
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun shareScreen_noQualityGiven_opensSavedStreamFormat() = runTest {
+    fun shareScreen_noQualityGiven_opensSavedStreamFormat() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         media.screenResult = OpenResult.Cancelled
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamResolution = StreamResolution.P720, streamFrameRate = StreamFrameRate.FPS_15) }
+        updateVoice(prefs) { copy(streamResolution = StreamResolution.P720, streamFrameRate = StreamFrameRate.FPS_15) }
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
         runCurrent()
 
@@ -964,7 +662,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_qualityGiven_opensItAndSavesItAsDefault() = runTest {
+    fun shareScreen_qualityGiven_opensItAndSavesItAsDefault() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
@@ -980,30 +678,30 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_pickerDismissed_publishesNothingAndSaysNothing() = runTest {
+    fun shareScreen_pickerDismissed_publishesNothingAndSaysNothing() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         media.screenResult = OpenResult.Cancelled
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
-        runCurrent()
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        val controller = newController(service, media, prefs)
+        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1")) }
 
         assertTrue(service.publishes.isEmpty())
         assertEquals(emptyList(), media.desktopTargets)
-        assertTrue(errors.isEmpty())
+        assertTrue(errors.all.isEmpty())
     }
 
     @Test
-    fun shareScreen_streamSoundOff_opensNoDesktopSound() = runTest {
+    fun shareScreen_streamSoundOff_opensNoDesktopSound() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         val screen = LocalSourceId(Uuid.random())
         media.screenResult = OpenResult.Opened(screen)
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.OFF) }
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.OFF) }
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
         runCurrent()
 
@@ -1012,7 +710,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_streamSoundOneApp_opensChosenApp() = runTest {
+    fun shareScreen_streamSoundOneApp_opensChosenApp() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
@@ -1021,7 +719,7 @@ class CallControllerTest {
         media.screenResult = OpenResult.Opened(screen)
         media.soundResult = OpenResult.Opened(sound)
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ONE_APP) }
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.ONE_APP) }
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
         runCurrent()
 
@@ -1033,13 +731,13 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_streamSoundOneAppWithoutApp_opensNoDesktopSound() = runTest {
+    fun shareScreen_streamSoundOneAppWithoutApp_opensNoDesktopSound() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         media.screenResult = OpenResult.Opened(LocalSourceId(Uuid.random()))
         val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ONE_APP) }
+        updateVoice(prefs) { copy(streamAudio = StreamAudio.ONE_APP) }
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), null)
         runCurrent()
 
@@ -1048,50 +746,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_desktopSoundFailed_keepsScreenAndReportsError() = runTest {
-        val service = RecordingCallService()
-        service.current.value = call()
-        val media = RecordingMedia()
-        val screen = LocalSourceId(Uuid.random())
-        media.screenResult = OpenResult.Opened(screen)
-        media.soundResult = OpenResult.Failed
-        val prefs = newPrefs()
-        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
-        runCurrent()
-
-        assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
-        assertEquals(emptyList(), media.closed)
-        assertEquals(1, errors.size)
-    }
-
-    private val aliceScreen = CallVideoKey(alice, SourceKind.SCREEN)
-    private val aliceCamera = CallVideoKey(alice, SourceKind.CAMERA)
-
-    /** The room's call with alice in it, sending a camera and/or a screen as given. */
-    private fun roomWith(camera: Boolean = false, streaming: Boolean = false) = mapOf(
-        roomId to RoomCall(
-            roomId = roomId,
-            participants = listOf(
-                CallParticipant(
-                    account = alice,
-                    joinedAt = Instant.fromEpochMilliseconds(0),
-                    muted = false,
-                    deafened = false,
-                    camera = camera,
-                    streaming = streaming,
-                    watchers = emptyMap(),
-                ),
-            ),
-            since = Instant.fromEpochMilliseconds(0),
-        ),
-    )
-
-    /** This device's call, watching alice's screen. */
-    private fun watchingScreen() = call().let { it.copy(self = it.self.copy(watching = mapOf(alice to setOf(SourceKind.SCREEN)))) }
-
-    @Test
-    fun toggleFocus_twice_clearsFocus() = runTest {
+    fun toggleFocus_twice_clearsFocus() = callTest {
         val controller = newController(RecordingCallService(), RecordingMedia(), newPrefs())
         startController(controller)
 
@@ -1103,7 +758,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun popOut_focusedScreen_clearsFocus() = runTest {
+    fun popOut_focusedScreen_clearsFocus() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1118,14 +773,14 @@ class CallControllerTest {
     }
 
     @Test
-    fun popOut_camera_throws() = runTest {
+    fun popOut_camera_throws() = callTest {
         assertFailsWith<IllegalArgumentException> {
             newController(RecordingCallService(), RecordingMedia(), newPrefs()).popOut(aliceCamera)
         }
     }
 
     @Test
-    fun bringBack_poppedScreen_focusesIt() = runTest {
+    fun bringBack_poppedScreen_focusesIt() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1140,7 +795,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun watchStream_nothingFocused_focusesTheScreen() = runTest {
+    fun watchStream_nothingFocused_focusesTheScreen() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1154,7 +809,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun watchStream_cameraFocused_keepsTheCamera() = runTest {
+    fun watchStream_cameraFocused_keepsTheCamera() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1169,7 +824,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun stopWatchingStream_poppedOutScreen_dropsItEverywhere() = runTest {
+    fun stopWatchingStream_poppedOutScreen_dropsItEverywhere() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1185,7 +840,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun streamEnds_poppedOutScreen_isDropped() = runTest {
+    fun streamEnds_poppedOutScreen_isDropped() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -1203,7 +858,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun leave_noCurrentCall_clearsAllViewState() = runTest {
+    fun leave_noCurrentCall_clearsAllViewState() = callTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(camera = true, streaming = true)

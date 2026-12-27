@@ -1,5 +1,10 @@
 package org.yapyap.gui.state
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -12,16 +17,12 @@ import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfileCacheTest {
     private val alice = AccountId("alice")
     private val avatarFile = FileId("a".repeat(64))
-    private val identity = FakeProfileIdentityService()
+    private val identity = FakeIdentityService()
     private val files = FakeFileTransferService()
     private val source = FileSource.LocalPath(Path("/tmp/avatar.jpg"))
 
@@ -55,7 +56,9 @@ class ProfileCacheTest {
         cache.request(alice)
         runCurrent()
 
-        assertNull(cache.profiles.value[alice]?.avatar)
+        val view = assertNotNull(cache.profiles.value[alice])
+        assertEquals("Alice", view.profile.displayName)
+        assertNull(view.avatar)
     }
 
     @Test

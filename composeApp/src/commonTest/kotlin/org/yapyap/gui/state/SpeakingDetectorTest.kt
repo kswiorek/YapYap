@@ -7,14 +7,10 @@ import kotlin.time.Duration.Companion.milliseconds
 class SpeakingDetectorTest {
     @Test
     fun update_levelAtThreshold_isSpeaking() {
-        val detector = SpeakingDetector<String>()
-        assertEquals(setOf("a"), detector.update(mapOf("a" to SPEAKING_THRESHOLD), now = 0.milliseconds))
-    }
-
-    @Test
-    fun update_levelAboveThreshold_isSpeaking() {
-        val detector = SpeakingDetector<String>()
-        assertEquals(setOf("a"), detector.update(mapOf("a" to 0.5f), now = 0.milliseconds))
+        for (level in listOf(SPEAKING_THRESHOLD, 0.5f)) {
+            val detector = SpeakingDetector<String>()
+            assertEquals(setOf("a"), detector.update(mapOf("a" to level), now = 0.milliseconds), "level $level")
+        }
     }
 
     @Test

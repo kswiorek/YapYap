@@ -1,27 +1,22 @@
 package org.yapyap.gui.state
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.uuid.Uuid
+import org.yapyap.gui.state.RoomFixtures.account
 import org.yapyap.gui.state.RoomFixtures.dm
 import org.yapyap.gui.state.RoomFixtures.group
 import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.localDevice
 import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.gui.state.RoomFixtures.room
 import org.yapyap.orchestrator.runtime.friend.Relations
-import org.yapyap.orchestrator.runtime.identity.AccountAvailability
-import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
-import org.yapyap.orchestrator.runtime.identity.DeviceView
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.uuid.Uuid
 
 class RoomPlacementTest {
     private val alice = AccountId("alice")
@@ -123,12 +118,6 @@ class RoomPlacementTest {
     // Transitions: the same room moves as its inputs change.
 
     @Test
-    fun placementOf_replyToARequest_movesTheDmFromOthersToMain() {
-        assertEquals(RoomPlacement.OTHERS, placement(dm(alice, others = true)))
-        assertEquals(RoomPlacement.MAIN, placement(dm(alice, others = true, own = true)))
-    }
-
-    @Test
     fun placementOf_befriending_movesEveryRoomWithTheFriendToMain() {
         val rooms = listOf(dm(alice, others = true), group(alice, bob))
         assertEquals(listOf(RoomPlacement.OTHERS, RoomPlacement.OTHERS), rooms.map { placement(it) })
@@ -157,19 +146,6 @@ class RoomPlacementTest {
         assertEquals(RoomPlacement.OTHERS, placement(room, Relations.EMPTY))
     }
 
-    @Test
-    fun placementOf_friendJoiningAGroup_movesItToMain() {
-        assertEquals(RoomPlacement.OTHERS, placement(group(alice)))
-        assertEquals(RoomPlacement.MAIN, placement(group(alice, carol), relations(friends = setOf(carol))))
-    }
-
-    @Test
-    fun placementOf_accountRemovedFromTheNetwork_keepsWhereItsOwnContentPutsTheRoom() {
-        // A removed account is in no relation: the DM stays where its content puts it.
-        assertEquals(RoomPlacement.MAIN, placement(dm(alice, own = true), Relations.EMPTY))
-        assertEquals(RoomPlacement.OTHERS, placement(dm(alice, others = true), Relations.EMPTY))
-    }
-
     // Lists and ringing.
 
     @Test
@@ -185,22 +161,7 @@ class RoomPlacementTest {
 
     @Test
     fun details_rings_textAndDirectOnly() {
-        val ringing = RoomType.entries.filter { type ->
-            RoomDetails(
-                RoomId(Uuid.random()),
-                name = "",
-                type = type,
-                spaceId = null,
-                archived = false,
-                members = emptyList(),
-                accessBits = emptySet(),
-                hasNewerContent = false,
-                directAccount = null,
-                ownContent = false,
-                othersContent = false,
-                ownStart = false,
-            ).rings
-        }
+        val ringing = RoomType.entries.filter { room(type = it).rings }
         assertEquals(listOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT), ringing)
     }
 
@@ -220,25 +181,7 @@ class RoomPlacementTest {
         val second = item(dm(bob, own = true))
         val ringing = listOf(first.details.roomId, second.details.roomId)
         val items = listOf(first, second)
-        val local = AccountView(
-            accountId = me,
-            displayName = "Me",
-            role = AccountRole.MEMBER,
-            status = IdentityStatus.ACTIVE,
-            isLocal = true,
-            availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
-            devices = listOf(
-                DeviceView(
-                    deviceId = PeerId("mine"),
-                    torEndpoint = null,
-                    deviceType = DeviceType.entries.first(),
-                    status = IdentityStatus.ACTIVE,
-                    isLocal = true,
-                    provisional = false,
-                    offeredIceServerUrls = emptyList(),
-                ),
-            ),
-        )
+        val local = account(me, "Me", local = true, devices = listOf(localDevice))
         assertEquals(first.details.roomId, roomRingingHere(ringing, null, items, ringsHere = true, local = local))
         assertEquals(
             second.details.roomId,

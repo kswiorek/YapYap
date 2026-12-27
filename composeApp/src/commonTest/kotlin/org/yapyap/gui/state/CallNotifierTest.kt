@@ -1,83 +1,46 @@
 package org.yapyap.gui.state
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
 import org.yapyap.gui.session.RingSound
 import org.yapyap.gui.session.RingingCall
+import org.yapyap.gui.state.RoomFixtures.account
+import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.localDevice
+import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.gui.state.RoomFixtures.room
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
-import org.yapyap.orchestrator.runtime.identity.AccountAvailability
-import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
-import org.yapyap.orchestrator.runtime.identity.DeviceView
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallNotifierTest {
-    private val me = AccountId("me")
     private val alice = AccountId("alice")
-    private val room = RoomDetails(
-        RoomId(Uuid.random()),
-        "Lounge",
-        RoomType.VOICE_CHANNEL,
-        spaceId = null,
-        archived = false,
-        members = emptyList(),
-        accessBits = emptySet(),
-        hasNewerContent = false,
-        directAccount = null,
-        ownContent = false,
-        othersContent = false,
-        ownStart = false,
-    )
+    private val room = room(name = "Lounge", type = RoomType.VOICE_CHANNEL)
 
-    private fun listed(details: RoomDetails, placement: RoomPlacement) = RoomListItem(
-        details = details,
-        preview = null,
-        pinned = false,
-        muted = false,
-        hidden = false,
-        unread = false,
-        mentions = 0,
-        title = details.name,
-        placement = placement,
-    )
-
+    private val otherRooms = mutableListOf<RoomDetails>()
     private val placement = MutableStateFlow(RoomPlacement.MAIN)
     private val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
     private val live = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
@@ -92,69 +55,48 @@ class CallNotifierTest {
     private val ringer = MutableStateFlow<RingSound?>(null)
     private val dialing = MutableStateFlow(false)
 
-    private sealed interface Seen {
-        data class Ring(val call: RingingCall?) : Seen
-
-        data class InCall(val call: ActiveCall?) : Seen
-    }
-
     private class RecordingCallSink : CallSink {
-        val rings = Channel<Seen.Ring>(Channel.UNLIMITED)
-        val calls = Channel<Seen.InCall>(Channel.UNLIMITED)
+        /** What it was told and no test has taken yet, in order. */
+        val rings = ArrayDeque<RingingCall?>()
+        val calls = ArrayDeque<ActiveCall?>()
 
         /** As Android's does; a desktop's leaves the sound to the app. */
         override var ringsAloud = true
 
         override suspend fun ring(call: RingingCall?) {
-            rings.trySend(Seen.Ring(call))
+            rings.addLast(call)
         }
 
         override fun inCall(call: ActiveCall?) {
-            calls.trySend(Seen.InCall(call))
+            calls.addLast(call)
         }
     }
 
-    /** Titles are read from resources off the test dispatcher, so these wait in real time. */
-    private suspend fun nextRing(): RingingCall? =
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.rings.receive() } }.call
+    private fun TestScope.nextRing(): RingingCall? {
+        runCurrent()
+        return sink.rings.removeFirst()
+    }
 
-    private suspend fun nextCall(): ActiveCall? =
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.calls.receive() } }.call
-
-    private val localDevice = DeviceView(
-        deviceId = PeerId("mine"),
-        torEndpoint = null,
-        deviceType = DeviceType.entries.first(),
-        status = IdentityStatus.ACTIVE,
-        isLocal = true,
-        provisional = false,
-        offeredIceServerUrls = emptyList(),
-    )
+    private fun TestScope.nextCall(): ActiveCall? {
+        runCurrent()
+        return sink.calls.removeFirst()
+    }
 
     private fun currentCall(ringOut: RingOut? = null, roomId: RoomId = room.roomId) =
         CurrentCall(roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList(), ringOut)
 
-    private fun account(id: AccountId, name: String) = AccountView(
-        accountId = id,
-        displayName = name,
-        role = AccountRole.MEMBER,
-        status = IdentityStatus.ACTIVE,
-        isLocal = id == me,
-        availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
-        devices = if (id == me) listOf(localDevice) else emptyList(),
-    )
-
     private fun TestScope.start(): CoroutineScope {
-        val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
-        val accounts = listOf(account(me, "Me"), account(alice, "Alice"))
+        val scope = childScope()
         CallNotifier(
             scope = scope,
             ringing = ringing,
             answered = answered,
             live = live,
             current = current,
-            accounts = MutableStateFlow(accounts),
-            rooms = MutableStateFlow(listOf(listed(room, placement.value))),
+            accounts = MutableStateFlow(
+                listOf(account(me, "Me", local = true, devices = listOf(localDevice)), account(alice, "Alice")),
+            ),
+            rooms = MutableStateFlow(listOf(item(room, placement.value)) + otherRooms.map { item(it) }),
             windowFocused = focused,
             ringsHere = ringsHere,
             sounds = sounds,
@@ -205,8 +147,9 @@ class CallNotifierTest {
         start()
         assertEquals(null, nextRing())
         ringFromAlice()
+        runCurrent()
         // The call changes nothing the sink shows: it stays at "not ringing".
-        assertEquals(null, withContext(Dispatchers.Default) { withTimeoutOrNull(500.milliseconds) { sink.rings.receive() } })
+        assertTrue(sink.rings.isEmpty())
     }
 
     @Test
@@ -294,7 +237,9 @@ class CallNotifierTest {
     @Test
     fun ringer_duringAnotherCall_playsCallWaiting() = runTest {
         focused.value = true
-        current.value = currentCall(roomId = RoomId(Uuid.random()))
+        val other = room(name = "Office", type = RoomType.VOICE_CHANNEL)
+        otherRooms += other
+        current.value = currentCall(roomId = other.roomId)
         start()
         ringFromAlice()
         runCurrent()

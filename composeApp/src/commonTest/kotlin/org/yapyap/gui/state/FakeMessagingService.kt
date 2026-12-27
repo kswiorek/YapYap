@@ -163,7 +163,7 @@ class FakeMessagingService : MessagingService {
     val searchCalls = mutableListOf<SearchCall>()
 
     /** Answers each [search] call; by default a page without hits. */
-    var searchPage: (SearchCall) -> MessageSearchPage = { MessageSearchPage(emptyList(), null, SearchTerms.of(it.query)) }
+    var searchPage: suspend (SearchCall) -> MessageSearchPage = { MessageSearchPage(emptyList(), null, SearchTerms.of(it.query)) }
 
     override suspend fun search(query: String, roomId: RoomId?, after: SearchCursor?, limit: Int): MessageSearchPage {
         val call = SearchCall(query, roomId, after)

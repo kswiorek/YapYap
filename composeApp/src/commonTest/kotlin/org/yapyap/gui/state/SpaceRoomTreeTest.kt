@@ -1,20 +1,14 @@
 package org.yapyap.gui.state
 
-import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceRoomView
-import org.yapyap.protocol.AccessBit
-import org.yapyap.protocol.JoinPolicy
-import org.yapyap.protocol.RoleId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
+import org.yapyap.orchestrator.runtime.space.SpaceRoomView
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SpaceId
 
 class SpaceRoomTreeTest {
     private val spaceId = SpaceId(RoomId(Uuid.random()))
@@ -27,44 +21,16 @@ class SpaceRoomTreeTest {
         val hidden: Boolean = false,
     )
 
-    private fun item(spec: Spec) = RoomListItem(
-        details = RoomDetails(
-            spec.id,
-            "r",
-            RoomType.TEXT_CHANNEL,
-            spaceId,
-            archived = spec.archived,
-            members = emptyList(),
-            accessBits = setOf(AccessBit.READ),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
+    private fun item(spec: Spec) = RoomFixtures.item(
+        RoomFixtures.room(
+            name = "r", spaceId = spaceId, archived = spec.archived, accessBits = setOf(AccessBit.READ), id = spec.id,
         ),
-        preview = null,
-        pinned = false,
-        muted = false,
         hidden = spec.hidden,
-        unread = false,
-        mentions = 0,
-        title = "r",
-        placement = RoomPlacement.MAIN,
     )
 
     private fun space(vararg specs: Spec, archived: Boolean = false) = SpaceListItem(
-        SpaceDetails(
-            spaceId,
-            "Club",
-            archived,
-            JoinPolicy.OPEN,
-            RoomMemberRole.ADMIN,
-            RoleId(Uuid.random()),
-            emptyList(),
-            emptyMap(),
-            emptyMap(),
-            emptyList(),
-            specs.map { spec ->
+        RoomFixtures.space(
+            rooms = specs.map { spec ->
                 SpaceRoomView(
                     spec.id,
                     buildMap {
@@ -73,6 +39,8 @@ class SpaceRoomTreeTest {
                     },
                 )
             },
+            archived = archived,
+            spaceId = spaceId,
         ),
         specs.map { item(it) },
     )

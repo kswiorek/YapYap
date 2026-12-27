@@ -1,48 +1,5 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.yapyap.gui.prefs.AlertFor
-import org.yapyap.gui.prefs.AlertedPosition
-import org.yapyap.gui.prefs.MessageTextShown
-import org.yapyap.gui.prefs.UiPreferences
-import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.session.ConversationContent
-import org.yapyap.gui.session.NotificationContent
-import org.yapyap.gui.session.NotificationKind
-import org.yapyap.gui.session.NotificationSink
-import org.yapyap.gui.session.NotificationSound
-import org.yapyap.gui.session.NotifiedMessage
-import org.yapyap.orchestrator.runtime.identity.AccountAvailability
-import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceMemberView
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.FileId
-import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.JoinPolicy
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.RoleId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -50,294 +7,171 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlin.uuid.Uuid
-
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.AlertFor
+import org.yapyap.gui.prefs.AlertedPosition
+import org.yapyap.gui.prefs.MessageTextShown
+import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.ConversationContent
+import org.yapyap.gui.session.NotificationContent
+import org.yapyap.gui.session.NotificationKind
+import org.yapyap.gui.session.NotifiedMessage
+import org.yapyap.gui.state.RoomFixtures.account
+import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.gui.state.RoomFixtures.room
+import org.yapyap.gui.state.RoomFixtures.space
+import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.MessageAttachment
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessageNotifierTest {
-    private val me = AccountId("me")
-    private val alice = AccountId("alice")
-    private val bob = AccountId("bob")
-    private val room =
-        RoomDetails(
-            RoomId(Uuid.random()),
-            "General",
-            RoomType.TEXT_CHANNEL,
-            spaceId = null,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
+
+    private class Notifier(private val test: TestScope, private val scope: CoroutineScope = test.backgroundScope) {
+        val alice = AccountId("alice")
+        val bob = AccountId("bob")
+        val room = room()
+        val unsupportedRoom = room(name = "Future", type = RoomType.UNSUPPORTED)
+        val space = space()
+        val spaceRoom = room(name = "Lobby", spaceId = space.spaceId)
+
+        /** A room the core does not list (a control room, or a room with a broken space link): not in the room list. */
+        val unlistedRoom = room(name = "Unlisted")
+        val requestRoom = room(name = "Requests")
+        val blockedRoom = room(name = "Blocked")
+        val hiddenRoom = room(name = "Hidden")
+        val rooms = MutableStateFlow(
+            listOf(room, unsupportedRoom, spaceRoom).map { item(it) } + listOf(
+                item(requestRoom, RoomPlacement.OTHERS),
+                item(blockedRoom, RoomPlacement.BLOCKED),
+                item(hiddenRoom, RoomPlacement.HIDDEN),
+            ),
         )
+        val messaging = FakeMessagingService()
+        val focused = MutableStateFlow(false)
+        val heldBack = MutableStateFlow(HeldBack.NOTHING)
+        val handedOver = mutableListOf<Pair<RoomId, MessageId>>()
+        val sink = RecordingNotificationSink(NotificationKind.MESSAGE)
+        val sound = RecordingNotificationSound()
+        var now: Duration = Duration.ZERO
+        val prefs = memoryPrefs(test.backgroundScope)
 
-    private val unsupportedRoom =
-        RoomDetails(
-            RoomId(Uuid.random()),
-            "Future",
-            RoomType.UNSUPPORTED,
-            spaceId = null,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        )
+        fun runCurrent() = test.runCurrent()
 
-    private val space = SpaceDetails(
-        spaceId = SpaceId(RoomId(Uuid.random())),
-        name = "Club",
-        archived = false,
-        joinPolicy = JoinPolicy.OPEN,
-        localRole = RoomMemberRole.MEMBER,
-        defaultRoleId = RoleId(Uuid.random()),
-        roles = emptyList(),
-        metadata = emptyMap(),
-        media = emptyMap(),
-        members = emptyList<SpaceMemberView>(),
-        rooms = emptyList(),
-    )
+        fun childScope() = test.childScope()
 
-    private val spaceRoom =
-        RoomDetails(
-            RoomId(Uuid.random()),
-            "Lobby",
-            RoomType.TEXT_CHANNEL,
-            spaceId = space.spaceId,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        )
-
-    /** A room the core does not list (a control room, or a room with a broken space link): not in the room list. */
-    private val unlistedRoom =
-        RoomDetails(
-            RoomId(Uuid.random()),
-            "Unlisted",
-            RoomType.TEXT_CHANNEL,
-            spaceId = null,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        )
-
-    private fun listed(details: RoomDetails, placement: RoomPlacement = RoomPlacement.MAIN) = RoomListItem(
-        details = details,
-        preview = null,
-        pinned = false,
-        muted = false,
-        hidden = false,
-        unread = false,
-        mentions = 0,
-        title = details.name,
-        placement = placement,
-    )
-
-    private val messaging = FakeMessagingService()
-    private val focused = MutableStateFlow(false)
-    private val heldBack = MutableStateFlow(HeldBack.NOTHING)
-    private val handedOver = mutableListOf<Pair<RoomId, MessageId>>()
-    private val sink = RecordingNotificationSink()
-    private val sound = RecordingNotificationSound()
-    private var now: Duration = Duration.ZERO
-
-    private data class Shown(
-        val roomId: RoomId,
-        val title: String,
-        val body: String,
-        val silent: Boolean,
-        val update: Boolean,
-        val lockedBody: String?,
-        val conversation: ConversationContent?,
-    )
-
-    private class RecordingNotificationSink : NotificationSink {
-        val shown = Channel<Shown>(Channel.UNLIMITED)
-        override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
-            shown.trySend(
-                Shown(
-                    roomId, content.title, content.body, content.silent, content.update, content.lockedBody,
-                    content.conversation,
-                ),
-            )
+        fun start(on: CoroutineScope = scope) {
+            val accounts = listOf(account(me, "Me", local = true), account(alice, "Alice"), account(bob, "Bob"))
+            MessageNotifier(
+                scope = on,
+                messaging = messaging,
+                accounts = MutableStateFlow(accounts),
+                rooms = rooms,
+                spaces = MutableStateFlow(listOf(space)),
+                prefs = prefs,
+                watched = focused,
+                heldBack = heldBack,
+                handOver = { room, messages -> handedOver += messages.map { room to it } },
+                sink = sink,
+                sound = sound,
+                clock = { now },
+            ).start()
+            runCurrent()
         }
 
-        val cleared = mutableListOf<RoomId>()
-        override fun clear(kind: NotificationKind, roomId: RoomId) {
-            assertEquals(NotificationKind.MESSAGE, kind, "a friend request's notification is not the messages' to take back")
-            cleared += roomId
+        fun deliver(
+            text: String = "hello",
+            attachments: List<MessageAttachment> = emptyList(),
+            inRoom: RoomDetails = room,
+            from: AccountId = alice,
+        ) {
+            messaging.arrive(inRoom.roomId, RoomFixtures.text(text, from = from, attachments = attachments))
+            runCurrent()
+        }
+
+        fun mute(details: RoomDetails) = prefs.update { it.copy(mutedRooms = listOf(roomKey(details.roomId))) }
+
+        fun hide(details: RoomDetails) = prefs.update { it.copy(hiddenRooms = listOf(roomKey(details.roomId))) }
+
+        suspend fun nextNotification(): NotificationContent = awaitSignal { sink.next.receive() }.content
+
+        /** The notifier reads texts off the test dispatcher: waits until it recorded that it dealt with [details]. */
+        suspend fun awaitAlerted(details: RoomDetails) {
+            awaitSignal { prefs.prefs.first { roomKey(details.roomId) in it.alerted } }
+        }
+
+        /** Makes the notifier eligible again and sends a probe: only the probe may arrive, and only it may play. */
+        suspend fun assertNothingNotifiedBeforeProbe(case: String) {
+            focused.value = false
+            prefs.update { UiPreferences.DEFAULT.copy(alerted = it.alerted) }
+            deliver(text = "probe")
+            assertEquals("probe", nextNotification().body, case)
+            assertEquals(1, sound.plays, case)
         }
     }
 
-    private class RecordingNotificationSound : NotificationSound {
-        var plays = 0
-            private set
-
-        override fun play() {
-            plays++
-        }
-    }
-
-    /** Notification text is read from resources off the test dispatcher, so this waits in real time. */
-    private suspend fun nextNotification(): Shown =
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.shown.receive() } }
-
-    private val prefs = UiPreferencesController(
-        CoroutineScope(Dispatchers.Unconfined), readFile = { null }, writeFile = {}, onWriteError = {},
-    )
-
-    /** Makes the notifier eligible again and sends a probe: only the probe may arrive. */
-    private suspend fun TestScope.assertNothingNotifiedBeforeProbe() {
-        focused.value = false
-        prefs.update { UiPreferences.DEFAULT.copy(alerted = it.alerted) }
-        deliver(text = "probe")
-        assertEquals("probe", nextNotification().body)
-    }
-
-    private fun account(id: AccountId, name: String) = AccountView(
-        accountId = id,
-        displayName = name,
-        role = AccountRole.MEMBER,
-        status = IdentityStatus.ACTIVE,
-        isLocal = id == me,
-        availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
-        devices = emptyList(),
-    )
-
-    private val requestRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Requests")
-    private val blockedRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Blocked")
-    private val hiddenRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Hidden")
-
-    private val rooms = MutableStateFlow(
-        listOf(room, unsupportedRoom, spaceRoom).map { listed(it) } + listOf(
-            listed(requestRoom, RoomPlacement.OTHERS),
-            listed(blockedRoom, RoomPlacement.BLOCKED),
-            listed(hiddenRoom, RoomPlacement.HIDDEN),
-        ),
-    )
-
-    private fun TestScope.start(scope: CoroutineScope = backgroundScope) {
-        val accounts = listOf(account(me, "Me"), account(alice, "Alice"), account(bob, "Bob"))
-        MessageNotifier(
-            scope = scope,
-            messaging = messaging,
-            accounts = MutableStateFlow(accounts),
-            rooms = rooms,
-            spaces = MutableStateFlow(listOf(space)),
-            prefs = prefs,
-            watched = focused,
-            heldBack = heldBack,
-            handOver = { room, messages -> handedOver += messages.map { room to it } },
-            sink = sink,
-            sound = sound,
-            clock = { now },
-        ).start()
-        runCurrent()
-    }
-
-    private suspend fun TestScope.deliver(
-        text: String = "hello",
-        attachments: List<MessageAttachment> = emptyList(),
-        inRoom: RoomDetails = room,
-        from: AccountId = alice,
-    ) {
-        val id = MessageId(Uuid.random())
-        messaging.arrive(
-            inRoom.roomId,
-            MessageDisplayItem.Text(id, from, Instant.fromEpochMilliseconds(0), text, attachments),
-        )
-        runCurrent()
-    }
+    private fun notifier(test: suspend Notifier.() -> Unit) = runTest { Notifier(this).test() }
 
     @Test
-    fun message_fromSomeoneElse_notifiesWithSenderRoomAndPlainBody() = runTest {
+    fun message_fromSomeoneElse_notifiesWithSenderRoomAndPlainBody() = notifier {
         start()
         deliver(text = "**hello** there")
         val shown = nextNotification()
         assertTrue("Alice" in shown.title && "General" in shown.title, shown.title)
         assertEquals("hello there", shown.body)
-        assertEquals(room.roomId, shown.roomId)
+        assertEquals(room.roomId, sink.shown.single().roomId)
         assertFalse(shown.silent)
     }
 
+    private class Skipped(
+        val name: String,
+        val text: String = "hello",
+        val room: Notifier.() -> RoomDetails = { this.room },
+        val given: Notifier.() -> Unit = {},
+    )
+
     @Test
-    fun message_inRoomOfUnsupportedType_isSkipped() = runTest {
-        start()
-        deliver(inRoom = unsupportedRoom)
-        assertNothingNotifiedBeforeProbe()
+    fun message_thatMayNotNotify_raisesNothingAndPlaysNothing() = runTest {
+        val cases = listOf(
+            Skipped("room of an unsupported type", room = { unsupportedRoom }),
+            Skipped("room not in the room list", room = { unlistedRoom }),
+            Skipped("message request room", room = { requestRoom }),
+            Skipped("blocked room", room = { blockedRoom }),
+            Skipped("hidden room", room = { hiddenRoom }),
+            Skipped("muted room", given = { mute(room) }),
+            Skipped("hidden space room", room = { spaceRoom }, given = { hide(spaceRoom) }),
+            Skipped("muted space room", room = { spaceRoom }, given = { mute(spaceRoom) }),
+            Skipped("desktop notifications off", given = {
+                prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
+            }),
+            Skipped("window focused", given = { focused.value = true }),
+            Skipped("no text and no files", text = "  "),
+        )
+        for (case in cases) {
+            val scope = childScope()
+            val f = Notifier(this, scope)
+            case.given(f)
+            f.start()
+            f.deliver(text = case.text, inRoom = case.room(f))
+            f.assertNothingNotifiedBeforeProbe(case.name)
+            scope.cancel()
+        }
     }
 
     @Test
-    fun message_inRoomNotInTheRoomList_isSkipped() = runTest {
-        start()
-        deliver(inRoom = unlistedRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inMessageRequestRoom_isSkipped() = runTest {
-        start()
-        deliver(inRoom = requestRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inBlockedRoom_isSkipped() = runTest {
-        start()
-        deliver(inRoom = blockedRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inHiddenRoom_isSkipped() = runTest {
-        start()
-        deliver(inRoom = hiddenRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inMutedRoom_isSkipped() = runTest {
-        prefs.update { it.copy(mutedRooms = listOf(roomKey(room.roomId))) }
-        start()
-        deliver()
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inHiddenSpaceRoom_isSkipped() = runTest {
-        prefs.update { it.copy(hiddenRooms = listOf(roomKey(spaceRoom.roomId))) }
-        start()
-        deliver(inRoom = spaceRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inMutedSpaceRoom_isSkipped() = runTest {
-        prefs.update { it.copy(mutedRooms = listOf(roomKey(spaceRoom.roomId))) }
-        start()
-        deliver(inRoom = spaceRoom)
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_inSpaceRoom_titlesWithSpaceAndRoomName() = runTest {
+    fun message_inSpaceRoom_titlesWithSpaceAndRoomName() = notifier {
         start()
         deliver(inRoom = spaceRoom)
         val title = nextNotification().title
@@ -345,9 +179,9 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_inRoomWithoutAName_titlesWithTheSenderAlone() = runTest {
-        val unnamed = room.copy(roomId = RoomId(Uuid.random()), name = "")
-        rooms.value += listed(unnamed).copy(title = "Alice")
+    fun message_inRoomWithoutAName_titlesWithTheSenderAlone() = notifier {
+        val unnamed = room(name = "")
+        rooms.value += item(unnamed, title = "Alice")
         start()
         deliver(inRoom = unnamed)
         val shown = nextNotification()
@@ -356,7 +190,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun messages_arrivedTogether_areAllListedWithTheirSenders() = runTest {
+    fun messages_arrivedTogether_areAllListedWithTheirSenders() = notifier {
         deliver(text = "one")
         deliver(text = "two", from = bob)
         start()
@@ -374,23 +208,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_desktopNotificationsOff_isSkipped() = runTest {
-        prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
-        start()
-        deliver()
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_windowFocused_isSkipped() = runTest {
-        focused.value = true
-        start()
-        deliver()
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_windowFocusedWithNotifyWhenFocused_notifies() = runTest {
+    fun message_windowFocusedWithNotifyWhenFocused_notifies() = notifier {
         focused.value = true
         prefs.update { it.copy(notifications = it.notifications.copy(notifyWhenFocused = true)) }
         start()
@@ -399,14 +217,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_withNoTextAndNoFiles_isSkipped() = runTest {
-        start()
-        deliver(text = "  ")
-        assertNothingNotifiedBeforeProbe()
-    }
-
-    @Test
-    fun message_withSoundOn_playsSoundWithNotification() = runTest {
+    fun message_withSoundOn_playsSoundWithNotification() = notifier {
         start()
         deliver()
         nextNotification()
@@ -414,7 +225,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_withSoundOff_notifiesSilentWithoutPlayingSound() = runTest {
+    fun message_withSoundOff_notifiesSilentWithoutPlayingSound() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(sound = false)) }
         start()
         deliver()
@@ -423,7 +234,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_afterBurstWindowWithSoundOff_isSilentButNoUpdate() = runTest {
+    fun message_afterBurstWindowWithSoundOff_isSilentButNoUpdate() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(sound = false)) }
         start()
         deliver(text = "one")
@@ -436,23 +247,14 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_desktopNotificationsOff_playsNoSound() = runTest {
-        prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
-        start()
-        deliver()
-        assertNothingNotifiedBeforeProbe()
-        assertEquals(1, sound.plays, "only the probe, sent after the preference was restored, plays")
-    }
-
-    @Test
-    fun message_withOnlyAFile_notifiesWithFileText() = runTest {
+    fun message_withOnlyAFile_notifiesWithFileText() = notifier {
         start()
         deliver(text = "", attachments = listOf(MessageAttachment(FileId("a".repeat(64)), "a.png", null, 10)))
         assertTrue(nextNotification().body.isNotBlank())
     }
 
     @Test
-    fun message_backlogInOneRoom_alertsOnceThenUpdatesSilently() = runTest {
+    fun message_backlogInOneRoom_alertsOnceThenUpdatesSilently() = notifier {
         start()
         deliver(text = "one")
         val first = nextNotification()
@@ -473,7 +275,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_afterBurstWindow_alertsAgain() = runTest {
+    fun message_afterBurstWindow_alertsAgain() = notifier {
         start()
         deliver(text = "one")
         assertFalse(nextNotification().silent)
@@ -484,7 +286,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_backlogInDifferentRooms_alertsOncePerRoom() = runTest {
+    fun message_backlogInDifferentRooms_alertsOncePerRoom() = notifier {
         start()
         deliver(inRoom = room, text = "general")
         assertFalse(nextNotification().silent)
@@ -494,8 +296,8 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_dismissedNotification_doesNotReturnAtTheNextStart() = runTest {
-        val firstRun = CoroutineScope(backgroundScope.coroutineContext + Job())
+    fun message_dismissedNotification_doesNotReturnAtTheNextStart() = notifier {
+        val firstRun = childScope()
         start(firstRun)
         deliver(text = "seen")
         assertEquals("seen", nextNotification().body)
@@ -509,14 +311,14 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_arrivedWhileNotRunning_notifiesAtTheStart() = runTest {
+    fun message_arrivedWhileNotRunning_notifiesAtTheStart() = notifier {
         deliver(text = "waiting")
         start()
         assertEquals("waiting", nextNotification().body)
     }
 
     @Test
-    fun message_readElsewhere_clearsTheNotification() = runTest {
+    fun message_readElsewhere_clearsTheNotification() = notifier {
         start()
         deliver()
         nextNotification()
@@ -531,14 +333,14 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun start_clearsWhatAnEarlierRunLeftForReadRooms() = runTest {
+    fun start_clearsWhatAnEarlierRunLeftForReadRooms() = notifier {
         start()
         assertTrue(room.roomId in sink.cleared)
     }
 
     @Test
-    fun message_whileMuted_doesNotSurfaceOnceUnmuted() = runTest {
-        prefs.update { it.copy(mutedRooms = listOf(roomKey(room.roomId))) }
+    fun message_whileMuted_doesNotSurfaceOnceUnmuted() = notifier {
+        mute(room)
         start()
         deliver(text = "muted")
         awaitAlerted(room)
@@ -550,14 +352,14 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun alerted_ofARoomNoLongerListed_isForgotten() = runTest {
+    fun alerted_ofARoomNoLongerListed_isForgotten() = notifier {
         prefs.update { it.copy(alerted = mapOf(roomKey(unlistedRoom.roomId) to AlertedPosition())) }
         start()
         assertTrue(prefs.prefs.value.alerted.isEmpty())
     }
 
     @Test
-    fun message_ofARequest_notifiesOnceTheRoomIsOnMain() = runTest {
+    fun message_ofARequest_notifiesOnceTheRoomIsOnMain() = notifier {
         start()
         deliver(inRoom = requestRoom, text = "hi")
         rooms.value = rooms.value.map { if (it.details == requestRoom) it.copy(placement = RoomPlacement.MAIN) else it }
@@ -566,7 +368,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_heldBack_waitsAndNotifiesOnceItIsNot() = runTest {
+    fun message_heldBack_waitsAndNotifiesOnceItIsNot() = notifier {
         heldBack.value = HeldBack(all = true, rooms = emptySet())
         start()
         deliver(text = "quiet")
@@ -577,7 +379,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_oneRoomHeldBack_theOthersNotify() = runTest {
+    fun message_oneRoomHeldBack_theOthersNotify() = notifier {
         heldBack.value = HeldBack(all = false, rooms = setOf(room.roomId))
         start()
         deliver(text = "held")
@@ -586,7 +388,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_heldBackThenWatched_countsAsAlerted() = runTest {
+    fun message_heldBackThenWatched_countsAsAlerted() = notifier {
         heldBack.value = HeldBack(all = true, rooms = emptySet())
         start()
         deliver(text = "seen in the list")
@@ -594,11 +396,11 @@ class MessageNotifierTest {
         runCurrent()
         awaitAlerted(room)
         heldBack.value = HeldBack.NOTHING
-        assertNothingNotifiedBeforeProbe()
+        assertNothingNotifiedBeforeProbe("held back until watched")
     }
 
     @Test
-    fun message_mayNotify_isHandedOverWhateverThisDeviceShows() = runTest {
+    fun message_mayNotify_isHandedOverWhateverThisDeviceShows() = notifier {
         focused.value = true
         prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
         start()
@@ -608,8 +410,8 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_mutedOrBlockedRoom_isNotHandedOver() = runTest {
-        prefs.update { it.copy(mutedRooms = listOf(roomKey(room.roomId))) }
+    fun message_mutedOrBlockedRoom_isNotHandedOver() = notifier {
+        mute(room)
         start()
         deliver()
         deliver(inRoom = blockedRoom)
@@ -619,7 +421,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_alertForDirectAndMentions_notifiesOfTheLastMentionOnly() = runTest {
+    fun message_alertForDirectAndMentions_notifiesOfTheLastMentionOnly() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(alertFor = AlertFor.DIRECT_AND_MENTIONS)) }
         deliver(text = "nothing for you")
         deliver(text = "look @everyone")
@@ -629,10 +431,10 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_alertForDirectAndMentions_notifiesOfAnyDirectMessage() = runTest {
+    fun message_alertForDirectAndMentions_notifiesOfAnyDirectMessage() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(alertFor = AlertFor.DIRECT_AND_MENTIONS)) }
-        val dm = room.copy(roomId = RoomId(Uuid.random()), type = RoomType.DIRECT)
-        rooms.value += listed(dm)
+        val dm = room(type = RoomType.DIRECT)
+        rooms.value += item(dm)
         start()
         deliver(text = "nothing for you")
         deliver(inRoom = dm, text = "hi")
@@ -640,7 +442,7 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_textNotOnTheLockScreen_carriesAnotherBodyForIt() = runTest {
+    fun message_textNotOnTheLockScreen_carriesAnotherBodyForIt() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(messageText = MessageTextShown.NOT_ON_LOCK_SCREEN)) }
         start()
         deliver(text = "secret")
@@ -650,15 +452,10 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_textNever_isNowhereInTheNotification() = runTest {
+    fun message_textNever_isNowhereInTheNotification() = notifier {
         prefs.update { it.copy(notifications = it.notifications.copy(messageText = MessageTextShown.NEVER)) }
         start()
         deliver(text = "secret")
         assertFalse("secret" in nextNotification().toString())
-    }
-
-    /** The notifier reads texts off the test dispatcher: waits until it recorded that it dealt with [details]. */
-    private suspend fun awaitAlerted(details: RoomDetails) = withContext(Dispatchers.Default) {
-        withTimeout(10.seconds) { prefs.prefs.first { roomKey(details.roomId) in it.alerted } }
     }
 }
