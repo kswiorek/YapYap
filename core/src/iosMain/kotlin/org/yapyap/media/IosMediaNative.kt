@@ -43,6 +43,10 @@ internal class IosMediaNative : MediaNative {
         require(device == null) { "No connected speaker $device" }
     }
 
+    override fun playTone(samples: ShortArray?) {
+        if (samples != null) notBuilt()
+    }
+
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) = notBuilt()
 
     override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>? = null

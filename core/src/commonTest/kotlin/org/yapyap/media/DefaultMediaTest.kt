@@ -529,6 +529,18 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun setDialingTone_onAndOff_playsAndStopsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        media.setDialingTone(true)
+        media.setDialingTone(false)
+        runCurrent()
+
+        assertEquals(listOf(true, false), native.tones)
+    }
+
+    @Test
     fun close_closesEveryLocalTrackAndTheNative() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

@@ -171,6 +171,13 @@ internal class FakeMediaNative : MediaNative {
     /** Every [setVolume] call as (track, volume), in call order. */
     val volumes = mutableListOf<Pair<WebRtcMedia.AudioTrack, Double>>()
 
+    /** Whether each [playTone] call started a tone (or stopped it), in call order. */
+    val tones = mutableListOf<Boolean>()
+
+    override fun playTone(samples: ShortArray?) {
+        tones += samples != null
+    }
+
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
         volumes += track to volume
     }

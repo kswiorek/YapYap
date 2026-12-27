@@ -405,6 +405,8 @@ desktop of the account says its user is active.
 - Upward, the router reports only push-path ACKs, per account (`MessageCarrier.deliveries` for messages,
   `BootstrapCarrier.deliveries` for bootstrap packets). An ACK proves delivery;
   its absence proves nothing, since relays and the pull path never ACK to the original sender.
+  A ringing call is the one exception: its presence asks for an ACK, reported per account as `CallInbound.RingReceived`,
+  so that the caller hears the dialing tone only once a device of theirs has the call.
 - What the user sees is the orchestrator's: the delivery tracker records an account as holding a message on
   a push ACK, or when that account's ping frontier descends from the message (which covers relay and sync
   delivery). There is no "failed" state while the pull path exists — only "not known delivered yet".

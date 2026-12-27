@@ -22,6 +22,7 @@ import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.SelfCallState
@@ -54,6 +55,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -219,7 +221,12 @@ class DefaultCallServiceTest {
             assertEquals(CallPresenceState.JOINED, sent.presence.state)
         }
         assertEquals(
-            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), emptyList()),
+            CurrentCall(
+                textRoom,
+                SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true),
+                emptyList(),
+                RingOut.CONNECTING,
+            ),
             h.service.current.value
         )
     }
@@ -258,6 +265,72 @@ class DefaultCallServiceTest {
 
         assertEquals(listOf(setOf(local, peer)), h.carrier.sends.map { it.targets })
         assertTrue(h.carrier.sends.none { it.ringingFor != null })
+    }
+
+    @Test
+    fun ringOut_confirmedByADeviceOfTheirs_ringsUntilTheWindowEnds() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        assertEquals(RingOut.CONNECTING, h.service.current.value?.ringOut)
+
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+        assertEquals(RingOut.RINGING, h.service.current.value?.ringOut)
+
+        h.advanceSeconds(46)
+        assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_neverConfirmed_endsUnanswered() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+
+        h.advanceSeconds(46)
+
+        assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_answered_isOver_alsoOnceTheyLeft() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertNull(h.service.current.value?.ringOut)
+
+        h.advanceSeconds(1)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        assertNotNull(h.service.current.value)
+        assertNull(h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_confirmationOfAnotherRoomsCall_changesNothing() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.service.join(otherTextRoom)
+        h.settle()
+
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+
+        assertEquals(RingOut.CONNECTING, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_voiceChannelOrACallInProgress_isNone() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(voiceRoom)
+        h.settle()
+        assertNull(h.service.current.value?.ringOut)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.join(textRoom)
+        h.settle()
+        assertNull(h.service.current.value?.ringOut)
     }
 
     @Test

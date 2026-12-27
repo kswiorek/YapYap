@@ -1,7 +1,9 @@
 package org.yapyap.gui.state
 
+import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -9,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -16,18 +19,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
+import org.yapyap.gui.session.RingSound
 import org.yapyap.gui.session.RingingCall
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.identity.DeviceView
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import kotlin.test.Test
@@ -39,6 +47,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CallNotifierTest {
     private val me = AccountId("me")
     private val alice = AccountId("alice")
@@ -75,7 +84,12 @@ class CallNotifierTest {
     private val current = MutableStateFlow<CurrentCall?>(null)
     private val focused = MutableStateFlow(false)
     private val ringsHere = MutableStateFlow(true)
+    private val sounds = MutableStateFlow(true)
     private val sink = RecordingCallSink()
+
+    /** What the app itself plays now, and the last thing it was told to. */
+    private val ringer = MutableStateFlow<RingSound?>(null)
+    private val dialing = MutableStateFlow(false)
 
     private sealed interface Seen {
         data class Ring(val call: RingingCall?) : Seen
@@ -87,7 +101,10 @@ class CallNotifierTest {
         val rings = Channel<Seen.Ring>(Channel.UNLIMITED)
         val calls = Channel<Seen.InCall>(Channel.UNLIMITED)
 
-        override fun ring(call: RingingCall?) {
+        /** As Android's does; a desktop's leaves the sound to the app. */
+        override var ringsAloud = true
+
+        override suspend fun ring(call: RingingCall?) {
             rings.trySend(Seen.Ring(call))
         }
 
@@ -103,6 +120,19 @@ class CallNotifierTest {
     private suspend fun nextCall(): ActiveCall? =
         withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.calls.receive() } }.call
 
+    private val localDevice = DeviceView(
+        deviceId = PeerId("mine"),
+        torEndpoint = null,
+        deviceType = DeviceType.entries.first(),
+        status = IdentityStatus.ACTIVE,
+        isLocal = true,
+        provisional = false,
+        offeredIceServerUrls = emptyList(),
+    )
+
+    private fun currentCall(ringOut: RingOut? = null) =
+        CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList(), ringOut)
+
     private fun account(id: AccountId, name: String) = AccountView(
         accountId = id,
         displayName = name,
@@ -110,7 +140,7 @@ class CallNotifierTest {
         status = IdentityStatus.ACTIVE,
         isLocal = id == me,
         availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
-        devices = emptyList(),
+        devices = if (id == me) listOf(localDevice) else emptyList(),
     )
 
     private fun TestScope.start(): CoroutineScope {
@@ -125,7 +155,10 @@ class CallNotifierTest {
             rooms = MutableStateFlow(listOf(listed(room, placement.value))),
             windowFocused = focused,
             ringsHere = ringsHere,
+            sounds = sounds,
             sink = sink,
+            ringer = { ringer.value = it },
+            dial = { dialing.value = it },
         ).start()
         return scope
     }
@@ -151,6 +184,16 @@ class CallNotifierTest {
         ringFromAlice()
         assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
         ringing.value = emptySet()
+        assertEquals(null, nextRing())
+    }
+
+    @Test
+    fun ring_callEndsBeforeItStopsRinging_isNotShownAgainWithoutACaller() = runTest {
+        start()
+        assertEquals(null, nextRing())
+        ringFromAlice()
+        assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
+        live.value = emptyMap()
         assertEquals(null, nextRing())
     }
 
@@ -187,6 +230,96 @@ class CallNotifierTest {
     }
 
     @Test
+    fun ringer_appOpen_ringsUntilTheCallStops() = runTest {
+        focused.value = true
+        start()
+        ringFromAlice()
+        runCurrent()
+        assertEquals(RingSound.RINGTONE, ringer.value)
+        ringing.value = emptySet()
+        runCurrent()
+        assertNull(ringer.value)
+    }
+
+    @Test
+    fun ringer_appNotOnScreen_leavesTheSoundToASinkThatRingsAloud() = runTest {
+        start()
+        ringFromAlice()
+        runCurrent()
+        assertNull(ringer.value)
+
+        focused.value = true
+        runCurrent()
+        assertEquals(RingSound.RINGTONE, ringer.value)
+    }
+
+    @Test
+    fun ringer_windowNotFocused_ringsBesideASilentSink() = runTest {
+        sink.ringsAloud = false
+        start()
+        ringFromAlice()
+        runCurrent()
+        assertEquals(RingSound.RINGTONE, ringer.value)
+    }
+
+    @Test
+    fun ringer_duringAnotherCall_playsCallWaiting() = runTest {
+        focused.value = true
+        current.value = currentCall()
+        start()
+        ringFromAlice()
+        runCurrent()
+        assertEquals(RingSound.CALL_WAITING, ringer.value)
+    }
+
+    @Test
+    fun ringer_soundsOffOrNotRingingHere_staysSilent() = runTest {
+        focused.value = true
+        sounds.value = false
+        start()
+        ringFromAlice()
+        runCurrent()
+        assertNull(ringer.value)
+
+        ringsHere.value = false
+        sounds.value = true
+        runCurrent()
+        assertNull(ringer.value)
+    }
+
+    @Test
+    fun ringer_nodeStopsWhileRinging_stops() = runTest {
+        focused.value = true
+        val scope = start()
+        ringFromAlice()
+        runCurrent()
+        scope.cancel()
+        runCurrent()
+        assertNull(ringer.value)
+    }
+
+    @Test
+    fun dialingTone_soundsOnlyWhileItRingsAtTheOtherEnd() = runTest {
+        start()
+        val heard = listOf(RingOut.CONNECTING, RingOut.RINGING, RingOut.UNANSWERED, null).map { ringOut ->
+            current.value = currentCall(ringOut)
+            runCurrent()
+            dialing.value
+        }
+        assertEquals(listOf(false, true, false, false), heard)
+    }
+
+    @Test
+    fun dialingTone_callLeftWhileRinging_stops() = runTest {
+        start()
+        current.value = currentCall(RingOut.RINGING)
+        runCurrent()
+        current.value = null
+        runCurrent()
+        assertFalse(dialing.value)
+    }
+
+    @Test
     fun callsRingHere_onlyUnlessActiveElsewhereDependsOnWhereTheUserIs() = runTest {
         suspend fun rings(ringHere: RingHere, here: Boolean, elsewhere: Boolean) =
             callsRingHere(flowOf(ringHere), flowOf(here), flowOf(elsewhere)).first()
@@ -201,7 +334,7 @@ class CallNotifierTest {
     fun inCall_currentCall_reportsTheRoomUntilItEnds() = runTest {
         start()
         assertEquals(null, nextCall())
-        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList())
+        current.value = currentCall()
         assertEquals(ActiveCall(room.roomId, "Lounge"), nextCall())
         current.value = null
         assertEquals(null, nextCall())
@@ -210,7 +343,7 @@ class CallNotifierTest {
     @Test
     fun stop_duringRingingCall_clearsRingingAndCall() = runTest {
         ringFromAlice()
-        current.value = CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList())
+        current.value = currentCall()
         val scope = start()
         assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
         assertEquals(ActiveCall(room.roomId, "Lounge"), nextCall())

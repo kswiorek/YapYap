@@ -56,6 +56,7 @@ class YapSession(
     val dataDirectory: Path,
     val notificationSink: NotificationSink = NotificationSink.NoOp,
     val callSink: CallSink = CallSink.NoOp,
+    val callRinger: CallRinger = CallRinger.NoOp,
     val notificationSound: NotificationSound = NotificationSound.NoOp,
     val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
     val updater: AppUpdater = AppUpdater.None,

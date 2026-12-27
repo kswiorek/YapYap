@@ -99,6 +99,9 @@ No editable fields — changing identity is a network event, not a setting.
 | Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
 | Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
 
+**Notification sound** also covers a call ringing in the app; Android's call notification sounds as its channel is set. The
+dialing tone a caller hears is part of the call and always plays ([`../av/design.md`](../av/design.md) §5).
+
 **Desktop notifications** raises a system notification for a new message while nobody watches the window: it is
 minimized, hidden, behind another window or on another workspace (`WindowFocus`), or the user is away. A message that
 comes while the window is watched counts as seen, unless *Notify when the window is focused* is on. Off, nothing is

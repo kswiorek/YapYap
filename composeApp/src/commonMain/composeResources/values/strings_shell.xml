@@ -100,7 +100,8 @@
     <string name="call_output_loudspeaker">Speaker</string>
     <string name="call_output_headset">Headphones</string>
     <string name="call_output_bluetooth">Bluetooth</string>
-    <string name="call_calling">Calling…</string>
+    <string name="call_ringing">Ringing…</string>
+    <string name="call_unanswered">No answer</string>
     <string name="call_microphone_lost">Your microphone stopped working, so nobody can hear you; connect another one and rejoin the call, or pick one in the voice settings</string>
     <string name="call_microphone_none">No microphone: nobody can hear you</string>
     <string name="call_media_stalled">Audio stopped responding; restart YapYap to use calls again</string>

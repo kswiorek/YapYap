@@ -76,6 +76,10 @@ internal class JvmMediaNative(
     @Volatile
     private var recordingFrom: AudioDevice? = null
 
+    // The output last chosen for calls, null for the system's default, and the tone playing there. On the media queue.
+    private var chosenSpeaker: AudioDevice? = null
+    private var tone: LoopedTone? = null
+
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
 
@@ -356,8 +360,9 @@ internal class JvmMediaNative(
     }
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
-        val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
-            ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        chosenSpeaker = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
+        val chosen = chosenSpeaker ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        tone?.moveTo(chosen)
         if (active) audioModule.stopPlayout()
         try {
             audioModule.setPlayoutDevice(chosen)
@@ -367,6 +372,14 @@ internal class JvmMediaNative(
                 audioModule.startPlayout()
             }
         }
+    }
+
+    override fun playTone(samples: ShortArray?) {
+        tone?.stop()
+        tone = null
+        if (samples == null || audioModule is HeadlessAudioDeviceModule) return
+        val speaker = chosenSpeaker ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        tone = LoopedTone(samples).also { it.moveTo(speaker) }
     }
 
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
@@ -390,6 +403,7 @@ internal class JvmMediaNative(
         }
 
     override fun close() {
+        playTone(null)
         engine.close()
         factory.dispose()
         audioModule.dispose()

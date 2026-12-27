@@ -1,19 +1,25 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
+import org.yapyap.gui.session.CallRinger
 import org.yapyap.gui.session.CallSink
+import org.yapyap.gui.session.RingSound
 import org.yapyap.gui.session.RingingCall
 import org.yapyap.gui.session.YapSession
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.RoomId
@@ -22,9 +28,11 @@ import yapyap.composeapp.generated.resources.room_empty_title
 import yapyap.composeapp.generated.resources.room_unknown_user
 
 /**
- * Hands the calls to the platform's [sink]: the first ringing call of a room on the Main list while [ringsHere] and the
- * window is not focused (the in-app dialog rings otherwise), and the call this device is in. Clears both when it stops,
- * with the node. One per running node: [YapSession] starts it.
+ * Rings for the first ringing call of a room on the Main list, while [ringsHere]: through the platform's [sink] while the
+ * window is not focused (the in-app dialog shows it otherwise), and with [ringer]'s sound wherever the sink makes none,
+ * unless notification sounds are off ([sounds]). Hands the sink the call this device is in as well, and plays the dialing
+ * tone ([dial]) while our own call rings for others. Ends all of it when it stops, with the node. One per running node:
+ * [YapSession] starts it.
  */
 class CallNotifier(
     private val scope: CoroutineScope,
@@ -35,7 +43,10 @@ class CallNotifier(
     private val rooms: StateFlow<List<RoomListItem>>,
     private val windowFocused: StateFlow<Boolean>,
     private val ringsHere: Flow<Boolean>,
+    private val sounds: Flow<Boolean>,
     private val sink: CallSink,
+    private val ringer: CallRinger,
+    private val dial: (on: Boolean) -> Unit,
 ) {
     constructor(
         scope: CoroutineScope,
@@ -51,20 +62,29 @@ class CallNotifier(
         rooms = rooms,
         windowFocused = session.windowFocused,
         ringsHere = session.ringsHere(runtime),
+        sounds = session.prefsController.prefs.map { it.notifications.sound },
         sink = session.callSink,
+        ringer = session.callRinger,
+        dial = runtime.media::setDialingTone,
     )
+
+    /** The room whose call rings on this device; null while none does. A read-only device cannot answer, so none does. */
+    private val ringingHere: Flow<RoomId?> = combine(ringing, ringsHere, rooms, accounts) { ringing, here, items, accounts ->
+        val answers = here && !isReadOnly(accounts.firstOrNull { it.isLocal })
+        if (answers) ringableRooms(ringing, items).firstOrNull() else null
+    }.distinctUntilChanged()
 
     fun start() {
         scope.launch {
             try {
-                combine(ringing, live, handedToSink(), accounts, rooms) { ringing, live, handed, _, _ ->
-                    val roomId = ringableRooms(ringing, rooms.value).firstOrNull()?.takeIf { handed } ?: return@combine null
-                    val caller = live[roomId]?.participants?.firstOrNull()?.account
-                    val names = names()
-                    RingingCall(roomId, title(roomId), caller?.let(names::get) ?: getString(Res.string.room_unknown_user))
+                combine(ringingHere, live, windowFocused, accounts, rooms) { ringing, live, focused, _, _ ->
+                    val roomId = ringing?.takeIf { !focused } ?: return@combine null
+                    // A call that just ended is gone from here a moment before it stops ringing.
+                    val caller = live[roomId]?.participants?.firstOrNull()?.account ?: return@combine null
+                    RingingCall(roomId, title(roomId), names()[caller] ?: getString(Res.string.room_unknown_user))
                 }.distinctUntilChanged().collect { sink.ring(it) }
             } finally {
-                sink.ring(null)
+                withContext(NonCancellable) { sink.ring(null) }
             }
         }
         scope.launch {
@@ -76,9 +96,27 @@ class CallNotifier(
                 sink.inCall(null)
             }
         }
+        scope.launch {
+            try {
+                combine(ringingHere, current, windowFocused, sounds) { ringing, call, focused, sounds ->
+                    when {
+                        ringing == null || !sounds || (sink.ringsAloud && !focused) -> null
+                        call != null -> RingSound.CALL_WAITING
+                        else -> RingSound.RINGTONE
+                    }
+                }.distinctUntilChanged().collect { ringer.play(it) }
+            } finally {
+                ringer.play(null)
+            }
+        }
+        scope.launch {
+            try {
+                current.map { it?.ringOut == RingOut.RINGING }.distinctUntilChanged().collect { dial(it) }
+            } finally {
+                dial(false)
+            }
+        }
     }
-
-    private fun handedToSink(): Flow<Boolean> = combine(windowFocused, ringsHere) { focused, rings -> rings && !focused }
 
     private fun names() = accounts.value.associate { it.accountId to it.displayName }
 

@@ -56,6 +56,7 @@ internal class SystemInboundHandler(
                         "source" to env.source,
                     ),
                 )
+                calls.onAck(env.source, payload.packetId)
                 InboundHandleResult.Success(
                     sideEffects = listOf(InboundSideEffect.OutboxDisposition(payload.packetId)),
                 )

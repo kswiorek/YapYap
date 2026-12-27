@@ -98,6 +98,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.call.RoomCall",
         "org.yapyap.orchestrator.runtime.call.CallParticipant",
         "org.yapyap.orchestrator.runtime.call.CurrentCall",
+        "org.yapyap.orchestrator.runtime.call.RingOut",
         "org.yapyap.orchestrator.runtime.call.SelfCallState",
         "org.yapyap.orchestrator.runtime.call.CallPeer",
         "org.yapyap.routing.router.PeerConnectionState",

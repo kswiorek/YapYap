@@ -30,6 +30,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
@@ -38,6 +39,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.PeerConnectionState
 import yapyap.composeapp.generated.resources.Res
@@ -45,7 +47,9 @@ import yapyap.composeapp.generated.resources.call_connected
 import yapyap.composeapp.generated.resources.call_connecting
 import yapyap.composeapp.generated.resources.call_connection_failed
 import yapyap.composeapp.generated.resources.call_leave
+import yapyap.composeapp.generated.resources.call_ringing
 import yapyap.composeapp.generated.resources.call_start
+import yapyap.composeapp.generated.resources.call_unanswered
 
 /**
  * The call this device is in, pinned above the user panel like Discord's "Voice Connected" card: how the
@@ -72,7 +76,9 @@ fun CallBar(
     val compact = LocalWidthClass.current == WidthClass.Compact
     val controlSize = if (compact) TOUCH_CONTROL else 34.dp
     val states = call.peers.map { it.connection }
+    val ringOut = call.ringOut
     val (status, statusColor) = when {
+        ringOut != null -> ringOutLabel(ringOut) to if (ringOut == RingOut.RINGING) colors.positive else colors.warning
         PeerConnectionState.FAILED in states -> Res.string.call_connection_failed to colors.danger
         PeerConnectionState.CONNECTING in states -> Res.string.call_connecting to colors.warning
         else -> Res.string.call_connected to colors.positive
@@ -146,4 +152,11 @@ fun StartCallButton(onClick: () -> Unit, padding: Dp = 6.dp) {
         size = 20.dp,
         padding = padding,
     )
+}
+
+/** How calling the others goes, in words. */
+internal fun ringOutLabel(ringOut: RingOut): StringResource = when (ringOut) {
+    RingOut.CONNECTING -> Res.string.call_connecting
+    RingOut.RINGING -> Res.string.call_ringing
+    RingOut.UNANSWERED -> Res.string.call_unanswered
 }

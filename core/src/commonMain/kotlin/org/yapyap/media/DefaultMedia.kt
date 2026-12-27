@@ -372,6 +372,10 @@ internal class DefaultMedia(
         }
     }
 
+    override fun setDialingTone(on: Boolean) {
+        later { native.playTone(if (on) dialingTone() else null) }
+    }
+
     override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
         val hangover = config.voiceActivityHangover
         // The detector reports only changes, from its first speech on: silent until then. Without a detector the voice

@@ -74,6 +74,12 @@ public interface Media {
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)
 
     /**
+     * Plays the tone a caller hears while it rings at the other end, over and over until switched off, where received
+     * audio plays ([setPlayoutDevice]). Silent where the sound cannot be played.
+     */
+    public fun setDialingTone(on: Boolean)
+
+    /**
      * Starts a mic test (docs/modules/av/design.md §12.4.9): the chosen microphone (`CallService.setInput`) opened with
      * [audio], sent through a local loopback call, so its [MicTest.level] and, with playback on, what peers would
      * hear; [gate] says when it is heard, as the call's microphone is gated. Null when the microphone cannot be

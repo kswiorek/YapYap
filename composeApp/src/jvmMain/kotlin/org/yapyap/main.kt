@@ -67,8 +67,10 @@ import org.yapyap.gui.platform.input.desktopInputMonitor
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
+import org.yapyap.gui.session.DesktopCallSink
 import org.yapyap.gui.session.DesktopUpdater
 import org.yapyap.gui.session.HIDDEN_FLAG
+import org.yapyap.gui.session.JvmCallRinger
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.TrayNotificationSink
@@ -165,6 +167,10 @@ fun main(args: Array<String>) {
         orchestratorFactory = OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT, cli.loopback, cli.keyringNamespace),
         dataDirectory = dataDir,
         notificationSink = notificationSink,
+        callSink = DesktopCallSink(notificationSink) {
+            session.prefsController.prefs.value.notifications.desktopNotifications
+        },
+        callRinger = JvmCallRinger(),
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
         // Whoever asks for the restart wants the window back.

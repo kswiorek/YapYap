@@ -138,6 +138,12 @@ internal class DefaultCallService(
      */
     private class Decline(val here: Boolean, val keptUntil: Instant = Instant.DISTANT_PAST)
 
+    /** Our call that rings for others until [until], and whether a device of theirs [received] it. */
+    private data class OutgoingRing(val until: Instant, val received: Boolean = false)
+
+    // How calling the others goes in the call we started; null once somebody answered. Guarded by [mutex].
+    private var outgoing: OutgoingRing? = null
+
     // The send time of the newest presence applied from each device (the sender's clock): an older one is stale.
     private val lastSentAt = mutableMapOf<CallHandle, Instant>()
     private var selfMuted = false
@@ -370,16 +376,21 @@ internal class DefaultCallService(
             refreshSpeakers(roomId)
             val (own, first) = mutex.withLock {
                 roomTypes[roomId] = room.type
-                OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to
-                        remotes[roomId].isNullOrEmpty()
+                val first = remotes[roomId].isNullOrEmpty()
+                // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
+                // since whoever started it woke them already.
+                outgoing = if (first && room.type in RINGING_ROOM_TYPES) {
+                    OutgoingRing(until = clock.now() + config.value.callRingWindow)
+                } else {
+                    null
+                }
+                OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to first
             }
             localCallState.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
             mic = media.openMic(inputOptions)
             restartSpeechLocked()
             applyFlags(own.flags)
-            // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
-            // since whoever started it woke them already.
             announce(own, CallPresenceState.JOINED, ring = first && room.type in RINGING_ROOM_TYPES)
             guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
                 log.write(roomId, CallChange.JOINED, boundary = first)
@@ -408,7 +419,10 @@ internal class DefaultCallService(
         published = emptyMap()
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
         // A call we just left does not ring us back while it is young; the room's next call rings again.
-        mutex.withLock { declined[own.roomId] = Decline(here = true) }
+        mutex.withLock {
+            declined[own.roomId] = Decline(here = true)
+            outgoing = null
+        }
         announce(own, CallPresenceState.LEFT)
         if (logged) {
             val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
@@ -651,6 +665,9 @@ internal class DefaultCallService(
                 remotes.values.forEach { it.remove(event.handle) }
                 lastSentAt.remove(event.handle)
             }
+            is CallInbound.RingReceived -> mutex.withLock {
+                if (localCallState.own.value?.roomId == event.roomId) outgoing = outgoing?.copy(received = true)
+            }
             is CallInbound.Presence -> onPresence(event)
         }
         recompute()
@@ -794,6 +811,7 @@ internal class DefaultCallService(
                         call.roomId !in declined &&
                         call.participants.none { it.account == local }
             }.map { it.roomId }.toSet()
+            if (own != null && remotes[own.roomId].orEmpty().values.any { it.account != local }) outgoing = null
             callsFlow.value = calls
             ringingFlow.value = ringing
             currentFlow.value = own?.let {
@@ -808,6 +826,13 @@ internal class DefaultCallService(
                         microphone = microphone,
                     ),
                     peersLocked(it.roomId),
+                    outgoing?.let { ring ->
+                        when {
+                            now >= ring.until -> RingOut.UNANSWERED
+                            ring.received -> RingOut.RINGING
+                            else -> RingOut.CONNECTING
+                        }
+                    },
                 )
             }
             if (own == null) audioLevelsFlow.value = AudioLevels.NONE

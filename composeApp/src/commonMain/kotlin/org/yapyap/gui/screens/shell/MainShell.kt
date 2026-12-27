@@ -116,6 +116,7 @@ import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.callPlacement
 import org.yapyap.gui.state.callTiles
 import org.yapyap.gui.state.catchingUp
+import org.yapyap.gui.state.isReadOnly
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -987,7 +988,6 @@ private fun ShellContent(
             fun callShown(item: RoomListItem) = CallShown(
                 roomId = item.details.roomId,
                 title = item.title,
-                rings = item.details.rings,
                 call = liveCalls[item.details.roomId],
                 current = currentCall,
                 speaking = speaking,

@@ -144,7 +144,17 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
   told.
 - Leaving counts as declining on that device: a call we just left does not ring us back while it is young; the
   room's next call rings again.
-- Caller side: the GUI shows "calling…" from its own state while the window lasts.
+- **Caller side:** `CurrentCall.ringOut` says how it goes, until somebody answers. `CONNECTING`: nobody has confirmed the
+  call yet. `RINGING`: a device of another member has. `UNANSWERED`: the ring window ended; the call goes on. Only
+  `RINGING` plays the dialing tone. While a call rings, its presence asks the receiving device for the ordinary
+  `PACKET_ACK` until that device gave one (`CallPresenceService`). A link that merely looks open proves nothing, since
+  it may lead to a phone asleep; a phone woken by push gets the snapshot when it links, and confirms that. The ACK says
+  the device knows of the call, not that it makes a sound.
+- **Sounds** (`CallNotifier`): the ringtone follows *Ring here* and *Notification sound*, and is a single short sound
+  during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
+  through `CallRinger` and raises a silent notification while its window is not focused. Android rings with the phone's
+  own ringtone: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
+  (`Media.setDialingTone`), so it plays where the call does.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
   phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
 
@@ -552,7 +562,7 @@ state, ids instead of objects.
 | Discord feature                                                                      | API                                                                                                               |
 |--------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
 | Call shown in a room's sidebar or DM header, with avatars and mute/camera/live icons | `calls.calls`                                                                                                     |
-| Incoming call popup with accept/decline; "calling…"                                  | `calls.ringing`, `join`, `decline`                                                                                |
+| Incoming call popup with accept/decline; "Ringing…"                                  | `calls.ringing`, `join`, `decline`, `current.ringOut`                                                              |
 | Join, leave; one voice connection at a time                                          | `join(room)` leaves the current call first; `leave()`                                                             |
 | "You're in this call on another device · Join here"                                  | the own account as a participant in `calls`; joining here makes the other device leave (§7.2)                     |
 | Self mute and deafen, kept across calls                                              | `setMuted`, `setDeafened`                                                                                         |
@@ -624,7 +634,10 @@ public data class CallParticipant(
 )
 
 /** The call this device is in: one peer per participant device, since media is per device. */
-public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>)
+public data class CurrentCall(
+    val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>,
+    val ringOut: RingOut?,                            // CONNECTING | RINGING | UNANSWERED; null once answered (§5)
+)
 
 public data class CallPeer(
     val account: AccountId, val device: PeerId,       // identity, for display and per-device settings (§4.3)

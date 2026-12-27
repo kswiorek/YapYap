@@ -32,8 +32,29 @@ public data class CallParticipant(
     val watchers: Map<SourceKind, Set<AccountId>>,
 )
 
-/** The call this device is in: one peer per other device in it, since media is per device; the earliest join first. */
-public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>)
+/**
+ * The call this device is in: one peer per other device in it, since media is per device; the earliest join first.
+ * [ringOut] is how calling the others goes while nobody has answered; null in a call that this device did not start,
+ * that rings nobody (a voice channel), or that somebody answered.
+ */
+public data class CurrentCall(
+    val roomId: RoomId,
+    val self: SelfCallState,
+    val peers: List<CallPeer>,
+    val ringOut: RingOut?,
+)
+
+/** How far a call this device started has come towards the others (docs/modules/av/design.md §5). */
+public enum class RingOut {
+    /** No device of another member has confirmed the call yet. */
+    CONNECTING,
+
+    /** A device of another member knows of the call. Whether it makes a sound there is its own matter. */
+    RINGING,
+
+    /** Nobody answered while the call rang; it goes on, and others can still join. */
+    UNANSWERED,
+}
 
 /**
  * Another device in the current call, our own account's included. [device] is its identity id, for display and

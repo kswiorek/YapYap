@@ -8,7 +8,9 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -65,6 +67,9 @@ internal class AndroidMediaNative(
     private val audioLock = Any()
     private val callAudio = CallAudioTracker()
     private var closed = false
+
+    /** The tone playing now; on the media queue only. */
+    private var tone: AudioTrack? = null
 
     private val proximity: PowerManager.WakeLock? = context.applicationContext
         .getSystemService(PowerManager::class.java)
@@ -276,6 +281,34 @@ internal class AndroidMediaNative(
         check(audioManager.setCommunicationDevice(chosen)) { "Android refused to route calls to $device" }
     }
 
+    override fun playTone(samples: ShortArray?) {
+        tone?.release()
+        tone = null
+        if (samples == null) return
+        // Played as call audio, so it follows the call's route and volume.
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(TONE_SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(samples.size * Short.SIZE_BYTES)
+            .build()
+        tone = track
+        track.write(samples, 0, samples.size)
+        track.setLoopPoints(0, samples.size, FOREVER)
+        track.play()
+    }
+
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
         track.getNative().setVolume(volume)
     }
@@ -287,6 +320,7 @@ internal class AndroidMediaNative(
             closed = true
             if (callAudio.reset()) leaveCallAudioLocked()
         }
+        playTone(null)
         engine.close()
         factory.dispose()
         egl.release()
@@ -348,6 +382,9 @@ internal class AndroidMediaNative(
     }
 
     private companion object {
+        /** [AudioTrack.setLoopPoints] loops without end. */
+        const val FOREVER = -1
+
         val PHONE_MICROPHONE = MediaDeviceId("mic:phone")
 
         private var initialized = false

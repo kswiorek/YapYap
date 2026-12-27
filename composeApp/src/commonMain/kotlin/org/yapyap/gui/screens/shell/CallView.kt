@@ -84,6 +84,7 @@ import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
@@ -91,7 +92,6 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.PeerConnectionState
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_calling
 import yapyap.composeapp.generated.resources.call_deafen
 import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
@@ -135,8 +135,6 @@ class CallVideos(
 class CallShown(
     val roomId: RoomId,
     val title: String,
-    /** Whether a call here rings; a voice channel's does not, so being alone in it is not calling anyone. */
-    val rings: Boolean,
     /** Null while nobody is in it (a voice channel). */
     val call: RoomCall?,
     /** The call this device is in, of this room or another. */
@@ -155,6 +153,9 @@ class CallShown(
 
     /** Our state in this very call; null where this device is not in it. */
     val self: SelfCallState? get() = current?.takeIf { it.roomId == roomId }?.self
+
+    /** How calling the others goes, in the call we started here; null once somebody answered. */
+    val ringOut: RingOut? get() = current?.takeIf { it.roomId == roomId }?.ringOut
 }
 
 /** What a click on a video and its buttons do. */
@@ -473,11 +474,11 @@ private fun CallHeader(shown: CallShown, people: CallPeople, onPopOut: (() -> Un
 @Composable
 private fun CallStatus(shown: CallShown, localId: AccountId?) {
     val participants = shown.participants
+    val ringOut = shown.ringOut
     val label = when {
         shown.stalled -> stringResource(Res.string.call_media_stalled)
         participants.isEmpty() -> stringResource(Res.string.call_voice_empty)
-        shown.rings && shown.self != null && participants.all { it.account == localId } ->
-            stringResource(Res.string.call_calling)
+        ringOut != null -> stringResource(ringOutLabel(ringOut))
         shown.self == null && participants.any { it.account == localId } -> stringResource(Res.string.call_other_device)
         else -> pluralStringResource(Res.plurals.call_people, participants.size, participants.size)
     }

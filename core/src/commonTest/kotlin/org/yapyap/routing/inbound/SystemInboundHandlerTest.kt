@@ -46,6 +46,8 @@ class SystemInboundHandlerTest {
     private object UnusedCalls : CallPresenceInbound {
         override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) = error("not used")
 
+        override suspend fun onAck(source: PeerId, packetId: Uuid) = error("not used")
+
         override suspend fun onLogOff(source: PeerId) = error("not used")
     }
 
@@ -71,6 +73,8 @@ class SystemInboundHandlerTest {
 
     private object IgnoringCalls : CallPresenceInbound {
         override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) = Unit
+
+        override suspend fun onAck(source: PeerId, packetId: Uuid) = Unit
 
         override suspend fun onLogOff(source: PeerId) = Unit
     }

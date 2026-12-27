@@ -148,6 +148,8 @@ class CallControllerTest {
     }
 
     private class RecordingMedia : Media {
+        override fun setDialingTone(on: Boolean) = Unit
+
         override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
         override val stalled = MutableStateFlow(false)
         val playoutDevices = mutableListOf<MediaDeviceId?>()
@@ -265,6 +267,7 @@ class CallControllerTest {
             microphone = microphone,
         ),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
+        ringOut = null,
     )
 
     @Test

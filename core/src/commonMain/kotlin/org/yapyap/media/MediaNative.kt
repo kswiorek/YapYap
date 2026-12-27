@@ -78,6 +78,12 @@ internal interface MediaNative : AutoCloseable {
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
 
     /**
+     * Plays [samples] (one channel at [TONE_SAMPLE_RATE]) over and over where received audio plays, following
+     * [setPlayoutDevice], in place of what it played before; null stops. Closing the stack stops it too.
+     */
+    fun playTone(samples: ShortArray?)
+
+    /**
      * Plays received [track] at [volume] (0 to 2, 1 as received): the mixer's gain for that stream, so echo
      * cancellation still hears what plays.
      */
