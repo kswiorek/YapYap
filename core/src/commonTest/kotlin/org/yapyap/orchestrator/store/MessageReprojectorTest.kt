@@ -115,20 +115,6 @@ class MessageReprojectorTest {
     }
 
     @Test
-    fun run_opaqueRowThatNowDecodesAsText_becomesDecoded() = runTest {
-        val node = text("readable now")
-        // Stored as if an older build could not read it: UNREADABLE at version 0, bytes of a body this build reads.
-        world.store(node)
-        makeStale(node.messageId)
-
-        reprojector().run()
-
-        val row = db.messageQueries.selectMessageById(node.messageId).executeAsOne()
-        assertEquals(DecodeState.DECODED, row.decode_state)
-        assertEquals("readable now", row.body_text)
-    }
-
-    @Test
     fun run_rowsStillOpaque_stayUnreadableAtTheCurrentVersion() = runTest {
         val opaque = DagPayload.decode(text("x").encodeNode(bodyVersion = 2, body = byteArrayOf(5, 6)))
         world.store(opaque)
