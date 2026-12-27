@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -281,20 +282,23 @@ class CallController(
     /**
      * Starts the room's call, or joins it when it is live; the current call is left first. The permissions a call needs
      * are asked for first; without the microphone's, the call is joined listening only, and a toast says why.
+     * The returned job ends once it joined or was refused.
      */
-    fun join(roomId: RoomId) = act {
-        if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
-        when (val result = calls.join(roomId)) {
-            Outcome.Published -> Unit
-            is Outcome.Refused -> onError(
-                getString(
-                    when (result.reason) {
-                        JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
-                        JoinRefusal.ROOM_GONE -> Res.string.call_refused_room_gone
-                        JoinRefusal.NOT_READY -> Res.string.refusal_not_ready
-                    },
-                ),
-            )
+    fun join(roomId: RoomId): Job = scope.launch {
+        guarded {
+            if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
+            when (val result = calls.join(roomId)) {
+                Outcome.Published -> Unit
+                is Outcome.Refused -> onError(
+                    getString(
+                        when (result.reason) {
+                            JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
+                            JoinRefusal.ROOM_GONE -> Res.string.call_refused_room_gone
+                            JoinRefusal.NOT_READY -> Res.string.refusal_not_ready
+                        },
+                    ),
+                )
+            }
         }
     }
 

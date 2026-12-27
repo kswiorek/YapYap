@@ -5,8 +5,16 @@ import org.yapyap.gui.state.RoomFixtures.group
 import org.yapyap.gui.state.RoomFixtures.item
 import org.yapyap.gui.state.RoomFixtures.me
 import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.identity.AccountAvailability
+import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.identity.DeviceView
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -204,5 +212,38 @@ class RoomPlacementTest {
         val unknown = RoomId(Uuid.random())
         val ringing = listOf(request.details.roomId, blocked.details.roomId, unknown, main.details.roomId)
         assertEquals(listOf(main.details.roomId), ringableRooms(ringing, listOf(main, request, blocked)))
+    }
+
+    @Test
+    fun roomRingingHere_firstAnswered_theNextRings() {
+        val first = item(group(alice, own = true))
+        val second = item(dm(bob, own = true))
+        val ringing = listOf(first.details.roomId, second.details.roomId)
+        val items = listOf(first, second)
+        val local = AccountView(
+            accountId = me,
+            displayName = "Me",
+            role = AccountRole.MEMBER,
+            status = IdentityStatus.ACTIVE,
+            isLocal = true,
+            availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
+            devices = listOf(
+                DeviceView(
+                    deviceId = PeerId("mine"),
+                    torEndpoint = null,
+                    deviceType = DeviceType.entries.first(),
+                    status = IdentityStatus.ACTIVE,
+                    isLocal = true,
+                    provisional = false,
+                    offeredIceServerUrls = emptyList(),
+                ),
+            ),
+        )
+        assertEquals(first.details.roomId, roomRingingHere(ringing, null, items, ringsHere = true, local = local))
+        assertEquals(
+            second.details.roomId,
+            roomRingingHere(ringing, first.details.roomId, items, ringsHere = true, local = local),
+        )
+        assertEquals(null, roomRingingHere(ringing, null, items, ringsHere = false, local = local))
     }
 }

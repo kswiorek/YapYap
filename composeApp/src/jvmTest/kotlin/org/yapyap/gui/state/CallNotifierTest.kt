@@ -82,6 +82,7 @@ class CallNotifierTest {
     private val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
     private val live = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
     private val current = MutableStateFlow<CurrentCall?>(null)
+    private val answered = MutableStateFlow<RoomId?>(null)
     private val focused = MutableStateFlow(false)
     private val ringsHere = MutableStateFlow(true)
     private val sounds = MutableStateFlow(true)
@@ -149,6 +150,7 @@ class CallNotifierTest {
         CallNotifier(
             scope = scope,
             ringing = ringing,
+            answered = answered,
             live = live,
             current = current,
             accounts = MutableStateFlow(accounts),
@@ -258,6 +260,22 @@ class CallNotifierTest {
         sink.ringsAloud = false
         start()
         ringFromAlice()
+        runCurrent()
+        assertEquals(RingSound.RINGTONE, ringer.value)
+    }
+
+    @Test
+    fun ringer_answeredInTheNotification_staysSilentAsTheAppOpens() = runTest {
+        start()
+        ringFromAlice()
+        runCurrent()
+        answered.value = room.roomId
+        focused.value = true
+        runCurrent()
+        assertNull(ringer.value)
+
+        // Refused: it rings on.
+        answered.value = null
         runCurrent()
         assertEquals(RingSound.RINGTONE, ringer.value)
     }

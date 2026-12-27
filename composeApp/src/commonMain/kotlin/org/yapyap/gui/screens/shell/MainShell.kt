@@ -466,12 +466,13 @@ private fun ShellContent(
         select(roomId)
         session.roomOpened()
     }
-    // A call answered from its notification joins like the ringing dialog's Accept.
+    // A call answered in the ringing dialog or from its notification. It stays the one to answer, which keeps it from
+    // ringing, until the join is through.
     val callToAnswer by session.callToAnswer.collectAsState()
     LaunchedEffect(callToAnswer) {
         val roomId = callToAnswer ?: return@LaunchedEffect
-        if (!readOnly) calls.join(roomId)
         select(roomId)
+        if (!readOnly) calls.join(roomId).join()
         session.callAnswered()
     }
     // Content shared from another app asks which room it goes to; that room's chat then takes it.
@@ -1214,17 +1215,14 @@ private fun ShellContent(
             )
         }
         // Only a room on Main rings; a call elsewhere shows inside its room.
-        val ringingRoom = if (voice) roomRingingHere(ringing, allItems, ringsHere, local) else null
+        val ringingRoom = if (voice) roomRingingHere(ringing, callToAnswer, allItems, ringsHere, local) else null
         if (ringingRoom != null) {
             val caller = shellCalls.live[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(
                 roomTitle = allItems.firstOrNull { it.details.roomId == ringingRoom }?.title ?: "",
                 caller = caller?.let { names[it] } ?: unknownUser,
                 callerId = caller,
-                onAccept = {
-                    calls.join(ringingRoom)
-                    select(ringingRoom)
-                },
+                onAccept = { session.answerCall(ringingRoom) },
                 onDecline = { calls.decline(ringingRoom) },
             )
         }

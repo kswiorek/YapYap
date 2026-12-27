@@ -141,7 +141,7 @@ internal fun CallPane(
 @Composable
 internal fun RoomCallBar(calls: ShellCalls, item: RoomListItem, room: CallRoom, onReturn: () -> Unit) {
     val shown = calls.shown(item)
-    val join = { calls.controller.join(item.details.roomId) }.takeUnless { LocalReadOnly.current }
+    val join: (() -> Unit)? = { calls.controller.join(item.details.roomId); Unit }.takeUnless { LocalReadOnly.current }
     val (label, action) = when {
         room.viewed -> Res.string.call_return to onReturn
         shown.onOtherDevice(calls.people.localId) -> Res.string.call_join_here to join

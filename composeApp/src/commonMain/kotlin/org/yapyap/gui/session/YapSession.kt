@@ -142,7 +142,7 @@ class YapSession(
 
     private val _callToAnswer = MutableStateFlow<RoomId?>(null)
 
-    /** A ringing call the user answered from outside the shell (a call notification); the shell joins it. */
+    /** A ringing call the user answered, here or in a call notification; the shell joins it, and it rings no more. */
     val callToAnswer: StateFlow<RoomId?> = _callToAnswer.asStateFlow()
 
     fun answerCall(roomId: RoomId) {
