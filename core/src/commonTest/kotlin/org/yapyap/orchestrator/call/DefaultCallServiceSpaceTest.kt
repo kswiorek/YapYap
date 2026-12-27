@@ -3,21 +3,13 @@
 package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.VoiceGate
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.Outcome
-import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.LocalCallState
-import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
@@ -29,18 +21,10 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.CallFlags
-import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallHandle
-import org.yapyap.routing.router.CallInbound
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
-import org.yapyap.testfixtures.NoopRoomEventProjector
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -64,40 +48,8 @@ class DefaultCallServiceSpaceTest {
     private val listenOnly = setOf(AccessBit.READ)
     private val speaker = setOf(AccessBit.READ, AccessBit.WRITE)
 
-    private class Harness(
-        val scope: TestScope,
-        val clock: FakeClock,
-        val carrier: RecordingCallCarrier,
-        val media: RecordingCallMedia,
-        val rooms: FakeRoomRepository,
-        val roomChanges: MutableSharedFlow<RoomStateChange>,
-        val service: DefaultCallService,
-    )
-
-    private fun TestScope.harness(rooms: FakeRoomRepository): Harness {
-        val clock = FakeClock()
-        val carrier = RecordingCallCarrier()
-        val media = RecordingCallMedia()
-        val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
-        val config = MutableStateFlow(OrchestratorConfig())
-        val service = DefaultCallService(
-            callCarrier = carrier,
-            ownDevices = FakeOwnDevices(),
-            media = media,
-            log = RecordingCallLog(),
-            localCallState = LocalCallState(rooms, clock, config),
-            roomRepository = rooms,
-            roomChanges = roomChanges,
-            localIdentity = FakeLocalIdentity(local),
-            config = config,
-            clock = clock,
-            spaceViews = SpaceViewReader(rooms, spaceRepository, DefaultCryptoProvider()),
-            roomEvents = NoopRoomEventProjector(),
-        )
-        service.start(backgroundScope)
-        runCurrent()
-        return Harness(this, clock, carrier, media, rooms, roomChanges, service)
-    }
+    private fun TestScope.harness(rooms: FakeRoomRepository) =
+        CallHarness(this, local, rooms, spaces = spaceRepository)
 
     private suspend fun FakeRoomRepository.spaceRoom(
         roomId: RoomId,
@@ -142,21 +94,7 @@ class DefaultCallServiceSpaceTest {
         return rooms
     }
 
-    private fun presence(roomId: RoomId, h: Harness) = CallInbound.Presence(
-        account = peer,
-        handle = handle,
-        device = deviceIdOf(1),
-        presence = SystemPayload.CallPresence(
-            roomId = roomId,
-            state = CallPresenceState.JOINED,
-            joinedAgoMillis = 0,
-            flags = CallFlags(),
-            watching = emptyList(),
-            intervalMillis = 15_000,
-            sentAt = h.clock.now(),
-        ),
-        receivedAt = h.clock.now(),
-    )
+    private fun peerPresence(roomId: RoomId, h: CallHarness) = presence(peer, handle, roomId, h.clock.now())
 
     @Test
     fun join_spaceTextChannel_isRefusedRoomGone() = runTest {
@@ -197,7 +135,7 @@ class DefaultCallServiceSpaceTest {
 
         h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         val result = h.service.join(spaceVoice)
-        h.scope.runCurrent()
+        h.settle()
 
         assertEquals(Outcome.Published, result)
         assertEquals(false, h.media.enabledBySource[h.media.openedMics.single()])
@@ -211,7 +149,7 @@ class DefaultCallServiceSpaceTest {
 
         h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(spaceVoice)
-        h.scope.runCurrent()
+        h.settle()
 
         assertEquals(true, h.media.enabledBySource[h.media.openedMics.single()])
         assertEquals(false, h.carrier.sends.single().presence.flags.muted)
@@ -222,11 +160,11 @@ class DefaultCallServiceSpaceTest {
         val h = harness(rooms(speaker))
         h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(spaceVoice)
-        h.scope.runCurrent()
+        h.settle()
 
         h.rooms.spaceRoom(spaceVoice, RoomType.VOICE_CHANNEL, mapOf(local to listenOnly, peer to speaker))
         h.roomChanges.emit(RoomStateChange.AccessChanged(spaceVoice))
-        h.scope.runCurrent()
+        h.settle()
 
         assertEquals(false, h.media.enabledBySource[h.media.openedMics.single()])
         assertTrue(h.carrier.sends.last().presence.flags.muted)
@@ -237,11 +175,11 @@ class DefaultCallServiceSpaceTest {
         val h = harness(rooms(listenOnly))
         h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(spaceVoice)
-        h.scope.runCurrent()
+        h.settle()
 
         h.rooms.spaceRoom(spaceVoice, RoomType.VOICE_CHANNEL, mapOf(local to speaker, peer to speaker))
         h.roomChanges.emit(RoomStateChange.AccessChanged(spaceVoice))
-        h.scope.runCurrent()
+        h.settle()
 
         assertEquals(true, h.media.enabledBySource[h.media.openedMics.single()])
     }
@@ -250,12 +188,11 @@ class DefaultCallServiceSpaceTest {
     fun audioStream_fromAccountWithoutWrite_isNotPlayed() = runTest {
         val h = harness(rooms(speaker, peerBits = listenOnly))
         h.service.join(spaceVoice)
-        h.carrier.emit(presence(spaceVoice, h))
-        h.scope.runCurrent()
+        h.carrier.emit(peerPresence(spaceVoice, h))
+        h.settle()
         val stream = RemoteStreamId(Uuid.random())
 
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
-        h.scope.runCurrent()
+        h.setStreams(handle to mapOf(stream to SourceKind.MIC))
 
         assertEquals(false, h.media.enabledByStream[stream])
     }
@@ -264,12 +201,11 @@ class DefaultCallServiceSpaceTest {
     fun audioStream_fromAccountWithWrite_isPlayed() = runTest {
         val h = harness(rooms(speaker))
         h.service.join(spaceVoice)
-        h.carrier.emit(presence(spaceVoice, h))
-        h.scope.runCurrent()
+        h.carrier.emit(peerPresence(spaceVoice, h))
+        h.settle()
         val stream = RemoteStreamId(Uuid.random())
 
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
-        h.scope.runCurrent()
+        h.setStreams(handle to mapOf(stream to SourceKind.MIC))
 
         assertEquals(true, h.media.enabledByStream[stream])
     }
@@ -278,15 +214,14 @@ class DefaultCallServiceSpaceTest {
     fun audioStream_speakerLosesWriteMidCall_stopsBeingPlayed() = runTest {
         val h = harness(rooms(speaker))
         h.service.join(spaceVoice)
-        h.carrier.emit(presence(spaceVoice, h))
-        h.scope.runCurrent()
+        h.carrier.emit(peerPresence(spaceVoice, h))
+        h.settle()
         val stream = RemoteStreamId(Uuid.random())
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
-        h.scope.runCurrent()
+        h.setStreams(handle to mapOf(stream to SourceKind.MIC))
 
         h.rooms.spaceRoom(spaceVoice, RoomType.VOICE_CHANNEL, mapOf(local to speaker, peer to listenOnly))
         h.roomChanges.emit(RoomStateChange.AccessChanged(spaceVoice))
-        h.scope.runCurrent()
+        h.settle()
 
         assertEquals(false, h.media.enabledByStream[stream])
     }

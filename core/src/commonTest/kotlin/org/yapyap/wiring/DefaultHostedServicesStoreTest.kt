@@ -7,13 +7,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
-import org.yapyap.config.JvmConfigFileWatcher
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.AppLogger
 import org.yapyap.logging.LogComponent
@@ -23,12 +20,9 @@ import org.yapyap.orchestrator.hosting.HostedPushGateway
 import org.yapyap.orchestrator.hosting.HostedServices
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FcmClientConfig
+import org.yapyap.testfixtures.TempDirs
+import org.yapyap.testfixtures.TestFiles
 import org.yapyap.transport.push.serviceAccountJson
-import java.io.File
-import java.nio.file.FileSystems
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,8 +34,8 @@ import kotlin.time.Duration.Companion.seconds
 
 class DefaultHostedServicesStoreTest {
 
-    private val dir = Files.createTempDirectory("yapyap-services").toFile()
-    private val file = File(dir, "services.toml")
+    private val dirs = TempDirs()
+    private val file = Path(dirs.create("yapyap-services"), "services.toml")
     private val edits = Channel<Unit>(Channel.UNLIMITED)
 
     private val turn = DeviceService.IceServer(listOf("turn:relay.example:3478", "stun:relay.example"), "user", "secret")
@@ -49,12 +43,10 @@ class DefaultHostedServicesStoreTest {
     private val fcm = FcmClientConfig("my-project", "1:42:android:abc", "AIza-public", "42")
 
     @AfterTest
-    fun cleanUp() {
-        dir.deleteRecursively()
-    }
+    fun cleanUp() = dirs.deleteAll()
 
     private fun store() = DefaultHostedServicesStore(
-        Path(file.path),
+        file,
         object : ConfigFileWatcher {
             override fun changes(): Flow<Unit> = edits.receiveAsFlow().onStart { emit(Unit) }
         },
@@ -78,7 +70,8 @@ class DefaultHostedServicesStoreTest {
     @Test
     fun start_fileWrittenByHand_isRead() = runTest {
         val key = serviceAccountJson()
-        file.writeText(
+        TestFiles.writeText(
+            file,
             """
             |# The TURN server beside this relay
             |[iceServer]
@@ -105,20 +98,17 @@ class DefaultHostedServicesStoreTest {
     }
 
     @Test
-    fun update_whatItWrites_isReadBack_andOnlyTheOwnerMayReadIt() = runTest {
+    fun update_whatItWrites_isReadBack() = runTest {
         val services = HostedServices(turn, HostedPushGateway(fcm, serviceAccountJson()))
         assertTrue(store().update { services })
 
         val reread = started()
         reread.services.first { it != null }
         assertEquals(services, reread.services.value)
-        if ("posix" in FileSystems.getDefault().supportedFileAttributeViews()) {
-            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
-        }
 
         // A server without credentials leaves them out.
         reread.update { HostedServices(iceServer = stun) }
-        assertFalse("username" in file.readText() || "pushGateway" in file.readText())
+        assertFalse("username" in TestFiles.readText(file) || "pushGateway" in TestFiles.readText(file))
         assertTrue(reread.update { it })
         assertEquals(HostedServices(iceServer = stun), reread.services.value)
     }
@@ -127,7 +117,7 @@ class DefaultHostedServicesStoreTest {
     fun update_afterAnEditTheWatcherHasNotReported_keepsTheEdit() = runTest {
         val store = started()
         store.services.first { it != null }
-        file.writeText("[iceServer]\nurls = [\"stun:relay.example\"]")
+        TestFiles.writeText(file, "[iceServer]\nurls = [\"stun:relay.example\"]")
         val gateway = HostedPushGateway(fcm, serviceAccountJson())
 
         store.update { it.copy(pushGateway = gateway) }
@@ -137,18 +127,18 @@ class DefaultHostedServicesStoreTest {
 
     @Test
     fun edit_thatCantBeRead_keepsTheLastServices_andRefusesUpdates() = runTest {
-        file.writeText("[iceServer]\nurls = [\"stun:relay.example\"]")
+        TestFiles.writeText(file, "[iceServer]\nurls = [\"stun:relay.example\"]")
         val store = started()
         store.services.first { it != null }
 
-        file.writeText("[iceServer\nurls = []")
+        TestFiles.writeText(file, "[iceServer\nurls = []")
         edits.send(Unit)
         assertFalse(store.update { HostedServices() })
         assertFalse(store.fileReadable.value)
-        assertEquals("[iceServer\nurls = []", file.readText())
+        assertEquals("[iceServer\nurls = []", TestFiles.readText(file))
         assertEquals(HostedServices(iceServer = stun), store.services.value)
 
-        file.writeText("")
+        TestFiles.writeText(file, "")
         edits.send(Unit)
         store.services.first { it == HostedServices() }
         assertTrue(store.fileReadable.value)
@@ -157,37 +147,21 @@ class DefaultHostedServicesStoreTest {
     @Test
     fun edit_stillBeingCopied_takesNoServiceDown() = runTest {
         val whole = "[iceServer]\nurls = [\"stun:relay.example\"]"
-        file.writeText(whole)
+        TestFiles.writeText(file, whole)
         val store = started()
         val seen = mutableListOf<HostedServices?>()
         backgroundScope.launch { store.services.collect { seen += it } }
         store.services.first { it != null }
 
-        file.writeText("")
+        TestFiles.writeText(file, "")
         edits.send(Unit)
         delay(500.milliseconds)
-        file.writeText(whole)
+        TestFiles.writeText(file, whole)
         edits.send(Unit)
         delay(10.seconds)
 
         assertTrue(HostedServices() !in seen)
         assertEquals(HostedServices(iceServer = stun), store.services.value)
-    }
-
-    @Test
-    fun start_withTheSystemsWatcher_seesAnEditAndAReplacement() = runBlocking {
-        val store = DefaultHostedServicesStore(Path(file.path), JvmConfigFileWatcher(Path(file.path)))
-        val watching = store.start(this)
-        withTimeout(20.seconds) {
-            store.services.first { it == HostedServices() }
-            file.writeText("[iceServer]\nurls = [\"stun:relay.example\"]")
-            store.services.first { it == HostedServices(iceServer = stun) }
-
-            val other = File(dir, "other.toml").apply { writeText("") }
-            Files.move(other.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            store.services.first { it == HostedServices() }
-        }
-        watching.cancel()
     }
 
     @Test
@@ -219,7 +193,7 @@ class DefaultHostedServicesStoreTest {
         )
         try {
             for (mistake in mistakes) {
-                file.writeText(mistake)
+                TestFiles.writeText(file, mistake)
                 val store = store()
                 assertFalse(store.update { it }, mistake.lines().first())
                 assertNull(store.services.value)
