@@ -72,7 +72,7 @@ fun FailureScreen(session: YapSession, cause: Throwable) {
             modifier = Modifier.fillMaxWidth(),
             icon = FontAwesomeIcons.Solid.Redo,
         )
-        Spacer(Modifier.height(8.dp))
+        SaveLogButton(session)
         YapButton(
             stringResource(Res.string.failure_reset),
             onClick = { session.resetAndReboot() },

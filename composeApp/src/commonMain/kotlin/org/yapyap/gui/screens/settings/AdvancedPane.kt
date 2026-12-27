@@ -16,6 +16,7 @@ import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.SettingGroups
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.identity.DeviceNames
@@ -24,7 +25,10 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.log_save
 import yapyap.composeapp.generated.resources.settings_data_dir
+import yapyap.composeapp.generated.resources.settings_log
+import yapyap.composeapp.generated.resources.settings_log_desc
 import yapyap.composeapp.generated.resources.settings_nav_advanced
 import yapyap.composeapp.generated.resources.settings_no_backend
 import yapyap.composeapp.generated.resources.settings_no_offered_ice_servers
@@ -38,6 +42,9 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     val settings by runtime.config.settings.collectAsState(initial = emptyList())
     PaneTitle(stringResource(Res.string.settings_nav_advanced))
     LabelValueRow(stringResource(Res.string.settings_data_dir), session.dataDirectory.toString())
+    SettingsRow(stringResource(Res.string.settings_log), stringResource(Res.string.settings_log_desc)) {
+        YapButton(stringResource(Res.string.log_save), onClick = { session.saveLog() }, compact = true)
+    }
     if (settings.isEmpty()) {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }

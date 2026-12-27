@@ -9,6 +9,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -42,6 +44,28 @@ class FileAppLoggerTest {
         for (name in names()) assertTrue(read(name).length <= 200, "$name is over the limit")
         assertTrue("line number 19" in read("yapyap.log"))
         assertFalse(names().any { "line number 0 " in read(it) })
+    }
+
+    @Test
+    fun copy_afterRotation_holdsEveryKeptFileOldestFirst_andLoggingGoesOn() {
+        val log = logger(LogConfig(maxFileBytes = 200, fileCount = 3, toConsole = false))
+        repeat(20) { line(log, "line number $it with some padding to fill the file") }
+
+        val copy = assertNotNull(log.copy())
+        line(log, "after the copy")
+        log.close()
+
+        val text = SystemFileSystem.source(copy).buffered().use { it.readString() }
+        val numbers = Regex("line number (\\d+)").findAll(text).map { it.groupValues[1].toInt() }.toList()
+        assertTrue(numbers.size > 2, "Only $numbers")
+        assertEquals((20 - numbers.size until 20).toList(), numbers)
+        assertFalse("after the copy" in text)
+        assertTrue("after the copy" in read("yapyap.log"))
+    }
+
+    @Test
+    fun copy_consoleOnly_isNull() {
+        assertNull(logger(LogConfig(toFile = false)).copy())
     }
 
     @Test

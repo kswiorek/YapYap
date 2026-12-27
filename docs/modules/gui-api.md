@@ -53,6 +53,10 @@ later ones.
   fails fast: the in-memory DB handle is dead after the wipe.)
   After a self-removal or self-ban the fold flips state to
   `ResetRequired`; observe `state` until `resetApp()`.
+- `exportLog(save)` hands `save` one file with the whole log, oldest line first, deletes it after and returns what `save`
+  returned (false: the user cancelled). It is on the orchestrator, not the runtime, so that it also works in `Failed` and
+  `ResetRequired`; it throws when there is no log or it can't be copied. The log names people, devices, onion addresses and rooms:
+  the GUI says so beside the button.
 - `orchestrator.onboardingState: StateFlow<OnboardingState>` mirrors newcomer progress
   on every node (also headless relays, which have no runtime).
 

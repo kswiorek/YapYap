@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.platform.saveFileCopy
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.FriendRequestNotifier
@@ -37,6 +38,8 @@ import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.RoomId
 import org.yapyap.wiring.OrchestratorFactory
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.log_save_failed
+import yapyap.composeapp.generated.resources.log_saved
 import yapyap.composeapp.generated.resources.prefs_write_failed
 import yapyap.composeapp.generated.resources.session_nothing_to_reset
 import yapyap.composeapp.generated.resources.session_reset_failed
@@ -227,6 +230,22 @@ class YapSession(
                     showToast(getString(Res.string.session_restart_failed), ToastKind.Error)
                 }
             }
+        }
+    }
+
+    private var savingLog: Job? = null
+
+    /** Asks the user where to save this device's log and says how it went; a second call while one is asked is ignored. */
+    fun saveLog() {
+        if (savingLog?.isActive == true) return
+        savingLog = scope.launch {
+            val name = "yapyap-log-${Clock.System.now().toString().substringBefore('T')}.txt"
+            runGuarded {
+                checkNotNull(orchestrator) { "No node was started" }.exportLog { saveFileCopy(it, name, "text/plain") }
+            }.fold(
+                onSuccess = { saved -> if (saved) showToast(getString(Res.string.log_saved), ToastKind.Success) },
+                onFailure = { showToast(getString(Res.string.log_save_failed), ToastKind.Error) },
+            )
         }
     }
 

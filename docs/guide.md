@@ -301,7 +301,8 @@ The composition root (`wiring`) builds the core in two phases, each built fresh 
 The orchestrator never constructs anything. It declares what its lifecycle needs (`NodeAssembler`, `Vault`,
 `Node` in `orchestrator/boot`), and `wiring` implements those. The public entry point
 `OrchestratorFactory` lives in `wiring`; each platform (JVM, Android, iOS) gives it a `Platform` (keyring,
-database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
+database driver, network monitor, media stack (`MediaNative`), logger, the system's
+record of how earlier runs ended, config watcher, file access).
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
 directory; the relay's key file and the log level), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)

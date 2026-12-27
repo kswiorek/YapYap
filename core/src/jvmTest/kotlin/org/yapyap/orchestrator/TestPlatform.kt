@@ -18,6 +18,7 @@ import org.yapyap.persistence.DriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.wiring.Platform
+import org.yapyap.wiring.ProcessEnd
 import org.yapyap.wiring.createOrchestrator
 
 /** A JVM platform with plain SQLite and an in-memory keyring. */
@@ -35,6 +36,8 @@ internal class TestPlatform(
         JvmMediaNative(JvmMediaNative.audioModule(withSound = false), config)
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
+
+    override fun processEnds(logDirectory: Path): List<ProcessEnd> = emptyList()
 
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 

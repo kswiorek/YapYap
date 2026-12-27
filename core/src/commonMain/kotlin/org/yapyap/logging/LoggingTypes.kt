@@ -3,6 +3,8 @@ package org.yapyap.logging
 internal enum class LogEvent {
     STARTED,
     STOPPED,
+    UNCAUGHT_EXCEPTION,
+    PROCESS_ENDED,
     INBOUND_ENVELOPE_RECEIVED,
     ENVELOPE_WRONG_TARGET,
     ENVELOPE_DECODE_FAILED,

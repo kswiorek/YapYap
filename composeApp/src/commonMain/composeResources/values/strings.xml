@@ -317,6 +317,11 @@
     <string name="toast_op_failed">Couldn't do that.</string>
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
+    <string name="settings_log">Log</string>
+    <string name="settings_log_desc">What the app did, for finding out why something went wrong. It names people, devices, onion addresses and rooms, so think before posting it in public.</string>
+    <string name="log_save">Save log</string>
+    <string name="log_saved">Log saved</string>
+    <string name="log_save_failed">Couldn't save the log</string>
     <string name="settings_no_backend">No backend settings exposed.</string>
     <string name="settings_offered_ice_servers">ICE servers on the network</string>
     <string name="settings_network_policy">Network policy</string>

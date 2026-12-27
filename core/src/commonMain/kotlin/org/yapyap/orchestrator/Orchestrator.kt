@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
@@ -62,6 +63,14 @@ public interface Orchestrator {
      * `services.toml`: for a reset nobody asked for.
      */
     public suspend fun resetApp(keepOwnerFiles: Boolean = false)
+
+    /**
+     * Hands [save] a file with this device's whole log, oldest line first, and returns what it returns; the file is
+     * deleted after that. Works in every state after the first [start], a failed one included. The log names people,
+     * devices, onion addresses and rooms. Throws when there is no log (a relay's goes to the console, a reset one is gone) or it
+     * cannot be copied.
+     */
+    public suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean
 
     /**
      * Domain APIs. Prefer throwing/checking state over nullable returns

@@ -2,13 +2,16 @@ package org.yapyap.orchestrator
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -21,6 +24,7 @@ import org.yapyap.orchestrator.boot.NodeAssembler
 import org.yapyap.orchestrator.boot.Vault
 import org.yapyap.orchestrator.boot.acquireDataDirLock
 import org.yapyap.orchestrator.boot.readDataDirLockHolder
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
@@ -243,6 +247,15 @@ internal class DefaultOrchestrator(
 
     override suspend fun relayStatus(): RelayStatus? =
         if (_state.value is OrchestratorState.Running) session?.node?.relayStatus() else null
+
+    override suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean {
+        val copy = withContext(Dispatchers.IO) { checkNotNull(AppLog.copy()) { "There is no log file" } }
+        try {
+            return save(FileSource.LocalPath(copy))
+        } finally {
+            SystemFileSystem.delete(copy, mustExist = false)
+        }
+    }
 
     override fun runtime(): OrchestratorRuntime {
         check(bootConfig.mode == NodeMode.FULL_CLIENT) { "runtime() requires FULL_CLIENT mode" }

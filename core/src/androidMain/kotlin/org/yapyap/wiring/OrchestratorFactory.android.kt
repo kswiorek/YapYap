@@ -68,6 +68,9 @@ internal class AndroidPlatform(
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 
+    override fun processEnds(logDirectory: Path): List<ProcessEnd> =
+        processEndsAfter(context, File(logDirectory.toString(), FileAppLogger.FILE_NAME).lastModified())
+
     // Nobody edits the settings file by hand on a phone; the GUI's changes apply without a watcher.
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
