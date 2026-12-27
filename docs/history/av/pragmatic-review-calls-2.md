@@ -216,7 +216,7 @@ notification and in the app, and answering a second call during a first.
 | M2 | Fixed: the call switches first, the tone's player is let go when it cannot start, and the speaker is kept by id. |
 | L1 | Fixed: `RoomCallBar`, `CallShown.onOtherDevice` and `unheard`. |
 | L2 | Fixed: `CallRoom.viewed`. |
-| L3 | Fixed: `skikoMain`. |
+| L3 | Fixed: in `skiaMain`, which `master` had added meanwhile. |
 | L4 | Fixed: both go through `stopPublishingLocked`. |
 | L5 | Fixed. |
 | L6 | Fixed for the call's part: `ShellCalls`, `CallPane` and `SmallCall` took about 220 lines out of `ShellContent`. |

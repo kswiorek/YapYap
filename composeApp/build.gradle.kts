@@ -77,7 +77,7 @@ kotlin {
 
     jvm()
 
-    // skikoMain (below) is wired by hand, which turns the default hierarchy off unless it is applied explicitly.
+    // skiaMain (below) is wired by hand, which turns the default hierarchy off unless it is applied explicitly.
     applyDefaultHierarchyTemplate()
 
     sourceSets.all {
@@ -85,12 +85,6 @@ kotlin {
     }
 
     sourceSets {
-        // What draws through Skia itself: the desktop and iOS, where Android has its own graphics.
-        val skikoMain = create("skikoMain") {
-            dependsOn(commonMain.get())
-        }
-        jvmMain.get().dependsOn(skikoMain)
-        iosMain.get().dependsOn(skikoMain)
         commonMain.dependencies {
             implementation(project(":core"))
             // The runtime API surfaces StateFlows; the GUI collects them with its own copy.
@@ -182,6 +176,12 @@ kotlin {
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
+        // The targets Compose draws with Skia on, which is all but Android.
+        val skiaMain = create("skiaMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(skiaMain)
+        iosMain.get().dependsOn(skiaMain)
     }
 }
 

@@ -48,13 +48,12 @@ provided through a composition local:
   §7b's single `gui-cache/embeds/` folder in two; the retention sweep (§6.5) covers both.
 - `resetApp()` already deletes every child of the data directory, `gui-cache/` included. The loader
   must be shut down before the reset runs, or Windows keeps the cache files open.
-- **Animation:** GIFs play inline, looping, on every platform. The desktop decodes them frame by frame with Skia's
-  `Codec` into one working bitmap, so memory is one frame, with no new dependency. Link embeds animate on the desktop
-  too: once Coil has the image in its disk cache, `WebImage` checks the cached bytes (`isAnimatedSignature`: a GIF, or a
+- **Animation:** GIFs play inline, looping, on every platform. The desktop and iOS decode them frame by frame with
+  Skia's `Codec` into one working bitmap, and free each frame once a later one is on screen, so memory stays at a few
+  frames, with no new dependency. The code is theirs together (`skiaMain`). Link embeds animate there too: once Coil has the image in its disk cache, `WebImage` checks the cached bytes (`isAnimatedSignature`: a GIF, or a
   WebP whose header sets the animation flag) and Skia plays that same cache entry, so nothing is downloaded twice.
   Android uses Coil's `coil-gif`
-  decoder (`AnimatedImageDecoder`), registered through `addPlatformDecoders()`. iOS
-  draws the first frame only. Details in §3.4 and §6.3.
+  decoder (`AnimatedImageDecoder`), registered through `addPlatformDecoders()`. Details in §3.4 and §6.3.
 
 ## 3. File state in the GUI
 
@@ -135,13 +134,12 @@ file descriptor on the path or the content URI); iOS sends none yet.
 **GIFs** (`MediaKind.Animated`, `image/gif`) play inline on their own, looping, with no controls, in the same box as an
 image (§3.3). A click opens the lightbox, which plays them too.
 
-- **Desktop:** `AnimatedImage` decodes the GIF frame by frame with Skia's `Codec` into one working bitmap, so memory is
-  one frame. The file is read into memory once, to open the codec. A frame delay under 20 ms is shown as 100 ms. The
+- **Desktop and iOS:** `AnimatedImage` decodes the GIF frame by frame with Skia's `Codec` into one working bitmap and
+  frees each frame once a later one is on screen, so memory stays at a few frames. The file is read into memory once, to open the codec. A frame delay under 20 ms is shown as 100 ms. The
   animation stops when the GIF leaves composition.
-- **Desktop errors:** a GIF that cannot be decoded before its first frame falls back to the file card. A decode error
+- **Errors there:** a GIF that cannot be decoded before its first frame falls back to the file card. A decode error
   after that keeps the last frame on screen.
 - **Android:** Coil's `coil-gif` decoder, registered by `addPlatformDecoders()`, plays the GIF through the same loader.
-- **iOS:** the first frame only.
 - The files page thumbnail is a still image through the loader, so a GIF there does not animate.
 
 **Videos** (`MediaKind.Video`: `video/mp4`, `video/webm`, `video/quicktime`, `video/x-matroska`) get a light inline
@@ -357,10 +355,10 @@ There is one Ktor `HttpClient` for embeds. It is not Tor and not core, as §7b d
 ### 6.3 Rendering
 
 - **Image URL:** `WebImage` at the inline size (up to 400 × 300 dp, `ContentScale.Inside`). A click opens the URL in the
-  browser. A GIF or animated WebP plays here on the desktop (§2).
+  browser. A GIF or animated WebP plays here (§2).
 - **Page:** a card with a 4 dp left bar, the site name (12 muted), the title as a link (14 medium),
   the description (3 lines max), and `og:image` as an 80 dp square at the right, or as a large image when
-  `og:image:width` is 400 or more. Both page images are `WebImage`, so an animated one plays on the desktop as §2 says.
+  `og:image:width` is 400 or more. Both page images are `WebImage`, so an animated one plays as §2 says.
 - **GIF pages:** a link to a GIF site such as Tenor renders like an image link, not as a card. The rule is that
   `PagePreview.playerCard` is true and the page image's path (query and fragment ignored) ends in `.gif`
   (`PagePreview.isGifPage`). `playerCard` is true for `twitter:card` = `player` (trimmed, any case) or an `og:video`,
@@ -402,7 +400,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   `AnimatedImage` (GIFs, §3.4), `VideoPlayer` (the inline and lightbox player), `VideoPoster` (the first-frame poster,
   §3.4), `VideoShape` (`VideoShape`, the `ByteSource` reads, `containerShape` for MP4/MOV and WebM/MKV, and the
   `expect` `readVideoShape`; the desktop actual is `VideoShape.jvm.kt`, §3.4), `WebImage` (the link-embed image,
-  `expect`, with `isAnimatedSignature` and `ANIMATED_SIGNATURE_BYTES`; the desktop actual is `WebImage.jvm.kt`, §2),
+  `expect`, with `isAnimatedSignature` and `ANIMATED_SIGNATURE_BYTES`; the desktop and iOS actual is `WebImage.skia.kt`, §2),
   `VideoSupport` (`videoPlaybackAvailable`) and
   `PlatformDecoders` (`addPlatformDecoders`).
 - `gui/screens/settings/`: `SettingsOverlay` (`SettingsDialog`, the overlay-level dialog slot of §5.2).

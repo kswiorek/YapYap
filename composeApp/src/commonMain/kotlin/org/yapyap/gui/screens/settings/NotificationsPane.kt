@@ -59,6 +59,7 @@ fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     val prefs by session.prefsController.prefs.collectAsState()
     val notifications = prefs.notifications
     PaneTitle(stringResource(Res.string.settings_nav_notifications))
+    BlockedNotificationsRow(session)
     SettingsRow(
         stringResource(Res.string.settings_desktop_notif),
         stringResource(Res.string.settings_desktop_notif_desc),
