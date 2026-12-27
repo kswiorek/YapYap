@@ -138,8 +138,10 @@ internal fun seedAccess(db: YapYapDatabase, room: RoomId, account: AccountId, ma
  * The node builders only build; [store] writes a node the way ingest would. Each built node is one second newer than
  * the one before unless `at` says otherwise.
  */
-internal class ChatWorld(private val roomId: RoomId = RoomId(Uuid.random())) : AutoCloseable {
-    private val stores = TestStores()
+internal class ChatWorld(
+    private val roomId: RoomId = RoomId(Uuid.random()),
+    private val stores: TestStores = TestStores(),
+) : AutoCloseable {
     val database = stores.database
     val driver = stores.connection.driver
     val messages = stores.messages

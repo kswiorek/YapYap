@@ -3,24 +3,13 @@ package org.yapyap.orchestrator.file.receive
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.orchestrator.file.io.AppendHandle
-import org.yapyap.orchestrator.file.io.FileAccess
+import org.yapyap.orchestrator.file.HookedFileAccess
 import org.yapyap.testfixtures.TempDirs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import org.yapyap.testfixtures.testFileAccess
-
-/** Counts append-handle opens, so handle reuse is observable. */
-private class CountingOpens(private val delegate: FileAccess = testFileAccess()) : FileAccess by delegate {
-    val opens = mutableListOf<Path>()
-
-    override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
-        opens += path
-        return delegate.openAppendWriter(path, truncateToLength)
-    }
-}
 
 class PartWriterTest {
     private val tempDirs = TempDirs()
@@ -86,16 +75,16 @@ class PartWriterTest {
 
     @Test
     fun appendAt_reusesOneHandleUntilClosed() = runTest {
-        val access = CountingOpens()
+        val access = HookedFileAccess()
         val caching = PartWriter(access, crypto)
         val dir = tempDirs.create("yapyap-part-handles")
         val part = Path(dir.toString(), "i.part")
         caching.appendAt(part, 0, ByteArray(1000))
         caching.appendAt(part, 1000, ByteArray(1000))
         caching.sync(part)
-        assertEquals(1, access.opens.size, "one handle serves every append and the checkpoint fsync")
+        assertEquals(1, access.writerOpens.size, "one handle serves every append and the checkpoint fsync")
         caching.close(part)
         caching.appendAt(part, 2000, ByteArray(1000))
-        assertEquals(2, access.opens.size, "a close drops the handle, so the next append reopens")
+        assertEquals(2, access.writerOpens.size, "a close drops the handle, so the next append reopens")
     }
 }
