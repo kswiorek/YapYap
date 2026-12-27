@@ -19,7 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,8 +44,13 @@ import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.platform.OfferedPicture
 import org.yapyap.gui.platform.PictureInPicture
 import org.yapyap.gui.platform.touchInput
+import org.yapyap.gui.state.CallTileOptions
+import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.SmallCallSpot
+import org.yapyap.gui.state.TILE_SHAPE
+import org.yapyap.gui.state.callTiles
 import org.yapyap.gui.state.smallCallSize
+import org.yapyap.gui.state.smallVideo
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.runtime.call.SelfCallState
@@ -71,6 +79,59 @@ class SmallCallActions(
     val mute: () -> Unit,
     val leave: () -> Unit,
 )
+
+/** The call's video while the call's own view does not show: in the app's small window, or in the system's over other apps. */
+internal class SmallCall(
+    private val calls: ShellCalls,
+    /** What shows; null while there is no video, or the user closed it. */
+    val video: CallVideoKey?,
+    /** The user closed it in this call. */
+    val closed: Boolean,
+    val reopen: () -> Unit,
+    private val shapeState: MutableFloatState,
+    val actions: SmallCallActions,
+) {
+    /** The video's width over its height. */
+    val shape: Float get() = shapeState.floatValue
+
+    @Composable
+    fun Video(modifier: Modifier) = BareVideo(
+        video = video?.let { videoFor(it, calls.current, calls.people.localId) },
+        show = calls.videos.show,
+        mirrored = video?.account == calls.people.localId && calls.videos.selfMirrored,
+        modifier = modifier,
+        onShape = { shapeState.floatValue = it },
+    )
+}
+
+/** The small window of the current call; [expand] goes back to the call's view. */
+@Composable
+internal fun rememberSmallCall(calls: ShellCalls, expand: () -> Unit): SmallCall {
+    val talker by calls.controller.talker.collectAsState()
+    var closed by remember(calls.current?.roomId) { mutableStateOf(false) }
+    val localId = calls.people.localId
+    val video = calls.current?.takeIf { !closed }?.let { call ->
+        val options =
+            CallTileOptions(call.self, localId, calls.cameras, calls.screens != null, calls.poppedOut, previewOwnScreen = false)
+        smallVideo(callTiles(calls.live[call.roomId]?.participants.orEmpty(), options), calls.focused, talker, localId)
+    }
+    return SmallCall(
+        calls = calls,
+        video = video,
+        closed = closed,
+        reopen = { closed = false },
+        shapeState = remember(video) { mutableFloatStateOf(TILE_SHAPE) },
+        actions = SmallCallActions(
+            expand = expand,
+            close = {
+                closed = true
+                calls.controller.stopWatchingStreams()
+            },
+            mute = calls.controller::toggleMute,
+            leave = calls.controller::leave,
+        ),
+    )
+}
 
 /**
  * The call's [video] in a small window over the rest of the app, while the call's own view does not show. It can be dragged

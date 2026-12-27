@@ -46,11 +46,14 @@ class CallRoom(
     val chosen: CallLayout?,
     /** Where only one of the two fits: the user went to the chat. */
     val chatAsked: Boolean,
-)
+) {
+    /** The room has a call view: a voice channel always, another room while this device is in its call. */
+    val viewed: Boolean get() = voiceChannel || joined
+}
 
 /** Where the call of [room] shows in a pane of [width] dp. A room without a call view keeps its chat to itself. */
 fun callPlacement(room: CallRoom, width: Float): CallPlacement {
-    if (!room.voiceChannel && !room.joined) return if (room.live) CallPlacement.BAR else CallPlacement.NONE
+    if (!room.viewed) return if (room.live) CallPlacement.BAR else CallPlacement.NONE
     val layout = room.chosen ?: if (room.voiceChannel) CallLayout.FULL else CallLayout.SPLIT
     return when {
         !splitFits(width) -> if (room.chatAsked) CallPlacement.BAR else CallPlacement.FULL

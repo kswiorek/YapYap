@@ -128,7 +128,9 @@ Each question is answered once. The views below differ only in which pieces they
 - **State stays in `CallController`:** the large video (`focused`), the popped-out ones and the `talker`. The per-room
   choice, the border and the small window's place are saved in `UiPreferences`; whether the chat shows in place of the
   call, the whole window, and that the small window was closed, are not.
-- **Watching cameras:** `MainShell` tells `showCameras` from the placement, not the view itself, so going between split,
+- **In the code:** `ShellCalls` holds what every part of the shell shows of the calls; `CallPane` draws the open room's, and
+  `SmallCall` the small window's.
+- **Watching cameras:** the shell tells `showCameras` from the placement (`WatchShownCameras`), not the view itself, so going between split,
   full and the whole window does not restart a video. Off screen nothing is composed, so the app's lifecycle
   (`setOnScreen`) stops them there.
 - **Size of a frame:** `VideoView` reports the shape of what it draws.

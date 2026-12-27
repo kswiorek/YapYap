@@ -49,7 +49,7 @@ internal class SystemInboundHandler(
                 AppLog.debug(
                     component = LogComponent.ROUTER,
                     event = LogEvent.OUTBOX_ACK_RECEIVED,
-                    message = "Removed acknowledged packet from outbox",
+                    message = "Packet acknowledged",
                     fields = mapOf(
                         "packetId" to payload.packetId,
                         "packetType" to payload.packetType,

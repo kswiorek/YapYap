@@ -144,6 +144,10 @@ internal class DefaultCallService(
     // How calling the others goes in the call we started; null once somebody answered. Guarded by [mutex].
     private var outgoing: OutgoingRing? = null
 
+    // The room whose call is being joined, which rings no more; written under [ownMutex], read by [recompute].
+    @Volatile
+    private var joining: RoomId? = null
+
     // The send time of the newest presence applied from each device (the sender's clock): an older one is stale.
     private val lastSentAt = mutableMapOf<CallHandle, Instant>()
     private var selfMuted = false
@@ -289,11 +293,11 @@ internal class DefaultCallService(
 
     /** The system ended [source]: a published one is unpublished, the microphone gives way to another. */
     private suspend fun onSourceEnded(source: LocalSourceId) {
-        val kind = ownMutex.withLock {
+        ownMutex.withLock {
             if (source == mic) replaceMicLocked()
-            published.entries.firstOrNull { it.value == source }?.key
+            published.entries.firstOrNull { it.value == source }?.let { stopPublishingLocked(it.key) }
         }
-        if (kind != null) unpublish(kind) else recompute()
+        recompute()
     }
 
     /** Opens a microphone in place of the ended one; none when there is none, or a replacement ended at once. */
@@ -371,33 +375,45 @@ internal class DefaultCallService(
         ownMutex.withLock {
             val existing = localCallState.own.value
             if (existing?.roomId == roomId) return Outcome.Published
-            if (existing != null) leaveLocked()
-
-            refreshSpeakers(roomId)
-            val (own, first) = mutex.withLock {
-                roomTypes[roomId] = room.type
-                val first = remotes[roomId].isNullOrEmpty()
-                // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
-                // since whoever started it woke them already.
-                outgoing = if (first && room.type in RINGING_ROOM_TYPES) {
-                    OutgoingRing(until = clock.now() + config.value.callRingWindow)
-                } else {
-                    null
-                }
-                OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to first
-            }
-            localCallState.set(own)
-            AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
-            mic = media.openMic(inputOptions)
-            restartSpeechLocked()
-            applyFlags(own.flags)
-            announce(own, CallPresenceState.JOINED, ring = first && room.type in RINGING_ROOM_TYPES)
-            guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
-                log.write(roomId, CallChange.JOINED, boundary = first)
+            // Told before the slow part: a ringtone that goes on would sound into the opening microphone.
+            joining = roomId
+            try {
+                recompute()
+                if (existing != null) leaveLocked()
+                enterLocked(room)
+            } finally {
+                joining = null
             }
         }
         recompute()
         return Outcome.Published
+    }
+
+    /** Joins [room]'s call: our place in it, the microphone, and telling the others. Under [ownMutex]. */
+    private suspend fun enterLocked(room: Room) {
+        val roomId = room.roomId
+        refreshSpeakers(roomId)
+        val (own, first) = mutex.withLock {
+            roomTypes[roomId] = room.type
+            val first = remotes[roomId].isNullOrEmpty()
+            // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
+            // since whoever started it woke them already.
+            outgoing = if (first && room.type in RINGING_ROOM_TYPES) {
+                OutgoingRing(until = clock.now() + config.value.callRingWindow)
+            } else {
+                null
+            }
+            OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to first
+        }
+        localCallState.set(own)
+        AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
+        mic = media.openMic(inputOptions)
+        restartSpeechLocked()
+        applyFlags(own.flags)
+        announce(own, CallPresenceState.JOINED, ring = first && room.type in RINGING_ROOM_TYPES)
+        guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
+            log.write(roomId, CallChange.JOINED, boundary = first)
+        }
     }
 
     override suspend fun leave() {
@@ -536,12 +552,15 @@ internal class DefaultCallService(
 
     override suspend fun unpublish(kind: SourceKind) {
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
-        ownMutex.withLock {
-            if (!unpublishLocked(kind)) return@withLock
-            if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
-            localCallState.own.value?.let { updateOwnLocked(it) }
-        }
+        ownMutex.withLock { stopPublishingLocked(kind) }
         recompute()
+    }
+
+    /** Stops [kind], a screen's sound with it, and tells the others. Under [ownMutex]. */
+    private suspend fun stopPublishingLocked(kind: SourceKind) {
+        if (!unpublishLocked(kind)) return
+        if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
+        localCallState.own.value?.let { updateOwnLocked(it) }
     }
 
     /** Takes [kind] out of [published] and closes it; false when nothing was. Under [ownMutex]. */
@@ -809,6 +828,7 @@ internal class DefaultCallService(
             val ringing = young.filter { call ->
                 roomTypes[call.roomId] in RINGING_ROOM_TYPES &&
                         call.roomId !in declined &&
+                        call.roomId != joining &&
                         call.participants.none { it.account == local }
             }.map { it.roomId }.toSet()
             if (own != null && remotes[own.roomId].orEmpty().values.any { it.account != local }) outgoing = null

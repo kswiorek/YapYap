@@ -130,10 +130,13 @@ fun CallControls(
     }
 }
 
+/** Nobody hears us: muted, or without a microphone. */
+internal fun unheard(self: SelfCallState): Boolean = self.muted || !self.microphone
+
 /** Mutes and unmutes; without a microphone it shows as muted and says that nobody hears us. */
 @Composable
 fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
-    val silent = self.muted || !self.microphone
+    val silent = unheard(self)
     val label = when {
         !self.microphone -> Res.string.call_microphone_none
         self.muted -> Res.string.call_unmute

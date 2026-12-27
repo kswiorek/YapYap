@@ -3,7 +3,6 @@ package org.yapyap.gui.session
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.Ringtone
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.os.Handler
@@ -22,39 +21,40 @@ class AndroidCallRinger(context: Context) : CallRinger {
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
-    // On the main thread only.
-    private var ringtone: Ringtone? = null
+    // Ends what plays now; on the main thread only.
+    private var stop: (() -> Unit)? = null
 
     override fun play(sound: RingSound?) {
         main.post {
-            ringtone?.stop()
-            ringtone = null
+            stop?.invoke()
+            stop = null
             runGuarded {
-                when (sound) {
+                stop = when (sound) {
                     RingSound.RINGTONE -> ring()
                     RingSound.CALL_WAITING -> callWaiting()
-                    null -> Unit
+                    null -> null
                 }
             }
         }
     }
 
-    private fun ring() {
+    private fun ring(): (() -> Unit)? {
         // None when the user chose silence as the ringtone.
-        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE) ?: return
-        ringtone = RingtoneManager.getRingtone(context, uri)?.apply {
-            audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            isLooping = true
-            play()
-        }
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE) ?: return null
+        val ringtone = RingtoneManager.getRingtone(context, uri) ?: return null
+        ringtone.audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        ringtone.isLooping = true
+        ringtone.play()
+        return ringtone::stop
     }
 
-    private fun callWaiting() {
+    /** The tone ends by itself; its generator is let go with the ringing. */
+    private fun callWaiting(): () -> Unit {
         val tones = ToneGenerator(AudioManager.STREAM_VOICE_CALL, WAITING_VOLUME)
         tones.startTone(ToneGenerator.TONE_SUP_CALL_WAITING, WAITING_MILLIS)
-        main.postDelayed(tones::release, WAITING_MILLIS.toLong())
+        return tones::release
     }
 }

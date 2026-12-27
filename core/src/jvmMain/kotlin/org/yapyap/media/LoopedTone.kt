@@ -14,14 +14,19 @@ internal class LoopedTone(private val samples: ShortArray) {
     @Volatile
     private var played = 0L
 
-    /** Plays on [device] from here on, going on where it was. */
+    /** Plays on [device] from here on, going on where it was; plays nowhere when it throws. */
     fun moveTo(device: AudioDevice) {
         stop()
         val next = AudioPlayer()
         next.setAudioDevice(device)
         next.setAudioSource { buffer, frames, bytesPerFrame, _, rate -> fill(buffer, frames, bytesPerFrame, rate) }
         player = next
-        next.start()
+        try {
+            next.start()
+        } catch (e: Exception) {
+            stop()
+            throw e
+        }
     }
 
     fun stop() {

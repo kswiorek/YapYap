@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -509,6 +510,46 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 46_000))
         assertTrue(h.service.ringing.value.isEmpty())
         assertTrue(h.service.calls.value.containsKey(textRoom))
+    }
+
+    @Test
+    fun ringing_answered_stopsBeforeTheMicrophoneOpens() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now()))
+        assertEquals(setOf(textRoom, otherTextRoom), h.service.ringing.value)
+        val opened = CompletableDeferred<Unit>()
+        h.media.beforeMic = { opened.await() }
+
+        val join = launch { h.service.join(textRoom) }
+        h.settle()
+        assertEquals(1, h.media.micOptions.size)
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+
+        opened.complete(Unit)
+        join.join()
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun ringing_secondCallAnswered_staysOverWhileTheFirstIsLeft() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, otherTextRoom, h.clock.now()))
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+        val opened = CompletableDeferred<Unit>()
+        h.media.beforeMic = { opened.await() }
+
+        val join = launch { h.service.join(otherTextRoom) }
+        h.settle()
+        assertTrue(h.service.ringing.value.isEmpty())
+        h.advanceSeconds(2)
+        assertTrue(h.service.ringing.value.isEmpty())
+
+        opened.complete(Unit)
+        join.join()
+        assertEquals(otherTextRoom, h.service.current.value?.roomId)
     }
 
     @Test

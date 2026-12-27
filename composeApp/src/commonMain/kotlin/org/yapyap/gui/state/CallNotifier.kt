@@ -68,10 +68,9 @@ class CallNotifier(
         dial = runtime.media::setDialingTone,
     )
 
-    /** The room whose call rings on this device; null while none does. A read-only device cannot answer, so none does. */
+    /** The room whose call rings on this device ([roomRingingHere]). */
     private val ringingHere: Flow<RoomId?> = combine(ringing, ringsHere, rooms, accounts) { ringing, here, items, accounts ->
-        val answers = here && !isReadOnly(accounts.firstOrNull { it.isLocal })
-        if (answers) ringableRooms(ringing, items).firstOrNull() else null
+        roomRingingHere(ringing, items, here, accounts.firstOrNull { it.isLocal })
     }.distinctUntilChanged()
 
     fun start() {
@@ -100,7 +99,8 @@ class CallNotifier(
             try {
                 combine(ringingHere, current, windowFocused, sounds) { ringing, call, focused, sounds ->
                     when {
-                        ringing == null || !sounds || (sink.ringsAloud && !focused) -> null
+                        // Answered: the call is ours a moment before it stops ringing.
+                        ringing == null || ringing == call?.roomId || !sounds || (sink.ringsAloud && !focused) -> null
                         call != null -> RingSound.CALL_WAITING
                         else -> RingSound.RINGTONE
                     }

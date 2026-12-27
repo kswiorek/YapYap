@@ -156,6 +156,9 @@ class CallShown(
 
     /** How calling the others goes, in the call we started here; null once somebody answered. */
     val ringOut: RingOut? get() = current?.takeIf { it.roomId == roomId }?.ringOut
+
+    /** Our account [localId] is in this call, on another device than this one. */
+    fun onOtherDevice(localId: AccountId?): Boolean = self == null && participants.any { it.account == localId }
 }
 
 /** What a click on a video and its buttons do. */
@@ -252,7 +255,7 @@ fun CallView(
             if (self != null) {
                 CallControls(self, actions, screens, outputControl, controlsModifier)
             } else if (!LocalReadOnly.current) {
-                val elsewhere = shown.participants.any { it.account == people.localId }
+                val elsewhere = shown.onOtherDevice(people.localId)
                 JoinPill(
                     stringResource(if (elsewhere) Res.string.call_join_here else Res.string.call_join),
                     actions.join,
@@ -479,7 +482,7 @@ private fun CallStatus(shown: CallShown, localId: AccountId?) {
         shown.stalled -> stringResource(Res.string.call_media_stalled)
         participants.isEmpty() -> stringResource(Res.string.call_voice_empty)
         ringOut != null -> stringResource(ringOutLabel(ringOut))
-        shown.self == null && participants.any { it.account == localId } -> stringResource(Res.string.call_other_device)
+        shown.onOtherDevice(localId) -> stringResource(Res.string.call_other_device)
         else -> pluralStringResource(Res.plurals.call_people, participants.size, participants.size)
     }
     val since = shown.call?.since?.takeIf { participants.isNotEmpty() && !shown.stalled }

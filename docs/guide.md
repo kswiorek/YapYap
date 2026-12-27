@@ -305,7 +305,8 @@ database driver, network monitor, media stack (`MediaNative`), logger, config wa
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
 directory; the relay's key file and the log level), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
-builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
+builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`;
+the GUI's that draws through Skia (the desktop and iOS) in `skikoMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).

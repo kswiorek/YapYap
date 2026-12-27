@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
@@ -70,3 +71,14 @@ fun ringableRooms(ringing: Collection<RoomId>, items: List<RoomListItem>): List<
     val main = items.filter { it.placement == RoomPlacement.MAIN }.map { it.details.roomId }.toSet()
     return ringing.filter { it in main }
 }
+
+/**
+ * The one room of [ringing] whose call rings on this device, null for none; the others ring once it is answered or
+ * declined, like in Discord. Calls ring here while [ringsHere], and never for a read-only device, which cannot answer.
+ */
+fun roomRingingHere(
+    ringing: Collection<RoomId>,
+    items: List<RoomListItem>,
+    ringsHere: Boolean,
+    local: AccountView?,
+): RoomId? = if (ringsHere && !isReadOnly(local)) ringableRooms(ringing, items).firstOrNull() else null

@@ -33,14 +33,12 @@ import compose.icons.fontawesomeicons.solid.Compress
 import compose.icons.fontawesomeicons.solid.Expand
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapFilledIconButton
+import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.ShowVideo
-import org.yapyap.gui.media.StreamWindows
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.AppearancePrefs
-import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.yapColors
-import org.yapyap.orchestrator.runtime.call.CurrentCall
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_video_exit_fullscreen
 import yapyap.composeapp.generated.resources.call_video_fullscreen
@@ -48,34 +46,28 @@ import yapyap.composeapp.generated.resources.call_video_fullscreen
 /**
  * The screens popped out of the call view, one OS window each. A window's content is its own composition, so it
  * brings the app theme from [appearance]. Closing the window, or Esc outside fullscreen, brings the screen back into the
- * call through [onBringBack].
+ * call.
  */
 @Composable
-fun PoppedOutStreams(
-    windows: StreamWindows,
-    keys: Set<CallVideoKey>,
-    appearance: AppearancePrefs,
-    current: CurrentCall?,
-    people: CallPeople,
-    screens: CallScreens,
-    show: ShowVideo,
-    onBringBack: (CallVideoKey) -> Unit,
-) {
-    keys.forEach { stream ->
+internal fun PoppedOutStreams(calls: ShellCalls, appearance: AppearancePrefs) {
+    val windows = LocalStreamWindows.current ?: return
+    val screens = calls.screens ?: return
+    calls.poppedOut.forEach { stream ->
         key(stream) {
-            val settings = streamActions(stream.account, people, screens)
+            val settings = streamActions(stream.account, calls.people, screens)
+            val bringBack = { calls.controller.bringBack(stream) }
             windows.StreamWindow(
                 title = settings.title,
-                onCloseRequest = { onBringBack(stream) },
+                onCloseRequest = bringBack,
             ) { fullscreen, toggleFullscreen ->
                 YapTheme(appearance) {
                     StreamWindowContent(
-                        video = videoFor(stream, current, people.localId),
-                        show = show,
+                        video = videoFor(stream, calls.current, calls.people.localId),
+                        show = calls.videos.show,
                         settings = settings,
                         fullscreen = fullscreen,
                         onToggleFullscreen = toggleFullscreen,
-                        onClose = { if (fullscreen) toggleFullscreen() else onBringBack(stream) },
+                        onClose = { if (fullscreen) toggleFullscreen() else bringBack() },
                     )
                 }
             }

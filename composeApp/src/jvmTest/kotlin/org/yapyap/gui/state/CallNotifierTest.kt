@@ -130,8 +130,8 @@ class CallNotifierTest {
         offeredIceServerUrls = emptyList(),
     )
 
-    private fun currentCall(ringOut: RingOut? = null) =
-        CurrentCall(room.roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList(), ringOut)
+    private fun currentCall(ringOut: RingOut? = null, roomId: RoomId = room.roomId) =
+        CurrentCall(roomId, SelfCallState(false, false, true, emptyMap(), emptyMap(), true), emptyList(), ringOut)
 
     private fun account(id: AccountId, name: String) = AccountView(
         accountId = id,
@@ -263,9 +263,20 @@ class CallNotifierTest {
     }
 
     @Test
+    fun ringer_answered_isSilentBeforeTheRingingEnds() = runTest {
+        focused.value = true
+        start()
+        ringFromAlice()
+        runCurrent()
+        current.value = currentCall()
+        runCurrent()
+        assertNull(ringer.value)
+    }
+
+    @Test
     fun ringer_duringAnotherCall_playsCallWaiting() = runTest {
         focused.value = true
-        current.value = currentCall()
+        current.value = currentCall(roomId = RoomId(Uuid.random()))
         start()
         ringFromAlice()
         runCurrent()

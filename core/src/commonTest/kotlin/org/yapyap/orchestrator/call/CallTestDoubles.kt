@@ -87,6 +87,9 @@ internal class RecordingCallCarrier : CallCarrier {
 internal class RecordingCallMedia : CallMedia {
     var noMic: Boolean = false
 
+    /** Runs before a microphone opens; one that suspends is slow to open. */
+    var beforeMic: suspend () -> Unit = {}
+
     /** Every [openMic] call, with the options it got; a call that found no microphone is still recorded. */
     val micOptions = mutableListOf<AudioOptions>()
 
@@ -104,6 +107,7 @@ internal class RecordingCallMedia : CallMedia {
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         micOptions += options
+        beforeMic()
         if (noMic) return null
         return LocalSourceId(Uuid.random()).also {
             openedMics += it
