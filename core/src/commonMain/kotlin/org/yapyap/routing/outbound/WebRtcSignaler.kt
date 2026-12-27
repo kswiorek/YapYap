@@ -44,19 +44,17 @@ internal class WebRtcSignaler(
 
     private suspend fun sendIfCurrent(outgoing: OutgoingWebRtcSignal) {
         val signal = outgoing.signal
-        // Signals wait their turn behind the peer's slower ones (a Tor dial runs up to its budget). One whose
-        // session has ended meanwhile would only disturb the peer's current session: a late first offer
-        // would even make a polite peer roll its own live offer back.
-        if (!ctx.webRtcTransport.isCurrent(signal)) {
-            AppLog.debug(
-                component = LogComponent.ROUTER,
-                event = LogEvent.OUTBOX_DISPATCH_FAILED,
-                message = "WebRTC signal not sent: its session has ended",
-                fields = mapOf("kind" to signal.kind, "target" to signal.target, "session" to signal.sourceSession),
-            )
-            return
-        }
         try {
+            // Signals wait their turn behind the peer's slower ones (a Tor dial runs up to its budget). One whose
+            // session has ended meanwhile would only disturb the peer's current session: a late first offer
+            // would even make a polite peer roll its own live offer back.
+            if (!stillCurrent(signal)) return
+            // Sealed only once it can leave: the peer's ratchet has to step over every signal that was sealed and
+            // never arrived, and it steps over only so many (docs/modules/e2ee.md).
+            if (!goesOverSession(signal, outgoing.overSession)) {
+                dispatcher.connectTor(signal.target)
+                if (!stillCurrent(signal)) return
+            }
             signal(signal, outgoing.overSession)
         } catch (e: CancellationException) {
             throw e
@@ -71,6 +69,20 @@ internal class WebRtcSignaler(
         }
     }
 
+    private fun stillCurrent(signal: WebRtcSignal): Boolean {
+        if (ctx.webRtcTransport.isCurrent(signal)) return true
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.OUTBOX_DISPATCH_FAILED,
+            message = "WebRTC signal not sent: its session has ended",
+            fields = mapOf("kind" to signal.kind, "target" to signal.target, "session" to signal.sourceSession),
+        )
+        return false
+    }
+
+    private fun goesOverSession(signal: WebRtcSignal, overSession: Boolean): Boolean =
+        overSession && ctx.webRtcTransport.hasSession(signal.target)
+
     suspend fun signal(signal: WebRtcSignal, overSession: Boolean) {
         val envelope = ctx.envelope(
             packetType = PacketType.SIGNAL,
@@ -80,7 +92,7 @@ internal class WebRtcSignaler(
             expiresAt = ctx.clock.now() + ctx.routerConfig.value.signalLifetime,
             dispositionRequested = false,
         )
-        if (overSession && ctx.webRtcTransport.hasSession(signal.target)) {
+        if (goesOverSession(signal, overSession)) {
             try {
                 dispatcher.dispatch(envelope = envelope, transport = RouterTransport.WEBRTC)
                 return

@@ -4,6 +4,7 @@ import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.keys.SigningPrivateKey
+import org.yapyap.crypto.store.KeyLookup
 import org.yapyap.crypto.store.KeyStore
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -22,8 +23,8 @@ internal interface LocalKeys {
 
     /**
      * One of this device's signed prekeys by wire id, in any state (a retired key still opens
-     * handshakes during its grace period). Null when no such prekey of ours is stored — the key
-     * was deleted or never ours. Throws when the row exists but its private half is missing.
+     * handshakes during its grace period). Null when we can't open a handshake with it, now or later:
+     * it was deleted, was never ours, or the keyring lost its private half. Throws while the keyring can't answer.
      */
     suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey?
 }
@@ -52,19 +53,18 @@ internal class DefaultLocalKeys(
         if (stored.deviceId != device) return null
         // The DB row never carries private material — attach the keystore key so
         // responder paths (X3DH bootstrap) can actually decrypt with it.
-        val privateKey = privateKeyStore.getKey(KeySlot.SignedPreKeyPrivate(id))
-            ?: throw keyLookupMiss(device, "private half of signed prekey $id")
-        return LocalSignedPreKey(stored, EncryptionPrivateKey(privateKey))
-    }
-
-    private fun keyLookupMiss(deviceId: PeerId, what: String): CryptoException.MissingKey =
-        CryptoException.MissingKey(what).also {
-            AppLog.error(
-                component = LogComponent.CRYPTO,
-                event = LogEvent.KEY_LOOKUP_MISS,
-                message = "Key lookup failed: $what",
-                fields = mapOf("deviceId" to deviceId),
-                throwable = it,
-            )
+        return when (val lookup = privateKeyStore.lookupKey(KeySlot.SignedPreKeyPrivate(id))) {
+            is KeyLookup.Found -> LocalSignedPreKey(stored, EncryptionPrivateKey(lookup.key))
+            KeyLookup.Unavailable -> throw CryptoException.KeyringUnavailable("signed prekey $id")
+            KeyLookup.Absent -> {
+                AppLog.error(
+                    component = LogComponent.CRYPTO,
+                    event = LogEvent.KEY_LOOKUP_MISS,
+                    message = "The private half of our signed prekey is gone",
+                    fields = mapOf("deviceId" to device, "signedPreKeyId" to id),
+                )
+                null
+            }
         }
+    }
 }

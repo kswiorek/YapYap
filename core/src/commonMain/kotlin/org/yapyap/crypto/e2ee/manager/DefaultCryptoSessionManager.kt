@@ -1,6 +1,10 @@
 package org.yapyap.crypto.e2ee.manager
 
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.CryptoSessionException
@@ -28,6 +32,9 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
 import org.yapyap.crypto.store.OneTimePreKeyStore
 import org.yapyap.crypto.store.PeerOneTimePreKeyStore
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Clock
@@ -59,6 +66,10 @@ internal class DefaultCryptoSessionManager(
         peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
     )
+
+    private val sessionRestartFlow =
+        MutableSharedFlow<PeerId>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val sessionRestarts: Flow<PeerId> = sessionRestartFlow.asSharedFlow()
 
     override suspend fun encryptMessage(
         remoteDeviceId: PeerId,
@@ -119,16 +130,91 @@ internal class DefaultCryptoSessionManager(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
     ): ByteArray {
-        val latestResponderGeneration = sessionStore.latestGeneration(remoteDeviceId, SessionRole.RESPONDER)
-        val inner = if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, latestResponderGeneration)) {
-            decryptFromInboundHandshake(remoteDeviceId, frame, sessionStore.loadActiveCanonical(remoteDeviceId))
-        } else {
-            decryptWithExistingSession(remoteDeviceId, frame)
+        val inner = try {
+            openFrame(remoteDeviceId, frame)
+        } catch (error: CryptoSessionException) {
+            if (sessionsDisagree(error)) giveUpSession(remoteDeviceId, frame, error)
+            throw error
         }
         if (inner is RatchetInnerPlaintext.WithOpkOffer) {
             acceptOpkOffer(remoteDeviceId, inner.offer)
         }
         return inner.bytes
+    }
+
+    private suspend fun openFrame(remoteDeviceId: PeerId, frame: SessionWireFrame): RatchetInnerPlaintext {
+        val latestResponderGeneration = sessionStore.latestGeneration(remoteDeviceId, SessionRole.RESPONDER)
+        return if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, latestResponderGeneration)) {
+            decryptFromInboundHandshake(remoteDeviceId, frame, sessionStore.loadActiveCanonical(remoteDeviceId))
+        } else {
+            decryptWithExistingSession(remoteDeviceId, frame)
+        }
+    }
+
+    /** Whether the peer's later frames would fail like this one, rather than only these bytes being old or malformed. */
+    private fun sessionsDisagree(error: CryptoSessionException): Boolean =
+        when (error) {
+            is CryptoSessionException.NoSession,
+            is CryptoSessionException.SessionCannotOpen,
+            is CryptoSessionException.MessageSkipExceeded,
+            is CryptoSessionException.DecryptionFailed,
+            is CryptoSessionException.UnknownSignedPreKey,
+            is CryptoSessionException.UnknownOneTimePreKey,
+            is CryptoSessionException.HandshakeRequired,
+            is CryptoSessionException.HandshakeMismatch,
+            is CryptoSessionException.MissingInitiatorEphemeral,
+                -> true
+
+            is CryptoSessionException.Replay,
+            is CryptoSessionException.SupersededDhChain,
+            is CryptoSessionException.OversizedFrame,
+                -> false
+        }
+
+    /**
+     * The peer sent [frame] on a session we cannot open, and nothing on that session would ever repair it: gives up
+     * ours, so that our next message starts a new one, which the peer takes over
+     * (docs/modules/e2ee.md "Recovering a broken session").
+     *
+     * A frame of an earlier session than our current one is most likely from before the peer learned of ours: only
+     * once ours is older than any frame can be does it show that the peer never did.
+     */
+    private suspend fun giveUpSession(remoteDeviceId: PeerId, frame: SessionWireFrame, error: CryptoSessionException) {
+        val now = clock.now()
+        val sessions = sessionStore.loadSessions(remoteDeviceId)
+        val current = sessions.firstOrNull { it.canonical && it.meta.status == SessionStatus.ACTIVE }
+        if (current != null) {
+            val config = sessionConfig.value
+            val minAge = if (frame.sessionGeneration < current.meta.sessionGeneration) {
+                config.supersededSessionRetention
+            } else {
+                config.sessionRestartCooldown
+            }
+            if (now - current.meta.createdAt < minAge) return
+        }
+        for (record in sessions) {
+            if (record.meta.status != SessionStatus.ACTIVE) continue
+            sessionStore.markSuperseded(remoteDeviceId, record.meta.role, record.meta.sessionGeneration, now)
+        }
+        // The next session must rank above the one the peer is on. The frame is not authenticated, so it can raise the
+        // number only a little: a garbled one must not use up the counter.
+        val known = sessions.maxOfOrNull { it.meta.sessionGeneration } ?: 0
+        if (frame.sessionGeneration > known) {
+            sessionStore.raiseGenerationMark(remoteDeviceId, minOf(frame.sessionGeneration, known + MAX_GENERATION_RAISE))
+        }
+        AppLog.warn(
+            component = LogComponent.CRYPTO,
+            event = LogEvent.SESSION_FAILED,
+            message = "Can't open the peer's session; starting a new one",
+            fields = mapOf(
+                "peer" to remoteDeviceId,
+                "generation" to frame.sessionGeneration,
+                "ourGeneration" to current?.meta?.sessionGeneration,
+                "ourRole" to current?.meta?.role,
+                "reason" to error.message,
+            ),
+        )
+        sessionRestartFlow.tryEmit(remoteDeviceId)
     }
 
     /**
@@ -160,9 +246,8 @@ internal class DefaultCryptoSessionManager(
 
     /**
      * Opens the peer's new session from its handshake. The new responder session becomes canonical
-     * unless this is a simultaneous start (our own initiator session is still unreplied) that the
-     * device-id tie-break gives to our initiator. An established initiator session of ours is one
-     * the peer abandoned by starting its own, so it is superseded.
+     * unless it lost to our own initiator session ([SimultaneousInitPolicy.inboundResponderSessionIsCanonical]);
+     * then it is only kept to open what the peer sent on it.
      */
     private suspend fun decryptFromInboundHandshake(
         remoteDeviceId: PeerId,
@@ -175,8 +260,14 @@ internal class DefaultCryptoSessionManager(
         SimultaneousInitPolicy.supersedeAbandonedResponderSessions(sessionStore, clock, remoteDeviceId, frame)
 
         val simultaneous = SimultaneousInitPolicy.isSimultaneousInit(canonicalRecord)
-        val responderIsCanonical = !simultaneous ||
-                SimultaneousInitPolicy.inboundResponderSessionIsCanonical(localIdentity.getLocalDeviceId(), remoteDeviceId)
+        val responderIsCanonical = SimultaneousInitPolicy.inboundResponderSessionIsCanonical(
+            canonicalRecord = canonicalRecord,
+            inboundGeneration = frame.sessionGeneration,
+            localDeviceId = localIdentity.getLocalDeviceId(),
+            peerDeviceId = remoteDeviceId,
+            now = clock.now(),
+            lateFrameWindow = sessionConfig.value.supersededSessionRetention,
+        )
         val ourInitiator = canonicalRecord?.takeIf { it.meta.role == SessionRole.INITIATOR }
         if (ourInitiator != null && responderIsCanonical) {
             sessionStore.setCanonical(remoteDeviceId, SessionRole.INITIATOR, ourInitiator.meta.sessionGeneration, canonical = false)
@@ -209,39 +300,35 @@ internal class DefaultCryptoSessionManager(
         records.find { it.ratchetState.remoteDhPublicKey.contentEquals(frame.ratchet.dhPublicKey) }
             ?.let { return decryptAndPersist(remoteDeviceId, frame, it) }
 
+        val mismatches = mutableListOf<Pair<CryptoSessionRecord, CryptoSessionException>>()
         for (record in records.sortedBy { it.meta.status }) {
             val loaded = LoadedSession(
                 session = DoubleRatchetSession.fromState(crypto, record.ratchetState),
                 meta = record.meta,
             )
-            val inner = tryDecryptRatchet(loaded.session, frame.ratchet) ?: continue
+            val inner = try {
+                decryptRatchet(loaded.session, frame.ratchet)
+            } catch (error: CryptoSessionException) {
+                if (!isCandidateMismatch(error)) throw error
+                mismatches += record to error
+                continue
+            }
             persist(remoteDeviceId, loaded.session, loaded.meta, canonical = record.canonical)
             return inner
         }
-        if (records.isEmpty()) throw CryptoSessionException.NoSession(remoteDeviceId)
+        if (records.isEmpty()) throw CryptoSessionException.NoSession(remoteDeviceId, frame.sessionGeneration)
+        // A session that knows the frame's chain as an old one is the frame's own: only its key is gone.
+        mismatches.firstOrNull { it.second is CryptoSessionException.SupersededDhChain }?.let { throw it.second }
         throw CryptoSessionException.SessionCannotOpen(
-            remoteDeviceId,
-            frame.sessionGeneration,
-            frame.ratchet.messageNumber,
+            peerDeviceId = remoteDeviceId,
+            sessionGeneration = frame.sessionGeneration,
+            messageNumber = frame.ratchet.messageNumber,
+            reasons = mismatches.map { (record, error) -> "${record.meta.role} ${record.meta.status}: ${error.message}" },
+            cause = mismatches.first().second,
         )
     }
 
-    private suspend fun tryDecryptRatchet(
-        session: DoubleRatchetSession,
-        ratchet: RatchetCiphertext,
-    ): RatchetInnerPlaintext? {
-        val plaintext = try {
-            session.decrypt(ratchet)
-        } catch (error: Throwable) {
-            if (!isCandidateMismatch(error)) {
-                throw error
-            }
-            return null
-        }
-        return codec.decodeRatchetInnerPlaintext(plaintext)
-    }
-
-    private fun isCandidateMismatch(error: Throwable): Boolean =
+    private fun isCandidateMismatch(error: CryptoSessionException): Boolean =
         when (error) {
             is CryptoSessionException.Replay,
             is CryptoSessionException.SupersededDhChain,
@@ -301,5 +388,10 @@ internal class DefaultCryptoSessionManager(
             ),
             consumedOneTimePreKey,
         )
+    }
+
+    private companion object {
+        /** The most a frame we cannot open raises our next session's generation by. */
+        const val MAX_GENERATION_RAISE = 1_000
     }
 }

@@ -67,10 +67,10 @@ Evidence:
 At most one canonical row per peer, enforced by a partial unique index in `Crypto.sq`. A `sessionGeneration` counter
 (per peer and role; on wire via `SessionWireFrame` + `X3dhWireInfo`) distinguishes successive cryptographic sessions
 with the same peer; each generation is a separate `crypto_sessions` row — a new bootstrap bumps the generation instead
-of overwriting superseded rows. A handshake's generation counts the peer's initiator sessions, so it is compared only
-with our latest RESPONDER generation for that peer. Our own initiator generations come from a per-peer high-water mark
-in `crypto_session_generations`, so pruning old rows never hands out a number the peer may still hold a responder row
-for. Superseded rows are retained for `supersededSessionRetention` from supersede time (and stay decryptable until
+of overwriting superseded rows. A handshake opens a new session when it is above our latest RESPONDER generation for
+that peer. A new initiator session is numbered above every generation we know of for the pair, the peer's included, and
+above the per-peer high-water mark in `crypto_session_generations`, so generations rank both sides' sessions and pruning
+never hands a number out again. Superseded rows are retained for `supersededSessionRetention` from supersede time (and stay decryptable until
 pruned); idle canonical rows are superseded after `canonicalIdleSupersede`. When the peer starts a new session, our
 older RESPONDER rows are superseded.
 
@@ -80,10 +80,8 @@ Evidence:
 - e2ee.md: "**Canonical invariant** — at most one canonical row per peer; partial unique index in `Crypto.sq`."
 - e2ee.md: "**`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; a new
   bootstrap bumps the generation instead of overwriting superseded rows."
-- e2ee.md (Session generation): "A handshake's generation counts the **peer's** initiator sessions, so it is compared
-  only with our latest RESPONDER generation for that peer" and "Our initiator generations come from a per-peer
-  high-water mark (`crypto_session_generations`), so pruning old rows never hands out a number the peer may still hold
-  a responder row for."
+- e2ee.md (Session generation): "A new initiator session's generation is above **every** generation its device knows of
+  for the pair".
 - e2ee.md: "**Retention** — superseded rows are kept for `supersededSessionRetention` from supersede time …, then
   deleted; idle canonical rows are superseded after `canonicalIdleSupersede`."
 
@@ -159,12 +157,13 @@ Evidence:
 - e2ee.md (failure table): an unreplied 4-DH session naming key X when an offer for a different key Y arrives is
   superseded and a new generation bootstraps with Y.
 
-### Simultaneous initiation resolved by device-id tie-break
+### Simultaneous initiation: the higher generation wins, then the device-id tie-break
 
-When both peers send a first message before either receives the other's, a lexicographic device-id tie-break decides
-roles: the lower ID becomes the canonical responder, the higher ID keeps the canonical initiator; rogue duplicate rows
-are marked SUPERSEDED. The tie-break decides only a true simultaneous start (our own initiator session still unreplied);
-an established initiator session of ours is one the peer abandoned and is superseded.
+When both peers send a first message before either receives the other's, the session of the higher generation wins at
+both ends; of equal ones a lexicographic device-id tie-break decides: the lower ID becomes the canonical responder, the
+higher ID keeps the canonical initiator; rogue duplicate rows are marked SUPERSEDED. An initiator session of ours the
+peer has replied on yields only to a higher generation (the peer gave ours up); a lower or equal one is a late first
+message, which is opened and does not replace the working session.
 
 Sources: docs (e2ee.md — P0.1, Fixed) · confidence 89.
 Evidence:
@@ -172,6 +171,22 @@ Evidence:
 - e2ee.md: "Lexicographic device-id tie-break — lower ID becomes canonical **responder**; higher ID keeps canonical
   **initiator**. Rogue duplicate rows marked `SUPERSEDED` when `supersedeRogueSessionsAfterSimultaneousInit` is
   enabled."
+
+### A pair of devices never stays broken: whoever can't open a frame starts a new session
+
+No failure to open a peer's frame may be a dead end. The receiver gives up its own session, starts one ranked above the
+failed frame's, and sends the peer a `SessionRestartPayload` so that it learns of it; content already sealed on the old
+session comes back over the pull path. A new `CryptoSessionException` must decide in `sessionsDisagree` whether the
+peer's later frames fail too. Limits: a frame of an earlier generation counts only once our session is older than
+`supersededSessionRetention`, any other once it is older than `sessionRestartCooldown`. The frame is unauthenticated, so
+it may raise the generation counter only by a bounded step. Verdicts are unchanged: the packet itself still gets its
+silent DEFER or its NACK.
+
+What is sent once and never retried (a WebRTC signal) is sealed only when it can leave: the peer's ratchet steps over at
+most `MAX_SKIP_PER_CHAIN_STEP` messages that never arrived.
+
+Sources: owner decision (2026-12-27) · docs (e2ee.md — Recovering a broken session) · tests
+(`CryptoSessionRecoveryTest`).
 
 ### Transactional ratchet decrypt (no state mutation on failure)
 

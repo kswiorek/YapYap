@@ -11,6 +11,10 @@ import kotlin.time.Duration
 internal class EnvelopeDispatcher(
     private val ctx: RoutingContext,
 ) {
+    /** Waits until an envelope to [target] can leave over Tor, dialing when needed. Throws what [dispatch] would. */
+    suspend fun connectTor(target: PeerId) =
+        ctx.torTransport.connect(ctx.torPeers.resolve(target) ?: throw NoKnownEndpointException(target))
+
     suspend fun dispatch(
         envelope: BinaryEnvelope,
         transport: RouterTransport,

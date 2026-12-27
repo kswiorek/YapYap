@@ -63,6 +63,12 @@ internal interface TorTransport : SessionTransport<TorEndpoint> {
     )
 
     /**
+     * Returns once [target] has a session, dialing as [send] does when it has none, so that what is sealed for one
+     * delivery only is sealed when it can leave. Throws the dial's failure.
+     */
+    suspend fun connect(target: TorEndpoint, budget: Duration? = null)
+
+    /**
      * Makes the inbound stream [link] the session to [endpoint], once the caller has
      * authenticated its sender as [endpoint]'s owner. False when the stream is gone or was
      * opened claiming a different endpoint.

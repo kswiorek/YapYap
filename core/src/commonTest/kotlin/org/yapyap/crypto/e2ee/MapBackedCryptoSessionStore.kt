@@ -101,11 +101,15 @@ internal class MapBackedCryptoSessionStore(
 
     override suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int {
         val stored = records.values
-            .filter { it.peerDeviceId == peerDeviceId && it.meta.role == SessionRole.INITIATOR }
+            .filter { it.peerDeviceId == peerDeviceId }
             .maxOfOrNull { it.meta.sessionGeneration } ?: 0
         val next = maxOf(initiatorGenerationMarks[peerDeviceId.id] ?: 0, stored) + 1
         initiatorGenerationMarks[peerDeviceId.id] = next
         return next
+    }
+
+    override suspend fun raiseGenerationMark(peerDeviceId: PeerId, generation: Int) {
+        initiatorGenerationMarks[peerDeviceId.id] = maxOf(initiatorGenerationMarks[peerDeviceId.id] ?: 0, generation)
     }
 
     override suspend fun markSuperseded(

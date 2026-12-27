@@ -1,5 +1,7 @@
 package org.yapyap.protection
 
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.Flow
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
@@ -309,6 +311,8 @@ internal class PassthroughFileProtection : FileProtection {
 
 /** No crypto — the payload rides in the clear, for routing-adjacent contract tests only. */
 internal class PassthroughMessageProtection : MessageProtection {
+    override val sessionRestarts: Flow<PeerId> = emptyFlow()
+
     override suspend fun seal(
         payload: org.yapyap.protocol.envelopes.MessagePayload,
         finalTarget: PeerId,

@@ -1,5 +1,7 @@
 package org.yapyap.routing.file
 
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -227,6 +229,8 @@ internal class IdentityFileProtection : FileProtection {
 
 /** Message protection with no sessions: the payload rides in the clear. */
 internal class IdentityMessageProtection : MessageProtection {
+    override val sessionRestarts: Flow<PeerId> = emptyFlow()
+
     override suspend fun seal(payload: MessagePayload, finalTarget: PeerId): ByteArray =
         payload.encode()
 

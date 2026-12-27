@@ -149,13 +149,21 @@ internal class DefaultCryptoSessionStore(
             database.transactionWithResult {
                 val remembered = queries.selectLastInitiatorGeneration(peerDeviceId).executeAsOneOrNull() ?: 0L
                 val stored = loadSessionsLocked(peerDeviceId)
-                    .filter { it.meta.role == SessionRole.INITIATOR }
                     .maxOfOrNull { it.meta.sessionGeneration.toLong() } ?: 0L
                 val next = maxOf(remembered, stored) + 1
                 queries.upsertLastInitiatorGeneration(peerDeviceId, next)
                 next.toInt()
             }
         }
+
+    override suspend fun raiseGenerationMark(peerDeviceId: PeerId, generation: Int) {
+        withContext(dbDispatcher) {
+            database.transaction {
+                val remembered = queries.selectLastInitiatorGeneration(peerDeviceId).executeAsOneOrNull() ?: 0L
+                if (generation > remembered) queries.upsertLastInitiatorGeneration(peerDeviceId, generation.toLong())
+            }
+        }
+    }
 
     override suspend fun markSuperseded(
         peerDeviceId: PeerId,

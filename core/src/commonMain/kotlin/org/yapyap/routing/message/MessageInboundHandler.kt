@@ -11,6 +11,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.ReadStatePayload
+import org.yapyap.protocol.envelopes.SessionRestartPayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.inbound.InboundEnvelopeHandler
@@ -87,6 +88,9 @@ internal class MessageInboundHandler(
                 // A type this version does not know: acknowledged and dropped (R19).
                 is SpaceOfferPayload.Unknown -> InboundHandleResult.Success()
             }
+
+            // Opening it was all it was for.
+            is SessionRestartPayload -> InboundHandleResult.Success(userTraffic = false)
 
             is ReadStatePayload -> inbound.onReadState(content, header.origin)
 

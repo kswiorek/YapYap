@@ -35,6 +35,7 @@ internal sealed interface MessagePayload {
                 MessagePayloadFamily.SYNC -> SyncPayload.decode(bytes)
                 MessagePayloadFamily.SPACE_OFFER -> SpaceOfferPayload.decode(bytes)
                 MessagePayloadFamily.READ_STATE -> ReadStatePayload.decode(bytes)
+                MessagePayloadFamily.SESSION_RESTART -> SessionRestartPayload.decode(bytes)
             }
         }
     }

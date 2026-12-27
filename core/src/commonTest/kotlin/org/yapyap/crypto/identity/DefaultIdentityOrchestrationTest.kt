@@ -88,6 +88,18 @@ class DefaultIdentityOrchestrationTest {
     }
 
     @Test
+    fun findLocalSignedPreKey_privateHalfGoneFromTheKeyring_isNull() = runTest {
+        val (_, store, triple) = stack()
+        val (resolver, provisioning) = triple
+        provisioning.createNewAccountIdentity(displayName = "Local User")
+        val preKeyId = provisioning.createNewDeviceIdentity().signedPreKey!!.id
+
+        store.deleteKey(KeySlot.SignedPreKeyPrivate(preKeyId))
+
+        assertNull(resolver.findLocalSignedPreKey(preKeyId))
+    }
+
+    @Test
     fun resolver_throwsWhenDeviceDbRowMissing() = runTest {
         val (repo, _, triple) = stack()
         val (resolver, provisioning) = triple

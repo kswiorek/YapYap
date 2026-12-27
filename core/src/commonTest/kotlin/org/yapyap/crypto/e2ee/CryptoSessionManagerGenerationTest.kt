@@ -30,7 +30,7 @@ class CryptoSessionManagerGenerationTest {
     }
 
     @Test
-    fun simultaneousInit_peerHandshakeGenerationBelowOurInitiatorGeneration_bothBootstrapAndConverge() = runTest {
+    fun simultaneousInit_generationsDiffer_bothKeepTheHigherOnes() = runTest {
         val (alice, bob) = aliceAndBob()
         repeat(2) { generation ->
             alice.send(bob)
@@ -44,11 +44,8 @@ class CryptoSessionManagerGenerationTest {
         assertContentEquals("from alice".encodeToByteArray(), bob.receive(alice, fromAlice))
         assertContentEquals("from bob".encodeToByteArray(), alice.receive(bob, fromBob))
 
-        val aliceIsLower = alice.id.id < bob.id.id
-        val lower = if (aliceIsLower) alice else bob
-        val higher = if (aliceIsLower) bob else alice
-        assertEquals(SessionRole.RESPONDER, lower.store.loadActiveCanonical(higher.id)!!.meta.role)
-        assertEquals(SessionRole.INITIATOR, higher.store.loadActiveCanonical(lower.id)!!.meta.role)
+        assertEquals(SessionRole.INITIATOR, alice.store.loadActiveCanonical(bob.id)!!.meta.role)
+        assertEquals(SessionRole.RESPONDER, bob.store.loadActiveCanonical(alice.id)!!.meta.role)
         assertConversationFlows(alice, bob)
         assertConversationFlows(bob, alice)
     }

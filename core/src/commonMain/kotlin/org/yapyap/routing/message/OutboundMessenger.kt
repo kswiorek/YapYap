@@ -16,6 +16,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.ReadStatePayload
+import org.yapyap.protocol.envelopes.SessionRestartPayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
@@ -63,6 +64,15 @@ internal class OutboundMessenger(
         val (targets, others) = ownDevices().partition { !linkedOnly || ctx.peerLinks.linksOf(it).isNotEmpty() }
         targets.forEach { sendToPeer(it, state, tag = null, supplementRelays = true, wake = false) }
         return others.isEmpty()
+    }
+
+    /**
+     * Brings [peer] our new crypto session with it. Relays hold it too: the peer can't send us anything we open until
+     * it has arrived.
+     */
+    suspend fun sendSessionRestart(peer: PeerId) {
+        if (!ctx.devices.isKnownNonBanned(peer)) return
+        sendToPeer(peer, SessionRestartPayload(), tag = null, supplementRelays = true, wake = false)
     }
 
     private suspend fun pushToAccount(
