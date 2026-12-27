@@ -391,6 +391,11 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   call, its own route wins over what the app asks `AudioManager` for, so the choice goes to the call too
   (`CallAudioRouter`, which the app's `AndroidTelecom` implements); `AudioManager` alone routes what is no call (the
   mic test).
+- **Device choice on Linux:** libwebrtc's audio module there cannot tell webrtc-java which device is which, so it opens
+  the system's defaults whatever it is given. `PulseCallRouting` moves its streams to the chosen devices through the
+  sound server instead, each once the server has connected it (which puts it where our last one was) and all of them
+  when the choice changes, so the call, the mic test and the dialing tone follow. On the system's default they follow
+  it as it changes.
 - **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
   so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
   `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,

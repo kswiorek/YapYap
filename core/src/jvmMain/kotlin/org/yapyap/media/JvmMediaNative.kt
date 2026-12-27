@@ -50,7 +50,7 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * Wayland portal. Closing this closes the engine, then disposes the factory and the audio module, then stops the loop.
  */
 internal class JvmMediaNative(
-    private val audioModule: AudioDeviceModuleBase,
+    internal val audioModule: AudioDeviceModuleBase,
     private val config: MediaConfig,
 ) : MediaNative {
     // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9).
@@ -67,6 +67,9 @@ internal class JvmMediaNative(
 
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
+
+    // Puts calls on the chosen devices where the audio module cannot; null where it can, and without sound devices.
+    private val routing = if (audioModule is HeadlessAudioDeviceModule) null else PulseCallRouting.forThisPlatform()
 
     // The microphone chosen for calls, null for the system's default. Written on the media queue, like [openMics].
     private var chosenMicrophone: MediaDeviceId? = null
@@ -306,6 +309,7 @@ internal class JvmMediaNative(
         audioModule.stopRecording()
         try {
             audioModule.setRecordingDevice(microphone)
+            routing?.recordFrom(microphone.descriptor)
             recordingFrom = microphone
         } finally {
             if (active) {
@@ -366,6 +370,7 @@ internal class JvmMediaNative(
         if (active) audioModule.stopPlayout()
         try {
             audioModule.setPlayoutDevice(chosen)
+            routing?.playOn(chosen.descriptor)
         } finally {
             if (active) {
                 audioModule.initPlayout()
@@ -410,6 +415,7 @@ internal class JvmMediaNative(
         engine.close()
         factory.dispose()
         audioModule.dispose()
+        routing?.close()
         glibLoop.close()
     }
 
