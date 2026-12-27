@@ -37,6 +37,7 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 class CallNotifier(
     private val scope: CoroutineScope,
     private val ringing: StateFlow<Set<RoomId>>,
+    private val answered: StateFlow<RoomId?>,
     private val live: StateFlow<Map<RoomId, RoomCall>>,
     private val current: StateFlow<CurrentCall?>,
     private val accounts: StateFlow<List<AccountView>>,
@@ -56,6 +57,7 @@ class CallNotifier(
     ) : this(
         scope = scope,
         ringing = runtime.calls.ringing,
+        answered = session.callToAnswer,
         live = runtime.calls.calls,
         current = runtime.calls.current,
         accounts = runtime.identity.accounts,
@@ -69,8 +71,8 @@ class CallNotifier(
     )
 
     /** The room whose call rings on this device ([roomRingingHere]). */
-    private val ringingHere: Flow<RoomId?> = combine(ringing, ringsHere, rooms, accounts) { ringing, here, items, accounts ->
-        roomRingingHere(ringing, items, here, accounts.firstOrNull { it.isLocal })
+    private val ringingHere: Flow<RoomId?> = combine(ringing, answered, ringsHere, rooms, accounts) { ringing, answered, here, items, accounts ->
+        roomRingingHere(ringing, answered, items, here, accounts.firstOrNull { it.isLocal })
     }.distinctUntilChanged()
 
     fun start() {

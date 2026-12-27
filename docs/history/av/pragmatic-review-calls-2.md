@@ -211,7 +211,7 @@ notification and in the app, and answering a second call during a first.
 | Finding | Outcome |
 |---------|---------|
 | H1 | Fixed: a room does not ring during its own call, and `play(null)` ends every sound on Android. |
-| H2 | Fixed in the core with `joining`, with two tests that fail without it. |
+| H2 | Fixed in the core with `joining`, with two tests that fail without it. On the emulator the app still started its ringtone for a moment after Answer in the notification, before the join reached the core, so an answered call is silent from the tap on (`callToAnswer`), also while a permission dialog is open. |
 | M1 | Fixed: `roomRingingHere`. |
 | M2 | Fixed: the call switches first, the tone's player is let go when it cannot start, and the speaker is kept by id. |
 | L1 | Fixed: `RoomCallBar`, `CallShown.onOtherDevice` and `unheard`. |

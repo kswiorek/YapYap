@@ -74,11 +74,12 @@ fun ringableRooms(ringing: Collection<RoomId>, items: List<RoomListItem>): List<
 
 /**
  * The one room of [ringing] whose call rings on this device, null for none; the others ring once it is answered or
- * declined, like in Discord. Calls ring here while [ringsHere], and never for a read-only device, which cannot answer.
+ * declined, like in Discord. [answered] is the call the user is joining, silent already. Calls ring here while [ringsHere], and never for a read-only device, which cannot answer.
  */
 fun roomRingingHere(
     ringing: Collection<RoomId>,
+    answered: RoomId?,
     items: List<RoomListItem>,
     ringsHere: Boolean,
     local: AccountView?,
-): RoomId? = if (ringsHere && !isReadOnly(local)) ringableRooms(ringing, items).firstOrNull() else null
+): RoomId? = if (ringsHere && !isReadOnly(local)) ringableRooms(ringing.filter { it != answered }, items).firstOrNull() else null
