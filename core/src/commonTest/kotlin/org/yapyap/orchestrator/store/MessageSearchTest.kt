@@ -2,24 +2,12 @@ package org.yapyap.orchestrator.store
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.dag.VerificationState
-import org.yapyap.orchestrator.identity.DefaultIdentityStore
-import org.yapyap.persistence.DatabaseConnection
-import org.yapyap.persistence.FixtureAccountId
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.persistence.FixtureDevicePeerId
-import org.yapyap.persistence.YapYapDatabase
-import org.yapyap.persistence.openMemoryDatabase
-import org.yapyap.persistence.seedAccess
-import org.yapyap.persistence.seedLocalAccountAndDevice
-import org.yapyap.persistence.seedRemovalBoundaries
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageAttachment
@@ -36,37 +24,19 @@ import kotlin.uuid.Uuid
  * input is matched, the render policy, and that projection rewrites keep the index in step.
  */
 class MessageSearchTest {
-    private var connection: DatabaseConnection? = null
+    private val world = ChatWorld()
+    private val messages = world.messages
+    private val room = world.room
+    private val otherRoom = world.addRoom()
+    private val removedAccount = AccountId("removed-account")
 
     @AfterTest
-    fun closeDb() {
-        connection?.driver?.close()
-        connection = null
-    }
-
-    private val room = RoomId(Uuid.random())
-    private val otherRoom = RoomId(Uuid.random())
-    private val removedAccount = AccountId("removed-account")
-    private var tick = 1L
-
-    private lateinit var db: YapYapDatabase
-    private lateinit var messages: DefaultMessageRepository
-    private lateinit var rooms: DefaultRoomRepository
+    fun closeDb() = world.close()
 
     private suspend fun open() {
-        connection = openMemoryDatabase()
-        db = connection!!.database
-        messages = DefaultMessageRepository(db)
-        rooms = DefaultRoomRepository(db)
-        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
-        DefaultIdentityStore(db, DeviceType.DESKTOP).upsertChainAccount(
-            removedAccount, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, "removed",
-        )
-        for (id in listOf(room, otherRoom)) {
-            rooms.ensureRoomExists(id, RoomType.TEXT_CHANNEL, "room")
-            rooms.upsertMember(id, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-            seedAccess(db, id, FixtureAccountId)
-        }
+        world.join()
+        world.join(room = otherRoom)
+        world.account(removedAccount)
     }
 
     private fun attachment(name: String) = MessageAttachment(
@@ -79,33 +49,22 @@ class MessageSearchTest {
     private fun text(
         body: String,
         inRoom: RoomId = room,
-        sender: AccountId = FixtureAccountId,
+        sender: AccountId = world.me,
         attachments: List<MessageAttachment> = emptyList(),
         threadRoot: MessageId? = null,
         threadName: String? = null,
         parents: List<MessageId> = emptyList(),
-        at: Long = tick++,
-    ) = DagPayload.Text(
-        messageId = MessageId(Uuid.random()),
-        roomId = inRoom,
-        senderAccountId = sender,
-        authorDeviceId = FixtureDevicePeerId,
-        prevIds = parents,
-        createdAt = epochSeconds(at),
-        text = body,
-        attachments = attachments,
-        threadRoot = threadRoot,
-        threadName = threadName,
-        authorSignature = byteArrayOf(1, 2, 3),
-    )
-
-    private suspend fun store(
-        node: DagPayload,
-        verdict: VerificationState = VerificationState.VERIFIED,
-    ): DagPayload {
-        messages.insert(node, isOrphaned = false, ancestryComplete = true, verificationState = verdict)
-        return node
+        at: Long? = null,
+    ): DagPayload.Text {
+        val node = world.text(
+            sender, parents, inRoom,
+            body = body, attachments = attachments, threadRoot = threadRoot, threadName = threadName,
+        )
+        return if (at == null) node else node.copy(createdAt = epochSeconds(at))
     }
+
+    private suspend fun <T : DagPayload> store(node: T, verdict: VerificationState = VerificationState.VERIFIED): T =
+        world.store(node, verdict)
 
     private suspend fun search(
         query: String,
@@ -115,15 +74,7 @@ class MessageSearchTest {
     ): List<MessageId> =
         messages.searchRenderable(query, inRoom, after, limit).map { it.payload.messageId }
 
-    private fun ftsRowCount(): Long =
-        db.messageQueries.let {
-            connection!!.driver.executeQuery(
-                null, "SELECT COUNT(*) FROM message_fts", { cursor ->
-                    cursor.next()
-                    app.cash.sqldelight.db.QueryResult.Value(cursor.getLong(0))
-                }, 0,
-            ).value!!
-        }
+    private fun ftsRowCount(): Long = world.number("SELECT COUNT(*) FROM message_fts")
 
     @Test
     fun search_findsByWord_prefixAndCase() = runTest {
@@ -176,7 +127,7 @@ class MessageSearchTest {
             DagPayload.RoomEvent(
                 messageId = MessageId(Uuid.random()),
                 roomId = room,
-                senderAccountId = FixtureAccountId,
+                senderAccountId = world.me,
                 authorDeviceId = FixtureDevicePeerId,
                 prevIds = emptyList(),
                 createdAt = epochSeconds(1L),
@@ -213,10 +164,8 @@ class MessageSearchTest {
     @Test
     fun search_roomOfUnsupportedType_isNeverReturned() = runTest {
         open()
-        val future = RoomId(Uuid.random())
-        rooms.ensureRoomExists(future, RoomType.UNSUPPORTED, "future")
-        rooms.upsertMember(future, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-        seedAccess(db, future, FixtureAccountId)
+        val future = world.addRoom(RoomType.UNSUPPORTED)
+        world.join(room = future)
         store(text("future needle", inRoom = future))
         val ok = store(text("honest needle"))
 
@@ -236,8 +185,7 @@ class MessageSearchTest {
         open()
         val era = store(text("era needle", sender = removedAccount))
         val removal = store(text("removal", sender = removedAccount, parents = listOf(era.messageId)))
-        rooms.upsertMember(room, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
-        seedRemovalBoundaries(db, room, removedAccount, removal.messageId)
+        world.remove(removedAccount, removal.messageId)
         store(text("post needle", sender = removedAccount, parents = listOf(removal.messageId)))
         store(text("backdated needle", sender = removedAccount, parents = listOf(era.messageId)))
 
@@ -250,10 +198,8 @@ class MessageSearchTest {
         open()
         val era = store(text("era needle", sender = removedAccount))
         val removal = store(text("removal", sender = removedAccount, parents = listOf(era.messageId)))
-        rooms.upsertMember(room, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
-        seedRemovalBoundaries(db, room, removedAccount, removal.messageId)
-        rooms.upsertMember(otherRoom, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-        seedAccess(db, otherRoom, removedAccount)
+        world.remove(removedAccount, removal.messageId)
+        world.join(removedAccount, otherRoom)
         val elsewhere = store(text("active needle", inRoom = otherRoom, sender = removedAccount))
         // A post-removal message in `room` stays hidden even though the account is ACTIVE in `otherRoom`.
         store(text("post needle", sender = removedAccount, parents = listOf(removal.messageId)))
@@ -275,10 +221,8 @@ class MessageSearchTest {
     @Test
     fun search_provisionalUnknownRoom_isLeftOut() = runTest {
         open()
-        val provisional = RoomId(Uuid.random())
-        rooms.ensureRoomExists(provisional, RoomType.UNKNOWN, "unfolded")
-        rooms.upsertMember(provisional, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-        seedAccess(db, provisional, FixtureAccountId)
+        val provisional = world.addRoom(RoomType.UNKNOWN)
+        world.join(room = provisional)
         store(text("needle", inRoom = provisional))
 
         assertEquals(emptyList(), search("needle"))
@@ -336,7 +280,7 @@ class MessageSearchTest {
     @Test
     fun rewriteProjections_replacesTheSearchRow_withoutDuplicates() = runTest {
         open()
-        val node = store(text("alpha beta")) as DagPayload.Text
+        val node = store(text("alpha beta"))
 
         messages.rewriteProjections(listOf(node, node))
         messages.rewriteProjections(listOf(node))
@@ -348,9 +292,9 @@ class MessageSearchTest {
     @Test
     fun reprojection_indexesAStaleRow() = runTest {
         open()
-        val node = store(text("zażółć gęślą")) as DagPayload.Text
-        connection!!.driver.execute(null, "DELETE FROM message_fts", 0)
-        connection!!.driver.execute(null, "UPDATE messages SET projection_version = 1", 0)
+        val node = store(text("zażółć gęślą"))
+        world.execute("DELETE FROM message_fts")
+        world.execute("UPDATE messages SET projection_version = 1")
         assertEquals(emptyList(), search("zazolc"))
 
         MessageReprojector(messages).run()

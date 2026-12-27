@@ -7,30 +7,30 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ReadPosition
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
-import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.testfixtures.FakeDagEngine
-import org.yapyap.testfixtures.FakeIdentityResolver
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.InMemoryReadTipStore
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.NoopGlobalEventProjector
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.RecordingReadStateCarrier
 import org.yapyap.testfixtures.RecordingSyncCoordinator
 import org.yapyap.testfixtures.SyncRequest
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.readTracker
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -40,27 +40,27 @@ import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReadTrackerTest {
-    private val me = AccountId("me")
+    private val world = ChatWorld()
+    private val me = world.me
     private val alice = AccountId("alice")
-    private val room = RoomId(Uuid.random())
-    private val messages = FakeMessageRepository()
-    private val rooms = FakeRoomRepository(mapOf(room to listOf(me, alice)))
+    private val room = world.room
+    private val messages = world.messages
+    private val rooms = world.rooms
     private val pipeline = FakeInboundMessagePipeline()
-    private val pendingSyncs = FakePendingSyncRepository()
+    private val pendingSyncs = world.pendingSyncs
     private val syncs = RecordingSyncCoordinator()
     private val carrier = RecordingReadStateCarrier()
     private val config = OrchestratorConfig(unreadMaxWalk = 100, unreadRecountDelay = Duration.ZERO)
-    private val store = InMemoryReadTipStore()
+    private val store = world.readTips
     private val positions = ReadPositions(store)
     private var joinedAt: MessageId? = null
     private var deviceAddedAt: Instant? = epochSeconds(0)
 
-    init {
-        messages.roomRepository = rooms
-    }
+    @AfterTest
+    fun closeDb() = world.close()
 
     private val tracker = readTracker(
-        messages, rooms, FakeIdentityResolver(me, PeerId("my-device")), positions, pipeline, FakeDagEngine(),
+        messages, rooms, identity("my-device"), positions, pipeline, FakeDagEngine(),
         roomEvents = object : NoopRoomEventProjector() {
             override suspend fun admissionOf(roomId: RoomId, account: AccountId): MessageId? = joinedAt
         },
@@ -73,32 +73,31 @@ class ReadTrackerTest {
         config = config,
     )
 
+    private fun identity(device: String) = FakeIdentities(localDeviceId = PeerId(device), localAccountId = me)
+
+    /** The room of this account and alice. */
+    private suspend fun joinRoom() {
+        world.join()
+        world.join(alice)
+    }
+
     private fun message(
         at: Long,
         parents: List<MessageId> = emptyList(),
         from: AccountId = alice,
         threadRoot: MessageId? = null,
-    ) = DagPayload.Text(
-        messageId = MessageId(Uuid.random()),
-        roomId = room,
-        senderAccountId = from,
-        prevIds = parents,
-        createdAt = epochSeconds(at),
-        text = "at $at",
-        threadRoot = threadRoot,
-        authorDeviceId = PeerId("author"),
-        authorSignature = byteArrayOf(1),
-    )
+    ) = world.text(from, parents, at = at, body = "at $at", threadRoot = threadRoot)
 
     /** Stores [payload] the way ingest would, telling the pipeline's followers. */
     private suspend fun TestScope.hold(payload: DagPayload.Text, complete: Boolean = true): MessageId {
-        messages.insert(payload, isOrphaned = !complete, ancestryComplete = complete, VerificationState.VERIFIED)
+        world.store(payload, orphaned = !complete)
         pipeline.emit(IngestResult.Inserted(payload))
         runCurrent()
         return payload.messageId
     }
 
-    private fun TestScope.start() {
+    private suspend fun TestScope.start() {
+        joinRoom()
         tracker.start(backgroundScope)
         runCurrent()
     }
@@ -239,11 +238,13 @@ class ReadTrackerTest {
         tracker.markRead(room)
         val first = hold(message(200, listOf(root), threadRoot = root))
         val before = tracker.unread.value?.get(room)
-        positions.receive(state(first.value))
+        receive(first)
+        assertEquals(0, unreadCount())
         val second = hold(message(300, listOf(first), threadRoot = root))
         val after = tracker.unread.value?.get(room)
         assertEquals(before?.count, after?.count)
         assertEquals(second, after?.last)
+        assertNotEquals(before, after)
     }
 
     @Test
@@ -413,10 +414,10 @@ class ReadTrackerTest {
     @Test
     fun markRead_onOneDevice_clearsTheOther() = runTest {
         // Another device of the account: its own store over the same messages.
-        val otherStore = InMemoryReadTipStore()
+        val otherStores = TestStores()
         val otherCarrier = RecordingReadStateCarrier()
         val other = readTracker(
-            messages, rooms, FakeIdentityResolver(me, PeerId("my-laptop")), ReadPositions(otherStore),
+            messages, rooms, identity("my-laptop"), ReadPositions(otherStores.readTips),
             FakeInboundMessagePipeline(), FakeDagEngine(),
             globalEvents = object : NoopGlobalEventProjector() {
                 override suspend fun deviceAddedAt(deviceId: PeerId): Instant = epochSeconds(0)
@@ -432,6 +433,7 @@ class ReadTrackerTest {
         otherCarrier.sent.forEach { deliver(it.state) }
 
         assertNull(tracker.unread.value?.get(room))
+        otherStores.close()
     }
 
     @Test
@@ -477,8 +479,7 @@ class ReadTrackerTest {
     fun missingNewest_followsThePendingSyncs() = runTest {
         start()
         assertTrue(tracker.missingNewest.value.isEmpty())
-        pendingSyncs.missingNewest = setOf(room)
-        pendingSyncs.changes.emit(Unit)
+        pendingSyncs.insertSync(SyncId(Uuid.random()), room, MessageId(Uuid.random()), listOf(alice))
         runCurrent()
         assertEquals(setOf(room), tracker.missingNewest.value)
     }

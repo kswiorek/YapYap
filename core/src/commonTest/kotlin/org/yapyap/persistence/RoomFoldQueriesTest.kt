@@ -2,9 +2,6 @@ package org.yapyap.persistence
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.dag.VerificationState
-import org.yapyap.orchestrator.identity.DefaultIdentityStore
-import org.yapyap.orchestrator.store.DefaultMessageRepository
-import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RelationState
@@ -12,16 +9,12 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -39,81 +32,26 @@ import kotlin.uuid.Uuid
  */
 class RoomFoldQueriesTest {
 
-    private var connection: DatabaseConnection? = null
+    private val world = ChatWorld()
+    private val db = world.database
+    private val rooms = world.rooms
 
     @AfterTest
-    fun closeDb() {
-        connection?.driver?.close()
-        connection = null
-    }
-
-    private fun textIn(roomId: RoomId, tick: Long): DagPayload.Text =
-        DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = FixtureAccountId,
-            authorDeviceId = FixtureDevicePeerId,
-            prevIds = emptyList(),
-            createdAt = epochSeconds(tick),
-            text = "hi",
-        )
+    fun closeDb() = world.close()
 
     @Test
     fun findFoldableInRoom_returns_verified_complete_only() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val messages = DefaultMessageRepository(db)
-        val rooms = DefaultRoomRepository(db)
-        val room = RoomId(Uuid.random())
-        rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "foldable")
+        val good = world.store(world.text())
+        world.store(world.text(), complete = false)
+        world.store(world.text(), VerificationState.PENDING)
+        world.store(world.text(), VerificationState.REJECTED)
+        world.store(world.text(room = world.addRoom()))
 
-        val good = textIn(room, 1L)
-        messages.insert(
-            good,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-        val incomplete = textIn(room, 2L)
-        messages.insert(
-            incomplete,
-            isOrphaned = false,
-            ancestryComplete = false,
-            verificationState = VerificationState.VERIFIED
-        )
-        val pending = textIn(room, 3L)
-        messages.insert(
-            pending,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.PENDING
-        )
-        val rejected = textIn(room, 4L)
-        messages.insert(
-            rejected,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.REJECTED
-        )
-        val otherRoom = textIn(RoomId(Uuid.random()), 5L)
-        // Note: otherRoom's room row must exist for the messages FK.
-        rooms.ensureRoomExists(otherRoom.roomId, RoomType.TEXT_CHANNEL, "other")
-        messages.insert(
-            otherRoom,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-
-        val foldable = messages.findFoldableInRoom(room)
-        assertEquals(listOf(good.messageId), foldable.map { it.payload.messageId })
+        assertEquals(listOf(good.messageId), idsOf(world.messages.findFoldableInRoom(world.room)))
     }
 
     @Test
     fun allChatRoomIds_excludes_global() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
         rooms.ensureRoomExists(RoomId.GLOBAL, RoomType.GLOBAL_CONTROL, "global")
         val chatA = RoomId(Uuid.random())
         val chatB = RoomId(Uuid.random())
@@ -125,9 +63,6 @@ class RoomFoldQueriesTest {
 
     @Test
     fun commitFold_overwrites_provisional_row() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
         rooms.ensureRoomExists(room, RoomType.UNKNOWN, "")
 
@@ -162,18 +97,13 @@ class RoomFoldQueriesTest {
 
     @Test
     fun commitFoldNow_directRelation_replacedThenRemoved() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
         val local = AccountId("relation-local")
         val requester = AccountId("relation-requester")
         val first = MessageId(Uuid.random())
         val second = MessageId(Uuid.random())
-        val identities = DefaultIdentityStore(db, DeviceType.DESKTOP)
-        for (account in listOf(local, requester)) {
-            identities.upsertChainAccount(account, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, account.id)
-        }
+        world.account(local)
+        world.account(requester)
         val members = listOf(local, requester).map {
             RoomMember(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, accessBits = AccessBit.GRANTABLE)
         }
@@ -192,9 +122,6 @@ class RoomFoldQueriesTest {
 
     @Test
     fun commitFold_keeps_unknown_space_claim_without_throwing() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
         val claim = SpaceId(RoomId(Uuid.random()))
         rooms.ensureRoomExists(room, RoomType.UNKNOWN, "")
@@ -218,9 +145,6 @@ class RoomFoldQueriesTest {
 
     @Test
     fun member_insert_for_unknown_account_fails_fk() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "fk")
 
@@ -241,16 +165,10 @@ class RoomFoldQueriesTest {
 
     @Test
     fun membersOfRoom_returns_active_only() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
-        val rooms = DefaultRoomRepository(db)
+        world.account(world.me)
         val room = RoomId(Uuid.random())
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "active-only")
-        val removed = AccountId("removed-account")
-        DefaultIdentityStore(db, DeviceType.DESKTOP).upsertChainAccount(
-            removed, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, "removed",
-        )
+        val removed = world.account(AccountId("removed-account"))
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
         rooms.upsertMember(room, removed, RoomMemberRole.ADMIN, RoomMemberStatus.REMOVED)
 
@@ -260,16 +178,10 @@ class RoomFoldQueriesTest {
 
     @Test
     fun memberStatusesOfRoom_returns_all_rows_with_status() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
-        val rooms = DefaultRoomRepository(db)
+        world.account(world.me)
         val room = RoomId(Uuid.random())
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "statuses")
-        val removed = AccountId("removed-account")
-        DefaultIdentityStore(db, DeviceType.DESKTOP).upsertChainAccount(
-            removed, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, "removed",
-        )
+        val removed = world.account(AccountId("removed-account"))
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
         rooms.upsertMember(room, removed, RoomMemberRole.ADMIN, RoomMemberStatus.REMOVED)
 

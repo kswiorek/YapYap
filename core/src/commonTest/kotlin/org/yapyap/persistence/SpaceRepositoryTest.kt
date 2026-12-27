@@ -1,18 +1,12 @@
 package org.yapyap.persistence
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.identity.DefaultIdentityStore
-import org.yapyap.orchestrator.store.DefaultRoomRepository
-import org.yapyap.orchestrator.store.DefaultSpaceRepository
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoleId
@@ -32,24 +26,19 @@ import kotlin.uuid.Uuid
 /** SQL contract of the space columns and tables (docs/history/spaces/plan-C.md C1.2): the fold commit, the catalog and the offer inbox. */
 class SpaceRepositoryTest {
 
-    private var connection: DatabaseConnection? = null
+    private val world = ChatWorld()
+    private val db = world.database
+    private val rooms = world.rooms
+    private val spaces = world.spaces
 
     @AfterTest
-    fun closeDb() {
-        connection?.driver?.close()
-        connection = null
-    }
+    fun closeDb() = world.close()
 
     private fun newRoom() = RoomId(Uuid.random())
     private fun newSpace() = SpaceId(newRoom())
     private fun newNode() = MessageId(Uuid.random())
 
-    private suspend fun seedAccount(db: YapYapDatabase, id: String): AccountId {
-        val account = AccountId(id)
-        DefaultIdentityStore(db, DeviceType.DESKTOP)
-            .upsertChainAccount(account, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, id)
-        return account
-    }
+    private suspend fun seedAccount(id: String): AccountId = world.account(AccountId(id))
 
     private val customSettings = RoomSettings(
         defaultBits = setOf(AccessBit.WRITE, AccessBit.PIN),
@@ -60,11 +49,8 @@ class SpaceRepositoryTest {
 
     @Test
     fun commitFold_newRoom_writesSettingsMembersAndBoundaries() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
-        val alice = seedAccount(db, "alice")
-        val bob = seedAccount(db, "bob")
+        val alice = seedAccount("alice")
+        val bob = seedAccount("bob")
         val room = newRoom()
         val space = newSpace()
         val removal = newNode()
@@ -100,17 +86,14 @@ class SpaceRepositoryTest {
         assertEquals(emptySet(), byAccount.getValue(bob).extraBits)
         assertEquals(removal, byAccount.getValue(bob).removalNodeId)
         assertEquals(emptySet(), byAccount.getValue(bob).accessBits)
-        assertEquals(mapOf((bob to AccessBit.WRITE) to boundary), boundariesOf(connection!!.driver, room))
+        assertEquals(mapOf((bob to AccessBit.WRITE) to boundary), world.boundaries(room))
         assertEquals(alice, rooms.membersOfRoom(room).single())
     }
 
     @Test
     fun commitFold_secondCommit_replacesMembersBoundariesAndSettings() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
-        val alice = seedAccount(db, "alice")
-        val bob = seedAccount(db, "bob")
+        val alice = seedAccount("alice")
+        val bob = seedAccount("bob")
         val room = newRoom()
         rooms.commitFoldNow(
             room, "r", RoomType.TEXT_CHANNEL, null, customSettings,
@@ -143,15 +126,12 @@ class SpaceRepositoryTest {
         val members = rooms.memberStatusesOfRoom(room)
         assertEquals(listOf(alice), members.map { it.accountId })
         assertEquals(RoomMemberRole.ADMIN, members.single().role)
-        assertEquals(mapOf((alice to AccessBit.PIN) to keptBoundary), boundariesOf(connection!!.driver, room))
+        assertEquals(mapOf((alice to AccessBit.PIN) to keptBoundary), world.boundaries(room))
     }
 
     @Test
     fun commitFold_existingMember_keepsJoinedTimestamp() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
-        val alice = seedAccount(db, "alice")
+        val alice = seedAccount("alice")
         val room = newRoom()
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "r")
         db.roomQueries.insertRoomMember(
@@ -170,23 +150,13 @@ class SpaceRepositoryTest {
             relation = null,
         )
 
-        val raw = connection!!.driver.executeQuery(
-            null, "SELECT joined_timestamp FROM room_members",
-            { c ->
-                app.cash.sqldelight.db.QueryResult.Value(if (c.next().value) c.getLong(0) else null)
-            },
-            0, null,
-        ).value
-        assertEquals(5L, raw)
+        assertEquals(5L, world.number("SELECT joined_timestamp FROM room_members"))
         assertEquals(RoomMemberRole.ADMIN, rooms.memberRowOf(room, alice)!!.role)
     }
 
     @Test
     fun commitFold_emptyMembers_clearsMemberRows() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
-        val alice = seedAccount(db, "alice")
+        val alice = seedAccount("alice")
         val room = newRoom()
         rooms.commitFoldNow(
             room, "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE,
@@ -210,10 +180,7 @@ class SpaceRepositoryTest {
 
     @Test
     fun commitFold_readBoundary_isRejected() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        val rooms = DefaultRoomRepository(db)
-        val alice = seedAccount(db, "alice")
+        val alice = seedAccount("alice")
         val failed = runCatching {
             rooms.commitFoldNow(
                 newRoom(), "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE, emptyList(),
@@ -226,8 +193,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun roomsOfSpace_roomsClaimingSpace_returnsOnlyThose() = runTest {
-        connection = openMemoryDatabase()
-        val rooms = DefaultRoomRepository(connection!!.database)
         val space = newSpace()
         val inSpace = newRoom()
         val elsewhere = newRoom()
@@ -257,8 +222,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun allChatRoomIds_spaceControlRoom_isIncluded() = runTest {
-        connection = openMemoryDatabase()
-        val rooms = DefaultRoomRepository(connection!!.database)
         val control = newRoom()
         rooms.ensureRoomExists(control, RoomType.SPACE_CONTROL, "space")
 
@@ -267,8 +230,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun replaceCatalog_secondReplace_swapsLinksAccessFormerOwnersRolesAndAssignments() = runTest {
-        connection = openMemoryDatabase()
-        val spaces = DefaultSpaceRepository(connection!!.database)
         val space = newSpace()
         val other = newSpace()
         val roomA = newRoom()
@@ -320,8 +281,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun catalogOf_unknownSpace_isEmpty() = runTest {
-        connection = openMemoryDatabase()
-        val spaces = DefaultSpaceRepository(connection!!.database)
 
         assertEquals(
             SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet(), emptyList(), emptyMap()),
@@ -341,8 +300,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun upsertOffer_roundTripsAndReplacesSameInviter() = runTest {
-        connection = openMemoryDatabase()
-        val spaces = DefaultSpaceRepository(connection!!.database)
         val space = newSpace()
         val first = offer(space, "alice", 10)
         spaces.upsertOffer(first)
@@ -357,8 +314,6 @@ class SpaceRepositoryTest {
 
     @Test
     fun deleteOffers_byInviterAndByAge_removeExactlyThose() = runTest {
-        connection = openMemoryDatabase()
-        val spaces = DefaultSpaceRepository(connection!!.database)
         val s1 = newSpace()
         val s2 = newSpace()
         spaces.upsertOffer(offer(s1, "alice", 10))

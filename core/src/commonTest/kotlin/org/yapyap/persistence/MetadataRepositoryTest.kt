@@ -3,7 +3,6 @@ package org.yapyap.persistence
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.store.DefaultMetadataRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoleId
@@ -11,6 +10,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.testfixtures.TestStores
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,13 +25,11 @@ import kotlin.uuid.Uuid
  */
 class MetadataRepositoryTest {
 
-    private var connection: DatabaseConnection? = null
+    private val stores = TestStores()
+    private val repo = stores.metadata
 
     @AfterTest
-    fun closeDb() {
-        connection?.driver?.close()
-        connection = null
-    }
+    fun closeDb() = stores.close()
 
     private val alice = MetadataSubject.Account(AccountId("alice"))
     private val bob = MetadataSubject.Account(AccountId("bob"))
@@ -53,8 +51,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun replace_swapsOneSubjectsRows_andLeavesOthersUntouched() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
         repo.replace(
             alice,
             RoomId.GLOBAL,
@@ -79,8 +75,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun replace_sameSubjectUnderTwoScopes_keepsBothAndReadsEachByScope() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
         val controlOne = RoomId(Uuid.random())
         val controlTwo = RoomId(Uuid.random())
         val room = MetadataSubject.Room(RoomId(Uuid.random()))
@@ -111,8 +105,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun mediaByFile_findsEverySubjectNamingTheFile() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
         val roomId = RoomId(Uuid.random())
         val room = MetadataSubject.Room(roomId)
         val shared = fileId('5')
@@ -134,8 +126,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun hotMedia_filtersOnTheHotKeys() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
         repo.replace(
             alice,
             RoomId.GLOBAL,
@@ -152,8 +142,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun pixelSize_roundTrips_whenPresentAndWhenAbsent() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
         val sized = MediaSize(width = 640, height = 480)
         repo.replace(
             alice,
@@ -170,8 +158,6 @@ class MetadataRepositoryTest {
 
     @Test
     fun replace_rejectsNullEntryValue() = runTest {
-        connection = openMemoryDatabase()
-        val repo = DefaultMetadataRepository(connection!!.database)
 
         assertFails {
             repo.replace(alice, RoomId.GLOBAL, listOf(MetadataEntry("bio", null)), emptyList())

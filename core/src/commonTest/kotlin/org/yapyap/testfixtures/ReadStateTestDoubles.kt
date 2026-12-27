@@ -13,7 +13,9 @@ import org.yapyap.orchestrator.read.ReadTipStore
 import org.yapyap.orchestrator.read.ReadTracker
 import org.yapyap.orchestrator.read.StoredReadPosition
 import org.yapyap.orchestrator.read.UnreadWalk
+import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.PendingSyncRepository
+import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -56,8 +58,8 @@ internal class RecordingReadStateCarrier : NoopMessageCarrier() {
 
 /** A [ReadTracker] over [messages], with everything a test doesn't care about left quiet. */
 internal fun readTracker(
-    messages: FakeMessageRepository,
-    rooms: FakeRoomRepository,
+    messages: MessageRepository,
+    rooms: RoomRepository,
     localIdentity: LocalIdentity,
     positions: ReadPositions? = null,
     pipeline: InboundMessagePipeline,

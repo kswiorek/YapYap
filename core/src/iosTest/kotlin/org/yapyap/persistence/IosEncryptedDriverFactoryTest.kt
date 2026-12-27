@@ -1,9 +1,7 @@
 package org.yapyap.persistence
 
-import app.cash.sqldelight.db.AfterVersion
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
-import app.cash.sqldelight.db.SqlSchema
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.buffered
 import kotlinx.io.files.Path
@@ -108,25 +106,6 @@ class IosEncryptedDriverFactoryTest {
             assertEquals("1", query(driver, "PRAGMA foreign_keys"))
         } finally {
             driver.close()
-        }
-    }
-
-    /** Leaves a row whose parent is missing. */
-    private object ViolatingMigration : SqlSchema<QueryResult.Value<Unit>> {
-        override val version = 2L
-
-        override fun create(driver: SqlDriver) = error("The store exists")
-
-        override fun migrate(
-            driver: SqlDriver,
-            oldVersion: Long,
-            newVersion: Long,
-            vararg callbacks: AfterVersion,
-        ): QueryResult.Value<Unit> {
-            driver.execute(null, "CREATE TABLE parent (id INTEGER PRIMARY KEY)", 0)
-            driver.execute(null, "CREATE TABLE child (parent_id INTEGER REFERENCES parent (id))", 0)
-            driver.execute(null, "INSERT INTO child VALUES (7)", 0)
-            return QueryResult.Unit
         }
     }
 

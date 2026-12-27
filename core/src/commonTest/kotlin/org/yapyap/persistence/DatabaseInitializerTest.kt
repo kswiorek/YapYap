@@ -275,6 +275,17 @@ class DatabaseInitializerTest {
     }
 
     @Test
+    fun initialize_migrationLeavesForeignKeyViolation_rollsItBack() {
+        exec("PRAGMA user_version = 1")
+
+        assertFailsWith<IllegalStateException> { DatabaseInitializer(ViolatingMigration).initialize(driver) }
+
+        assertEquals(1L, longPragma("user_version"))
+        assertFalse(tableExists("child"))
+        assertEquals(1L, longPragma("foreign_keys"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
