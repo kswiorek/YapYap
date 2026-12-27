@@ -80,7 +80,7 @@ import org.yapyap.testfixtures.RecordingFcmClient
 import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
-import org.yapyap.testfixtures.openTestMemoryDatabase
+import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.testfixtures.testFileAccess
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
@@ -227,7 +227,7 @@ class FileSmallPushLiveIntegrationTest {
         val chunkSize = 64 * 1024
 
         // Sender side: real store + import.
-        val aliceDb = openTestMemoryDatabase().database
+        val aliceDb = openMemoryDatabase().database
         val aliceDescriptors = DefaultFileDescriptorStore(aliceDb)
         val aliceWork = Path(SystemTemporaryDirectory, "yapyap-file-alice-${Uuid.random()}")
         files.createDirectories(aliceWork)
@@ -236,7 +236,7 @@ class FileSmallPushLiveIntegrationTest {
         val aliceFileStore = DefaultFileStore(aliceDescriptors, crypto, files, aliceStoreDir)
 
         // Receiver side: real receive engine + GUI facade.
-        val bobDb = openTestMemoryDatabase().database
+        val bobDb = openMemoryDatabase().database
         val bobReceives = DefaultFileReceiveStore(bobDb)
         val bobDescriptors = DefaultFileDescriptorStore(bobDb)
         val bobPulls = DefaultPendingFilePullStore(bobDb)

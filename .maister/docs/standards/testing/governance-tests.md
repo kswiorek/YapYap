@@ -55,7 +55,7 @@ Sources: docs (e2ee.md — Test coverage) · confidence 88.
 Evidence:
 
 - e2ee.md (Unit tests): the `X3dhHandshakeTest`, `DoubleRatchetSessionTest`, `DefaultCryptoSessionManagerTest`,
-  `CryptoMaintenanceTest`, `DefaultCryptoSessionStoreJvmTest` and `KmpCryptoProviderTest` rows.
+  `CryptoMaintenanceTest`, `DefaultCryptoSessionStoreTest` and `KmpCryptoProviderTest` rows.
 - e2ee.md (Integration tests): rows marked done with named tests — `simultaneousInit_bothDecryptAndContinue`,
   `firstMessageLost_secondMessageStillCarriesHandshake`, `message2ArrivesBeforeMessage1_bobBootstrapFromSecond`,
   `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch`, `idleSupersede_newGenerationHandshakeRoundTrip`,

@@ -362,7 +362,7 @@ SQLCipher protects at rest. Persistence hardening:
 
 **Tests:** `initiatorEphemeralPrivateKey_notPersistedAfterBootstrap`; `DoubleRatchetSessionTest` —
 `decrypt_lateMessageOnSupersededDhChain_usesSkippedKey`, `decrypt_orphanOnSupersededDhChain_failsWithoutSkippedKey`,
-`snapshot_restore_preservesSupersededDhSkippedKeys`; `SkippedMessageKeysPersistenceJvmTest`.
+`snapshot_restore_preservesSupersededDhSkippedKeys`; `SkippedMessageKeysPersistenceTest`.
 
 ---
 
@@ -665,8 +665,8 @@ and `fileTransferTtl < supersededSessionRetention`.
 | `DefaultCryptoSessionManagerTest` | Bootstrap, `FOUR_DH` rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, generation reset, idle supersede, retention prune, `sessionGeneration`    |
 | `CryptoSessionRecoveryTest`       | Every way a session breaks repairs both ways round: too many lost messages, a lost first flight, missing sessions, an unknown prekey, both giving up at once; no needless or looping restarts; late first messages; random histories |
 | `CryptoMaintenanceTest`           | Banned peers' sessions deleted, active peers' kept                                                                                                                             |
-| `DefaultCryptoSessionStoreJvmTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
-| `SkippedMessageKeysPersistenceJvmTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
+| `DefaultCryptoSessionStoreTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
+| `SkippedMessageKeysPersistenceTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
 | `KmpCryptoProviderTest`           | AEAD round-trip, AAD round-trip, tamper rejection                                                                                                                              |
 
 ### Integration tests (recommended backlog)
