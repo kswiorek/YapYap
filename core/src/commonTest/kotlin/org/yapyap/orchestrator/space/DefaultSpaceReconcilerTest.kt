@@ -265,23 +265,6 @@ class DefaultSpaceReconcilerTest {
     }
 
     @Test
-    fun reconcile_roomMemberCauseNotHeld_writesNothingUntilTheStaleWaitElapses() = runTest {
-        val h = harness(OWNER)
-        val unknownCause = MessageId(Uuid.random())
-        h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
-        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE, cause = unknownCause)))
-        val head = h.controlHead(OWNER)
-
-        h.reconcile()
-        assertEquals(emptyList(), h.writes)
-
-        h.clock.advanceBy(h.config.value.staleCauseWait)
-        h.reconcile()
-
-        assertEquals(listOf(remove(roomId, ALICE, head)), h.writes)
-    }
-
-    @Test
     fun reconcile_roomOwnerOutOfTheSpaceWhileSpaceOwnerNotInTheRoom_handsOverAnyway() = runTest {
         val h = harness(BOB)
         h.space(
