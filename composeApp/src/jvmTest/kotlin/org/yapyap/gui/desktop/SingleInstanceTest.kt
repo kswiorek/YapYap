@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,7 +14,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class SingleInstanceTest {
-    private val sockets: Path = Files.createTempDirectory("yy-si")
+    /** Named short: with createTempDirectory's long number a socket's path is at the limit of macOS, some 100 characters. */
+    private val sockets: Path =
+        Files.createDirectory(Path.of(System.getProperty("java.io.tmpdir"), "yy-${Random.nextInt(0xFFFFFF).toString(16)}"))
     private val data: Path = Files.createTempDirectory("yy-data")
     private val opened = LinkedBlockingQueue<Unit>()
 
