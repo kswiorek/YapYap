@@ -47,10 +47,11 @@ internal class KernelHarness(
 
     private val kernel = RoutingKernel(ctx, outbox, dedup, relaySelection)
     val registry get() = kernel.registry
-    private val systemSender get() = kernel.systemSender
+    val availabilityStore get() = kernel.availabilityStore
+    val systemSender get() = kernel.systemSender
     val processor get() = kernel.outboxProcessor
     val torLinkKeeper get() = kernel.torLinkKeeper
-    private val webRtcLinkKeeper get() = kernel.webRtcLinkKeeper
+    val webRtcLinkKeeper get() = kernel.webRtcLinkKeeper
     val messenger get() = kernel.messenger
     val pushWakes get() = kernel.pushWakes
 

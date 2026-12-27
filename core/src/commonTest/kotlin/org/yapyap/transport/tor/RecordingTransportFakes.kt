@@ -73,6 +73,20 @@ internal class RecordingTorTransport(
 
     override suspend fun openSession(key: TorEndpoint) {
         openSessionCalls.add(key)
+        openCount.update { it + 1 }
+    }
+
+    private val openCount = MutableStateFlow(0)
+    private val adoptCount = MutableStateFlow(0)
+
+    /** Waits until [openSession] was asked for [endpoint] at least [count] times. */
+    suspend fun awaitOpenSessions(endpoint: TorEndpoint, count: Int = 1) {
+        openCount.first { openSessionCalls.count { it == endpoint } >= count }
+    }
+
+    /** Waits until at least [count] inbound streams were adopted. */
+    suspend fun awaitAdoptions(count: Int = 1) {
+        adoptCount.first { it >= count }
     }
 
     override suspend fun closeSession(key: TorEndpoint) {
@@ -81,6 +95,7 @@ internal class RecordingTorTransport(
 
     override fun adoptInbound(link: TorLinkId, endpoint: TorEndpoint): Boolean {
         adoptCalls.add(link to endpoint)
+        adoptCount.update { it + 1 }
         return true
     }
 

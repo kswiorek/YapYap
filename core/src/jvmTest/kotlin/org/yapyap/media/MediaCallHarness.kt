@@ -142,10 +142,14 @@ internal fun mediaCallTest(timeout: Duration = 60.seconds, block: suspend MediaC
  * receiver has the stream (or the track is in the loopback call): pushing before the track carries crashed the JVM
  * natively. [sourceGoesWithTrack] disposes the source when the track is closed.
  */
-internal class SyntheticMic(factory: PeerConnectionFactory, sourceGoesWithTrack: Boolean = false) {
+internal class SyntheticMic(
+    factory: PeerConnectionFactory,
+    sourceGoesWithTrack: Boolean = false,
+    trackId: String = MIC_TRACK_ID,
+) {
     private val source = CustomAudioSource()
     val track = JvmAudioTrack(
-        factory.createAudioTrack(MIC_TRACK_ID, source),
+        factory.createAudioTrack(trackId, source),
         onDispose = { if (sourceGoesWithTrack) source.dispose() },
     )
     private var pusher: Job? = null

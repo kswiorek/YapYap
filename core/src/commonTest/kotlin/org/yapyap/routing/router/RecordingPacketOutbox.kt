@@ -24,6 +24,7 @@ internal class RecordingPacketOutbox(private val real: PacketOutbox) : PacketOut
     private val attemptLog = MutableStateFlow<List<Uuid>>(emptyList())
     private val loadLog = MutableStateFlow<List<Uuid>>(emptyList())
     private val duePasses = MutableStateFlow(0)
+    private val deferredLog = MutableStateFlow<List<Uuid>>(emptyList())
 
     /** Every envelope ever stored, kept after its row left. */
     val enqueued: List<BinaryEnvelope> get() = enqueuedLog.value
@@ -43,6 +44,11 @@ internal class RecordingPacketOutbox(private val real: PacketOutbox) : PacketOut
 
     suspend fun awaitAttempts(count: Int) {
         attemptLog.first { it.size >= count }
+    }
+
+    /** Waits until the row was put off without counting an attempt, e.g. because its target has no link. */
+    suspend fun awaitDeferred(packetId: Uuid) {
+        deferredLog.first { packetId in it }
     }
 
     /** The row as it is now, without counting as a load. */
@@ -77,6 +83,11 @@ internal class RecordingPacketOutbox(private val real: PacketOutbox) : PacketOut
     override suspend fun recordAttempt(packetId: Uuid, nextRetryAt: Instant, at: Instant) {
         real.recordAttempt(packetId, nextRetryAt, at)
         attemptLog.update { it + packetId }
+    }
+
+    override suspend fun deferRetry(packetId: Uuid, nextRetryAt: Instant) {
+        real.deferRetry(packetId, nextRetryAt)
+        deferredLog.update { it + packetId }
     }
 
     override suspend fun getByPacketId(packetId: Uuid): OutboxEntry? {

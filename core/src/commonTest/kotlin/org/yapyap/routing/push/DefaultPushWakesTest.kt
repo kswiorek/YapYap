@@ -1,11 +1,13 @@
 package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -21,32 +23,24 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.link.StaleLookups
-import org.yapyap.routing.outbound.EnvelopeDispatcher
-import org.yapyap.routing.outbound.OutboxProcessor
-import org.yapyap.routing.policy.LinkPreferencePolicy
-import org.yapyap.routing.policy.NoRelaySelection
-import org.yapyap.routing.presence.FakePeerAvailabilityStore
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.OutboxOutcome
-import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PushWakeMark
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.testfixtures.FakePushGatewayService
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.virtualClock
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -56,41 +50,32 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushWakesTest {
 
-    private class Rig(scope: TestScope, val outbox: TrackingPacketOutbox = TrackingPacketOutbox(), linked: List<PeerId>) {
-        val clock = object : Clock {
-            override fun now(): Instant = epochSeconds(10_000L) + scope.testScheduler.currentTime.milliseconds
-        }
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
+
+    private class Rig(scope: TestScope, stores: TestStores, linked: List<PeerId>) {
+        /** The rig's own loops, so a test can [stop] them as a shutdown would. */
+        private val job = Job(scope.backgroundScope.coroutineContext.job)
+        private val running = CoroutineScope(scope.backgroundScope.coroutineContext + job)
+        val clock = scope.virtualClock(epochSeconds(10_000L))
         val world = PushTestWorld(time = clock)
         val config get() = world.config
-        val scores = FakePeerAvailabilityStore()
-        val availability = PeerAvailabilityRegistry(clock, world.ctx.routerConfig, scores)
+        private val kernel = world.kernel(stores)
+        val ctx get() = kernel.ctx
+        val outbox get() = kernel.outbox
+        val scores get() = kernel.availabilityStore
+        val availability get() = kernel.registry
         val ownGateway = FakePushGatewayService()
-        private val torLinks = LinkKeeper(
-            name = "Tor-test",
-            sessions = world.ctx.torPeers,
-            targets = { emptyList() },
-            ready = flowOf(false),
-            config = MutableStateFlow(config.torLinkKeeperConfig),
-            clock = clock,
-        )
-        val processor = OutboxProcessor(
-            ctx = world.ctx,
-            dispatcher = EnvelopeDispatcher(world.ctx),
-            transportPolicy = LinkPreferencePolicy(world.ctx.routerConfig),
-            packetOutbox = outbox,
-            maxIdlePoll = MutableStateFlow(60.seconds),
-            peerAvailabilityRegistry = availability,
-            linkKeeper = torLinks,
-            staleLookups = StaleLookups(world.ctx, availability),
-            relaySelection = NoRelaySelection,
-        )
+        val processor get() = kernel.processor
         val wakes = DefaultPushWakes(
-            ctx = world.ctx,
+            ctx = ctx,
             outbox = processor,
             rows = outbox,
             ownGateway = ownGateway,
             availability = availability,
-            linkKeeper = torLinks,
+            linkKeeper = kernel.torLinkKeeper,
             maxIdlePoll = MutableStateFlow(60.seconds),
         )
 
@@ -103,8 +88,8 @@ class DefaultPushWakesTest {
             world.identity.deviceTypes[RELAY_DEVICE] = DeviceType.HEADLESS
             world.identity.fcmProviders[PROJECT] = listOf(PROVIDER_A, PROVIDER_B)
             linked.forEach(world::openLink)
-            processor.runIn(scope.backgroundScope)
-            scope.backgroundScope.launch {
+            processor.runIn(running)
+            running.launch {
                 processor.outcomes.collect { outcome ->
                     when (val tag = outcome.tag) {
                         OutboxTag.PushWake -> wakes.offerOutcome(outcome)
@@ -115,12 +100,17 @@ class DefaultPushWakesTest {
                     }
                 }
             }
-            wakes.runIn(scope.backgroundScope)
+            wakes.runIn(running)
         }
+
+        fun stop() = job.cancel()
+
+        /** What the outbox row says of [envelope]'s wake now. */
+        suspend fun wakeMarkOf(envelope: BinaryEnvelope): PushWakeMark? = outbox.row(envelope.packetId)?.pushWake
 
         /** Queues [message] for [device] as the messenger does, wanting a wake when it has a push target. */
         suspend fun queue(device: PeerId, message: MessageId = MessageId(Uuid.random()), lifetime: Duration = 48.hours): BinaryEnvelope {
-            val envelope = world.ctx.envelope(
+            val envelope = ctx.envelope(
                 packetType = PacketType.MESSAGE,
                 target = device,
                 routingHeader = byteArrayOf(1),
@@ -158,10 +148,8 @@ class DefaultPushWakesTest {
         }
     }
 
-    private fun TestScope.rig(
-        vararg linked: PeerId = arrayOf(PROVIDER_A, PROVIDER_B),
-        outbox: TrackingPacketOutbox = TrackingPacketOutbox(),
-    ): Rig = Rig(this, outbox, linked.toList()).also { runCurrent() }
+    private fun TestScope.rig(vararg linked: PeerId = arrayOf(PROVIDER_A, PROVIDER_B)): Rig =
+        Rig(this, stores, linked.toList()).also { runCurrent() }
 
     @Test
     fun message_phoneWithoutALink_asksOneProviderToWakeIt() = runTest {
@@ -315,7 +303,9 @@ class DefaultPushWakesTest {
     fun unwakeableAccounts_aCallOnly_namesNobody() = runTest {
         val r = rig(linked = emptyArray())
         r.wakes.callRinging(listOf(PHONE_DEVICE), RINGING)
-        runCurrent()
+
+        advanceTimeBy(r.config.unwakeableAfter + 1.milliseconds)
+
         assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
     }
 
@@ -467,7 +457,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(10.minutes)
 
         assertTrue(r.asked.isEmpty())
-        assertEquals(PushWakeMark.NONE, r.outbox.pushWakeOf(toPhone.packetId))
+        assertEquals(PushWakeMark.NONE, r.wakeMarkOf(toPhone))
     }
 
     @Test
@@ -498,7 +488,7 @@ class DefaultPushWakesTest {
         runCurrent()
 
         assertEquals(listOf(PROVIDER_A), r.providersAsked)
-        assertEquals(PushWakeMark.OWED, r.outbox.pushWakeOf(toPhone.packetId))
+        assertEquals(PushWakeMark.OWED, r.wakeMarkOf(toPhone))
     }
 
     @Test
@@ -596,14 +586,19 @@ class DefaultPushWakesTest {
     fun ownGateway_andTheOthersFail_isTriedFirstAgain() = runTest {
         val r = rig(PROVIDER_A)
         r.ownGateway.served = setOf(PHONE_DEVICE)
-        r.ownGateway.answer = { WakeAnswer.UNAVAILABLE }
+        val askedBeforeEachTry = mutableListOf<Int>()
+        r.ownGateway.answer = {
+            askedBeforeEachTry += r.asked.size
+            WakeAnswer.UNAVAILABLE
+        }
         r.queue(PHONE_DEVICE)
         runCurrent()
         r.answer(PacketNackReason.UNAVAILABLE)
 
         advanceTimeBy(r.config.candidateRetryDelayAfter(1) + 1.seconds)
 
-        assertEquals(2, r.ownGateway.forwarded.size)
+        // The second try comes before the provider is asked a second time.
+        assertEquals(listOf(0, 1), askedBeforeEachTry)
     }
 
     @Test
@@ -764,7 +759,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(r.config.relayBackupAfter - 1.seconds)
 
         assertEquals(1, r.asked.size)
-        assertEquals(PushWakeMark.WANTED, r.outbox.pushWakeOf(sent.packetId))
+        assertEquals(PushWakeMark.WANTED, r.wakeMarkOf(sent))
     }
 
     @Test
@@ -784,12 +779,12 @@ class DefaultPushWakesTest {
 
     @Test
     fun restart_aWakeStillOwed_goesOn() = runTest {
-        val outbox = TrackingPacketOutbox()
-        val before = rig(linked = emptyArray(), outbox = outbox)
+        val before = rig(linked = emptyArray())
         before.queue(PHONE_DEVICE)
         runCurrent()
+        before.stop()
 
-        val after = rig(PROVIDER_A, outbox = outbox)
+        val after = rig(PROVIDER_A)
 
         assertEquals(listOf(PROVIDER_A), after.providersAsked)
     }
@@ -960,7 +955,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(2.minutes)
 
         assertEquals(1, r.ownGateway.forwarded.size)
-        assertTrue(r.asked.isNotEmpty())
+        assertEquals(SystemPayload.PushWake(SECOND_PHONE_DEVICE), SystemPayload.decode(r.asked.first().routingHeader))
         answer.complete(WakeAnswer.ACCEPTED)
     }
 
@@ -1126,7 +1121,7 @@ class DefaultPushWakesTest {
         advanceTimeBy(2.minutes)
 
         assertTrue(r.world.webRtc.sendEnvelopeCalls.count { it.first == PHONE_DEVICE } > 1, "sent again without an ACK")
-        assertEquals(sentAt, r.world.ctx.userTraffic.lastAt.value)
+        assertEquals(sentAt, r.ctx.userTraffic.lastAt.value)
     }
 
     @Test
@@ -1134,7 +1129,7 @@ class DefaultPushWakesTest {
         val r = rig(PHONE_DEVICE)
 
         r.processor.enqueueAndWake(
-            r.world.ctx.envelope(
+            r.ctx.envelope(
                 packetType = PacketType.MESSAGE,
                 target = PHONE_DEVICE,
                 routingHeader = byteArrayOf(1),
@@ -1146,7 +1141,7 @@ class DefaultPushWakesTest {
         runCurrent()
 
         assertEquals(1, r.world.webRtc.sendEnvelopeCalls.count { it.first == PHONE_DEVICE })
-        assertEquals(null, r.world.ctx.userTraffic.lastAt.value)
+        assertEquals(null, r.ctx.userTraffic.lastAt.value)
     }
 
     @Test
@@ -1174,28 +1169,20 @@ class DefaultPushWakesTest {
 
     @Test
     fun alertTarget_oneAcceptedPush_endsTheWakeForThatMessage() = runTest {
-        val r = alertRig()
-        val sent = r.queue(PHONE_DEVICE)
-        runCurrent()
+        for (linked in listOf(listOf(PROVIDER_A, PROVIDER_B), listOf(PROVIDER_A))) {
+            val r = alertRig(*linked.toTypedArray())
+            val case = "${linked.size} providers linked"
+            val sent = r.queue(PHONE_DEVICE)
+            runCurrent()
 
-        r.answer()
-        advanceTimeBy(3.hours)
+            r.answer()
+            advanceTimeBy(3.hours)
 
-        assertEquals(1, r.asked.size)
-        assertEquals(PushWakeMark.NONE, r.outbox.pushWakeOf(sent.packetId))
-        assertTrue(r.wakes.unwakeableAccounts.value.isEmpty())
-    }
-
-    @Test
-    fun alertTarget_onlyOneProvider_doesNotPushAgain() = runTest {
-        val r = alertRig(PROVIDER_A)
-        r.queue(PHONE_DEVICE)
-        runCurrent()
-
-        r.answer()
-        advanceTimeBy(3.hours)
-
-        assertEquals(1, r.asked.size)
+            assertEquals(1, r.asked.size, case)
+            assertEquals(PushWakeMark.NONE, r.wakeMarkOf(sent), case)
+            assertTrue(r.wakes.unwakeableAccounts.value.isEmpty(), case)
+            r.stop()
+        }
     }
 
     @Test
