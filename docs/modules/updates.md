@@ -243,15 +243,23 @@ follow from the invariants.
   for, so whoever runs it is offered 1.2.3. Each package says so in its own way (`settings.gradle.kts` reads the
   version, `tools/release/app-version.sh` the tag):
 
-  | Where                                  | `1.2.3-beta4` | `1.2.3`   |
-  |----------------------------------------|---------------|-----------|
-  | The app and the update check           | `1.2.3-beta4` | `1.2.3`   |
-  | RPM and `.deb`                         | `1.2.3~beta4` | `1.2.3`   |
-  | MSI and exe (three plain numbers only) | `1.2.304`     | `1.2.399` |
-  | Android's `versionCode`, before the ABI| `1020304`     | `1020399` |
+  | Where                                  | `1.2.3-beta4` | `1.2.3`   | `1.2.3-beta4-nightly20270131` |
+  |----------------------------------------|---------------|-----------|-------------------------------|
+  | The app and the update check           | `1.2.3-beta4` | `1.2.3`   | `1.2.3-beta4-nightly20270131` |
+  | RPM and `.deb`                         | `1.2.3~beta4` | `1.2.3`   | `1.2.3~beta4+20270131` (RPM)  |
+  | MSI and exe (three plain numbers only) | `1.2.304`     | `1.2.399` | `1.2.10395`                   |
+  | Android's `versionCode`, before the ABI| `1020304`     | `1020399` | `1020304`                     |
 
   Windows' list of installed apps therefore shows `1.2.399`; the files are named for the release. A dmg carries
   `1.2.3` either way, since macOS compares nothing.
+- **The nightly build** (`nightly-build.yml`, 2:43 UTC, not when `master` is unchanged) publishes the desktop and Android
+  packages of `master` as one pre-release with the tag `nightly`, which each night replaces once the new files are all
+  up. It has no relay, and no dmg when GitHub has no Intel Mac. Nobody is offered it, like a beta.
+    - Its version is the newest tag behind it with the date (`tools/release/nightly-version.sh`), so it ranks after that
+      tag and before the next: the next beta, release or nightly installs over it, and it is offered the next release.
+    - Android accepts another build with the same `versionCode`. The MSI's last number counts days from 10000 on, above
+      every release's: jpackage's installer replaces a higher version too, but Windows refuses a second package of the
+      installed version. (Read from jpackage's source, not yet tried on Windows.)
 - **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
   so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
   member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and

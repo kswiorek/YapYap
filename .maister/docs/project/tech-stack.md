@@ -205,7 +205,8 @@ a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run
 `gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
 keystore and its passwords from repository secrets), checks each signature and attaches them, named
 `YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
-resolves the version the same way. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
+resolves the version the same way. `nightly-build.yml` calls both every night with a version of its own (`1.2.3-beta4-nightly20270131`,
+`docs/modules/updates.md` §4.1) and replaces the pre-release `nightly` with what they built. `pages.yml` rebuilds the GitHub Pages site from `master` after each release
 workflow and on a `network.toml` change: the network policy, the release feed and the signed dnf and apt repositories
 (`tools/pages`, `docs/modules/updates.md` §4; packages are signed with the `PACKAGE_SIGNING_KEY` secret). The four release secrets are set on the repository and the signed CI APKs
 install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
