@@ -12,8 +12,8 @@ sealed interface CallTileContent {
 
     data object Camera : CallTileContent
 
-    /** A screen we watch; [poppedOut] is one that shows in a window of its own, not here. */
-    data class Screen(val poppedOut: Boolean) : CallTileContent
+    /** A screen we watch. */
+    data object Screen : CallTileContent
 
     /** Our own share, with who watches it; what we send shows only while [previewed]. */
     data class OwnScreen(val watchers: Set<AccountId>, val previewed: Boolean) : CallTileContent
@@ -25,8 +25,7 @@ data class CallTile(val participant: CallParticipant, val content: CallTileConte
     val video: Boolean
         get() = when (content) {
             CallTileContent.Person -> false
-            CallTileContent.Camera -> true
-            is CallTileContent.Screen -> !content.poppedOut
+            CallTileContent.Camera, CallTileContent.Screen -> true
             is CallTileContent.OwnScreen -> content.previewed
         }
 
@@ -35,7 +34,7 @@ data class CallTile(val participant: CallParticipant, val content: CallTileConte
         get() = when (content) {
             CallTileContent.Person, is CallTileContent.OwnScreen -> null
             CallTileContent.Camera -> CallVideoKey(participant.account, SourceKind.CAMERA)
-            is CallTileContent.Screen -> CallVideoKey(participant.account, SourceKind.SCREEN)
+            CallTileContent.Screen -> CallVideoKey(participant.account, SourceKind.SCREEN)
         }
 }
 
@@ -47,13 +46,14 @@ class CallTileOptions(
     /** Whether this device shows cameras, and screens. */
     val cameras: Boolean,
     val screens: Boolean,
+    /** Screens in windows of their own, which have no tile. */
     val poppedOut: Set<CallVideoKey>,
     val previewOwnScreen: Boolean,
 )
 
 /**
  * The tiles of a call: one per person, showing their camera, else the screen we watch of them, else their picture. Who
- * has both has two tiles side by side, and our own share always has its own. Videos come first, then the order of
+ * has both has two tiles side by side, and our own share always has its own. A popped-out screen has none. Videos come first, then the order of
  * joining, so nothing moves when somebody speaks.
  */
 fun callTiles(participants: List<CallParticipant>, options: CallTileOptions): List<CallTile> =
@@ -67,7 +67,7 @@ private fun tilesOf(participant: CallParticipant, options: CallTileOptions): Lis
     val shares = options.screens && participant.streaming && !own
     val watched = shares && self != null && SourceKind.SCREEN in self.watching[account].orEmpty()
     val screen = when {
-        watched -> CallTileContent.Screen(CallVideoKey(account, SourceKind.SCREEN) in options.poppedOut)
+        watched -> CallTileContent.Screen.takeUnless { CallVideoKey(account, SourceKind.SCREEN) in options.poppedOut }
         own && self != null && SourceKind.SCREEN in self.published ->
             CallTileContent.OwnScreen(participant.watchers[SourceKind.SCREEN].orEmpty(), options.previewOwnScreen)
 
@@ -75,7 +75,7 @@ private fun tilesOf(participant: CallParticipant, options: CallTileOptions): Lis
     }
     val contents = when {
         camera -> listOfNotNull(CallTileContent.Camera, screen)
-        screen is CallTileContent.Screen -> listOf(screen)
+        screen == CallTileContent.Screen -> listOf(screen)
         else -> listOfNotNull(CallTileContent.Person, screen)
     }
     return contents.mapIndexed { index, content ->

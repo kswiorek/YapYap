@@ -63,6 +63,53 @@ class VideoViewTest {
         return renders.size - 1 // without the picture before the first frame
     }
 
+    /** A wide frame whose left half is white and its right half black. */
+    private object HalfWhite : VideoFrame {
+        override val width = 40
+        override val height = 20
+
+        override fun writeBgra(into: ByteArray) {
+            for (i in 0 until width * height) {
+                into.fill(if (i % width < width / 2) -1 else 0, 4 * i, 4 * i + 3)
+                into[4 * i + 3] = -1
+            }
+        }
+    }
+
+    @Test
+    fun videoView_turned_fitsOnItsSideAndTellsItsShape() {
+        val shapes = mutableMapOf<Turn, Float>()
+        // Where the white half ends up in a view of 40 x 40, by the middle of each edge of the picture.
+        val white = Turn.entries.associateWith { turn ->
+            val show: ShowVideo = { _, frames ->
+                frames(HalfWhite)
+                null
+            }
+            val scene = ImageComposeScene(40, 40) {
+                VideoView(
+                    Video.Local(LocalSourceId(Uuid.random())), show, mirrored = false, Modifier.fillMaxSize(),
+                    cropped = false, turn = turn, onShape = { shapes[turn] = it },
+                )
+            }
+            repeat(4) { scene.render(it * 20_000_000L) }
+            val picture = Bitmap.makeFromImage(scene.render(100_000_000L))
+            scene.close()
+            mapOf("left" to (3 to 20), "right" to (36 to 20), "top" to (20 to 3), "bottom" to (20 to 36))
+                .filterValues { (x, y) -> picture.getColor(x, y) == -1 }.keys
+        }
+
+        assertEquals(
+            mapOf(
+                Turn.None to setOf("left"),
+                Turn.Quarter to setOf("top"),
+                Turn.Half to setOf("right"),
+                Turn.ThreeQuarters to setOf("bottom"),
+            ),
+            white,
+        )
+        assertEquals(mapOf(Turn.None to 2f, Turn.Quarter to 0.5f, Turn.Half to 2f, Turn.ThreeQuarters to 0.5f), shapes)
+    }
+
     @Test
     fun videoView_framesKeepComing_drawsEachNewOne() {
         for (mirrored in listOf(false, true)) {

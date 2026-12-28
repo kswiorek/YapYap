@@ -1,6 +1,6 @@
 # Friends, direct messages and room placement — design
 
-Status: **implemented** (December 2026), phased in [`plan.md`](../../history/friends/plan.md); the self room (§10) is future work.
+Status: **implemented** (December 2026), phased in [`plan.md`](../../history/friends/plan.md).
 Landed behaviour moves into [`guide.md`](../../guide.md) and the layer docs per the same-change rule;
 [`room events.md`](../room%20events.md) §2–§3 gain the `DIRECT` exceptions of §3 here in the same change.
 
@@ -22,7 +22,7 @@ are a filter on **what shows up by default**, modelled on Discord:
 
 Non-goals: any effect on space rooms (spaces have their own consent: invite and join); a per-room manual "move to
 main" or "hide" (decided against: replying is how a conversation moves, as in Discord); account-private synced state
-(planned separately, §10).
+([`self-room.md`](../self-room.md)).
 
 Requirements on the data:
 
@@ -113,7 +113,7 @@ ignored, as the control vocabulary is in ordinary rooms today.
   is `REMOVED`, its removal node the block (§4.6). The owner slot exists in the fold's shadow state but grants nothing:
   neither side can ban, narrow, archive or lock the other out by any event but its own block.
 - **A DM cannot be left.** There is no leave action for a DM; an unwanted conversation is blocked (§4) or left
-  unanswered in Others. A "close DM" waits for account-private synced state (§10).
+  unanswered in Others. Archiving a DM takes it off Main ([`self-room.md`](../self-room.md) §5).
 - No access events means no access boundaries besides a block's: render and serve read the two member rows only.
 
 ### 3.5 Outsiders are rejected
@@ -339,8 +339,8 @@ ignored, and the friends list, Pending and the pickers show `ACTIVE` accounts on
 ### 5.3 What follows placement
 
 - **Pending view.** Friend requests are read from relations, never from placement: an incoming request whose DM has no
-  content still appears in Friends → Pending (with a badge and a notification, seen-state kept locally like read
-  state). Requests within the cooldown after my decline (§4.4) and requests while I block do not.
+  content still appears in Friends → Pending (with a badge and a notification, seen-state kept with the account's
+  private settings, [`self-room.md`](../self-room.md)). Requests within the cooldown after my decline (§4.4) and requests while I block do not.
 - **Declines.** "Declined your request" shows in Pending until dismissed.
 - **Notifications**: Main as today; Others no toast or sound, only the count on its entry; Blocked and hidden rooms
   nothing (the notifier and the taskbar badge both).
@@ -511,16 +511,10 @@ until you unblock, and they are not told. A blocked DM's composer is replaced by
   request and friendship. The real gap was an unknown value reading as none, closed by `UNSUPPORTED` (§4.1).
 - **Visible blocks** (the block event reaches the blocked account). Replaced by silent blocks on the removal
   machinery (§4.6).
-- **A manual per-room "move to Main" / "hide".** Needs account-private synced state, and replying already moves a
-  conversation. Rejected.
+- **A manual per-room "move to Main".** Replying already moves a conversation. Rejected. (Putting a room away is
+  archiving, [`self-room.md`](../self-room.md) §5.)
 
 ## 10. Future work
 
-- **Account-private synced state: the self room.** A DM of an account with itself (`directRoomId(a, a)`, today
-  refused), synced by every device of the account like any room. It carries notes to self (`Text`) and private
-  settings: a new room event setting a key to a value, folded last-writer-wins into one projected table, behind a small
-  service. Planned uses: a "close DM" that hides a DM from Main
-  without blocking, mutes. Not for high-rate state such as per-message read markers: every change is a DAG node kept
-  forever. Its own short design comes after friends.
 - Collapsing a blocked account's messages inside space rooms.
 - Rate limiting rejected writes (the provenance bit, `room events.md` §7).

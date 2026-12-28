@@ -13,6 +13,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.MetadataEntry
 
 /** One subject's metadata as committed: its entries and media, replaced whole and scoped to [scopeRoom]. */
@@ -32,7 +33,7 @@ internal data class SpaceCommit(
 
 /**
  * Everything one room fold writes: the `rooms` row, the members, boundaries and a DM's relation ([DefaultRoomRepository.commitFoldNow]), a
- * control room's [space] state, and the pin verdicts ([DefaultMessageRepository.updateAuthorizationNow]) as value to ids.
+ * control room's [space] state, the self room's [accountSettings], and the pin verdicts ([DefaultMessageRepository.updateAuthorizationNow]) as value to ids.
  */
 internal class RoomFoldCommit(
     val roomId: RoomId,
@@ -44,6 +45,8 @@ internal class RoomFoldCommit(
     val boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
     /** A `DIRECT` room's relation (`room_relations`); null for every other room. */
     val relation: PairRelation?,
+    /** The settings in the local account's self room (`account_settings`); null for every other room. */
+    val accountSettings: List<AccountSetting>?,
     val space: SpaceCommit?,
     val pinVerdicts: Map<MessageAuthorization, List<MessageId>>,
 )
@@ -63,6 +66,7 @@ internal class DefaultRoomFoldStore(
     private val spaces: DefaultSpaceRepository,
     private val metadata: DefaultMetadataRepository,
     private val messages: DefaultMessageRepository,
+    private val accountSettings: DefaultAccountSettingsStore,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
 ) : RoomFoldStore {
     override suspend fun commit(commit: RoomFoldCommit) {
@@ -89,6 +93,7 @@ internal class DefaultRoomFoldStore(
                         )
                     }
                 }
+                commit.accountSettings?.let(accountSettings::replaceNow)
                 for ((verdict, ids) in commit.pinVerdicts) messages.updateAuthorizationNow(ids, verdict)
             }
         }

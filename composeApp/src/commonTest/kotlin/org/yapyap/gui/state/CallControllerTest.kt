@@ -1,19 +1,9 @@
 package org.yapyap.gui.state
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.media.Turn
 import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
@@ -48,6 +38,17 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.PeerConnectionState
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 class CallControllerTest {
 
@@ -578,7 +579,7 @@ class CallControllerTest {
         service.current.value =
             call(watching = mapOf(alice to setOf(SourceKind.SCREEN, SourceKind.CAMERA), bob to setOf(SourceKind.SCREEN)))
         val controller = newController(service, RecordingMedia(), newPrefs())
-        controller.popOut(CallVideoKey(bob, SourceKind.SCREEN))
+        controller.popOut(CallVideoKey(bob, SourceKind.SCREEN), StreamWindowStart.Window)
 
         controller.stopWatchingStreams()
         runCurrent()
@@ -803,16 +804,16 @@ class CallControllerTest {
         startController(controller)
 
         controller.toggleFocus(aliceScreen)
-        controller.popOut(aliceScreen)
+        controller.popOut(aliceScreen, StreamWindowStart.Window)
 
         assertNull(controller.focused.value)
-        assertEquals(setOf(aliceScreen), controller.poppedOut.value)
+        assertEquals(mapOf(aliceScreen to StreamWindowStart.Window), controller.poppedOut.value)
     }
 
     @Test
     fun popOut_camera_throws() = callTest {
         assertFailsWith<IllegalArgumentException> {
-            newController(RecordingCallService(), RecordingMedia(), newPrefs()).popOut(aliceCamera)
+            newController(RecordingCallService(), RecordingMedia(), newPrefs()).popOut(aliceCamera, StreamWindowStart.Window)
         }
     }
 
@@ -824,10 +825,10 @@ class CallControllerTest {
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
-        controller.popOut(aliceScreen)
+        controller.popOut(aliceScreen, StreamWindowStart.Window)
         controller.bringBack(aliceScreen)
 
-        assertEquals(emptySet(), controller.poppedOut.value)
+        assertEquals(emptyMap(), controller.poppedOut.value)
         assertEquals(aliceScreen, controller.focused.value)
     }
 
@@ -868,12 +869,12 @@ class CallControllerTest {
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
-        controller.popOut(aliceScreen)
+        controller.popOut(aliceScreen, StreamWindowStart.Window)
         controller.toggleFocus(aliceScreen)
         controller.stopWatchingStream(alice)
 
         assertNull(controller.focused.value)
-        assertEquals(emptySet(), controller.poppedOut.value)
+        assertEquals(emptyMap(), controller.poppedOut.value)
     }
 
     @Test
@@ -884,14 +885,47 @@ class CallControllerTest {
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
-        controller.popOut(aliceScreen)
+        controller.popOut(aliceScreen, StreamWindowStart.Window)
         runCurrent()
-        assertEquals(setOf(aliceScreen), controller.poppedOut.value)
+        assertEquals(mapOf(aliceScreen to StreamWindowStart.Window), controller.poppedOut.value)
 
         service.calls.value = roomWith(streaming = false)
         runCurrent()
 
-        assertEquals(emptySet(), controller.poppedOut.value)
+        assertEquals(emptyMap(), controller.poppedOut.value)
+    }
+
+    @Test
+    fun turn_watchedScreen_lastsWhileItIsWatched() = callTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.turn(aliceScreen, clockwise = false)
+        controller.popOut(aliceScreen, StreamWindowStart.Fullscreen)
+        controller.bringBack(aliceScreen)
+        runCurrent()
+        assertEquals(mapOf(aliceScreen to Turn.ThreeQuarters), controller.turns.value)
+
+        controller.stopWatchingStream(alice)
+        assertEquals(emptyMap(), controller.turns.value)
+    }
+
+    @Test
+    fun turn_streamEnds_isForgotten() = callTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.turn(aliceScreen, clockwise = true)
+        service.calls.value = roomWith(streaming = false)
+        runCurrent()
+
+        assertEquals(emptyMap(), controller.turns.value)
     }
 
     @Test
@@ -902,14 +936,14 @@ class CallControllerTest {
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
-        controller.popOut(aliceScreen)
+        controller.popOut(aliceScreen, StreamWindowStart.Window)
         controller.toggleFocus(aliceCamera)
         runCurrent()
         service.current.value = null
         runCurrent()
 
         assertNull(controller.focused.value)
-        assertEquals(emptySet(), controller.poppedOut.value)
+        assertEquals(emptyMap(), controller.poppedOut.value)
     }
 
     @Test

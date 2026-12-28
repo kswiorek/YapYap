@@ -16,7 +16,8 @@ public interface RoomService {
     /**
      * Every room the local account sees: the standalone rooms and the rooms of spaces it is `ACTIVE` in, each row
      * carrying its `spaceId`, its effective `archived` and its display name. Never GLOBAL, a control room, a room
-     * claiming a space without a valid link, or a provisional UNKNOWN room (until its genesis folds). A space's
+     * claiming a space without a valid link, or a provisional UNKNOWN room (until its genesis folds). The account's self
+     * room is always among them once this device is confirmed, also before anything is written in it. A space's
      * members, roles and room order come from `SpaceService`. Projection order —
      * message-derived ordering (e.g. by last activity) is composed by the GUI
      * from `MessagingService.roomPreview`, which owns all message reads.
@@ -26,7 +27,7 @@ public interface RoomService {
     /**
      * Chat-header detail of any room, space rooms included; null for unknown rooms and control rooms. The DM of the
      * local account with another account is known before anything of it is stored: both `ACTIVE`, every bit, nothing
-     * written yet, so the GUI can open it and the first write creates it.
+     * written yet, so the GUI can open it and the first write creates it. So is the account's self room.
      */
     public suspend fun room(roomId: RoomId): RoomDetails?
 
@@ -61,7 +62,7 @@ public interface RoomService {
      * is not the leaver) and atomically transfers OWNER + admin to them. A room of a space is left
      * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`, as do
      * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space. On a DM they all refuse with
-     * `RoomEventRefusal.DirectRoom`.
+     * `RoomEventRefusal.DirectRoom`, on the self room with `RoomEventRefusal.SelfRoom`.
      */
     public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): Outcome<RoomEventRefusal>
 }

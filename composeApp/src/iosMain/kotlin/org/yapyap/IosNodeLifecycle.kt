@@ -9,13 +9,17 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.IosNotifications
 import org.yapyap.gui.session.YapSession
 import platform.BackgroundTasks.BGAppRefreshTaskRequest
@@ -43,7 +47,7 @@ private const val REFRESH_TASK = "org.yapyap.refresh"
 /**
  * How long the node runs off screen. iOS allows about 30 seconds in both cases, and stopping the node takes some of it.
  *
- * @property linger at most, after the app leaves the screen.
+ * @property linger at most, after the app leaves the screen or a call ends off it.
  * @property refresh at most, in a background refresh, Tor's start included.
  * @property settle without anything to send or fetch, after which the node stops earlier.
  * @property refreshEvery the soonest iOS is asked for the next refresh; it decides itself when, and whether.
@@ -62,18 +66,20 @@ data class IosBackgroundTimes(
 
 /**
  * Runs the node as iOS allows (docs/greenfield/ios.md): while the app is on screen, for a moment after it leaves, so
- * that what was just sent goes out, and in the short refreshes iOS grants now and then. Off screen iOS suspends the
- * process, which cuts the node's connections, so the node is stopped before.
+ * that what was just sent goes out, for as long as this device is in a call, whose sound iOS lets run on, and in the
+ * short refreshes iOS grants now and then. Off screen iOS suspends the process otherwise, which cuts the node's
+ * connections, so the node is stopped before.
  *
  * Everything here runs on the main thread, where iOS reports the app's moves.
  */
 class IosNodeLifecycle(
     private val session: YapSession,
+    private val call: StateFlow<ActiveCall?>,
     private val times: IosBackgroundTimes = IosBackgroundTimes(),
 ) {
     private val scope = CoroutineScope(session.scope.coroutineContext + Dispatchers.Main)
 
-    /** What wants the node: the app on screen, and each run off it. The stop reads it on the session's own thread. */
+    /** What wants the node: the app on screen, a call, and each run off screen. The stop reads it on the session's own thread. */
     private val holds = MutableStateFlow(0)
     private var onScreen = false
 
@@ -91,6 +97,11 @@ class IosNodeLifecycle(
         }
         observe(UIApplicationWillResignActiveNotification) { session.setWindowFocused(false) }
         observe(UIApplicationDidEnterBackgroundNotification) { leaveScreen() }
+        scope.launch {
+            call.map { it != null }.distinctUntilChanged().dropWhile { !it }.collect { inCall ->
+                if (inCall) holds.update { it + 1 } else lingerThenRelease()
+            }
+        }
     }
 
     private fun enterScreen() {
@@ -104,6 +115,11 @@ class IosNodeLifecycle(
         if (!onScreen) return
         onScreen = false
         requestRefresh()
+        lingerThenRelease()
+    }
+
+    /** Lets go of the node once what waits to be sent is out, or [IosBackgroundTimes.linger] is over. */
+    private fun lingerThenRelease() {
         val application = UIApplication.sharedApplication
         var task = UIBackgroundTaskInvalid
         val end = {

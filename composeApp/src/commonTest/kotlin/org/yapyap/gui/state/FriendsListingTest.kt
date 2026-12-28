@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.state.RoomFixtures.account
 import org.yapyap.gui.state.RoomFixtures.me
 import org.yapyap.orchestrator.runtime.friend.Relations
@@ -18,7 +17,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class FriendsListingTest {
-    private val cooldown = UiPreferences().friendRequestCooldown
+    private val cooldown = requestCooldown(null)
 
     private val alice = AccountId("alice")
     private val bob = AccountId("bob")
@@ -111,8 +110,8 @@ class FriendsListingTest {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(100), bob to at(300)))
         val listing = friendsListing(relations, accounts, at(0), cooldown)
         assertEquals(2, unseenRequestCount(listing, emptyMap()))
-        assertEquals(1, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 250L)))
-        assertEquals(0, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 300L)))
+        assertEquals(1, unseenRequestCount(listing, mapOf(alice to at(100), bob to at(250))))
+        assertEquals(0, unseenRequestCount(listing, mapOf(alice to at(100), bob to at(300))))
     }
 
     @Test

@@ -29,22 +29,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Archive
 import compose.icons.fontawesomeicons.solid.ArrowLeft
+import compose.icons.fontawesomeicons.solid.Bell
+import compose.icons.fontawesomeicons.solid.BoxOpen
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.SignOutAlt
+import compose.icons.fontawesomeicons.solid.Thumbtack
 import compose.icons.fontawesomeicons.solid.Users
+import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -53,9 +62,11 @@ import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
-import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.state.RoomListView
+import org.yapyap.gui.state.RoomMenuOption
 import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.state.roomMenuOptions
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -64,11 +75,25 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.desc_new_room
+import yapyap.composeapp.generated.resources.room_menu_archive
+import yapyap.composeapp.generated.resources.room_menu_leave
+import yapyap.composeapp.generated.resources.room_menu_mute
+import yapyap.composeapp.generated.resources.room_menu_pin
+import yapyap.composeapp.generated.resources.room_menu_unarchive
+import yapyap.composeapp.generated.resources.room_menu_unmute
+import yapyap.composeapp.generated.resources.room_menu_unpin
+import yapyap.composeapp.generated.resources.room_muted
+import yapyap.composeapp.generated.resources.room_pinned
+import yapyap.composeapp.generated.resources.room_self_hint
+import yapyap.composeapp.generated.resources.roomlist_archived
+import yapyap.composeapp.generated.resources.roomlist_archived_empty
+import yapyap.composeapp.generated.resources.roomlist_archived_hint
 import yapyap.composeapp.generated.resources.roomlist_blocked
 import yapyap.composeapp.generated.resources.roomlist_blocked_empty
 import yapyap.composeapp.generated.resources.roomlist_blocked_hint
@@ -98,29 +123,75 @@ private val AVATAR = 32.dp
 /** The texts of a view other than Main: its name (also the Main list's entry), what it holds, and its empty state. */
 private class ViewText(val title: StringResource, val hint: StringResource, val empty: StringResource)
 
-private fun viewText(view: RoomPlacement): ViewText? = when (view) {
-    RoomPlacement.MAIN, RoomPlacement.HIDDEN -> null
-    RoomPlacement.OTHERS -> ViewText(Res.string.roomlist_requests, Res.string.roomlist_requests_hint, Res.string.roomlist_requests_empty)
-    RoomPlacement.BLOCKED -> ViewText(Res.string.roomlist_blocked, Res.string.roomlist_blocked_hint, Res.string.roomlist_blocked_empty)
+private fun viewText(view: RoomListView): ViewText? = when (view) {
+    RoomListView.MAIN -> null
+    RoomListView.REQUESTS -> ViewText(Res.string.roomlist_requests, Res.string.roomlist_requests_hint, Res.string.roomlist_requests_empty)
+    RoomListView.BLOCKED -> ViewText(Res.string.roomlist_blocked, Res.string.roomlist_blocked_hint, Res.string.roomlist_blocked_empty)
+    RoomListView.ARCHIVED -> ViewText(Res.string.roomlist_archived, Res.string.roomlist_archived_hint, Res.string.roomlist_archived_empty)
 }
 
+/** An entry of the Main list to another [view]; [count] is what its badge says, none for zero. */
+class RoomListEntry(val view: RoomListView, val count: Int)
+
+/** What the menu of a room in the list does; archiving and leaving ask first where there is something to ask. */
+class RoomListActions(
+    val onSetPinned: (RoomId, Boolean) -> Unit,
+    val onSetMuted: (RoomId, Boolean) -> Unit,
+    val onArchive: (RoomId) -> Unit,
+    val onUnarchive: (RoomId) -> Unit,
+    val onLeave: (RoomId) -> Unit,
+)
+
+@Composable
+private fun roomMenuItems(roomId: RoomId, options: List<RoomMenuOption>, actions: RoomListActions): List<ContextMenuItem> =
+    options.map { option ->
+        when (option) {
+            RoomMenuOption.PIN -> ContextMenuItem(
+                FontAwesomeIcons.Solid.Thumbtack, stringResource(Res.string.room_menu_pin),
+            ) { actions.onSetPinned(roomId, true) }
+
+            RoomMenuOption.UNPIN -> ContextMenuItem(
+                FontAwesomeIcons.Solid.Thumbtack, stringResource(Res.string.room_menu_unpin),
+            ) { actions.onSetPinned(roomId, false) }
+
+            RoomMenuOption.MUTE -> ContextMenuItem(
+                FontAwesomeIcons.Solid.VolumeMute, stringResource(Res.string.room_menu_mute),
+            ) { actions.onSetMuted(roomId, true) }
+
+            RoomMenuOption.UNMUTE -> ContextMenuItem(
+                FontAwesomeIcons.Solid.Bell, stringResource(Res.string.room_menu_unmute),
+            ) { actions.onSetMuted(roomId, false) }
+
+            RoomMenuOption.ARCHIVE -> ContextMenuItem(
+                FontAwesomeIcons.Solid.Archive, stringResource(Res.string.room_menu_archive),
+            ) { actions.onArchive(roomId) }
+
+            RoomMenuOption.UNARCHIVE -> ContextMenuItem(
+                FontAwesomeIcons.Solid.BoxOpen, stringResource(Res.string.room_menu_unarchive),
+            ) { actions.onUnarchive(roomId) }
+
+            RoomMenuOption.LEAVE -> ContextMenuItem(
+                FontAwesomeIcons.Solid.SignOutAlt, stringResource(Res.string.room_menu_leave), danger = true,
+            ) { actions.onLeave(roomId) }
+        }
+    }
+
 /**
- * The Home room list pane: search entry, then the standalone rooms placed in [view] (Main, or the message requests
- * or blocked rooms the other placements keep apart; never hidden) under a header with a new-room button;
- * touch-sized on Compact. On Main, entries with a count open the message requests and the blocked rooms ([items] is
- * then that view's rooms); the other views have a back row instead.
+ * The Home room list pane: search entry, then the [items] of [view] under a header with a new-room button; touch-sized
+ * on Compact. On Main, [entries] open the other views, which have a back row instead. A right click or a long press on
+ * a room opens its menu.
  */
 @Composable
 fun RoomList(
-    view: RoomPlacement,
-    onView: (RoomPlacement) -> Unit,
-    requestCount: Int,
-    blockedCount: Int,
+    view: RoomListView,
+    onView: (RoomListView) -> Unit,
+    entries: List<RoomListEntry>,
     items: List<RoomListItem>,
     selectedId: RoomId?,
     localId: AccountId?,
     availability: Map<AccountId, AvailabilityLabel>,
     onSelect: (RoomId) -> Unit,
+    actions: RoomListActions,
     onNewRoom: () -> Unit,
     onFind: () -> Unit,
     modifier: Modifier = Modifier,
@@ -154,18 +225,10 @@ fun RoomList(
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
             if (other == null) {
-                if (requestCount > 0) {
-                    item(key = "entry-requests") {
-                        ViewEntry(stringResource(Res.string.roomlist_requests), requestCount, compact) {
-                            onView(RoomPlacement.OTHERS)
-                        }
-                    }
-                }
-                if (blockedCount > 0) {
-                    item(key = "entry-blocked") {
-                        ViewEntry(stringResource(Res.string.roomlist_blocked), blockedCount, compact) {
-                            onView(RoomPlacement.BLOCKED)
-                        }
+                entries.forEach { entry ->
+                    val title = viewText(entry.view)?.title ?: return@forEach
+                    item(key = "entry-${entry.view.name}") {
+                        ViewEntry(stringResource(title), entry.count, compact) { onView(entry.view) }
                     }
                 }
             } else {
@@ -174,7 +237,7 @@ fun RoomList(
                         title = stringResource(other.title),
                         hint = stringResource(other.hint),
                         compact = compact,
-                        onBack = { onView(RoomPlacement.MAIN) },
+                        onBack = { onView(RoomListView.MAIN) },
                     )
                 }
             }
@@ -208,7 +271,28 @@ fun RoomList(
                         modifier = Modifier.padding(16.dp),
                     )
                 }
-            } else if (items.isEmpty()) {
+            }
+            items(items, key = { roomKey(it.details.roomId) }) { item ->
+                val roomId = item.details.roomId
+                val options = roomMenuOptions(item, localId, LocalReadOnly.current)
+                YapActionMenuArea(
+                    items = roomMenuItems(roomId, options, actions),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = options.isNotEmpty(),
+                ) {
+                    RoomRow(
+                        item = item,
+                        liveCall = roomId in liveCallRooms,
+                        selected = roomId == selectedId,
+                        localId = localId,
+                        availability = availability,
+                        onClick = { onSelect(roomId) },
+                        compact = compact,
+                    )
+                }
+            }
+            // The account's own room is always there and is no conversation.
+            if (other == null && items.none { it.details.type != RoomType.SELF }) {
                 item(key = "dm-empty") {
                     Column {
                         BasicText(
@@ -227,24 +311,12 @@ fun RoomList(
                         }
                     }
                 }
-            } else {
-                items(items, key = { roomKey(it.details.roomId) }) { item ->
-                    RoomRow(
-                        item = item,
-                        liveCall = item.details.roomId in liveCallRooms,
-                        selected = item.details.roomId == selectedId,
-                        localId = localId,
-                        availability = availability,
-                        onClick = { onSelect(item.details.roomId) },
-                        compact = compact,
-                    )
-                }
             }
         }
     }
 }
 
-/** An entry of the Main list that opens another view of the rooms, with how many rooms it holds. */
+/** An entry of the Main list that opens another view of the rooms, with a [count] unless it is zero. */
 @Composable
 private fun ViewEntry(title: String, count: Int, compact: Boolean, onClick: () -> Unit) {
     val colors = yapColors
@@ -263,8 +335,10 @@ private fun ViewEntry(title: String, count: Int, compact: Boolean, onClick: () -
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(Modifier.clip(CircleShape).background(colors.modSubtle).padding(horizontal = 8.dp, vertical = 2.dp)) {
-            BasicText(count.toString(), style = yapType.bodyXs.copy(color = colors.textStrong))
+        if (count > 0) {
+            Box(Modifier.clip(CircleShape).background(colors.modSubtle).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                BasicText(count.toString(), style = yapType.bodyXs.copy(color = colors.textStrong))
+            }
         }
     }
 }
@@ -293,7 +367,7 @@ private fun ViewHeader(title: String, hint: String, compact: Boolean, onBack: ()
     }
 }
 
-/** One room of a list: avatar, title, latest message, unread dot, live call and mention badge; the sidebar and the inbox use it. */
+/** One room of a list: avatar, title, latest message, unread dot, pin, mute, live call and mention badge; the sidebar and the inbox use it. */
 @Composable
 fun RoomRow(
     item: RoomListItem,
@@ -314,7 +388,7 @@ fun RoomRow(
         else -> Color.Transparent
     }
     val isGroup = isGroupRoom(item.details.type)
-    // TODO: [Self room] "close DM" will hide a DM from Main here
+    val own = item.details.type == RoomType.SELF
     Row(
         Modifier
             .fillMaxWidth()
@@ -331,7 +405,9 @@ fun RoomRow(
             }
         }
         val otherId = item.details.directAccount
-        if (isGroup || otherId == null) {
+        if (own && localId != null) {
+            YapAvatar(localId, LocalReferenceNames.current.accountName(localId).orEmpty(), size = avatar)
+        } else if (isGroup || otherId == null) {
             val others = item.details.members
                 .filter { it.status == RoomMemberStatus.ACTIVE && it.accountId != localId }
                 .map { it.accountId }
@@ -371,6 +447,8 @@ fun RoomRow(
                         item.details.members.size,
                         item.details.members.size,
                     )
+                } else if (own) {
+                    stringResource(Res.string.room_self_hint)
                 } else {
                     ""
                 }
@@ -385,6 +463,8 @@ fun RoomRow(
                 modifier = Modifier.padding(top = 1.dp),
             )
         }
+        if (item.pinned) RowMark(FontAwesomeIcons.Solid.Thumbtack, stringResource(Res.string.room_pinned))
+        if (item.muted) RowMark(FontAwesomeIcons.Solid.VolumeMute, stringResource(Res.string.room_muted))
         if (liveCall) {
             Icon(
                 FontAwesomeIcons.Solid.VolumeUp,
@@ -393,9 +473,13 @@ fun RoomRow(
                 colors.positive,
             )
         }
-        MentionBadge(item.mentions, Modifier.padding(start = 4.dp))
+        if (!item.muted) MentionBadge(item.mentions, Modifier.padding(start = 4.dp))
     }
 }
+
+@Composable
+private fun RowMark(icon: ImageVector, description: String) =
+    Icon(icon, description, Modifier.padding(horizontal = 4.dp).size(10.dp), yapColors.iconMuted)
 
 @Composable
 private fun GroupAvatar(others: List<AccountId>, title: String, ring: Color, size: Dp) {

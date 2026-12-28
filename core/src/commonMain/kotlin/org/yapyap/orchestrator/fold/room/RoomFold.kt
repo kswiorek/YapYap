@@ -14,6 +14,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -151,15 +152,23 @@ private class RoomFoldWalk(
     private var relation: PairRelation = PairRelation.NONE
     private val blocks = LinkedHashMap<AccountId, MessageId>()
 
+    /** A `SELF` room's settings by key, also those taken back: an initial write counts only for a key not in here. */
+    private val accountSettings = LinkedHashMap<String, AccountSetting>()
+
     private val isControlRoom: Boolean get() = roomType == RoomType.SPACE_CONTROL
     private val isDirect: Boolean get() = roomType == RoomType.DIRECT
+    private val isSelf: Boolean get() = roomType == RoomType.SELF
 
     fun run(): RoomReplayResult {
         // The defining genesis applies first: a DM may hold several roots, and a node on another root can sort before
         // it, yet must already see the room's type and members.
         genesis?.let { info ->
             val node = nodes.getValue(info.nodeId)
-            (node.event as? RoomEventPayload.RoomCreated)?.let { onGenesis(node, it) }
+            when (val event = node.event) {
+                is RoomEventPayload.RoomCreated -> onGenesis(node, event)
+                is RoomEventPayload.SelfRoomCreated -> onSelfGenesis(node)
+                else -> Unit
+            }
         }
         for (id in order) {
             val node = nodes.getValue(id)
@@ -170,8 +179,10 @@ private class RoomFoldWalk(
             val event = node.event ?: continue
             // A DM is frozen (docs/modules/friends/friends.md §3.4): only its relation events change it.
             if (isDirect && event !is RoomEventPayload.RelationSet) continue
+            // So is a self room: only the account's settings change it.
+            if (isSelf && event !is RoomEventPayload.AccountSettingsSet) continue
             when (event) {
-                is RoomEventPayload.RoomCreated -> Unit
+                is RoomEventPayload.RoomCreated, is RoomEventPayload.SelfRoomCreated -> Unit
                 is RoomEventPayload.MemberAdd -> onMemberAdd(node, event)
                 is RoomEventPayload.MemberRemove -> onMemberRemove(node, event)
                 is RoomEventPayload.AddAdmin -> onAddAdmin(node, event)
@@ -193,6 +204,7 @@ private class RoomFoldWalk(
                 is RoomEventPayload.RoleUnassign -> onRoleUnassign(node, event)
                 is RoomEventPayload.RoleDeleted -> onRoleDeleted(node, event)
                 is RoomEventPayload.RelationSet -> onRelationSet(node, event)
+                is RoomEventPayload.AccountSettingsSet -> onAccountSettingsSet(node, event)
                 is RoomEventPayload.Unknown ->
                     error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
             }
@@ -206,6 +218,7 @@ private class RoomFoldWalk(
                 boundaries = boundaries,
                 space = space?.build(),
                 relation = relation.takeIf { isDirect },
+                accountSettings = accountSettings.values.filter { it.isSet }.takeIf { isSelf },
             ),
             seals = walkSeals,
             narrowings = walkNarrowings,
@@ -266,6 +279,27 @@ private class RoomFoldWalk(
         val admission = MemberAdmission(node.id, setOf(node.authorAccountId))
         for (account in accounts) put(account, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = admission)
         refreshAll(node.id)
+    }
+
+    /** A self room's genesis: its account is the one member, holding every bit. Another genesis of it says the same. */
+    private fun onSelfGenesis(node: RoomFoldNode) {
+        roomType = RoomType.SELF
+        owner = node.authorAccountId
+        defaultBits = AccessBit.GRANTABLE
+        val admission = MemberAdmission(node.id, setOf(node.authorAccountId))
+        put(node.authorAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = admission)
+        refreshAll(node.id)
+    }
+
+    private fun onAccountSettingsSet(node: RoomFoldNode, event: RoomEventPayload.AccountSettingsSet) {
+        if (!isSelf || node.authorAccountId != owner) return
+        // Read before the event's own settings go in: they are written at once.
+        val before = accountSettings.keys.toSet()
+        for (setting in event.settings) {
+            val key = setting.key ?: continue
+            if (event.initial && key in before) continue
+            accountSettings[key] = setting
+        }
     }
 
     private fun applyGenesisSettings(id: MessageId, settings: List<SettingEntry>) {

@@ -202,7 +202,8 @@ internal class DefaultMessagingService(
                     is RoomStateChange.MemberRemoved,
                     is RoomStateChange.MemberRoleChanged,
                     is RoomStateChange.SpaceChanged,
-                    is RoomStateChange.RelationChanged -> Unit
+                    is RoomStateChange.RelationChanged,
+                    is RoomStateChange.AccountSettingsChanged -> Unit
                 }
             }
         }
@@ -664,12 +665,12 @@ internal class DefaultMessagingService(
     }
 
     /**
-     * [contentRefusal] for the local account, logging the refusal as "[what] — ...". A DM's first write mints its
-     * genesis first (docs/modules/friends/friends.md §3.3), so the check reads a folded room.
+     * [contentRefusal] for the local account, logging the refusal as "[what] — ...". The first write to a DM or
+     * the self room mints its genesis first (docs/modules/friends/friends.md §3.3), so the check reads a folded room.
      */
     private suspend fun refuseContent(roomId: RoomId, bit: AccessBit, what: String): SendRefusal? {
         try {
-            roomEvents.ensureDirectRoom(roomId)
+            roomEvents.ensureDerivedRoom(roomId)
         } catch (e: DagException) {
             return historyIncomplete(roomId, what, e)
         }

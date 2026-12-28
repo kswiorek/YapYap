@@ -62,6 +62,7 @@
     <string name="call_share_stop">Stop sharing</string>
     <string name="call_share_of">%1$s's screen</string>
     <string name="call_share_stop_watching">Stop watching</string>
+    <string name="call_share_own_window">%1$s is playing in its own window</string>
     <string name="call_share_waiting">Waiting for the stream…</string>
     <string name="call_share_watch">Watch stream</string>
     <string name="call_share_yours">You're sharing your screen</string>
@@ -72,6 +73,9 @@
     <string name="call_video_pop_out">Pop out</string>
     <string name="call_video_fullscreen">Fullscreen</string>
     <string name="call_video_exit_fullscreen">Exit fullscreen</string>
+    <string name="call_video_other_screen">Move to another screen</string>
+    <string name="desc_turn_left">Turn left</string>
+    <string name="desc_turn_right">Turn right</string>
     <string name="call_video_bring_back">Bring back</string>
     <string name="call_share_gone">That screen or window is gone; pick another</string>
     <string name="call_share_failed">Couldn't start sharing</string>
@@ -93,6 +97,8 @@
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_user_volume">User volume</string>
+    <string name="call_stream_mute">Mute the stream</string>
+    <string name="call_stream_unmute">Unmute the stream</string>
     <string name="call_stream_volume">Stream volume</string>
     <string name="call_volume_percent">%1$d %</string>
     <string name="call_muted_for_me">Muted for you</string>
@@ -140,4 +146,24 @@
     <string name="desc_find_room">Find a conversation</string>
     <string name="nav_chats">Chats</string>
     <string name="nav_you">You</string>
+    <string name="room_self_title">Notes to self</string>
+    <string name="room_self_hint">Only yours, on all your devices</string>
+    <string name="roomlist_archived">Archived</string>
+    <string name="roomlist_archived_empty">Nothing is archived.</string>
+    <string name="roomlist_archived_hint">Rooms you put away. They stay here and stay silent, whatever happens in them.</string>
+    <string name="room_menu_pin">Pin to the top</string>
+    <string name="room_menu_unpin">Unpin</string>
+    <string name="room_menu_mute">Mute</string>
+    <string name="room_menu_unmute">Unmute</string>
+    <string name="room_menu_archive">Archive</string>
+    <string name="room_menu_unarchive">Unarchive</string>
+    <string name="room_menu_leave">Leave</string>
+    <string name="room_archive_title">Archive this room?</string>
+    <string name="room_archive_body">It moves to Archived and stays silent on all your devices. The others in the room don't notice, and you can bring it back any time.</string>
+    <string name="room_archive_also_leave">Also leave the room</string>
+    <string name="room_leave_also_archive">Also archive the room</string>
+    <string name="room_leave_also_archive_desc">What you have of it stays readable in Archived.</string>
+    <string name="room_muted">Muted</string>
+    <string name="room_pinned">Pinned</string>
+    <string name="account_settings_failed">Couldn't save that. Try again.</string>
 </resources>

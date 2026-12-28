@@ -41,6 +41,7 @@ import org.yapyap.gui.files.FilesPane
 import org.yapyap.gui.platform.LocalDesktopIntegration
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.AccountSettingsController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -95,6 +96,7 @@ private enum class Section(val group: SectionGroup, val label: StringResource, v
 fun SettingsModal(
     session: YapSession,
     runtime: OrchestratorRuntime,
+    accountSettings: AccountSettingsController,
     onClose: () -> Unit,
     /** Shows a message of a room, such as the one a stored file was sent with; the caller closes the modal. */
     onOpenMessage: (RoomId, MessageId) -> Unit,
@@ -137,6 +139,7 @@ fun SettingsModal(
                         section,
                         session,
                         runtime,
+                        accountSettings,
                         onResetRequest = { showReset = true },
                         onOpenMessage = onOpenMessage,
                         modifier = paneModifier,
@@ -193,13 +196,14 @@ private fun SettingsPane(
     section: Section,
     session: YapSession,
     runtime: OrchestratorRuntime,
+    accountSettings: AccountSettingsController,
     onResetRequest: () -> Unit,
     onOpenMessage: (RoomId, MessageId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavPane(modifier) {
         when (section) {
-            Section.Account -> AccountPane(runtime)
+            Section.Account -> AccountPane(runtime, accountSettings)
             Section.Devices -> DevicesPane(session, runtime)
             Section.Appearance -> AppearancePane(session)
             Section.Chat -> ChatPane(session)

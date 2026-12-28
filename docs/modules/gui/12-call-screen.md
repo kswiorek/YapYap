@@ -2,8 +2,7 @@
 
 One view of a call for phones and the desktop. Everyone is a tile, the call's buttons are at the bottom, and the rest is
 in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `media.showVideo`
-([`av/design.md`](../av/design.md) §12.4). **Not built yet:** turning a video
-([issue 54](https://github.com/kswiorek/YapYap/issues/54)) and the system's small window on iOS
+([`av/design.md`](../av/design.md) §12.4). **Not built yet:** the system's small window on iOS
 ([issue 52](https://github.com/kswiorek/YapYap/issues/52)).
 
 ## What the user sees
@@ -12,10 +11,10 @@ in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `m
 
 | Part | Content |
 |---|---|
-| Top | The room, how many are in the call, the time. An arrow to the chat where only one of the two fits, or to a room list the call covers. On the desktop split or full, whole window, and pop out for a large screen share |
+| Top | The room, how many are in the call, the time. An arrow to the chat where only one of the two fits, or to a room list the call covers. On the desktop split or full, and whole window |
 | Middle | The tiles, all equal or one large with the others beside or below it |
 | Bottom | Mute, camera, output (phone) or deafen (desktop), share, leave. A deafened phone shows it on the mute button |
-| Tray | For the large video: its volume and stop watching. For each person: their volume and mute for me. On a phone, deafen |
+| Tray | On touch, for the large video: its volume and stop watching. For each person: their volume and mute for me. On a phone, deafen |
 
 Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes and mute.
 
@@ -26,7 +25,24 @@ Buttons are icons with tooltips. A right-click or long press on a person opens t
   and with its rotation locked. Back returns to the call. It ends with the video.
 - **A phone held sideways** shows the large video the same way without the button.
 - **Zoom:** a pinch or a double tap, then a drag, to read a shared screen. Up to 8 times.
-- **On the desktop** a popped-out screen zooms with the scroll wheel; a double-click there is its fullscreen.
+- **On the desktop** it is a window of its own, so the app stays usable on another screen:
+  - **In:** the fullscreen button on a large screen share, or in a popped-out window its button, F11 or a double-click. A
+    camera has no window, so no fullscreen.
+  - **What shows:** the video alone. The control bar and the pointer come with a move of the mouse and go 3 s after the last.
+  - **Out:** the button, F11, a double-click or Esc, back to where it was entered: the call or the window.
+  - **Which screen:** the app's. With several screens a button moves it to the next, where it opens from then on. macOS
+    has no such button: its own fullscreen fills the screen the window is on.
+  - The screen does not turn off or lock meanwhile. The scroll wheel zooms.
+
+### Controls on a watched screen
+
+- **With a pointer** a large screen share has a bar over its lower edge while the pointer moves over it: LIVE and whose it
+  is, its volume with a mute button, turn left and right, stop watching, pop out, fullscreen. A window of its own has the
+  same bar, with the microphone in place of pop out. A large camera has the turn buttons.
+- **With touch** the turn and fullscreen buttons stay on the large video, and the turn buttons are at the top of the whole
+  screen. The volume is in the tray.
+- **Turning** goes by 90 degrees, for this viewer only, and holds wherever the video shows, until it ends or is no longer
+  watched.
 
 ### Tiles
 
@@ -34,7 +50,8 @@ Buttons are icons with tooltips. A right-click or long press on a person opens t
 - **Camera and watched screen together make two tiles**, next to each other.
 - **A screen nobody here watches yet** is a LIVE badge and a Watch button on its owner's tile.
 - **Our own share** is a tile saying who watches it. Its preview is off until its button is clicked.
-- **A screen in a window of its own** leaves a tile with a button to bring it back.
+- **A screen in a window of its own** has no tile. A strip above the tiles stands for it, with its volume, a button to
+  bring it back and one to stop watching.
 - **A click makes a tile large**, and another click undoes it. The first screen we start to watch becomes large by itself.
 - A tile carries the marks: speaking ring, muted, deafened, muted for me, connecting or failed.
 
@@ -113,7 +130,10 @@ Each question is answered once. The views below differ only in which pieces they
 | `CallTray` | composable | The settings of the large video and the people |
 | `BareVideo` | composable | A video whole on black: the small windows |
 | `ZoomableVideo` | composable | A `BareVideo` that zooms, on the lightbox's `ZoomState`: the popped-out window, and the whole screen |
-| `FullScreen` | platform interface | Hides the system's bars and turns the app on its side |
+| `FullScreen` | platform interface | On a phone: hides the system's bars and turns the app on its side |
+| `StreamWindows` | platform interface | On the desktop: a stream's own window, and its fullscreen |
+| `StreamBar`, `PointerControls` | composable | The controls of a watched screen, and when a pointer shows them |
+| `Turn`, `Modifier.turned` | value, modifier | A picture turned by 90 degrees, still in its shape; the lightbox uses it too |
 | `ControlsOverVideo`, `rememberFadingControls` | composable | Controls over a video, and when touch shows them |
 | `smallVideo(...)` | pure function | The one video the small windows show, picked from the `CallTile`s |
 | `SmallCallSpot`, `smallCallSize` | plain numbers | Where the small window is, and how large |
@@ -124,20 +144,24 @@ Each question is answered once. The views below differ only in which pieces they
 | View | Tiles | Arranged by | Controls | Tray |
 |---|---|---|---|---|
 | Full, split, phone | all | `arrangeTiles` | all | yes |
-| Popped-out window | `ZoomableVideo` | – | – | the video's part |
+| Popped-out window | `ZoomableVideo` | – | `StreamBar` | – |
 | Small window | `BareVideo` | dragged | mute, leave, back to the call, close | – |
 | System's small window | `BareVideo` | the system | mute, leave | – |
 | Call bar | – | – | mute, deafen, camera, stop sharing | – |
 
 - **No platform code** but the system's small window and the whole screen. What a platform lacks is a missing
   capability: `windows` null hides pop out, `outputControl` null shows deafen in the bar instead,
-  `LocalPictureInPicture` null leaves only the small window inside the app, and `LocalFullScreen` null hides the
-  fullscreen button. iOS gets the view and both of those with its calls.
+  `LocalPictureInPicture` null leaves only the small window inside the app, and without `LocalFullScreen` and
+  `LocalStreamWindows` there is no fullscreen button. iOS gets the view and both of those with its calls.
+- **Fullscreen on the desktop** (`WindowFullScreen`) goes the system's way. Linux takes Java's own, and gives the
+  window a new native one on the way out: Java leaves the old without its title bar, or with its content out of place. On Windows that one
+  minimises the window as soon as another is used, so the window loses its frame and covers the screen instead. On macOS
+  it takes the display from every other app, so the system's own fullscreen serves (`com.apple.eawt`).
 - **The system's window** shows the app itself on Android (`ActivityPictureInPicture`), so while it is `active` the shell
   covers everything with the video. iOS draws frames into a window of the system's instead: `active` stays false there,
   and its implementation has to get the video, and keep it watched, off screen.
-- **State stays in `CallController`:** the large video (`focused`), the popped-out ones and the `talker`. The per-room
-  choice, the border and the small window's place are saved in `UiPreferences`; whether the chat shows in place of the
+- **State stays in `CallController`:** the large video (`focused`), the popped-out ones, the turned ones and the `talker`. The per-room
+  choice, the border, the small window's place and the screen a stream was moved to are saved in `UiPreferences`; whether the chat shows in place of the
   call, the whole window or screen, and that the small window was closed, are not.
 - **In the code:** `ShellCalls` holds what every part of the shell shows of the calls; `CallPane` draws the open room's, and
   `SmallCall` the small window's.

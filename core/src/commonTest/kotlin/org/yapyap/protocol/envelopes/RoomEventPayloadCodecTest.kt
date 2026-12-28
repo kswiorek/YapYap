@@ -4,6 +4,7 @@ import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
@@ -12,11 +13,13 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceRailEntry
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class RoomEventPayloadCodecTest {
@@ -29,6 +32,22 @@ class RoomEventPayloadCodecTest {
     private val entries = listOf(MetadataEntry("name", "n"), MetadataEntry("topic", null))
     private val media = listOf(MediaEntry("avatar", mediaRef), MediaEntry("bg", null))
     private val bits = AccessBits.of(setOf(AccessBit.READ, AccessBit.PIN))
+
+    private val accountSettings = RoomFlag.entries.flatMap { flag ->
+        listOf(true, false).map { AccountSetting.RoomFlagSet(flag, roomId, it) }
+    } + listOf(
+        AccountSetting.SpaceRail(emptyList()),
+        AccountSetting.SpaceRail(
+            listOf(
+                SpaceRailEntry.Space(SpaceId(roomId)),
+                SpaceRailEntry.Folder("f", listOf(SpaceId(RoomId(Uuid.random())), SpaceId(roomId)), "Work", "#102030"),
+                SpaceRailEntry.Folder("g", emptyList(), name = null, colour = null),
+            ),
+        ),
+        AccountSetting.FriendRequestCooldown(30),
+        AccountSetting.FriendRequestSeen(AccountId("ab".repeat(32)), Instant.fromEpochMilliseconds(1_700_000_000_123)),
+        AccountSetting.Unknown(0x55, byteArrayOf(1, 2, 3)),
+    )
 
     private val withoutCause: List<RoomEventPayload> = listOf(
         RoomEventPayload.RoomCreated(listOf(AccountId("a")), "room", RoomType.TEXT_CHANNEL, null),
@@ -63,6 +82,9 @@ class RoomEventPayloadCodecTest {
         RoomEventPayload.RoleUnassign(AccountId("a"), RoleId(Uuid.random())),
         RoomEventPayload.RoleDeleted(RoleId(Uuid.random())),
         RoomEventPayload.RoomCreated(listOf(AccountId("a"), AccountId("b")), "", RoomType.DIRECT, null),
+        RoomEventPayload.SelfRoomCreated(),
+        RoomEventPayload.AccountSettingsSet(accountSettings),
+        RoomEventPayload.AccountSettingsSet(accountSettings, initial = true),
     ) + RelationValue.entries.filter { it != RelationValue.UNSUPPORTED }.map { RoomEventPayload.RelationSet(it) }
 
     private val withCause: List<RoomEventPayload> = listOf(
@@ -106,6 +128,8 @@ class RoomEventPayloadCodecTest {
         is RoomEventPayload.RoleUnassign -> unknownExtensions
         is RoomEventPayload.RoleDeleted -> unknownExtensions
         is RoomEventPayload.RelationSet -> unknownExtensions
+        is RoomEventPayload.SelfRoomCreated -> unknownExtensions
+        is RoomEventPayload.AccountSettingsSet -> unknownExtensions
         is RoomEventPayload.Unknown -> error("not a known kind")
     }
 
@@ -129,6 +153,60 @@ class RoomEventPayloadCodecTest {
         val decoded = RoomEventPayload.decode(byteArrayOf(22, -1))
 
         assertEquals(RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED), decoded)
+    }
+
+    @Test
+    fun encode_selfRoomKinds_useWireValues23And24() {
+        assertEquals(23, RoomEventPayload.SelfRoomCreated().encode()[0])
+        assertEquals(24, RoomEventPayload.AccountSettingsSet(accountSettings).encode()[0])
+    }
+
+    @Test
+    fun roomCreated_selfType_fails() {
+        assertFailsWith<IllegalArgumentException> {
+            RoomEventPayload.RoomCreated(listOf(AccountId("a")), "", RoomType.SELF, null)
+        }
+    }
+
+    @Test
+    fun roomCreatedDecode_selfTypeByte_isNoSelfRoom() {
+        val decoded = RoomEventPayload.RoomCreated.decode(roomCreatedWithTypeByte(RoomType.SELF.wireValue))
+
+        assertEquals(RoomType.UNSUPPORTED, decoded.roomType)
+    }
+
+    @Test
+    fun accountSettingDecode_valueWithTrailingBytes_fails() {
+        val setting = ByteWriter(8).also {
+            it.writeByte(5)
+            it.writeShort(3)
+            it.writeBytes(byteArrayOf(0, 30, 1))
+        }.toByteArray()
+
+        assertFailsWith<IllegalArgumentException> { AccountSetting.read(ByteReader(setting)) }
+    }
+
+    @Test
+    fun accountSettingsSet_countOutOfBounds_fails() {
+        val setting = AccountSetting.FriendRequestCooldown(1)
+        val limit = RoomEventPayload.AccountSettingsSet.MAX_SETTINGS
+
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.AccountSettingsSet(emptyList()) }
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.AccountSettingsSet(List(limit + 1) { setting }) }
+        val counted = byteArrayOf(24, 0) + ByteWriter(4).also { it.writeInt(limit + 1) }.toByteArray() +
+                ByteArray(5 * (limit + 1))
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.decode(counted) }
+    }
+
+    @Test
+    fun spaceRail_largestAllowed_roundTrips() {
+        val text = "x".repeat(AccountSetting.MAX_FOLDER_TEXT_BYTES)
+        val spaces = List(AccountSetting.MAX_RAIL_SPACES) { SpaceId(RoomId(Uuid.random())) }
+        val folders = spaces.chunked(AccountSetting.MAX_RAIL_SPACES / AccountSetting.MAX_RAIL_FOLDERS)
+            .map { SpaceRailEntry.Folder(text, it, text, text) }
+        val event = RoomEventPayload.AccountSettingsSet(listOf(AccountSetting.SpaceRail(folders)))
+
+        assertEquals(event, RoomEventPayload.decode(event.encode()))
     }
 
     @Test

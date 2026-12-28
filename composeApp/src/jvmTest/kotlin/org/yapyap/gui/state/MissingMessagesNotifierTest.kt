@@ -29,9 +29,9 @@ class MissingMessagesNotifierTest {
     private val sink = RecordingNotificationSink(NotificationKind.MISSING_MESSAGES)
     private val shown: List<RoomId> get() = sink.shown.map { it.roomId }
 
-    private fun TestScope.start(): MissingMessagesNotifier {
+    private fun TestScope.start(rooms: List<RoomListItem> = listOf(dm, group)): MissingMessagesNotifier {
         val notifier = MissingMessagesNotifier(
-            backgroundScope, messaging, MutableStateFlow(listOf(dm, group)), prefs, watched, activeElsewhere, woken, sink,
+            backgroundScope, messaging, MutableStateFlow(rooms), prefs, watched, activeElsewhere, woken, sink,
         )
         notifier.start()
         runCurrent()
@@ -73,9 +73,8 @@ class MissingMessagesNotifierTest {
 
     @Test
     fun runEnd_mutedRoom_saysNothing() = runTest {
-        prefs.update { it.copy(mutedRooms = listOf(roomKey(groupId))) }
         messaging.missingNewest.value = setOf(groupId)
-        start().atRunEnd()
+        start(listOf(dm, group.copy(muted = true))).atRunEnd()
         assertTrue(shown.isEmpty())
     }
 

@@ -93,10 +93,10 @@ import yapyap.composeapp.generated.resources.space_pane_empty
 import yapyap.composeapp.generated.resources.space_room_archive
 import yapyap.composeapp.generated.resources.space_room_hide
 import yapyap.composeapp.generated.resources.space_room_move_category
-import yapyap.composeapp.generated.resources.space_room_mute
+import yapyap.composeapp.generated.resources.room_menu_mute
 import yapyap.composeapp.generated.resources.space_room_unarchive
 import yapyap.composeapp.generated.resources.space_room_unhide
-import yapyap.composeapp.generated.resources.space_room_unmute
+import yapyap.composeapp.generated.resources.room_menu_unmute
 import yapyap.composeapp.generated.resources.space_show_hidden
 
 /** What a space pane asks of the shell. */
@@ -106,8 +106,8 @@ class SpacePaneActions(
     val onInvite: (SpaceId) -> Unit,
     val onLeave: (SpaceId) -> Unit,
     val onNewRoom: (SpaceId) -> Unit,
-    val onToggleMuted: (RoomId) -> Unit,
-    val onToggleHidden: (RoomId) -> Unit,
+    val onSetMuted: (RoomId, Boolean) -> Unit,
+    val onSetHidden: (RoomId, Boolean) -> Unit,
     /** Puts a dragged room in its slot; the last argument runs when the attempt is over, written or not. */
     val onPlaceRoom: (RoomId, RoomSlot, () -> Unit) -> Unit,
     /** Asks which category to move a room to. */
@@ -488,15 +488,15 @@ private fun SpaceRoomRow(
         add(
             ContextMenuItem(
                 if (item.muted) FontAwesomeIcons.Solid.Bell else FontAwesomeIcons.Solid.VolumeMute,
-                stringResource(if (item.muted) Res.string.space_room_unmute else Res.string.space_room_mute),
-                onClick = { actions.onToggleMuted(roomId) },
+                stringResource(if (item.muted) Res.string.room_menu_unmute else Res.string.room_menu_mute),
+                onClick = { actions.onSetMuted(roomId, !item.muted) },
             ),
         )
         add(
             ContextMenuItem(
                 if (item.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
                 stringResource(if (item.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
-                onClick = { actions.onToggleHidden(roomId) },
+                onClick = { actions.onSetHidden(roomId, !item.hidden) },
             ),
         )
         if (canEdit) {

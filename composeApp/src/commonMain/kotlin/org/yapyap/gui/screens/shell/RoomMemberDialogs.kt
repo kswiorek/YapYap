@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Archive
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.DotCircle
@@ -34,9 +35,11 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountMultiPicker
 import org.yapyap.gui.components.AccountPickList
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapFormDialog
+import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.theme.YapRadius
@@ -62,7 +65,13 @@ import yapyap.composeapp.generated.resources.room_add_confirm
 import yapyap.composeapp.generated.resources.room_add_empty
 import yapyap.composeapp.generated.resources.room_add_search
 import yapyap.composeapp.generated.resources.room_add_title
+import yapyap.composeapp.generated.resources.room_archive_also_leave
+import yapyap.composeapp.generated.resources.room_archive_body
+import yapyap.composeapp.generated.resources.room_archive_title
+import yapyap.composeapp.generated.resources.room_leave_also_archive
+import yapyap.composeapp.generated.resources.room_leave_also_archive_desc
 import yapyap.composeapp.generated.resources.room_make_admin
+import yapyap.composeapp.generated.resources.room_menu_archive
 import yapyap.composeapp.generated.resources.room_remove_member
 import yapyap.composeapp.generated.resources.room_revoke_admin
 import yapyap.composeapp.generated.resources.room_role_admin
@@ -229,24 +238,26 @@ fun roomMemberItems(
 /**
  * Owner-aware leave: non-owners get a plain confirm; owners must pick an
  * ACTIVE successor (backend refuses owner leave without one). No eligible
- * successor means no confirm — the dialog says so honestly.
+ * successor means no confirm — the dialog says so honestly. The room left is archived as well unless the user turns
+ * that off.
  */
 @Composable
 fun LeaveRoomDialog(
     isOwner: Boolean,
     successors: List<AccountView>,
-    onConfirm: (AccountId?) -> Unit,
+    onConfirm: (successor: AccountId?, archive: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = yapColors
     var picked by remember(successors) { mutableStateOf<AccountId?>(null) }
+    var archive by remember { mutableStateOf(true) }
     YapFormDialog(
         title = stringResource(if (isOwner) Res.string.leave_successor_title else Res.string.leave_title),
         maxContentWidth = WIDE_DIALOG_WIDTH,
         confirmLabel = stringResource(if (isOwner) Res.string.leave_transfer_confirm else Res.string.leave_confirm),
         confirmIcon = FontAwesomeIcons.Solid.SignOutAlt,
         confirmEnabled = !isOwner || picked != null,
-        onConfirm = { onConfirm(if (isOwner) picked else null) },
+        onConfirm = { onConfirm(picked.takeIf { isOwner }, archive) },
         onDismiss = onDismiss,
         confirmVariant = YapButtonVariant.Danger,
     ) {
@@ -254,21 +265,60 @@ fun LeaveRoomDialog(
             stringResource(if (isOwner) Res.string.leave_successor_body else Res.string.leave_body),
             style = yapType.bodySm.copy(color = colors.textSubtle),
         )
-        if (isOwner) {
-            if (successors.isEmpty()) {
-                BasicText(
-                    stringResource(Res.string.leave_no_successor),
-                    style = yapType.bodySm.copy(color = colors.danger),
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            } else {
-                AccountPickList(
-                    accounts = successors,
-                    selected = setOfNotNull(picked),
-                    onPick = { picked = it },
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            }
-        }
+        if (isOwner) SuccessorPick(successors, picked) { picked = it }
+        SettingsRow(
+            stringResource(Res.string.room_leave_also_archive),
+            stringResource(Res.string.room_leave_also_archive_desc),
+        ) { YapSwitch(archive, { archive = it }) }
+    }
+}
+
+/** Archives a group the account is in, and leaves it as well only when asked to; an owner then picks a successor. */
+@Composable
+fun ArchiveRoomDialog(
+    isOwner: Boolean,
+    successors: List<AccountView>,
+    onConfirm: (leave: Boolean, successor: AccountId?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var picked by remember(successors) { mutableStateOf<AccountId?>(null) }
+    var leave by remember { mutableStateOf(false) }
+    YapFormDialog(
+        title = stringResource(Res.string.room_archive_title),
+        maxContentWidth = WIDE_DIALOG_WIDTH,
+        confirmLabel = stringResource(Res.string.room_menu_archive),
+        confirmIcon = FontAwesomeIcons.Solid.Archive,
+        confirmEnabled = !leave || !isOwner || picked != null,
+        onConfirm = { onConfirm(leave, picked.takeIf { leave && isOwner }) },
+        onDismiss = onDismiss,
+    ) {
+        BasicText(
+            stringResource(Res.string.room_archive_body),
+            style = yapType.bodySm.copy(color = yapColors.textSubtle),
+        )
+        SettingsRow(
+            stringResource(Res.string.room_archive_also_leave),
+            stringResource(if (isOwner) Res.string.leave_successor_body else Res.string.leave_body),
+        ) { YapSwitch(leave, { leave = it }) }
+        if (leave && isOwner) SuccessorPick(successors, picked) { picked = it }
+    }
+}
+
+/** The members who can take over a room, or that there are none. */
+@Composable
+private fun SuccessorPick(successors: List<AccountView>, picked: AccountId?, onPick: (AccountId) -> Unit) {
+    if (successors.isEmpty()) {
+        BasicText(
+            stringResource(Res.string.leave_no_successor),
+            style = yapType.bodySm.copy(color = yapColors.danger),
+            modifier = Modifier.padding(top = 12.dp),
+        )
+    } else {
+        AccountPickList(
+            accounts = successors,
+            selected = setOfNotNull(picked),
+            onPick = onPick,
+            modifier = Modifier.padding(top = 12.dp),
+        )
     }
 }

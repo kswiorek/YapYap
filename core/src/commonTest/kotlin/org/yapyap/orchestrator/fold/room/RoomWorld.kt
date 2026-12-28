@@ -68,7 +68,7 @@ internal class RoomWorld(private val transitive: Boolean = true) {
 
     /**
      * The fold of [order] with the nodes [without] taken out of the history. The genesis is the first `RoomCreated`
-     * without parents in that order, as the projector resolves it.
+     * or `SelfRoomCreated` without parents in that order, as the projector resolves it.
      */
     fun fold(
         defaultRoleId: RoleId? = null,
@@ -78,7 +78,11 @@ internal class RoomWorld(private val transitive: Boolean = true) {
         onWalk: (walkIndex: Int, result: RoomReplayResult) -> Unit = { _, _ -> },
     ): RoomReplayResult {
         val kept = order.filter { it !in without }
-        val genesis = kept.first { parentsOf(it).isEmpty() && nodes.getValue(it).event is RoomEventPayload.RoomCreated }
+        val genesis = kept.first {
+            val event = nodes.getValue(it).event
+            parentsOf(it).isEmpty() &&
+                    (event is RoomEventPayload.RoomCreated || event is RoomEventPayload.SelfRoomCreated)
+        }
         return roomFoldToFixpoint(
             order = kept,
             nodes = nodes.filterKeys { it !in without },

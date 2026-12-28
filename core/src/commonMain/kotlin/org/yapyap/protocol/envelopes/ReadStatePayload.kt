@@ -64,11 +64,7 @@ internal data class ReadStatePayload(
             }
             val rooms = List(reader.readCount(MAX_ROOMS, MIN_ROOM_BYTES)) {
                 val roomId = RoomId(reader.readUuid())
-                val baselineKnown = when (val flag = reader.readByte().toInt()) {
-                    0 -> false
-                    1 -> true
-                    else -> throw IllegalArgumentException("Not a baseline flag: $flag")
-                }
+                val baselineKnown = reader.readFlag()
                 RoomTips(roomId, reader.readMessageIdList(MAX_WIRE_ID_LIST), baselineKnown)
             }
             val extensions = WireExtensions.readTrailing(reader)

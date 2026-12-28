@@ -14,5 +14,5 @@ interface FullScreen {
     fun exit()
 }
 
-/** Null where the app has a window of its own to enlarge (the desktop), which hides the button. */
+/** Null where the app has windows of its own, and fullscreen is one of them (the desktop's `StreamWindows`). */
 val LocalFullScreen = staticCompositionLocalOf<FullScreen?> { null }

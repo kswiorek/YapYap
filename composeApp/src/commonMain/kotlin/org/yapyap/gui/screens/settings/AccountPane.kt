@@ -14,8 +14,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.SettingsRow
+import org.yapyap.gui.components.YapChipChoice
+import org.yapyap.gui.screens.shell.LocalReadOnly
+import org.yapyap.gui.state.AccountSettingsController
+import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
+import org.yapyap.gui.state.REQUEST_COOLDOWN_CHOICES
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -27,12 +34,16 @@ import yapyap.composeapp.generated.resources.settings_network_role
 import yapyap.composeapp.generated.resources.settings_no_account
 import yapyap.composeapp.generated.resources.settings_recovery_key
 import yapyap.composeapp.generated.resources.settings_recovery_note
+import yapyap.composeapp.generated.resources.settings_request_cooldown
+import yapyap.composeapp.generated.resources.settings_request_cooldown_days
+import yapyap.composeapp.generated.resources.settings_request_cooldown_desc
+import yapyap.composeapp.generated.resources.settings_request_cooldown_none
 import yapyap.composeapp.generated.resources.settings_status
 
 private const val ACCOUNT_ID_PREVIEW_CHARS = 20
 
 @Composable
-fun AccountPane(runtime: OrchestratorRuntime) {
+fun AccountPane(runtime: OrchestratorRuntime, accountSettings: AccountSettingsController) {
     val local by runtime.identity.localAccount.collectAsState()
     PaneTitle(stringResource(Res.string.settings_nav_account))
     val account = local
@@ -52,6 +63,32 @@ fun AccountPane(runtime: OrchestratorRuntime) {
     LabelValueRow(stringResource(Res.string.settings_network_role), roleLabel(account.role))
     LabelValueRow(stringResource(Res.string.settings_status), statusLabel(account.status))
     LabelValueRow(stringResource(Res.string.settings_recovery_key), stringResource(Res.string.settings_recovery_note))
+    if (!LocalReadOnly.current) RequestCooldownRow(accountSettings)
+}
+
+@Composable
+private fun RequestCooldownRow(controller: AccountSettingsController) {
+    val settings by controller.settings.collectAsState()
+    val current = settings?.let { it.friendRequestCooldownDays ?: DEFAULT_REQUEST_COOLDOWN_DAYS } ?: return
+    SettingsRow(
+        stringResource(Res.string.settings_request_cooldown),
+        stringResource(Res.string.settings_request_cooldown_desc),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            // One set in an older version may be none of the usual ones.
+            options = (REQUEST_COOLDOWN_CHOICES + current).distinct().sorted().map { days ->
+                val label = if (days == 0) {
+                    stringResource(Res.string.settings_request_cooldown_none)
+                } else {
+                    pluralStringResource(Res.plurals.settings_request_cooldown_days, days, days)
+                }
+                label to days
+            },
+            selected = current,
+            onSelect = controller::setFriendRequestCooldown,
+        )
+    }
 }
 
 /** A label on the left and its value on the right; a [selectable] value can be copied by selection. */

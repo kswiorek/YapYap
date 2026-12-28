@@ -83,6 +83,7 @@ import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.AccountSettingsController
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallPlacement
 import org.yapyap.gui.state.CallRoom
@@ -96,6 +97,7 @@ import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomListView
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.RoomsController
@@ -106,15 +108,18 @@ import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.callPlacement
+import org.yapyap.gui.state.canLeave
 import org.yapyap.gui.state.catchingUp
 import org.yapyap.gui.state.isReadOnly
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.state.roomRingingHere
+import org.yapyap.gui.state.unreadArchivedCount
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
@@ -217,11 +222,14 @@ private fun ShellContent(
     val colors = yapColors
     val scope = rememberCoroutineScope()
     val prefs by session.prefsController.prefs.collectAsState()
-    val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
+    val roomsController = remember(runtime) { RoomsController(scope, runtime) }
     LaunchedEffect(roomsController) { roomsController.start() }
+    val accountSettings = remember(runtime) {
+        AccountSettingsController(scope, runtime.accountSettings) { text, kind -> session.showToast(text, kind) }
+    }
     val friendsController = remember(runtime) {
         FriendsController(
-            scope, runtime.friends, runtime.identity.accounts, session.prefsController,
+            scope, runtime.friends, runtime.identity.accounts, runtime.accountSettings,
         ) { text, kind -> session.showToast(text, kind) }
     }
     val relations by friendsController.relations.collectAsState()
@@ -230,7 +238,7 @@ private fun ShellContent(
     // The notifications come from the session's own notifier, which runs while the node does (YapSession).
     val spacesController = remember(runtime) {
         SpacesController(
-            scope, runtime, session.prefsController, roomsController.items,
+            scope, runtime, session.prefsController, accountSettings, roomsController.items,
             ::pickImage, ::prepareProfileImage, ::discardPreparedProfileImage,
         ) { text, kind -> session.showToast(text, kind) }
     }
@@ -273,11 +281,10 @@ private fun ShellContent(
     val ringing by calls.ringing.collectAsState()
     // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
     val allItems by roomsController.items.collectAsState()
-    // Home lists the standalone rooms placed on Main; the message requests and the blocked rooms are views of their own.
-    val items = remember(allItems) { listedIn(allItems, RoomPlacement.MAIN) }
-    val requestCount = remember(allItems) { listedIn(allItems, RoomPlacement.OTHERS).size }
-    val blockedCount = remember(allItems) { listedIn(allItems, RoomPlacement.BLOCKED).size }
-    var roomListView by remember { mutableStateOf(RoomPlacement.MAIN) }
+    // Home lists the standalone rooms placed on Main; the requests, the blocked and the archived rooms are views of their own.
+    val items = remember(allItems) { listedIn(allItems, RoomListView.MAIN) }
+    val roomListEntries = remember(allItems) { roomListEntries(allItems) }
+    var roomListView by remember { mutableStateOf(RoomListView.MAIN) }
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
     val allOffers by spacesController.offers.collectAsState()
@@ -433,6 +440,20 @@ private fun ShellContent(
     fun openProfile(account: AccountId) {
         dialog = ShellDialog.UserProfile(account, selectedSpaceId, profileRoomId)
     }
+    /** Closes the chat of a room that was left or archived. */
+    fun putAway(roomId: RoomId) {
+        if (selectedId == roomId) select(null)
+    }
+
+    fun archiveRoom(roomId: RoomId) {
+        val details = allItems.firstOrNull { it.details.roomId == roomId }?.details ?: return
+        if (canLeave(details, localId)) {
+            dialog = ShellDialog.ArchiveRoom(roomId)
+        } else {
+            accountSettings.setHidden(roomId, true)
+            putAway(roomId)
+        }
+    }
     fun memberActions(roomId: RoomId) = RoomMemberActions(
         onGrantAdmin = { members.grantAdmin(roomId, it) },
         onRevokeAdmin = { members.revokeAdmin(roomId, it) },
@@ -504,8 +525,10 @@ private fun ShellContent(
     LaunchedEffect(panelDocked) { rightOverride = null }
     // A stacked chat opens without its panel, which would cover it on a Compact window.
     LaunchedEffect(selected) { if (stacked) rightOverride = null }
-    val showRight = rightOverride ?: panelDocked
     var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
+    // The account's own room has no member to list, so that panel never opens there.
+    val ownRoom = selectedItem?.details?.type == RoomType.SELF
+    val showRight = (rightOverride ?: panelDocked) && !(ownRoom && panel == SidePanelKind.Members)
     var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
     LaunchedEffect(jump) { if (jump != null) callPane.chatAsked = true }
     val closePanel = { rightOverride = false }
@@ -780,8 +803,8 @@ private fun ShellContent(
                             onInvite = { dialog = ShellDialog.InviteToSpace(it) },
                             onLeave = { dialog = ShellDialog.LeaveSpace(it) },
                             onNewRoom = { dialog = ShellDialog.CreateSpaceRoom(it) },
-                            onToggleMuted = spacesController::toggleMuted,
-                            onToggleHidden = spacesController::toggleHidden,
+                            onSetMuted = accountSettings::setMuted,
+                            onSetHidden = accountSettings::setHidden,
                             onPlaceRoom = { roomId, slot, onSettled ->
                                 spacesController.placeRoom(openSpace, roomId, slot, onSettled)
                             },
@@ -797,13 +820,19 @@ private fun ShellContent(
                     RoomList(
                         view = roomListView,
                         onView = { roomListView = it },
-                        requestCount = requestCount,
-                        blockedCount = blockedCount,
+                        entries = roomListEntries,
                         items = remember(allItems, roomListView) { listedIn(allItems, roomListView) },
                         selectedId = selected,
                         localId = localId,
                         availability = availability,
                         onSelect = ::select,
+                        actions = RoomListActions(
+                            onSetPinned = accountSettings::setPinned,
+                            onSetMuted = accountSettings::setMuted,
+                            onArchive = ::archiveRoom,
+                            onUnarchive = { accountSettings.setHidden(it, false) },
+                            onLeave = { dialog = ShellDialog.LeaveRoom(it) },
+                        ),
                         onNewRoom = { dialog = ShellDialog.CreateRoom },
                         onFind = { dialog = ShellDialog.QuickSwitcher },
                         modifier = listModifier,
@@ -824,6 +853,7 @@ private fun ShellContent(
                     destination = destination,
                     spaces = spaces,
                     rail = rail,
+                    openFolders = prefs.openFolders,
                     spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
@@ -879,7 +909,7 @@ private fun ShellContent(
                     roomId = roomId,
                     title = item.title,
                     memberTitled = item.memberTitled,
-                    directAccount = item.details.directAccount,
+                    person = headerPerson(item.details, localId, availability),
                     localId = localId,
                     names = names,
                     nameColours = nameColours,
@@ -903,9 +933,9 @@ private fun ShellContent(
                         rightOverride = true
                     },
                     onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
-                    onOpenMembers = { togglePanel(SidePanelKind.Members) },
+                    onOpenMembers = if (ownRoom) null else ({ togglePanel(SidePanelKind.Members) }),
                     onOpenSearch = { togglePanel(SidePanelKind.Search) },
-                    onLeave = if (!inSpace && !readOnly) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
+                    onLeave = if (canLeave(item.details, localId) && !readOnly) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
                     onCloseView = { select(null) },
                     onAuthorClick = ::openProfile,
                     jumpTo = jump,
@@ -1176,6 +1206,7 @@ private fun ShellContent(
                 inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                 friendsBadge = unseenRequests,
                 rail = rail,
+                openFolders = prefs.openFolders,
                 spaces = spaces,
                 spaceActions = spaceActions,
                 onHome = {
@@ -1237,6 +1268,7 @@ private fun ShellContent(
             members = members,
             memberActions = ::memberActions,
             friends = friendsController,
+            accountSettings = accountSettings,
             spacesController = spacesController,
             calls = calls,
             items = allItems,
@@ -1244,7 +1276,7 @@ private fun ShellContent(
             local = local,
             spaces = spaces,
             onOpenRoom = ::select,
-            onRoomLeft = { if (selectedId == it) select(null) },
+            onRoomPutAway = ::putAway,
             onOpenMessage = { roomId, messageId ->
                 // Only the message knows its thread, so it is read before it opens.
                 scope.launch {
@@ -1276,6 +1308,30 @@ private fun ShellContent(
         if (inPicture) smallCall.Video(Modifier.fillMaxSize())
     }
 }
+
+/** The entries of the Main room list: requests and blocked rooms by their number, archived ones by what is unread. */
+private fun roomListEntries(items: List<RoomListItem>): List<RoomListEntry> {
+    val requests = listedIn(items, RoomListView.REQUESTS)
+    val blocked = listedIn(items, RoomListView.BLOCKED)
+    val archived = listedIn(items, RoomListView.ARCHIVED)
+    return buildList {
+        if (requests.isNotEmpty()) add(RoomListEntry(RoomListView.REQUESTS, requests.size))
+        if (blocked.isNotEmpty()) add(RoomListEntry(RoomListView.BLOCKED, blocked.size))
+        if (archived.isNotEmpty()) add(RoomListEntry(RoomListView.ARCHIVED, unreadArchivedCount(archived)))
+    }
+}
+
+/** Whose picture leads the title of the room's chat. */
+private fun headerPerson(
+    details: RoomDetails,
+    localId: AccountId?,
+    availability: Map<AccountId, AvailabilityLabel>,
+): HeaderPerson? =
+    if (details.type == RoomType.SELF) {
+        localId?.let { HeaderPerson(it, online = null) }
+    } else {
+        details.directAccount?.let { id -> HeaderPerson(id, availability[id]?.let { it == AvailabilityLabel.ONLINE }) }
+    }
 
 /** The [count] rooms with the newest messages that can be opened from here. */
 private fun List<RoomListItem>.recent(count: Int): List<RoomListItem> =

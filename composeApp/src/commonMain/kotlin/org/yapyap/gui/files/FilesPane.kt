@@ -103,6 +103,7 @@ import yapyap.composeapp.generated.resources.files_storage_used
 import yapyap.composeapp.generated.resources.files_title
 import yapyap.composeapp.generated.resources.files_unknown_room
 import yapyap.composeapp.generated.resources.files_unknown_sender
+import yapyap.composeapp.generated.resources.room_self_title
 
 /**
  * The Settings section listing what this device stores (docs/modules/gui/11-files-and-embeds.md §5.2).
@@ -129,7 +130,8 @@ fun FilesPane(session: YapSession, runtime: OrchestratorRuntime, onOpenMessage: 
     val filesController = LocalFilesController.current
     val fileActions = rememberFileActions { session.showToast(it, ToastKind.Error) }
     val names = accounts.associate { it.accountId to it.displayName }
-    val roomNames = rooms.associate { it.roomId to roomTitle(it, names, localId) }
+    val selfTitle = stringResource(Res.string.room_self_title)
+    val roomNames = rooms.associate { it.roomId to roomTitle(it, names, localId, selfTitle) }
     var filter by remember { mutableStateOf(StoredFilesFilter()) }
     var pendingDelete by remember { mutableStateOf<StoredFile?>(null) }
 

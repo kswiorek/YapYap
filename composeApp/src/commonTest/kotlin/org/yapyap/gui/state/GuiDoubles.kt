@@ -42,6 +42,7 @@ import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
 import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.settings.AccountSettingsService
 import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -175,6 +176,7 @@ class FakeOrchestratorRuntime(
     rooms: RoomService? = null,
     spaces: SpaceService? = null,
     friends: FriendService? = null,
+    accountSettings: AccountSettingsService? = null,
     activity: StateFlow<NodeActivity>? = null,
 ) : OrchestratorRuntime {
     private val givenMessaging = messaging
@@ -182,6 +184,7 @@ class FakeOrchestratorRuntime(
     private val givenRooms = rooms
     private val givenSpaces = spaces
     private val givenFriends = friends
+    private val givenAccountSettings = accountSettings
     private val givenActivity = activity
 
     override val messaging: MessagingService get() = givenMessaging ?: error(UNUSED)
@@ -189,6 +192,7 @@ class FakeOrchestratorRuntime(
     override val rooms: RoomService get() = givenRooms ?: error(UNUSED)
     override val spaces: SpaceService get() = givenSpaces ?: error(UNUSED)
     override val friends: FriendService get() = givenFriends ?: error(UNUSED)
+    override val accountSettings: AccountSettingsService get() = givenAccountSettings ?: error(UNUSED)
     override val config: ConfigService get() = error(UNUSED)
     override val onboarding: OnboardingService get() = error(UNUSED)
     override val files: FileTransferService get() = error(UNUSED)

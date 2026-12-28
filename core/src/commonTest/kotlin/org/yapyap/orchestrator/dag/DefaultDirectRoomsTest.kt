@@ -73,6 +73,16 @@ class DefaultDirectRoomsTest {
     }
 
     @Test
+    fun membersOf_directAndSelfRooms_areTheAccountsOfTheirIds() = runTest {
+        accountIds += listOf(alice, bob)
+
+        assertEquals(setOf(alice), directRooms.membersOf(directRooms.selfRoom()))
+        assertEquals(setOf(bob), directRooms.membersOf(RoomIds.selfRoomId(crypto, bob)))
+        assertEquals(setOf(alice, bob), directRooms.membersOf(RoomIds.directRoomId(crypto, alice, bob)))
+        assertNull(directRooms.membersOf(RoomIds.selfRoomId(crypto, carol)))
+    }
+
+    @Test
     fun roomWith_otherAccount_isThePairsRoom() = runTest {
         assertEquals(RoomIds.directRoomId(crypto, alice, bob), directRooms.roomWith(bob))
     }
