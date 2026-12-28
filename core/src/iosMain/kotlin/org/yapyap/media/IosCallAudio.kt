@@ -32,7 +32,9 @@ import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPhone
 import platform.darwin.NSObject
+import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
 import kotlin.concurrent.Volatile
 
@@ -42,18 +44,24 @@ import kotlin.concurrent.Volatile
  * and gives the session its ordinary category back, since other sound would otherwise come out of the earpiece.
  *
  * iOS has no list of outputs: an accessory is found by its microphone or by being in use, and chosen by its microphone.
+ *
+ * [offCaller] runs a block on another thread than the one it is called on.
  */
-internal class IosCallAudio : AutoCloseable {
+internal class IosCallAudio(
+    private val offCaller: (() -> Unit) -> Unit = ::onBackgroundQueue,
+) : AutoCloseable {
     private val session = RTCAudioSession.sharedInstance()
 
     /** The output chosen for calls, null for the system's; applied while the session is active. */
     @Volatile
     private var chosen: MediaDeviceId? = null
 
-    private val delegate = object : NSObject(), RTCAudioSessionDelegateProtocol {
-        override fun audioSessionDidStartPlayOrRecord(session: RTCAudioSession) {
+    internal val delegate: RTCAudioSessionDelegateProtocol = object : NSObject(), RTCAudioSessionDelegateProtocol {
+        // libwebrtc calls this holding the session's lock, which a thread may not take twice (it aborts the app), and
+        // before it configures the session: the other thread gets the lock once that is done.
+        override fun audioSessionDidStartPlayOrRecord(session: RTCAudioSession) = offCaller {
             try {
-                route(chosen)
+                route()
             } catch (e: IllegalArgumentException) {
                 log("The chosen output is gone", e)
             } catch (e: IllegalStateException) {
@@ -89,27 +97,31 @@ internal class IosCallAudio : AutoCloseable {
     /** Plays calls on [device] (null: where iOS routes them), now if a call has sound, else once one does. */
     fun choose(device: MediaDeviceId?) {
         chosen = device
-        if (session.isActive) route(device)
+        if (session.isActive) route()
     }
 
-    private fun route(device: MediaDeviceId?) {
-        val input = when (device) {
-            null, LOUDSPEAKER -> null
-            EARPIECE -> inputs().firstOrNull { it.portType == AVAudioSessionPortBuiltInMic }
-            // Headphones without a microphone are no input; iOS plays on them by itself.
-            else -> inputs().firstOrNull { it.toOutput()?.id == device }
-                ?: null.also { require(outputs().any { it.id == device }) { "No connected speaker $device" } }
-        }
+    /** Routes the sound to the [chosen] output, read under the lock so that the newest choice is the one that stays. */
+    private fun route() {
         session.lockForConfiguration()
         try {
+            val device = chosen
             val port = if (device == LOUDSPEAKER) AVAudioSessionPortOverrideSpeaker else AVAudioSessionPortOverrideNone
             // The setter of the session itself: libwebrtc's proxy takes no missing input.
-            val routed = AVAudioSession.sharedInstance().setPreferredInput(input, error = null) &&
+            val routed = AVAudioSession.sharedInstance().setPreferredInput(inputOf(device), error = null) &&
                     session.overrideOutputAudioPort(port, error = null)
             check(routed) { "iOS refused to route calls to $device" }
         } finally {
             session.unlockForConfiguration()
         }
+    }
+
+    /** The microphone that takes the sound to [device], null where iOS or the loudspeaker's override decides. */
+    private fun inputOf(device: MediaDeviceId?): AVAudioSessionPortDescription? = when (device) {
+        null, LOUDSPEAKER -> null
+        EARPIECE -> inputs().firstOrNull { it.portType == AVAudioSessionPortBuiltInMic }
+        // Headphones without a microphone are no input; iOS plays on them by itself.
+        else -> inputs().firstOrNull { it.toOutput()?.id == device }
+            ?: null.also { require(outputs().any { it.id == device }) { "No connected speaker $device" } }
     }
 
     /** The screen goes dark at the ear only while a call plays on the earpiece. */
@@ -178,3 +190,6 @@ internal class IosCallAudio : AutoCloseable {
         }
     }
 }
+
+private fun onBackgroundQueue(block: () -> Unit) =
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0u), block)

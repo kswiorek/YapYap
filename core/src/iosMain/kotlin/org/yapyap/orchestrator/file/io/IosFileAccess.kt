@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.file.FileSource
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSystemFreeSize
 import platform.Foundation.NSNumber
+import platform.posix.EEXIST
 import platform.posix.EINTR
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_CREAT
@@ -123,7 +124,9 @@ private fun makeDirectories(path: Path) {
     path.parent?.let { makeDirectories(it) }
     if (mkdir(path.toString(), S_IRWXU.convert()) == 0) return
     val error = errno
-    if (!isDirectory(path)) fail("create directory", error)
+    // While another thread is making the directory, the system can say that it exists and yet find no metadata of it.
+    val isThere = SystemFileSystem.metadataOrNull(path)?.isDirectory ?: (error == EEXIST)
+    if (!isThere) fail("create directory", error)
 }
 
 private class DescriptorAppendHandle(private val descriptor: Int) : AppendHandle {
