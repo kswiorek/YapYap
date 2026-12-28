@@ -1,10 +1,11 @@
 package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.prefs.RailSlot
+import org.yapyap.protocol.SpaceId
 
-/** What a rail icon is: a space or a folder, by the id the [org.yapyap.gui.prefs.SpaceRail] knows it by. */
+/** What a rail icon is: a space or a folder. */
 sealed interface RailRef {
-    data class Space(val key: String) : RailRef
+    data class Space(val spaceId: SpaceId) : RailRef
 
     data class Folder(val id: String) : RailRef
 }
@@ -33,7 +34,7 @@ sealed interface RailDrop {
     data class IntoFolder(val folderId: String, val size: Int) : RailDrop
 
     /** A space stacks onto the space [target]; the target is highlighted. */
-    data class Stack(val target: String) : RailDrop
+    data class Stack(val target: SpaceId) : RailDrop
 
     /** A folder lands before top-level position [index]; an insertion line is drawn at [lineY]. */
     data class FolderSlot(val index: Int, val lineY: Float) : RailDrop
@@ -97,7 +98,7 @@ private fun onIcon(
     val stacking = inside && pointerY in (hit.top + margin)..(hit.bottom - margin)
     if (stacking) {
         return when (val ref = hit.ref) {
-            is RailRef.Space -> RailDrop.Stack(ref.key)
+            is RailRef.Space -> RailDrop.Stack(ref.spaceId)
             is RailRef.Folder -> RailDrop.IntoFolder(ref.id, hit.children)
         }
     }

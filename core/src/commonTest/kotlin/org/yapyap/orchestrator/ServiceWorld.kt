@@ -133,6 +133,7 @@ internal class ServiceWorld(
             members = members,
             boundaries = emptyMap<Pair<AccountId, AccessBit>, MessageId>(),
             relation = relation,
+            accountSettings = null,
             space = catalog?.let { SpaceCommit(SpaceId(roomId), it, emptyList()) },
             pinVerdicts = emptyMap(),
         ),

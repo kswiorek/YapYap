@@ -119,7 +119,6 @@ fun ShellOverlays(
 ) {
     val close = { onDialog(null) }
     val relations by friends.relations.collectAsState()
-    // Every account picker lists the friends and the members of the Main list's rooms until a name is typed.
     val selfRoom = remember(items) { items.firstOrNull { it.details.type == RoomType.SELF }?.details?.roomId }
     val openNotes = selfRoom?.let {
         {
@@ -127,11 +126,12 @@ fun ShellOverlays(
             onOpenRoom(it)
         }
     }
+    // Every account picker lists the friends and the members of the Main list's rooms until a name is typed.
     val defaults = remember(relations, items, local) { pickerDefaults(relations, items, local?.accountId) }
     when (dialog) {
         null -> Unit
         ShellDialog.Settings -> SettingsModal(
-            session, runtime, onClose = close,
+            session, runtime, accountSettings, onClose = close,
             onOpenMessage = { roomId, messageId ->
                 close()
                 onOpenMessage(roomId, messageId)

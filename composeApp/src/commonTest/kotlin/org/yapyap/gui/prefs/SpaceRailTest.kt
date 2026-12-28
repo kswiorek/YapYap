@@ -3,38 +3,46 @@ package org.yapyap.gui.prefs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
-import org.yapyap.protocol.SpaceRailEntry as AccountRailEntry
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceRailEntry
 
 class SpaceRailTest {
-    private fun space(key: String) = SpaceRailEntry.Space(key)
+    private val ids = HashMap<String, SpaceId>()
 
-    private fun folder(id: String, vararg keys: String, expanded: Boolean = false) =
-        SpaceRailEntry.Folder(id, keys.toList(), expanded)
+    private fun id(name: String): SpaceId = ids.getOrPut(name) { SpaceId(RoomId(Uuid.random())) }
+
+    private fun ids(vararg names: String): List<SpaceId> = names.map(::id)
+
+    private fun space(name: String) = SpaceRailEntry.Space(id(name))
+
+    private fun folder(id: String, vararg spaces: String, name: String? = null, colour: String? = null) =
+        SpaceRailEntry.Folder(id, ids(*spaces), name, colour)
 
     private fun rail(vararg entries: SpaceRailEntry) = SpaceRail(entries.toList())
 
     @Test
     fun reconcile_newSpaces_appendsThemInOrder() {
-        val result = rail(space("a")).reconcile(listOf("b", "a", "c"))
+        val result = rail(space("a")).reconcile(ids("b", "a", "c"))
 
         assertEquals(rail(space("a"), space("b"), space("c")), result)
     }
 
     @Test
     fun reconcile_goneSpaces_dropsThemAndDissolvesFolderOfOne() {
-        val result = rail(space("a"), folder("f", "b", "c")).reconcile(listOf("a", "c"))
+        val result = rail(space("a"), folder("f", "b", "c")).reconcile(ids("a", "c"))
 
         assertEquals(rail(space("a"), space("c")), result)
     }
 
     @Test
-    fun keys_withFolder_listsSpacesInDisplayOrder() {
-        assertEquals(listOf("a", "b", "c", "d"), rail(space("a"), folder("f", "b", "c"), space("d")).keys)
+    fun spaces_withFolder_listsSpacesInDisplayOrder() {
+        assertEquals(ids("a", "b", "c", "d"), rail(space("a"), folder("f", "b", "c"), space("d")).spaces)
     }
 
     @Test
     fun moveSpace_downwardAtTopLevel_landsBeforeTheSlot() {
-        val result = rail(space("a"), space("b"), space("c")).moveSpace("a", RailSlot(null, 2))
+        val result = rail(space("a"), space("b"), space("c")).moveSpace(id("a"), RailSlot(null, 2))
 
         assertEquals(rail(space("b"), space("a"), space("c")), result)
     }
@@ -43,33 +51,33 @@ class SpaceRailTest {
     fun moveSpace_justBelowItself_changesNothing() {
         val start = rail(space("a"), space("b"))
 
-        assertEquals(start, start.moveSpace("a", RailSlot(null, 1)))
+        assertEquals(start, start.moveSpace(id("a"), RailSlot(null, 1)))
     }
 
     @Test
     fun moveSpace_upwardAtTopLevel_landsBeforeTheSlot() {
-        val result = rail(space("a"), space("b"), space("c")).moveSpace("c", RailSlot(null, 0))
+        val result = rail(space("a"), space("b"), space("c")).moveSpace(id("c"), RailSlot(null, 0))
 
         assertEquals(rail(space("c"), space("a"), space("b")), result)
     }
 
     @Test
     fun moveSpace_intoFolder_insertsAtTheSlot() {
-        val result = rail(space("a"), folder("f", "b", "c")).moveSpace("a", RailSlot("f", 1))
+        val result = rail(space("a"), folder("f", "b", "c")).moveSpace(id("a"), RailSlot("f", 1))
 
         assertEquals(rail(folder("f", "b", "a", "c")), result)
     }
 
     @Test
     fun moveSpace_outOfFolderOfTwo_dissolvesTheFolder() {
-        val result = rail(space("a"), folder("f", "b", "c")).moveSpace("c", RailSlot(null, 0))
+        val result = rail(space("a"), folder("f", "b", "c")).moveSpace(id("c"), RailSlot(null, 0))
 
         assertEquals(rail(space("c"), space("a"), space("b")), result)
     }
 
     @Test
     fun moveSpace_withinFolder_reorders() {
-        val result = rail(folder("f", "a", "b", "c")).moveSpace("a", RailSlot("f", 3))
+        val result = rail(folder("f", "a", "b", "c")).moveSpace(id("a"), RailSlot("f", 3))
 
         assertEquals(rail(folder("f", "b", "c", "a")), result)
     }
@@ -78,7 +86,7 @@ class SpaceRailTest {
     fun moveSpace_unknownFolder_changesNothing() {
         val start = rail(space("a"), space("b"))
 
-        assertEquals(start, start.moveSpace("a", RailSlot("missing", 0)))
+        assertEquals(start, start.moveSpace(id("a"), RailSlot("missing", 0)))
     }
 
     @Test
@@ -90,23 +98,23 @@ class SpaceRailTest {
 
     @Test
     fun stack_twoLooseSpaces_formFolderWhereTheTargetStood() {
-        val result = rail(space("a"), space("b"), space("c")).stack("a", "c", "f")
+        val result = rail(space("a"), space("b"), space("c")).stack(id("a"), id("c"), "f")
 
         assertEquals(rail(space("b"), folder("f", "c", "a")), result)
     }
 
     @Test
     fun stack_ontoSpaceInFolder_joinsThatFolderAtItsEnd() {
-        val result = rail(space("a"), folder("f", "b", "c", expanded = true)).stack("a", "b", "new")
+        val result = rail(space("a"), folder("f", "b", "c")).stack(id("a"), id("b"), "new")
 
-        assertEquals(rail(folder("f", "b", "c", "a", expanded = true)), result)
+        assertEquals(rail(folder("f", "b", "c", "a")), result)
     }
 
     @Test
     fun stack_ontoItself_changesNothing() {
         val start = rail(space("a"), space("b"))
 
-        assertEquals(start, start.stack("a", "a", "f"))
+        assertEquals(start, start.stack(id("a"), id("a"), "f"))
     }
 
     @Test
@@ -114,14 +122,14 @@ class SpaceRailTest {
         val result = rail(space("a"), folder("f", "b", "c")).styleFolder("f", " Work ", "#3498DB")
 
         assertEquals(
-            rail(space("a"), SpaceRailEntry.Folder("f", listOf("b", "c"), name = "Work", colour = "#3498DB")),
+            rail(space("a"), folder("f", "b", "c", name = "Work", colour = "#3498DB")),
             result,
         )
     }
 
     @Test
     fun styleFolder_blankNameAndNullColour_clearThem() {
-        val styled = SpaceRailEntry.Folder("f", listOf("a", "b"), name = "Work", colour = "#3498DB")
+        val styled = folder("f", "a", "b", name = "Work", colour = "#3498DB")
 
         assertEquals(rail(folder("f", "a", "b")), rail(styled).styleFolder("f", "  ", null))
     }
@@ -132,59 +140,38 @@ class SpaceRailTest {
     }
 
     @Test
-    fun accountRail_thereAndBack_keepsAllButWhichFoldersAreOpen() {
-        val (a, b, c) = List(3) { Uuid.random().toString() }
-        val styled = SpaceRailEntry.Folder("f", listOf(b, c), expanded = true, name = "Work", colour = "#3498DB")
-        val start = rail(space(a), styled)
+    fun styleFolder_longName_isCut() {
+        val named = rail(folder("f", "a", "b")).styleFolder("f", "é".repeat(300), null).entries.single()
 
-        val saved = start.toAccountRail()
-
-        assertEquals(rail(space(a), styled.copy(expanded = false)), SpaceRail.of(saved, openFolders = emptyList()))
-        assertEquals(start, SpaceRail.of(saved, openFolders = start.openFolders))
-    }
-
-    @Test
-    fun accountRail_longFolderName_isCut() {
-        val named = SpaceRailEntry.Folder("f", List(2) { Uuid.random().toString() }, name = "é".repeat(300))
-
-        val saved = rail(named).toAccountRail().single() as AccountRailEntry.Folder
-
-        assertEquals("é".repeat(SpaceRail.MAX_FOLDER_NAME_CHARS), saved.name)
+        assertEquals("é".repeat(SpaceRail.MAX_FOLDER_NAME_CHARS), (named as SpaceRailEntry.Folder).name)
     }
 
     @Test
     fun containerOf_spaceInFolder_returnsFolderId() {
         val start = rail(space("a"), folder("f", "b", "c"))
 
-        assertEquals("f", start.containerOf("c"))
-        assertEquals(null, start.containerOf("a"))
-    }
-
-    @Test
-    fun decode_savedRail_roundTrips() {
-        val prefs = UiPreferences(spaceRail = rail(space("a"), folder("f", "b", "c", expanded = true)))
-
-        assertEquals(prefs, UiPreferences.decode(prefs.encode()))
+        assertEquals("f", start.containerOf(id("c")))
+        assertEquals(null, start.containerOf(id("a")))
     }
 
     @Test
     fun moveSpaceUp_movesBeforeThePreviousSibling() {
-        assertEquals(rail(space("b"), space("a"), space("c")), rail(space("a"), space("b"), space("c")).moveSpaceUp("b"))
+        assertEquals(rail(space("b"), space("a"), space("c")), rail(space("a"), space("b"), space("c")).moveSpaceUp(id("b")))
     }
 
     @Test
     fun moveSpaceDown_movesAfterTheNextSiblingAndStopsAtTheEnd() {
         val start = rail(space("a"), space("b"), space("c"))
-        assertEquals(rail(space("a"), space("c"), space("b")), start.moveSpaceDown("b"))
-        assertEquals(start, start.moveSpaceDown("c"))
-        assertEquals(start, start.moveSpaceUp("a"))
+        assertEquals(rail(space("a"), space("c"), space("b")), start.moveSpaceDown(id("b")))
+        assertEquals(start, start.moveSpaceDown(id("c")))
+        assertEquals(start, start.moveSpaceUp(id("a")))
     }
 
     @Test
     fun moveSpaceUpAndDown_withinFolder_staysInTheFolder() {
         val start = rail(folder("f", "a", "b", "c"))
-        assertEquals(rail(folder("f", "b", "a", "c")), start.moveSpaceDown("a"))
-        assertEquals(rail(folder("f", "a", "c", "b")), start.moveSpaceUp("c"))
+        assertEquals(rail(folder("f", "b", "a", "c")), start.moveSpaceDown(id("a")))
+        assertEquals(rail(folder("f", "a", "c", "b")), start.moveSpaceUp(id("c")))
     }
 
     @Test

@@ -93,10 +93,10 @@ import yapyap.composeapp.generated.resources.space_pane_empty
 import yapyap.composeapp.generated.resources.space_room_archive
 import yapyap.composeapp.generated.resources.space_room_hide
 import yapyap.composeapp.generated.resources.space_room_move_category
-import yapyap.composeapp.generated.resources.space_room_mute
+import yapyap.composeapp.generated.resources.room_menu_mute
 import yapyap.composeapp.generated.resources.space_room_unarchive
 import yapyap.composeapp.generated.resources.space_room_unhide
-import yapyap.composeapp.generated.resources.space_room_unmute
+import yapyap.composeapp.generated.resources.room_menu_unmute
 import yapyap.composeapp.generated.resources.space_show_hidden
 
 /** What a space pane asks of the shell. */
@@ -488,7 +488,7 @@ private fun SpaceRoomRow(
         add(
             ContextMenuItem(
                 if (item.muted) FontAwesomeIcons.Solid.Bell else FontAwesomeIcons.Solid.VolumeMute,
-                stringResource(if (item.muted) Res.string.space_room_unmute else Res.string.space_room_mute),
+                stringResource(if (item.muted) Res.string.room_menu_unmute else Res.string.room_menu_mute),
                 onClick = { actions.onSetMuted(roomId, !item.muted) },
             ),
         )

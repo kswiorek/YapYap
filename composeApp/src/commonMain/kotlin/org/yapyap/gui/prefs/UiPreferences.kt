@@ -12,7 +12,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.yapyap.gui.state.CallLayout
 import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
-import org.yapyap.gui.state.REQUEST_COOLDOWN_DAYS
 import org.yapyap.gui.state.SmallCallSpot
 import org.yapyap.gui.state.roomOfKey
 import org.yapyap.media.AudioOptions
@@ -57,7 +56,7 @@ data class UiPreferences(
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
     val hiddenRooms: List<String> = emptyList(),
-    val spaceRail: SpaceRail = SpaceRail(),
+    val spaceRail: OldSpaceRail = OldSpaceRail(),
     /** The folders of the rail that are open on this device, by their ids. */
     val openFolders: List<String> = emptyList(),
     val drafts: Map<String, String> = emptyMap(),
@@ -75,10 +74,10 @@ data class UiPreferences(
         hiddenRooms = hiddenRooms.mapNotNull(::roomOfKey).toSet(),
         mutedRooms = mutedRooms.mapNotNull(::roomOfKey).toSet(),
         pinnedRooms = pinnedRooms.mapNotNull(::roomOfKey).toSet(),
-        spaceRail = spaceRail.toAccountRail(),
+        spaceRail = spaceRail.toEntries(),
         // The default was written into the file as well, so it says nothing of the user's choice.
         friendRequestCooldownDays = friendRequestCooldownDays.takeIf { it != DEFAULT_REQUEST_COOLDOWN_DAYS }
-            ?.coerceIn(REQUEST_COOLDOWN_DAYS),
+            ?.coerceIn(OLD_COOLDOWN_DAYS),
         seenFriendRequests = seenFriendRequests.entries
             .associate { (account, sentAt) -> AccountId(account) to Instant.fromEpochMilliseconds(sentAt) },
     ).takeIf { it != AccountSettings() }
@@ -88,7 +87,7 @@ data class UiPreferences(
         pinnedRooms = emptyList(),
         mutedRooms = emptyList(),
         hiddenRooms = emptyList(),
-        spaceRail = SpaceRail(),
+        spaceRail = OldSpaceRail(),
         openFolders = openFolders + spaceRail.openFolders,
         seenFriendRequests = emptyMap(),
         friendRequestCooldownDays = DEFAULT_REQUEST_COOLDOWN_DAYS,
@@ -105,6 +104,10 @@ data class UiPreferences(
 
     companion object {
         const val CURRENT_SCHEMA = 1
+
+        /** What the old cooldown is cut to, since it could only be set by editing the file. */
+        private val OLD_COOLDOWN_DAYS = 0..365
+
         val DEFAULT = UiPreferences()
 
         val json: Json = Json {

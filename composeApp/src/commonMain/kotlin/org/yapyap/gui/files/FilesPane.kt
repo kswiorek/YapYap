@@ -66,7 +66,6 @@ import org.yapyap.orchestrator.runtime.file.StoredFile
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.attachment_download
 import yapyap.composeapp.generated.resources.common_cancel
@@ -132,9 +131,7 @@ fun FilesPane(session: YapSession, runtime: OrchestratorRuntime, onOpenMessage: 
     val fileActions = rememberFileActions { session.showToast(it, ToastKind.Error) }
     val names = accounts.associate { it.accountId to it.displayName }
     val selfTitle = stringResource(Res.string.room_self_title)
-    val roomNames = rooms.associate {
-        it.roomId to if (it.type == RoomType.SELF) selfTitle else roomTitle(it, names, localId)
-    }
+    val roomNames = rooms.associate { it.roomId to roomTitle(it, names, localId, selfTitle) }
     var filter by remember { mutableStateOf(StoredFilesFilter()) }
     var pendingDelete by remember { mutableStateOf<StoredFile?>(null) }
 

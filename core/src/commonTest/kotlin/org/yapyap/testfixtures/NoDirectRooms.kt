@@ -12,7 +12,7 @@ internal object NoDirectRooms : DirectRooms {
 
     override suspend fun roomWith(other: AccountId): RoomId? = null
 
-    override suspend fun selfOwnerOf(roomId: RoomId): AccountId? = null
+    override suspend fun membersOf(roomId: RoomId): Set<AccountId>? = null
 
     override suspend fun selfRoom(): RoomId = SELF_ROOM
 

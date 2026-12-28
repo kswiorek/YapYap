@@ -46,7 +46,7 @@ internal class RoomFoldCommit(
     /** A `DIRECT` room's relation (`room_relations`); null for every other room. */
     val relation: PairRelation?,
     /** The settings in the local account's self room (`account_settings`); null for every other room. */
-    val accountSettings: List<AccountSetting>? = null,
+    val accountSettings: List<AccountSetting>?,
     val space: SpaceCommit?,
     val pinVerdicts: Map<MessageAuthorization, List<MessageId>>,
 )

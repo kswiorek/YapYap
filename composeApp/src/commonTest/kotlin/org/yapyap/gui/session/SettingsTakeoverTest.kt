@@ -8,8 +8,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.runTest
-import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.SpaceRailEntry
+import org.yapyap.gui.prefs.OldSpaceRail
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.state.FakeAccountSettingsService
 import org.yapyap.gui.state.memoryPrefs
@@ -19,7 +18,7 @@ import org.yapyap.orchestrator.runtime.settings.AccountSettingsRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.SpaceRailEntry as AccountRailEntry
+import org.yapyap.protocol.SpaceRailEntry
 
 class SettingsTakeoverTest {
     private val hidden = RoomId(Uuid.random())
@@ -31,8 +30,8 @@ class SettingsTakeoverTest {
         hiddenRooms = listOf(roomKey(hidden)),
         mutedRooms = listOf(roomKey(muted), "not a room"),
         pinnedRooms = listOf(roomKey(pinned)),
-        spaceRail = SpaceRail(
-            listOf(SpaceRailEntry.Folder("f", spaces.map { roomKey(it.roomId) }, expanded = true, name = "Work")),
+        spaceRail = OldSpaceRail(
+            listOf(OldSpaceRail.Entry.Folder("f", spaces.map { roomKey(it.roomId) }, expanded = true, name = "Work")),
         ),
         friendRequestCooldownDays = 7,
         seenFriendRequests = mapOf("alice" to 100L),
@@ -50,7 +49,7 @@ class SettingsTakeoverTest {
             hiddenRooms = setOf(hidden),
             mutedRooms = setOf(muted),
             pinnedRooms = setOf(pinned),
-            spaceRail = listOf(AccountRailEntry.Folder("f", spaces, "Work", null)),
+            spaceRail = listOf(SpaceRailEntry.Folder("f", spaces, "Work", null)),
             friendRequestCooldownDays = 7,
             seenFriendRequests = mapOf(AccountId("alice") to Instant.fromEpochMilliseconds(100)),
         )

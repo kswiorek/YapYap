@@ -517,14 +517,11 @@ internal class DefaultDagEngine(
      * `REJECTED` (final), `UNSUPPORTED` (final once authorship holds), or null when authorship decides.
      */
     private suspend fun structuralCheck(payload: DagPayload): VerificationState? {
-        // A DM's membership is fixed by its id: a node by anyone outside the pair is a forgery of any kind
-        // (docs/modules/friends/friends.md §3.5), judged from the header and the pair directory alone.
-        directRooms.pairOf(payload.roomId)?.let { pair ->
-            if (payload.senderAccountId !in pair) return VerificationState.REJECTED
-        }
-        // So is a node in a self room by anyone but its account (docs/modules/self-room.md §2).
-        directRooms.selfOwnerOf(payload.roomId)?.let { owner ->
-            if (payload.senderAccountId != owner) return VerificationState.REJECTED
+        // The membership of a DM and of a self room is fixed by its id: a node by anyone else is a forgery of any kind
+        // (docs/modules/friends/friends.md §3.5, docs/modules/self-room.md §2), judged from the header and the
+        // directory alone.
+        directRooms.membersOf(payload.roomId)?.let { members ->
+            if (payload.senderAccountId !in members) return VerificationState.REJECTED
         }
         if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {

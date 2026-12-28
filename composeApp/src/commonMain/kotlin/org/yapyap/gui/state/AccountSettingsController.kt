@@ -8,7 +8,6 @@ import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.session.ToastKind
-import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.orchestrator.runtime.settings.AccountSettingsRefusal
@@ -48,11 +47,13 @@ class AccountSettingsController(
 
     private fun write(call: suspend () -> Outcome<AccountSettingsRefusal>) {
         scope.launch {
-            val outcome = writes.withLock { runGuarded { call() } }.getOrElse {
-                notify(getString(Res.string.account_settings_failed), ToastKind.Error)
-                return@launch
+            writes.withLock {
+                outcomeAction(
+                    call = call,
+                    onFailure = { notify(getString(Res.string.account_settings_failed), ToastKind.Error) },
+                    onRefused = { notify(RefusalText.accountSettings(it), ToastKind.Error) },
+                )
             }
-            if (outcome is Outcome.Refused) notify(RefusalText.accountSettings(outcome.reason), ToastKind.Error)
         }
     }
 }

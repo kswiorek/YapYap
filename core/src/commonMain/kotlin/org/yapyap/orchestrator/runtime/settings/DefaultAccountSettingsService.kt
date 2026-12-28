@@ -102,10 +102,7 @@ internal class DefaultAccountSettingsService(
     }
 
     private fun seenOf(requests: Map<AccountId, Instant>): List<AccountSetting> =
-        requests.map { (account, sentAt) ->
-            // As the wire keeps it, or a time with finer parts would never equal the stored one.
-            AccountSetting.FriendRequestSeen(account, Instant.fromEpochMilliseconds(sentAt.toEpochMilliseconds()))
-        }
+        requests.map { (account, sentAt) -> AccountSetting.FriendRequestSeen(account, sentAt) }
 
     private suspend fun write(settings: List<AccountSetting>): Outcome<AccountSettingsRefusal> {
         val held = store.all().associateBy { it.key }

@@ -58,6 +58,9 @@ data class RoomListItem(
     /** A group room with no name, titled by its members' names: shown with the people icon. */
     val memberTitled: Boolean get() = isGroupRoom(details.type) && details.name.isBlank()
 
+    /** Whether its messages may alert the user, on any device: on the Main list, neither muted nor hidden. */
+    val audible: Boolean get() = placement == RoomPlacement.MAIN && !muted && !hidden
+
     /** What the local account may do here; the core's effective archive (own or space) makes it read only. */
     val access: RoomAccess get() = roomAccess(details.accessBits, details.archived)
 }
@@ -68,15 +71,14 @@ fun roomKey(id: RoomId): String = id.value.toString()
 fun roomOfKey(key: String): RoomId? = Uuid.parseOrNull(key)?.let(::RoomId)
 
 /**
- * The rooms that call for attention: on the Main list, neither muted nor hidden (the rooms the notifier alerts for).
- * The taskbar badge, the inbox's Unread and Mentions tabs and the bell count only these.
+ * The rooms of [items] that call for attention ([RoomListItem.audible]). The taskbar badge, the inbox's Unread and
+ * Mentions tabs and the bell count only these.
  */
-fun audibleRooms(items: List<RoomListItem>): List<RoomListItem> =
-    items.filter { it.placement == RoomPlacement.MAIN && !it.hidden && !it.muted }
+fun audibleRooms(items: List<RoomListItem>): List<RoomListItem> = items.filter { it.audible }
 
-/** A room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
-fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
-    details.name.ifBlank {
+/** [selfTitle] for the account's own room, any other room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
+fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?, selfTitle: String): String =
+    if (details.type == RoomType.SELF) selfTitle else details.name.ifBlank {
         details.members.filter { it.accountId != localId }
             .mapNotNull { names[it.accountId] }
             .sorted()
@@ -189,11 +191,8 @@ class RoomsController(
     }
 
     private suspend fun titleOf(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
-        if (details.type == RoomType.SELF) {
-            getString(Res.string.room_self_title)
-        } else {
-            roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
-        }
+        roomTitle(details, names, localId, getString(Res.string.room_self_title))
+            .ifBlank { getString(Res.string.room_empty_title) }
 
     private suspend fun buildItems(
         rooms: List<RoomDetails>,

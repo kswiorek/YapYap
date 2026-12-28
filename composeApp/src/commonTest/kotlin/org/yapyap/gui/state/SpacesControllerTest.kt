@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.media.ProfileImageKind
 import org.yapyap.gui.prefs.RailSlot
-import org.yapyap.gui.prefs.SpaceRailEntry.Folder as RailFolder
 import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.message.PickedFile
@@ -221,7 +220,7 @@ class SpacesControllerTest {
         val h = harness(fakeSpaces(emptyList()), emptyList())
 
         runCurrent()
-        assertEquals(listOf(spaceKey()), h.controller.rail.value.keys)
+        assertEquals(listOf(spaceId), h.controller.rail.value.spaces)
     }
 
     @Test
@@ -230,7 +229,7 @@ class SpacesControllerTest {
         h.settings.change { it.copy(spaceRail = listOf(SpaceRailEntry.Space(SpaceId(RoomId(Uuid.random()))))) }
 
         runCurrent()
-        assertEquals(listOf(spaceKey()), h.controller.rail.value.keys)
+        assertEquals(listOf(spaceId), h.controller.rail.value.spaces)
     }
 
     @Test
@@ -243,13 +242,13 @@ class SpacesControllerTest {
         val h = harness(spaces, emptyList())
         runCurrent()
 
-        h.controller.moveSpace(roomKey(third.roomId), RailSlot(null, 0))
+        h.controller.moveSpace(third, RailSlot(null, 0))
         runCurrent()
 
         assertEquals(listOf(third, spaceId, second).map { SpaceRailEntry.Space(it) }, h.settings.now.spaceRail)
         assertEquals(
-            listOf(roomKey(third.roomId), spaceKey(), roomKey(second.roomId)),
-            h.controller.rail.value.keys,
+            listOf(third, spaceId, second),
+            h.controller.rail.value.spaces,
         )
     }
 
@@ -260,19 +259,19 @@ class SpacesControllerTest {
         val h = harness(spaces, emptyList())
         runCurrent()
 
-        h.controller.stack(spaceKey(), roomKey(other.roomId))
+        h.controller.stack(spaceId, other)
         runCurrent()
         val saved = h.settings.now.spaceRail
-        val folder = h.controller.rail.value.entries.single() as RailFolder
-        assertFalse(folder.expanded)
+        val folder = h.controller.rail.value.entries.single() as SpaceRailEntry.Folder
+        assertEquals(emptyList(), h.prefs.prefs.value.openFolders)
         h.controller.toggleFolder(folder.id)
         runCurrent()
 
-        assertTrue((h.controller.rail.value.entries.single() as RailFolder).expanded)
+        assertEquals(listOf(folder.id), h.prefs.prefs.value.openFolders)
         assertEquals(saved, h.settings.now.spaceRail)
         h.controller.toggleFolder(folder.id)
         runCurrent()
-        assertFalse((h.controller.rail.value.entries.single() as RailFolder).expanded)
+        assertEquals(emptyList(), h.prefs.prefs.value.openFolders)
     }
 
     @Test
@@ -375,7 +374,7 @@ class SpacesControllerTest {
         val spaces = FakeSpaceService(listOf(spaceDetails(emptyList()), spaceDetails(emptyList()).copy(spaceId = other)))
         val h = harness(spaces, emptyList())
         runCurrent()
-        h.controller.stack(spaceKey(), roomKey(other.roomId))
+        h.controller.stack(spaceId, other)
         runCurrent()
         val folder = h.settings.now.spaceRail.single() as SpaceRailEntry.Folder
 

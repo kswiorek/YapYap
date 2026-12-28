@@ -110,10 +110,8 @@ class SpacesController(
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The rail's order and folders: the saved arrangement reconciled with the spaces that exist now, in core order. */
-    val rail: StateFlow<SpaceRail> = combine(
-        spaces, settings.settings, prefs.prefs,
-    ) { items, own, p ->
-        SpaceRail.of(own?.spaceRail.orEmpty(), p.openFolders).reconcile(railKeys(items))
+    val rail: StateFlow<SpaceRail> = combine(spaces, settings.settings) { items, own ->
+        SpaceRail(own?.spaceRail.orEmpty()).reconcile(items.map { it.details.spaceId })
     }.stateIn(scope, SharingStarted.Eagerly, SpaceRail())
 
     /** Invitations not yet answered, oldest first; the core drops them after their lifetime. */
@@ -393,11 +391,11 @@ class SpacesController(
         return true
     }
 
-    fun moveSpace(key: String, slot: RailSlot) = updateRail { it.moveSpace(key, slot) }
+    fun moveSpace(space: SpaceId, slot: RailSlot) = updateRail { it.moveSpace(space, slot) }
 
-    fun moveSpaceUp(key: String) = updateRail { it.moveSpaceUp(key) }
+    fun moveSpaceUp(space: SpaceId) = updateRail { it.moveSpaceUp(space) }
 
-    fun moveSpaceDown(key: String) = updateRail { it.moveSpaceDown(key) }
+    fun moveSpaceDown(space: SpaceId) = updateRail { it.moveSpaceDown(space) }
 
     fun moveFolder(id: String, index: Int) = updateRail { it.moveFolder(id, index) }
 
@@ -406,7 +404,7 @@ class SpacesController(
     fun moveFolderDown(id: String) = updateRail { it.moveFolderDown(id) }
 
     /** Drops the space [dragged] onto [target]: into its folder, or both into a new one. */
-    fun stack(dragged: String, target: String) = updateRail { it.stack(dragged, target, Uuid.random().toString()) }
+    fun stack(dragged: SpaceId, target: SpaceId) = updateRail { it.stack(dragged, target, Uuid.random().toString()) }
 
     /** Opens or closes the folder [id], on this device only. */
     fun toggleFolder(id: String) = prefs.update {
@@ -420,10 +418,8 @@ class SpacesController(
 
     private fun updateRail(operation: (SpaceRail) -> SpaceRail) =
         settings.updateSpaceRail { entries ->
-            operation(SpaceRail.of(entries, emptyList()).reconcile(railKeys(spaces.value))).toAccountRail()
+            operation(SpaceRail(entries).reconcile(spaces.value.map { it.details.spaceId })).entries
         }
-
-    private fun railKeys(items: List<SpaceListItem>): List<String> = items.map { roomKey(it.details.spaceId.roomId) }
 
     private fun exclusive(block: suspend () -> Unit) = actions.run(block)
 }

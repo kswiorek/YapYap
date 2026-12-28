@@ -70,11 +70,11 @@ class FriendsController(
 
     private fun act(account: AccountId, call: suspend (AccountId) -> Outcome<FriendRefusal>) {
         scope.launch {
-            val outcome = runGuarded { call(account) }.getOrElse {
-                notify(getString(Res.string.friends_action_failed), ToastKind.Error)
-                return@launch
-            }
-            if (outcome is Outcome.Refused) notify(RefusalText.friend(outcome.reason), ToastKind.Error)
+            outcomeAction(
+                call = { call(account) },
+                onFailure = { notify(getString(Res.string.friends_action_failed), ToastKind.Error) },
+                onRefused = { notify(RefusalText.friend(it), ToastKind.Error) },
+            )
         }
     }
 }

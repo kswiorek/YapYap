@@ -71,8 +71,8 @@ fun friendsListing(
 /** How many days a request sent again after a decline is held back when the user never chose. */
 const val DEFAULT_REQUEST_COOLDOWN_DAYS = 30
 
-/** The days the user can choose. */
-val REQUEST_COOLDOWN_DAYS = 0..365
+/** The days the settings offer to choose from. */
+val REQUEST_COOLDOWN_CHOICES = listOf(0, 7, 30, 90)
 
 /** How long a request sent again after a decline is held back (docs/modules/friends/friends.md §4.4). */
 fun requestCooldown(settings: AccountSettings?): Duration =
@@ -84,7 +84,7 @@ fun unseenRequestCount(listing: FriendsListing, seen: Map<AccountId, Instant>): 
 
 /** Whether the request of [account] sent at [sentAt] is not in [seen]: a request sent again has another time. */
 fun isRequestUnseen(seen: Map<AccountId, Instant>, account: AccountId, sentAt: Instant): Boolean =
-    seen[account]?.toEpochMilliseconds() != sentAt.toEpochMilliseconds()
+    seen[account] != sentAt
 
 /** What a person's relation with the local account offers the menus, in the order of the rules of friends.md §4.3. */
 sealed interface RelationOption {

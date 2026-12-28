@@ -853,6 +853,7 @@ private fun ShellContent(
                     destination = destination,
                     spaces = spaces,
                     rail = rail,
+                    openFolders = prefs.openFolders,
                     spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
@@ -1205,6 +1206,7 @@ private fun ShellContent(
                 inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
                 friendsBadge = unseenRequests,
                 rail = rail,
+                openFolders = prefs.openFolders,
                 spaces = spaces,
                 spaceActions = spaceActions,
                 onHome = {

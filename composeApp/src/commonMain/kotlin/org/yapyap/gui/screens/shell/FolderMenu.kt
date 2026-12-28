@@ -44,10 +44,10 @@ import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.platform.touchInput
 import androidx.compose.ui.unit.IntOffset
 import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
+import org.yapyap.protocol.SpaceRailEntry
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.space_folder_colour_default
 import yapyap.composeapp.generated.resources.space_folder_colour_option

@@ -176,7 +176,7 @@ class MessageNotifier(
         val id = room.details.roomId
         val alerted = prefs.prefs.value.alerted[roomKey(id)]?.toPosition() ?: ReadPosition.NOTHING
         val (messages, position) = messaging.unreadMessages(id, alerted)
-        if (mayNotifyOf(room)) {
+        if (room.audible) {
             if (messages.isNotEmpty()) handOver(id, messages.map { it.messageId })
             if (notificationsAllowed(prefs.prefs.value.notifications, watched.value)) {
                 notify(room, messages.filter { alertsFor(room, it) })
@@ -245,10 +245,3 @@ class MessageNotifier(
         is MessageDisplayItem.Gap, is MessageDisplayItem.Call -> null
     }
 }
-
-/**
- * Whether [room]'s messages deserve an alert on some device of the account: it is on the Main list, not muted and not
- * hidden.
- */
-internal fun mayNotifyOf(room: RoomListItem): Boolean =
-    room.placement == RoomPlacement.MAIN && !room.muted && !room.hidden
