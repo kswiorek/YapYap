@@ -115,7 +115,6 @@ import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.state.roomRingingHere
-import org.yapyap.gui.state.unreadArchivedCount
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -281,10 +280,11 @@ private fun ShellContent(
     val ringing by calls.ringing.collectAsState()
     // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
     val allItems by roomsController.items.collectAsState()
-    // Home lists the standalone rooms placed on Main; the requests, the blocked and the archived rooms are views of their own.
+    // Home lists the standalone rooms placed on Main; the requests and the blocked rooms are views of their own.
     val items = remember(allItems) { listedIn(allItems, RoomListView.MAIN) }
     val roomListEntries = remember(allItems) { roomListEntries(allItems) }
     var roomListView by remember { mutableStateOf(RoomListView.MAIN) }
+    var archivedOpen by remember { mutableStateOf(false) }
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
     val allOffers by spacesController.offers.collectAsState()
@@ -822,6 +822,9 @@ private fun ShellContent(
                         onView = { roomListView = it },
                         entries = roomListEntries,
                         items = remember(allItems, roomListView) { listedIn(allItems, roomListView) },
+                        archived = remember(allItems) { listedIn(allItems, RoomListView.ARCHIVED) },
+                        archivedOpen = archivedOpen,
+                        onToggleArchived = { archivedOpen = !archivedOpen },
                         selectedId = selected,
                         localId = localId,
                         availability = availability,
@@ -1309,15 +1312,13 @@ private fun ShellContent(
     }
 }
 
-/** The entries of the Main room list: requests and blocked rooms by their number, archived ones by what is unread. */
+/** The entries of the Main room list: requests and blocked rooms, by their number. */
 private fun roomListEntries(items: List<RoomListItem>): List<RoomListEntry> {
     val requests = listedIn(items, RoomListView.REQUESTS)
     val blocked = listedIn(items, RoomListView.BLOCKED)
-    val archived = listedIn(items, RoomListView.ARCHIVED)
     return buildList {
         if (requests.isNotEmpty()) add(RoomListEntry(RoomListView.REQUESTS, requests.size))
         if (blocked.isNotEmpty()) add(RoomListEntry(RoomListView.BLOCKED, blocked.size))
-        if (archived.isNotEmpty()) add(RoomListEntry(RoomListView.ARCHIVED, unreadArchivedCount(archived)))
     }
 }
 

@@ -59,6 +59,7 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.yapClickable
+import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
@@ -67,6 +68,7 @@ import org.yapyap.gui.state.RoomMenuOption
 import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.state.roomMenuOptions
+import org.yapyap.gui.state.unreadArchivedCount
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -92,8 +94,6 @@ import yapyap.composeapp.generated.resources.room_muted
 import yapyap.composeapp.generated.resources.room_pinned
 import yapyap.composeapp.generated.resources.room_self_hint
 import yapyap.composeapp.generated.resources.roomlist_archived
-import yapyap.composeapp.generated.resources.roomlist_archived_empty
-import yapyap.composeapp.generated.resources.roomlist_archived_hint
 import yapyap.composeapp.generated.resources.roomlist_blocked
 import yapyap.composeapp.generated.resources.roomlist_blocked_empty
 import yapyap.composeapp.generated.resources.roomlist_blocked_hint
@@ -120,14 +120,14 @@ private val COMPACT_ROW_HEIGHT = 64.dp
 private val COMPACT_AVATAR = 40.dp
 private val AVATAR = 32.dp
 
-/** The texts of a view other than Main: its name (also the Main list's entry), what it holds, and its empty state. */
+/** The texts of a view that takes the pane in place of Main: its name (also the Main list's entry), what it holds, and its empty state. */
 private class ViewText(val title: StringResource, val hint: StringResource, val empty: StringResource)
 
 private fun viewText(view: RoomListView): ViewText? = when (view) {
-    RoomListView.MAIN -> null
+    // The archived rooms are a section of the Main list.
+    RoomListView.MAIN, RoomListView.ARCHIVED -> null
     RoomListView.REQUESTS -> ViewText(Res.string.roomlist_requests, Res.string.roomlist_requests_hint, Res.string.roomlist_requests_empty)
     RoomListView.BLOCKED -> ViewText(Res.string.roomlist_blocked, Res.string.roomlist_blocked_hint, Res.string.roomlist_blocked_empty)
-    RoomListView.ARCHIVED -> ViewText(Res.string.roomlist_archived, Res.string.roomlist_archived_hint, Res.string.roomlist_archived_empty)
 }
 
 /** An entry of the Main list to another [view]; [count] is what its badge says, none for zero. */
@@ -178,8 +178,8 @@ private fun roomMenuItems(roomId: RoomId, options: List<RoomMenuOption>, actions
 
 /**
  * The Home room list pane: search entry, then the [items] of [view] under a header with a new-room button; touch-sized
- * on Compact. On Main, [entries] open the other views, which have a back row instead. A right click or a long press on
- * a room opens its menu.
+ * on Compact. On Main, [entries] open the other views, which have a back row instead, and the [archived] rooms are a
+ * section at the end that folds. A right click or a long press on a room opens its menu.
  */
 @Composable
 fun RoomList(
@@ -187,6 +187,9 @@ fun RoomList(
     onView: (RoomListView) -> Unit,
     entries: List<RoomListEntry>,
     items: List<RoomListItem>,
+    archived: List<RoomListItem>,
+    archivedOpen: Boolean,
+    onToggleArchived: () -> Unit,
     selectedId: RoomId?,
     localId: AccountId?,
     availability: Map<AccountId, AvailabilityLabel>,
@@ -201,6 +204,25 @@ fun RoomList(
     val colors = yapColors
     val compact = LocalWidthClass.current == WidthClass.Compact
     val other = viewText(view)
+    val roomRow: @Composable (RoomListItem) -> Unit = { item ->
+        val roomId = item.details.roomId
+        val options = roomMenuOptions(item, localId, LocalReadOnly.current)
+        YapActionMenuArea(
+            items = roomMenuItems(roomId, options, actions),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = options.isNotEmpty(),
+        ) {
+            RoomRow(
+                item = item,
+                liveCall = roomId in liveCallRooms,
+                selected = roomId == selectedId,
+                localId = localId,
+                availability = availability,
+                onClick = { onSelect(roomId) },
+                compact = compact,
+            )
+        }
+    }
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
         modifier.fillMaxSize().background(colors.bgApp),
@@ -272,25 +294,7 @@ fun RoomList(
                     )
                 }
             }
-            items(items, key = { roomKey(it.details.roomId) }) { item ->
-                val roomId = item.details.roomId
-                val options = roomMenuOptions(item, localId, LocalReadOnly.current)
-                YapActionMenuArea(
-                    items = roomMenuItems(roomId, options, actions),
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = options.isNotEmpty(),
-                ) {
-                    RoomRow(
-                        item = item,
-                        liveCall = roomId in liveCallRooms,
-                        selected = roomId == selectedId,
-                        localId = localId,
-                        availability = availability,
-                        onClick = { onSelect(roomId) },
-                        compact = compact,
-                    )
-                }
-            }
+            items(items, key = { roomKey(it.details.roomId) }) { roomRow(it) }
             // The account's own room is always there and is no conversation.
             if (other == null && items.none { it.details.type != RoomType.SELF }) {
                 item(key = "dm-empty") {
@@ -312,7 +316,26 @@ fun RoomList(
                     }
                 }
             }
+            if (other == null && archived.isNotEmpty()) {
+                item(key = "archived-header") {
+                    ArchivedHeader(folded = !archivedOpen, unread = unreadArchivedCount(archived), onToggle = onToggleArchived)
+                }
+                if (archivedOpen) items(archived, key = { roomKey(it.details.roomId) }) { roomRow(it) }
+            }
         }
+    }
+}
+
+/** The header of the archived rooms, which folds them; while folded it says how many of them are [unread]. */
+@Composable
+private fun ArchivedHeader(folded: Boolean, unread: Int, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().yapTouchTarget().yapClickable(role = Role.Button, onClick = onToggle)
+            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionLabel(stringResource(Res.string.roomlist_archived), folded, Modifier.weight(1f))
+        if (folded && unread > 0) CountBadge(unread)
     }
 }
 
@@ -335,11 +358,14 @@ private fun ViewEntry(title: String, count: Int, compact: Boolean, onClick: () -
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (count > 0) {
-            Box(Modifier.clip(CircleShape).background(colors.modSubtle).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                BasicText(count.toString(), style = yapType.bodyXs.copy(color = colors.textStrong))
-            }
-        }
+        if (count > 0) CountBadge(count)
+    }
+}
+
+@Composable
+private fun CountBadge(count: Int) {
+    Box(Modifier.clip(CircleShape).background(yapColors.modSubtle).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        BasicText(count.toString(), style = yapType.bodyXs.copy(color = yapColors.textStrong))
     }
 }
 
