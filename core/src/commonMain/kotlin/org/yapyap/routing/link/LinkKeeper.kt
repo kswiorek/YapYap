@@ -17,7 +17,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -67,7 +66,7 @@ internal sealed interface SessionOutcome {
  * message: opening a link is the slow part (a Tor dial, a WebRTC negotiation), so it must not
  * sit in the path of the packets that need it.
  *
- * Each peer in [targets] without a link is opened when due; a failed open backs off
+ * Each peer in [targets] without a link is opened when due, in their order; a failed open backs off
  * exponentially (with jitter) up to `maxRetryDelay`. A link that drops after staying up for
  * [LinkKeeperConfig.stableLinkAfter] is re-opened at once with its backoff cleared; one that
  * drops sooner counts as one more failed open (a flapping peer backs off instead of being
@@ -307,7 +306,19 @@ internal class LinkKeeper(
                 }
             }
         }
-        toOpen.forEach { peer -> scope.launch { permits.withPermit { open(peer) } } }
+        // One coroutine takes the permits, so that the peers get them in order.
+        if (toOpen.isNotEmpty()) scope.launch {
+            toOpen.forEach { peer ->
+                permits.acquire()
+                launch {
+                    try {
+                        open(peer)
+                    } finally {
+                        permits.release()
+                    }
+                }
+            }
+        }
         return earliest
     }
 

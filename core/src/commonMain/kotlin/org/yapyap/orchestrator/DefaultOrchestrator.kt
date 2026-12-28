@@ -93,6 +93,7 @@ internal class DefaultOrchestrator(
         markStarting()
         try {
             assembler.prepareDataDirectory()
+            logBootPhase("Node starting")
 
             // Single-instance guard: a held lock means a *live* holder (the OS releases it on
             // process death), so fail fast — through the standard catch below, which logs and
@@ -106,6 +107,8 @@ internal class DefaultOrchestrator(
             val current = Session(scope, vault)
             session = current
             val diagnosis = vault.bootDiagnoser.diagnose(storeIsNew = vault.storeIsNew)
+            logBootPhase("Vault open")
+            if (diagnosis !is BootDiagnosis.Healthy) vault.leaveNetwork()
             if (diagnosis is BootDiagnosis.ResetRequired) {
                 AppLog.warn(
                     component = LogComponent.ORCHESTRATOR,
@@ -119,6 +122,7 @@ internal class DefaultOrchestrator(
                     markStarting()
                     startNode(current)
                     _state.value = OrchestratorState.Running
+                    logBootPhase("Node running")
                 }
 
                 is BootDiagnosis.SetupRequired -> _state.value = OrchestratorState.SetupRequired
@@ -133,6 +137,7 @@ internal class DefaultOrchestrator(
                 message = "Orchestrator start failed",
                 throwable = e,
             )
+            session?.let { runCatching { it.vault.leaveNetwork() } }
             _state.value = OrchestratorState.Failed(e)
         }
     }
@@ -150,6 +155,11 @@ internal class DefaultOrchestrator(
         node.setup.anchor(prepared)
         _state.value = OrchestratorState.Running
         return node.setup.complete(prepared)
+    }
+
+    /** Start-up times are read from these lines (docs/modules/startup.md). */
+    private fun logBootPhase(reached: String) {
+        AppLog.info(component = LogComponent.ORCHESTRATOR, event = LogEvent.BOOT_PHASE, message = reached)
     }
 
     /** Assembles and starts the node on [current]'s vault, mirroring its flows into the stable ones. */

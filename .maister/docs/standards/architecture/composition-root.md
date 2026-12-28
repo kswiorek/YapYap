@@ -8,7 +8,8 @@ rules-of-the-code document), with routing detail from docs/modules/router.md. Th
 
 The composition root (`wiring`) builds the core in two phases, each built fresh on every start. **Vault**
 (`VaultGraph`): what exists as soon as the data directory is open, before any local identity — config store, key store,
-database, identity store, provisioning. **Node** (`NodeGraph`): everything that needs the local identity; its
+database, identity store, provisioning, and the Tor backend, which starts connecting while the stores open
+(`TorBackend.startAhead`; `Vault.leaveNetwork` ends it when no node follows). **Node** (`NodeGraph`): everything that needs the local identity; its
 constructor only wires, and `start()` starts the parts in dependency order.
 
 Sources: docs (guide.md §5) · confidence 90.

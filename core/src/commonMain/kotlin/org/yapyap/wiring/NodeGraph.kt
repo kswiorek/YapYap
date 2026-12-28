@@ -159,7 +159,7 @@ internal class NodeGraph(
     }
 
     // Transports
-    private val torBackend = torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot)
+    private val torBackend = vault.torBackend
     private val torTransport = DefaultTorTransport(torBackend, config.torConfig)
 
     private val webRtcTransport: WebRtcTransport =

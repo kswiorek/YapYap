@@ -139,6 +139,14 @@ class LinkKeeperTest {
     }
 
     @Test
+    fun morePeersThanSlots_opensTheFirstTargetsFirst() = runTest {
+        val h = harness(listOf(carol, alice, bob))
+        assertEquals(listOf(carol, alice), h.sessions.opens)
+        pass(5.seconds)
+        assertEquals(listOf(carol, alice, bob), h.sessions.opens)
+    }
+
+    @Test
     fun failedOpen_backsOffExponentially() = runTest {
         val h = harness(listOf(bob), reachable = emptySet())
         // Open #1 at 0 s fails at 1 s; the next is due 7.5–12.5 s later (10 s ± 25%).

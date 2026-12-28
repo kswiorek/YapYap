@@ -11,6 +11,8 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.logging.AppLog
+import org.yapyap.orchestrator.OrchestratorState
+import org.yapyap.orchestrator.testOrchestrator
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
@@ -223,6 +225,68 @@ class KmpTorBackendLifecycleIntegrationTest {
             runCatching { deleteRecursively(dir) }
         }
     }
+
+    /** A start that boots ahead of the node, on a device that ran one before: it is the same start, only earlier. */
+    @Test
+    fun startAhead_thenStart_keepsTheAddress_andStopWithoutAStartEndsTor() = runBlocking<Unit> {
+        val dir = Path(SystemTemporaryDirectory, "yapyap-tor-ahead-${Uuid.random()}")
+        SystemFileSystem.createDirectories(dir)
+        fun backend() = KmpTorBackend(dir, config = MutableStateFlow(TorBackendConfig(startupTimeout = 60.seconds)))
+        try {
+            val first = backend()
+            first.startAhead()
+            assertEquals(TorHealth.Stopped, first.health.value, "a device without an onion waits for start()")
+            val endpoint = first.start()
+            first.stop()
+
+            val abandoned = backend()
+            abandoned.startAhead()
+            assertNotEquals(TorHealth.Stopped, abandoned.health.value)
+            assertNotNull(withTimeoutOrNull(START_BUDGET) { abandoned.health.first { it is TorHealth.Bootstrapping } })
+            abandoned.stop()
+            assertEquals(TorHealth.Stopped, abandoned.health.value)
+            assertTrue(torProcesses(dir).isEmpty(), "Tor still runs after stop()")
+
+            // Given up at once, while the launch is still under way.
+            backend().apply { startAhead(); stop() }
+            assertTrue(torProcesses(dir).isEmpty(), "Tor still runs after stop() during its launch")
+
+            val second = backend()
+            try {
+                second.startAhead()
+                assertEquals(endpoint, second.start())
+                assertNotNull(second.socksPort())
+            } finally {
+                second.stop()
+            }
+        } finally {
+            runCatching { deleteRecursively(dir) }
+        }
+    }
+
+    /** The database is gone but Tor's files are not: Tor starts ahead, and the boot then ends in setup. */
+    @Test
+    fun bootThatEndsWithoutANode_leavesNoTorRunning() = runBlocking<Unit> {
+        val dir = Path(SystemTemporaryDirectory, "yapyap-tor-no-node-${Uuid.random()}")
+        val torDir = Path(dir, "tor")
+        SystemFileSystem.createDirectories(torDir)
+        try {
+            KmpTorBackend(torDir, config = MutableStateFlow(TorBackendConfig(startupTimeout = 60.seconds)))
+                .apply { start(); stop() }
+            val orchestrator = testOrchestrator(dir)
+            orchestrator.start()
+            assertEquals(OrchestratorState.SetupRequired, orchestrator.state.value)
+            assertTrue(torProcesses(dir).isEmpty(), "Tor still runs with no node to use it")
+            orchestrator.resetApp()
+        } finally {
+            runCatching { deleteRecursively(dir) }
+        }
+    }
+
+    private fun torProcesses(dir: Path): List<ProcessHandle> =
+        ProcessHandle.current().children()
+            .filter { it.isAlive && it.info().command().orElse("").startsWith(dir.toString()) }
+            .toList()
 
     private fun deleteRecursively(path: Path) {
         if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {

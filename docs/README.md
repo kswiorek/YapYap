@@ -30,6 +30,7 @@ The [board](https://github.com/users/kswiorek/projects/2) holds the order and ho
 |--------------------------------|---|
 | Tor and WebRTC links           | [`transport.md`](modules/transport.md), [`webrtc-health.md`](modules/webrtc-health.md) |
 | Router                         | [`router.md`](modules/router.md) |
+| Starting up, and how long it takes | [`startup.md`](modules/startup.md) |
 | Envelope                       | [`envelope-redesign.md`](modules/envelope-redesign.md) |
 | Encryption                     | [`e2ee.md`](modules/e2ee.md) |
 | Message format and storage     | [`message-storage.md`](modules/message-storage.md) |

@@ -18,6 +18,7 @@ import io.matthewnelson.kmp.tor.runtime.core.key.ED25519_V3.PrivateKey.Companion
 import io.matthewnelson.kmp.tor.runtime.core.net.Port.Companion.toPort
 import io.matthewnelson.kmp.tor.runtime.core.util.executeAsync
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
@@ -27,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -143,11 +145,19 @@ internal class KmpTorBackend(
     private var scope: CoroutineScope? = null
     private var verifierJob: Job? = null
     private var publishTimersJob: Job? = null
+
+    /** The network's generation when the daemon was launched: a later one has to refresh Tor. */
+    private var launchGeneration = 0L
     private var started = false
 
-    override suspend fun start(): TorEndpoint {
-        check(torRuntime == null) { "Tor backend already started" }
+    /** The launch under way or done, begun by [startAhead] or [start]; its value is whether the onion key was reused. */
+    private var bringUp: Deferred<Boolean>? = null
 
+    override fun startAhead() {
+        if (bringUp == null && SystemFileSystem.exists(onionKeyFile())) beginLaunch()
+    }
+
+    private fun beginLaunch(): Deferred<Boolean> {
         val selectorContext = if (coroutineContext == EmptyCoroutineContext) {
             Dispatchers.Default
         } else {
@@ -159,21 +169,29 @@ internal class KmpTorBackend(
             SelectorManager(if (coroutineContext == EmptyCoroutineContext) Dispatchers.IO else selectorContext)
         selectorManager = selector
 
-        val listener = aSocket(selector).tcp().bind("127.0.0.1", 0)
-        acceptSocket = listener
-
-        val runtime = createTorRuntime(torStateRootPath.toKmpFile())
-        torRuntime = runtime
-        _health.value = TorHealth.Starting
-        runtime.subscribe(*instanceObservers)
-
         val localScope = CoroutineScope(SupervisorJob() + selectorContext)
         scope = localScope
+        _health.value = TorHealth.Starting
+        launchGeneration = networkMonitor?.state?.value?.generation ?: 0
 
+        return localScope.async {
+            val listener = aSocket(selector).tcp().bind("127.0.0.1", 0)
+            acceptSocket = listener
+            val runtime = createTorRuntime(torStateRootPath.toKmpFile())
+            torRuntime = runtime
+            runtime.subscribe(*instanceObservers)
+            bringUpDaemon(runtime, listener)
+        }.also { bringUp = it }
+    }
+
+    override suspend fun start(): TorEndpoint {
+        check(!started) { "Tor backend already started" }
         try {
-            val onionReused = bringUpDaemon(runtime, listener)
+            val onionReused = (bringUp ?: beginLaunch()).await()
             val resolvedEndpoint = checkNotNull(publishedLocalEndpoint)
             val onionAddress = resolvedEndpoint.onionAddress
+            val localScope = checkNotNull(scope)
+            val listener = checkNotNull(acceptSocket)
 
             networkMonitor?.let { monitor -> watchNetwork(monitor, localScope) }
             startSupervisor(localScope)
@@ -254,8 +272,11 @@ internal class KmpTorBackend(
     }
 
     private suspend fun launchDaemon(runtime: TorRuntime, listener: ServerSocket): Boolean {
+        logBootPhase("Launching the Tor daemon")
         runtime.startDaemonAsync()
+        logBootPhase("Tor daemon launched")
         waitForSocksListener(runtime)
+        logBootPhase("Tor SOCKS listener open")
         seedBootstrapStatus(runtime)
         if (networkMonitor?.state?.value?.online == false) updateHealth { TorHealth.NoNetwork }
 
@@ -270,6 +291,10 @@ internal class KmpTorBackend(
         publishedLocalEndpoint = TorEndpoint(onionAddress = onionAddress, port = TOR_ONION_PORT)
         restartPublishVerification()
         return onionReused
+    }
+
+    private fun logBootPhase(reached: String) {
+        AppLog.info(component = LogComponent.TOR_BACKEND, event = LogEvent.BOOT_PHASE, message = reached)
     }
 
     private fun startSupervisor(owner: CoroutineScope) {
@@ -442,10 +467,9 @@ internal class KmpTorBackend(
      * after moving networks.
      */
     private fun watchNetwork(monitor: NetworkMonitor, owner: CoroutineScope) {
-        val startGeneration = monitor.state.value.generation
         owner.launch {
             monitor.state
-                .filter { it.generation > startGeneration }
+                .filter { it.generation > launchGeneration }
                 .distinctUntilChangedBy { it.generation }
                 .collectLatest { state -> onNetworkChanged(monitor, state) }
         }
@@ -525,6 +549,10 @@ internal class KmpTorBackend(
     override suspend fun socksPort(): Int? = torRuntime?.let { querySocksPort(it) }
 
     override suspend fun stop() {
+        // First, so that it brings nothing up behind the cleanup below.
+        withContext(NonCancellable) { bringUp?.cancelAndJoin() }
+        bringUp = null
+
         acceptSocket?.safeClose()
         acceptSocket = null
 
@@ -897,7 +925,7 @@ internal class KmpTorBackend(
     }
 
     /**
-     * Observers bound to this instance's state, subscribed in start() and
+     * Observers bound to this instance's state, subscribed at launch and
      * removed in stop() (see the builder note in [createTorRuntime]).
      */
     private val instanceObservers: Array<TorEvent.Observer> = arrayOf(

@@ -20,12 +20,13 @@ import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.onboarding.LocalSetupPreparer
 import org.yapyap.persistence.DatabaseFactory
 import org.yapyap.persistence.YapYapDatabase
+import org.yapyap.transport.tor.backend.TorBackend
 import kotlin.time.Clock
 
 /**
  * Phase one of a node: the data directory's stores, usable before any local identity
  * exists (boot diagnosis and setup run here). Opened once per start; [assembleNode]
- * builds phase two on top of it.
+ * builds phase two on top of it. Tor needs no store, so it starts connecting while they open.
  */
 internal class VaultGraph private constructor(
     private val layout: DataLayout,
@@ -37,6 +38,7 @@ internal class VaultGraph private constructor(
     val cryptoProvider: DefaultCryptoProvider,
     val database: YapYapDatabase,
     private val driver: SqlDriver,
+    val torBackend: TorBackend,
     override val storeIsNew: Boolean,
 ) : Vault {
 
@@ -94,6 +96,8 @@ internal class VaultGraph private constructor(
                 oneTimePreKeys.ids().map { KeySlot.OneTimePreKeyPrivate(it) }
     }
 
+    override suspend fun leaveNetwork() = torBackend.stop()
+
     override fun close() {
         driver.close()
     }
@@ -114,22 +118,31 @@ internal class VaultGraph private constructor(
             )
             configStore.start(platform.configFileWatcher(layout.userSettingsFile), scope)
 
-            val keyStore = DefaultKeyStore(platform.keyringSessionFactory)
-            val cryptoProvider = DefaultCryptoProvider()
-            val masterKey = DefaultMasterKeyProvider(keyStore, cryptoProvider).getOrCreate()
-            val connection = DatabaseFactory(platform.driverFactory(masterKey, layout.databaseFile)).createConnection()
-            return VaultGraph(
-                layout = layout,
-                bootConfig = bootConfig,
-                platform = platform,
-                loopback = loopback,
-                configStore = configStore,
-                keyStore = keyStore,
-                cryptoProvider = cryptoProvider,
-                database = connection.database,
-                driver = connection.driver,
-                storeIsNew = connection.created,
-            )
+            val torBackend = torBackend(loopback, platform.networkMonitor, configStore.torConfig, layout.torStateRoot)
+            torBackend.startAhead()
+            try {
+                val keyStore = DefaultKeyStore(platform.keyringSessionFactory)
+                val cryptoProvider = DefaultCryptoProvider()
+                val masterKey = DefaultMasterKeyProvider(keyStore, cryptoProvider).getOrCreate()
+                val connection =
+                    DatabaseFactory(platform.driverFactory(masterKey, layout.databaseFile)).createConnection()
+                return VaultGraph(
+                    layout = layout,
+                    bootConfig = bootConfig,
+                    platform = platform,
+                    loopback = loopback,
+                    configStore = configStore,
+                    keyStore = keyStore,
+                    cryptoProvider = cryptoProvider,
+                    database = connection.database,
+                    driver = connection.driver,
+                    torBackend = torBackend,
+                    storeIsNew = connection.created,
+                )
+            } catch (e: Throwable) {
+                torBackend.stop()
+                throw e
+            }
         }
     }
 }

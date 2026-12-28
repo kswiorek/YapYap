@@ -32,7 +32,8 @@ kept open in the background, and sends only use connections that are already ope
   delivers, relays carry nothing.
 - `LinkKeeper` keeps links open to a target set over any session transport, with per-peer exponential
   backoff, capped concurrent opens, prompt reopen when a link drops, and a readiness gate. The router runs two:
-  one for Tor (all active peers, gated on `TorHealth.Ready`) and one for WebRTC (only peers that sent us
+  one for Tor (all active peers, those seen last first since only `torLinkMaxConcurrentOpens` are dialed at once;
+  gated on `TorHealth.Ready`) and one for WebRTC (only peers that sent us
   traffic within the freshness window — sure-online and expected traffic; its opens cost Tor signaling
   round-trips and ICE). A caller that explicitly needs a WebRTC link (a large fetch, a call) uses
   `LinkKeeper.await`, which bypasses the target set and backoff for that peer. Links are never closed by a
@@ -79,7 +80,13 @@ kept open in the background, and sends only use connections that are already ope
   liveness are reported through `TorBackend.health` (`TorHealth`). Callers must not dial an onion (including
   their own) before it is published: Tor caches a failed descriptor lookup and holds or refuses the stream for
   minutes. kmp-tor returns the same runtime per data directory for the life of the process, so observers bound
-  to a backend instance are subscribed in `start()` and removed in `stop()`, never registered in the builder.
+  to a backend instance are subscribed when the daemon is launched and removed in `stop()`, never registered in the
+  builder.
+- `TorBackend.startAhead()` begins that launch in the background, and `start()` then waits for the rest of it. The vault
+  calls it before it opens the database ([`startup.md`](startup.md)). It does nothing on a device without an onion key:
+  that one has never run a node. A peer that dials in before `start()` returns waits in the listener's backlog. A network
+  change since the launch refreshes Tor as soon as `start()` watches the network. A boot that ends without a node
+  (setup, reset, a failure) calls `stop()`.
 - Network changes reach Tor from a process-wide `NetworkMonitor`. Every platform runs `PollingNetworkMonitor`: it
 - `publishState` turns PUBLISHED on the first proof that our onion can be reached (`awaitReachabilityProof`): a
   self-probe that gets its answer, or a stream a peer opens to us while the probe runs. The probe shares this Tor's

@@ -41,6 +41,13 @@ internal interface TorBackend {
     val recovery: StateFlow<TorRecoveryStep?>
 
     /**
+     * Begins what [start] does in the background and returns at once, so that Tor connects while the caller still does
+     * work that needs no network (opening the database). [start] then waits for the rest of it. Does nothing on a device
+     * that has no onion yet: it has never run a node, and may not run one now. If [start] will not follow, call [stop].
+     */
+    fun startAhead()
+
+    /**
      * Launches the daemon and adds our onion, then returns its endpoint. Does not
      * wait for bootstrap: progress is reported through [health], and dials made
      * before bootstrap completes fail like any other transient Tor error.

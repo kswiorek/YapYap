@@ -294,7 +294,9 @@ The composition root (`wiring`) builds the core in two phases, each built fresh 
 - **Vault** (`VaultGraph`): what exists as soon as the data directory is open, before any local identity —
   config store, key store, database, the identity store with `LocalIdentity`, `LocalKeys` and `PeerKeys`,
   provisioning. Boot diagnosis and the
-  first half of setup run against it.
+  first half of setup run against it. Tor needs none of these, only its config, so the vault also owns the Tor
+  backend and lets it start connecting while the stores open (`TorBackend.startAhead`); when no node follows, the
+  orchestrator ends that (`Vault.leaveNetwork`).
 - **Node** (`NodeGraph`): everything that needs the local identity — stores, crypto sessions, protection,
   transports, the router, the DAG, the folds, sync, onboarding and the runtime services. Its constructor only
   wires; `start()` starts the parts in dependency order.

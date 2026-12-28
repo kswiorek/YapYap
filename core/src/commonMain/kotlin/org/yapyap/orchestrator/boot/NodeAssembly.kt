@@ -27,8 +27,8 @@ internal interface NodeAssembler {
     fun prepareDataDirectory()
 
     /**
-     * Opens config, key store, database and identity; background work (config file watching)
-     * runs in [scope]. The data-directory lock must be held.
+     * Opens config, key store, database and identity, and begins connecting to the network meanwhile; background work
+     * (config file watching) runs in [scope]. The data-directory lock must be held.
      */
     suspend fun openVault(scope: CoroutineScope): Vault
 
@@ -46,6 +46,9 @@ internal interface Vault {
 
     /** Builds every component of a running node; nothing starts until [Node.start]. */
     suspend fun assembleNode(scope: CoroutineScope): Node
+
+    /** Ends the connecting that opening the vault began. Call when no node starts on it, or one failed to. */
+    suspend fun leaveNetwork()
 
     fun close()
 }

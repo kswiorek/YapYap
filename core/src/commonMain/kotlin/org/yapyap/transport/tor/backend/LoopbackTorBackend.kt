@@ -78,6 +78,9 @@ internal class LoopbackTorBackend(
     private var selectorManager: SelectorManager? = null
     private var scope: CoroutineScope? = null
 
+    // Nothing worth doing early: start() returns in milliseconds.
+    override fun startAhead() = Unit
+
     override suspend fun start(): TorEndpoint {
         check(acceptSocket == null) { "Loopback Tor backend already started" }
 

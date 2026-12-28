@@ -71,6 +71,7 @@ import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.backend.TorPublishState
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.Instant
 
 /**
  * The routing layer's composition root and lifecycle. Builds the shared kernel (links, outbox,
@@ -162,12 +163,17 @@ internal class DefaultRouter(
     /**
      * Keeps a Tor link open to every active peer, so sends, pings and replies ride an open
      * stream instead of dialing. Its WebRTC counterpart ([webRtcLinkKeeper]) is the same class
-     * with a guarded target set.
+     * with a guarded target set. The peers seen last come first: only so many are dialed at once, an offline one takes
+     * long to fail, and whoever just woke this device was most likely online lately.
      */
     private val torLinkKeeper: LinkKeeper = LinkKeeper(
         name = "Tor",
         sessions = ctx.torPeers,
-        targets = { ctx.devices.getAllActiveDeviceIds(Audience.EVERYONE).filter { it != ctx.localDeviceId } },
+        targets = {
+            ctx.devices.getAllActiveDeviceIds(Audience.EVERYONE)
+                .filter { it != ctx.localDeviceId }
+                .sortedByDescending { peerAvailabilityRegistry.lastSeen(it) ?: Instant.DISTANT_PAST }
+        },
         ready = torReady,
         config = ctx.routerConfig
             .map { it.torLinkKeeperConfig }

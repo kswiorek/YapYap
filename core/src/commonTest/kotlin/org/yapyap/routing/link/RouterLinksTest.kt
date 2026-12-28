@@ -217,6 +217,26 @@ class RouterLinksTest {
     }
 
     @Test
+    fun torLinkKeeper_morePeersThanSlots_dialsThePeerSeenLastFirst() = routerTest { stores ->
+        val neverSeen = PeerId("linksneverrrccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+        val seenLongAgo = PeerId("linkslongagodddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+        val peers = mapOf(
+            neverSeen to TorEndpoint("never.onion", 80),
+            seenLongAgo to TorEndpoint("longago.onion", 80),
+            remotePeer to remoteTor,
+        )
+        // One slot, and the recording transport never finishes an open: only the first dial is seen.
+        val h = harness(stores, peers, config = RouterConfig(torLinkMaxConcurrentOpens = 1))
+        h.tor.unlinkedEndpoints += peers.values
+        h.availability.updateReliability(seenLongAgo, 1.0, epochSeconds(now - 5_000))
+        h.availability.updateReliability(remotePeer, 0.1, epochSeconds(now - 1_000))
+        h.running {
+            h.tor.awaitOpenSessions(remoteTor)
+            assertEquals(listOf(remoteTor), h.tor.openSessionCalls)
+        }
+    }
+
+    @Test
     fun webRtcLinkKeeper_freshPeers_opensSessionsToUsersButNeverToRelays() = routerTest { stores ->
         val relayPeer = PeerId("linksrelaycccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
         val relayTor = TorEndpoint("relay.onion", 80)

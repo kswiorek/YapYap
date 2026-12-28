@@ -1304,6 +1304,9 @@ idle process: no stopped state). Latencies are host send to callback, corrected 
 
 ### Wake to sync timings (emulator, Tor state cached, from the wake callback)
 
+These are the spike's. Tor has started while the database opens since 2026-12-28; current times are in
+[`startup.md`](../startup.md#times).
+
 | Run | Node `Running` | Tor 100% | Onion descriptor up | Online (self-dial) | Message ingested |
 |---|---|---|---|---|---|
 | FCM, specialUse, screen on | 1.35 s | 3.07 s | 5.96 s | > 11.4 s (hold ended) | — |
