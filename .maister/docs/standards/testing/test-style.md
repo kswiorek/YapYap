@@ -50,3 +50,13 @@ fun start_startsTransports_updatesTorEndpoint_stop_clearsRunning() = runBlocking
     assertTrue(router.isRunning())
 }
 ```
+
+### Wait for a signal or virtual time, never a fixed sleep
+
+A test never sleeps for a while and then assumes the work is done: that is slow on a fast machine and fails on a busy
+one. Under `runTest`, move virtual time (`advanceTimeBy`, `runCurrent`). Code that works on real threads is waited for
+by its signal (a flow's `first { }`, a deferred, a double that reports the call), or, when there is none, by checking the
+condition again and again inside `withTimeout`. The timeout is only a safety net, so make it generous. To show that
+something does *not* happen, wait for a later event that proves the moment has passed.
+
+Sources: user decision (test cleanup, 2026-12-28).
