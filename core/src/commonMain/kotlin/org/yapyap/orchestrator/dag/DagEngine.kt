@@ -49,7 +49,7 @@ internal interface DagEngine {
     suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent?
 
     /**
-     * The same for the local account's self room (docs/greenfield/self-room.md §2): mints its genesis unless this device
+     * The same for the local account's self room (docs/modules/self-room.md §2): mints its genesis unless this device
      * holds a `VERIFIED` one, which returns null.
      *
      * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.

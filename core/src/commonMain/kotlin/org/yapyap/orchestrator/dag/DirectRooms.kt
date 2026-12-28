@@ -10,7 +10,7 @@ import org.yapyap.protocol.RoomId
 
 /**
  * The directory of the rooms whose id comes from who is in them (docs/modules/friends/friends.md §3.2,
- * docs/greenfield/self-room.md §2): which room ids are the `DIRECT` room of a pair of known accounts or the `SELF` room of
+ * docs/modules/self-room.md §2): which room ids are the `DIRECT` room of a pair of known accounts or the `SELF` room of
  * one, and whose, before any row or genesis of the room is stored. The engine's outsider rule, messaging and the room
  * service ask it.
  */

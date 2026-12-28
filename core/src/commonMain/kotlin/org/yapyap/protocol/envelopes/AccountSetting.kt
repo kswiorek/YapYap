@@ -9,7 +9,7 @@ import org.yapyap.protocol.SpaceRailEntry
 import kotlin.time.Instant
 
 /**
- * One private setting of an account and its value (docs/greenfield/self-room.md §3), carried by
+ * One private setting of an account and its value (docs/modules/self-room.md §3), carried by
  * [RoomEventPayload.AccountSettingsSet].
  *
  * Wire form: a kind byte, the length of the value (u16) and the value. The length lets a version that does not know

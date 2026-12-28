@@ -96,6 +96,6 @@ public sealed interface RoomEventRefusal {
     /** The room is a DM: its two members are fixed and it cannot be left (docs/modules/friends/friends.md §3.4). */
     public data object DirectRoom : RoomEventRefusal
 
-    /** The room is the account's own: it has no other member and cannot be left (docs/greenfield/self-room.md §2). */
+    /** The room is the account's own: it has no other member and cannot be left (docs/modules/self-room.md §2). */
     public data object SelfRoom : RoomEventRefusal
 }

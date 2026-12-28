@@ -1,20 +1,19 @@
 # The self room: notes to self, private settings and archived rooms
 
-**Status: approved 2026-12-28, being built on `next-version`.** Issues
+**Status: implemented** (December 2026). Issues
 [#32](https://github.com/kswiorek/YapYap/issues/32) (the self room) and
 [#66](https://github.com/kswiorek/YapYap/issues/66) (archiving rooms), built together.
 
 An account gets a room with itself, synced between its own devices. It holds **notes to self** (messages and files) and
 the account's **private settings**: which rooms are archived, muted and pinned, the order of the spaces, and what
-concerns friend requests. It replaces the sketch in [`friends.md`](../modules/friends/friends.md) §10.
+concerns friend requests.
 
 ## 1. What the user gets
 
 - **Notes to self**, a room that is always in the room list, for text and files, like any other chat.
 - **Archive** for any standalone room or DM. It leaves the list and goes silent, and can be opened, searched and
   unarchived at any time. Leaving a room offers to archive it.
-- **Pin, Mute and Archive** in a menu on the rooms of the normal list. Today only space rooms have a menu, and nothing in
-  the app can pin a room.
+- **Pin, Mute and Archive** in a menu on the rooms of the normal list.
 - These settings, and the order of the space rail, are the same on every device of the account.
 
 Not part of this: saved messages and private nicknames ([#69](https://github.com/kswiorek/YapYap/issues/69)), a personal
@@ -27,7 +26,7 @@ sticker collection ([#33](https://github.com/kswiorek/YapYap/issues/33)), a stat
   exchange, as with a DM.
 - **Type.** `RoomType.SELF`. Its value is local only (negative, like `UNKNOWN`): the genesis below implies it, and
   `RoomCreated` refuses it.
-- **Genesis.** A room event of its own, `SelfRoomCreated`, with no fields. The first write creates it. Two devices that
+- **Genesis.** A room event of its own, `SelfRoomCreated` (kind 23), with no fields. The first write creates it. Two devices that
   write first at the same time create two roots of one DAG, merged by the next write, as in a DM.
 - **Members.** Only the account, with every access bit. The fold ignores every membership, admin and room setting event.
 - **Who may write.** A node by any other account in a known account's self room is `REJECTED`, judged from the id, like an
@@ -45,23 +44,25 @@ never wake its phones, so a note arrives silently, with the next sync.
 
 ## 3. The settings event
 
-`AccountSettingsSet(entries, initial)`, a new room event, valid only in a self room. Each entry is a key and a value;
-no value removes the key.
+`AccountSettingsSet(settings, initial)` (kind 24), valid only in a self room. Each setting is a typed `AccountSetting`, on the wire a
+kind byte, the length of its value and the value:
 
-| Key                             | Value                                                         |
-|---------------------------------|---------------------------------------------------------------|
-| `room.hidden.<room id>`         | present: archived, or for a space room hidden                 |
-| `room.muted.<room id>`          | present: muted                                                |
-| `room.pinned.<room id>`         | present: pinned to the top of the list                        |
-| `rail`                          | the spaces in order, with their folders (name, colour, spaces) |
-| `friends.cooldown`              | days a further request of a declined account is held back     |
-| `friends.seen.<account id>`     | when the newest request shown to the user was sent            |
+| Setting                 | Kind | Value                                                          | Its key          |
+|-------------------------|------|----------------------------------------------------------------|------------------|
+| `RoomFlagSet`, hidden   | 1    | room id, on or off: archived, or for a space room hidden       | flag and room    |
+| `RoomFlagSet`, muted    | 2    | room id, on or off                                             | flag and room    |
+| `RoomFlagSet`, pinned   | 3    | room id, on or off: pinned to the top of the list              | flag and room    |
+| `SpaceRail`             | 4    | the spaces in order, with their folders (name, colour, spaces) | one              |
+| `FriendRequestCooldown` | 5    | days a further request of a declined account is held back      | one              |
+| `FriendRequestSeen`     | 6    | account id, when its newest request shown to the user was sent | account          |
+
+The fold and the table tell settings apart by the key, a text derived from the setting; it is not on the wire.
 
 - **The last write wins**, per key, in canonical order. All devices end with the same settings.
-- **An unknown key** is stored and has no effect. After an update that knows it, the fold at start reads it.
-- **Bounds.** The number of entries and the sizes of a key and a value are protocol constants checked at decode. A key needs room for an account id
-  (64 characters) after its prefix. A writer
-  with more than fits one message splits it.
+- **An unknown kind** is skipped by its length and has no effect. After an update that knows it, the fold at start reads it
+  from the log.
+- **Bounds.** The number of settings in one event and of spaces and folders in a rail, and the size of a folder's name and
+  colour, are protocol constants checked at decode. A writer with more than fits one message splits it.
 - **Every write is kept forever**, so only what changes rarely belongs here. A write that changes nothing is not sent, a
   dragged space is written once it is dropped, and seen requests are written together. Whether a rail folder is open stays
   on the device. Drafts and read positions stay out.
@@ -69,10 +70,10 @@ no value removes the key.
 **Why not `SettingSet`.** Its values are limited to 64 bytes, too few for the rail. Raising the limit would make older
 versions reject the event for good.
 
-### 3.1 Taking over the settings of today
+### 3.1 Taking over what a device kept before
 
-These settings are in each device's preferences now, so devices disagree. After the update every device publishes its own
-once, with `initial` set.
+Before this, every device kept these settings in its own preferences, so devices disagreed. After the update every device
+publishes its own once, with `initial` set.
 
 - **An initial entry counts only if nothing wrote its key before it** in canonical order, and any normal write replaces it.
 - So archived, muted and pinned rooms of all devices add up, and for the rail the first device in canonical order wins.
@@ -83,13 +84,13 @@ once, with `initial` set.
 ## 4. In the core
 
 - **Fold.** `RoomFold` gets a branch for the self room next to the one for DMs. Its output carries the settings.
-- **Table.** `account_settings (key, value)`, owned by the orchestrator and written only by the fold's commit, with a
-  migration.
-- **`AccountSettingsService`**, new on `OrchestratorRuntime`:
+- **Table.** `account_settings (key, value)`, owned by the orchestrator and written only by the fold's commit.
+- **`AccountSettingsService`**, on `OrchestratorRuntime`:
     - `settings: StateFlow<AccountSettings?>`: typed (room ids, instants, a rail type), null until read from the table.
       Notifications wait for it, so that a muted room does not alert at start.
     - one suspend function per setting, and one that takes over the old preferences. They return an `Outcome`; a
-      device that is not confirmed yet, or still syncing the room, gets `NotReady`.
+      device that is not confirmed yet, or still syncing the room, gets `NOT_READY`. A write that
+      succeeded is in `settings` when the function returns.
 - **`RoomService`.** The self room is always in `rooms`, also before anything is stored of it, once the device is confirmed.
   `leaveRoom` and the member functions refuse it with a value of its own.
 - **First write.** `ensureDirectRoom`, which creates a DM on its first write, does the same for the self room.
@@ -99,9 +100,9 @@ GUI ([`gui-boundary`](../../.maister/docs/standards/frontend/gui-boundary.md)).
 
 ## 5. Archiving
 
-One flag with two names. A space room can already be hidden; archiving a standalone room is the same flag. In the code it
+One flag with two names: hiding a space room and archiving a standalone room are the same flag. In the code it
 stays `hidden`, because `archived` already means "read-only for everyone", which an admin sets on a space or its rooms. In
-the app it is **Archive** for standalone rooms and DMs, and **Hide** for space rooms, as now.
+the app it is **Archive** for standalone rooms and DMs, and **Hide** for space rooms.
 
 ### 5.1 Leaving and archiving
 
@@ -109,7 +110,7 @@ the app it is **Archive** for standalone rooms and DMs, and **Hide** for space r
 |----------------------------------------|---------------------------------------------------------------------------------------|
 | Archive, a group they are a member of  | A dialog with "Also leave the room", off. For the owner it then asks for a successor. |
 | Archive, a DM or a room already left   | Archived at once                                                                      |
-| Leave                                  | The dialog of today with "Also archive", on                                           |
+| Leave                                  | The leave dialog, with "Also archive", on                                             |
 | Unarchive                              | At once. It does not rejoin the room.                                                 |
 
 - Leaving comes first. If it is refused, the room is not archived.
@@ -126,8 +127,7 @@ the app it is **Archive** for standalone rooms and DMs, and **Hide** for space r
 - A room in message requests can be archived too, and still loads media only on a click. A blocked room stays under
   Blocked and is not offered Archive.
 
-Two changes to code that exists: `ringableRooms` also leaves out hidden rooms, which includes a hidden space's rooms, and
-`listedIn` leaves them out of the main list and message requests.
+`listedIn` puts each room under one `RoomListView`. `ringableRooms` leaves out hidden rooms, those of a space included.
 
 ## 6. The rest of the GUI
 
@@ -135,8 +135,9 @@ Two changes to code that exists: `ringableRooms` also leaves out hidden rooms, w
   starts at the bottom, and can be pinned. It cannot be archived or muted. The New message dialog and the own profile open
   it as well.
 - **Its chat** has no call buttons, no member panel and no Leave.
-- **The room menu** opens on a right click or a long press: Pin, Mute, Archive, and Leave where it applies.
-- **The friend request cooldown** gets a field in the settings.
+- **The room menu** opens on a right click or a long press: Pin, Mute, Archive, and Leave where it applies
+  (`roomMenuOptions`). Only a room on the main list is pinned.
+- **The friend request cooldown** is in Settings → Account: no wait, 7, 30 or 90 days.
 - **Muting is for the whole account.** What differs per device is do not disturb
   ([#24](https://github.com/kswiorek/YapYap/issues/24)).
 
@@ -173,26 +174,7 @@ Rejected:
   older versions would reject it for good.
 - **Bringing an archived room back on a new message**, as Discord does with a closed DM.
 
-## 9. Steps
+## 9. Checked by
 
-1. **Room:** id, type, `SelfRoomCreated`, verdicts, fold, first write, `RoomService`.
-2. **Settings:** `AccountSettingsSet`, fold, table and migration, `AccountSettingsService`.
-3. **Taking over:** the GUI reads mute, hide, pin, rail and friend request settings from the service, and publishes the old
-   ones once.
-4. **Room list:** Notes to self, the room menu, the Archived view, the two dialogs, the cooldown field.
-5. **Docs:** this file moves to `modules/`; `friends.md` §10, `room events.md`, `gui-api.md`, `guide.md` and the GUI docs follow.
-
-**Tests**
-
-- Codec round trips and decode bounds of both events. The bytes of both decode as `Unknown` when the kind is not known.
-- Verdicts: a wrong room id, another account's node, `RoomCreated` with `SELF`, each rejected.
-- Fold: two roots; last write wins in either order; an initial entry before, after and concurrent with a normal one; two
-  initial ones; unknown keys; ignored membership events. A fuzzer, paired with those of the other folds.
-- Service: a write that changes nothing sends nothing; refusals; the takeover run twice.
-- GUI: which list a room is in for every mix of hidden, blocked, request and left; notifications, ringing and badges of an
-  archived room; leaving refused does not archive.
-- In the podman sandbox: two devices of one account, one offline while the other archives; a third added later gets notes and
-  settings.
-
-**Done when** both devices of an account show the same notes, archive, mutes, pins and space order, also after one was offline
-and after an update from the current version.
+- The codecs, verdicts, fold and service in the core's tests; `RoomPlacementTest`, `RoomMenuTest` and `SettingsTakeoverTest` in the app's.
+- `SelfRoomTests` in the [sandbox](testnet.md): settings and a note reach a device that was off, and one added later.

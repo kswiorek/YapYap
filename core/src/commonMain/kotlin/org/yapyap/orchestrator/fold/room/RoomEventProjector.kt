@@ -129,7 +129,7 @@ internal sealed interface RoomStateChange {
     /** A `DIRECT` room's relation changed against the last commit (docs/modules/friends/friends.md §4.2). */
     data class RelationChanged(override val roomId: RoomId) : RoomStateChange
 
-    /** The settings in the local account's self room were committed anew or changed (docs/greenfield/self-room.md §3). */
+    /** The settings in the local account's self room were committed anew or changed (docs/modules/self-room.md §3). */
     data class AccountSettingsChanged(override val roomId: RoomId) : RoomStateChange
 }
 

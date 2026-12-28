@@ -35,7 +35,7 @@ import kotlin.uuid.Uuid
 
 /**
  * The settings service and the room service over the real engine, projector and stores: what a device writes into its
- * self room (docs/greenfield/self-room.md §3, §4), and what it then shows.
+ * self room (docs/modules/self-room.md §3, §4), and what it then shows.
  */
 class SelfRoomServicesTest {
     private val phone = Device("phone")

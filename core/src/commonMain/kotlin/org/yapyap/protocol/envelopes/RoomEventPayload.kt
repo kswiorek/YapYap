@@ -896,7 +896,7 @@ internal sealed interface RoomEventPayload {
     }
 
     /**
-     * The genesis of its author's self room (docs/greenfield/self-room.md §2). The room id says whose room it is, so it
+     * The genesis of its author's self room (docs/modules/self-room.md §2). The room id says whose room it is, so it
      * carries nothing. An event of its own rather than a [RoomCreated], which an older version would reject for good.
      */
     data class SelfRoomCreated(
@@ -924,7 +924,7 @@ internal sealed interface RoomEventPayload {
     }
 
     /**
-     * Sets private settings of the author's account (docs/greenfield/self-room.md §3). Only the fold of its self room
+     * Sets private settings of the author's account (docs/modules/self-room.md §3). Only the fold of its self room
      * reads it: the last write of a setting wins. An [initial] event takes over what a device had set on its own before,
      * so each of its settings counts only where nothing set it before.
      */

@@ -522,7 +522,7 @@ internal class DefaultDagEngine(
         directRooms.pairOf(payload.roomId)?.let { pair ->
             if (payload.senderAccountId !in pair) return VerificationState.REJECTED
         }
-        // So is a node in a self room by anyone but its account (docs/greenfield/self-room.md §2).
+        // So is a node in a self room by anyone but its account (docs/modules/self-room.md §2).
         directRooms.selfOwnerOf(payload.roomId)?.let { owner ->
             if (payload.senderAccountId != owner) return VerificationState.REJECTED
         }

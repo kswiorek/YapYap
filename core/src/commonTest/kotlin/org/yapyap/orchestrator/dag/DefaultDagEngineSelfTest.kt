@@ -19,7 +19,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.uuid.Uuid
 
-/** The engine's rules for self rooms (docs/greenfield/self-room.md §2): who may write in one, its genesis, the mint. */
+/** The engine's rules for self rooms (docs/modules/self-room.md §2): who may write in one, its genesis, the mint. */
 class DefaultDagEngineSelfTest {
     private val local = AccountId("local")
     private val peer = AccountId("peer")

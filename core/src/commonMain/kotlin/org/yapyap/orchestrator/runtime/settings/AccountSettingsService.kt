@@ -8,7 +8,7 @@ import org.yapyap.protocol.SpaceRailEntry
 import kotlin.time.Instant
 
 /**
- * The local account's private settings (docs/greenfield/self-room.md §3): kept in its self room, so every device of the
+ * The local account's private settings (docs/modules/self-room.md §3): kept in its self room, so every device of the
  * account has the same ones and nobody else sees them. The core stores and syncs them; what they mean is the GUI's.
  *
  * Every write is kept in the room for good, so only what changes rarely belongs here. A write of what is already set
@@ -31,7 +31,7 @@ public interface AccountSettingsService {
     public suspend fun markFriendRequestsSeen(requests: Map<AccountId, Instant>): Outcome<AccountSettingsRefusal>
 
     /**
-     * Takes over the [old] settings this device kept on its own (docs/greenfield/self-room.md §3.1): each counts only if no
+     * Takes over the [old] settings this device kept on its own (docs/modules/self-room.md §3.1): each counts only if no
      * device of the account ever set it, so doing it twice, or weeks after the other devices, changes nothing more.
      */
     public suspend fun takeOver(old: AccountSettings): Outcome<AccountSettingsRefusal>

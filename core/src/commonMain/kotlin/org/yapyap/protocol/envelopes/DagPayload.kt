@@ -581,7 +581,7 @@ internal sealed interface DagPayload : MessagePayload {
             private val SELF_ROOM_ID_DOMAIN: ByteArray = "YapYapSelfRoomV1".encodeToByteArray()
 
             /**
-             * The canonical input of an account's self room id (docs/greenfield/self-room.md §2): the domain, then the
+             * The canonical input of an account's self room id (docs/modules/self-room.md §2): the domain, then the
              * account id (u16 length + UTF-8).
              */
             fun selfDerivationBytes(account: AccountId): ByteArray {

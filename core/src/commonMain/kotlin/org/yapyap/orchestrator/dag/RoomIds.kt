@@ -47,7 +47,7 @@ internal object RoomIds {
     suspend fun directRoomId(crypto: CryptoProvider, a: AccountId, b: AccountId): RoomId =
         RoomId(crypto.hashedUuid(RoomEvent.directDerivationBytes(a, b)))
 
-    /** The room of [account] with itself (docs/greenfield/self-room.md §2), known to all its devices beforehand. */
+    /** The room of [account] with itself (docs/modules/self-room.md §2), known to all its devices beforehand. */
     suspend fun selfRoomId(crypto: CryptoProvider, account: AccountId): RoomId =
         RoomId(crypto.hashedUuid(RoomEvent.selfDerivationBytes(account)))
 
