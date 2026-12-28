@@ -117,6 +117,18 @@ class NetworkPolicyLoaderTest {
     }
 
     @Test
+    fun policy_longerRingWithDeclinesKeptAsLong_isApplied() = runTest {
+        val harness = Harness(this, store())
+        harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] =
+            policy("callRingWindow = \"2m\"", "ownDeviceDeclinesKept = \"2m\"")
+        runCurrent()
+
+        assertNull(harness.loader.status.value.problem)
+        assertEquals(2.minutes, harness.store.orchestratorConfig.value.callRingWindow)
+        assertEquals(2.minutes, harness.store.routerConfig.value.ownDeviceDeclinesKept)
+    }
+
+    @Test
     fun policy_declinesKeptForLessThanTheRing_isRejectedWhole() = runTest {
         val harness = Harness(this, store())
         harness.fetcher.bodies[DEFAULT_NETWORK_POLICY_URL] = policy("ownDeviceDeclinesKept = \"40s\"", "maxRelays = 5")

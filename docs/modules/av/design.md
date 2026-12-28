@@ -143,7 +143,7 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
   ring).
 - A device **rings** when all of these hold:
     - the room is a text room (DM or group DM), not a voice channel;
-    - every participant in the call joined less than the ring window ago (`joinedAgo`, ~30–60 s);
+    - every participant in the call joined less than the ring window ago (`joinedAgo`, `callRingWindow`: 90 s, a network setting);
     - this account is not in the call, nor joining it: ringing stops before the microphone opens.
 - A device whose link comes up mid-ring rings from the snapshot; one that comes up later just sees an ongoing
   call it can join.

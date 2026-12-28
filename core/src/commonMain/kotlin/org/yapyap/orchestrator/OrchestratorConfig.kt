@@ -73,8 +73,11 @@ internal data class OrchestratorConfig(
      * lost refresh does not drop anyone.
      */
     val callPresenceExpiryFactor: Double = 2.5,
-    /** A call rings while every participant joined less than this long ago (docs/modules/av/design.md §5). */
-    val callRingWindow: Duration = 45.seconds,
+    /**
+     * A call rings while every participant joined less than this long ago (docs/modules/av/design.md §5). A phone asleep
+     * has to be woken by a push and connect to Tor within it.
+     */
+    val callRingWindow: Duration = 90.seconds,
     /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
     val callExpiryTick: Duration = 1.seconds,
     /**

@@ -145,7 +145,7 @@ class PushTests {
 
         awaitPush(15.seconds)
         phone.start()
-        // The rest of the 45 seconds a call rings.
+        // Well within the 90 seconds a call rings.
         await("the phone ringing", 35.seconds) { phone.command("ringing") == ALICE }
         assertEquals(ALICE, bob.command("ringing"))
         alice.command("hang-up")

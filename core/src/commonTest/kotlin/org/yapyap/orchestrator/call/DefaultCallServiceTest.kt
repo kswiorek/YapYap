@@ -175,7 +175,7 @@ class DefaultCallServiceTest {
         h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
         assertEquals(RingOut.RINGING, h.service.current.value?.ringOut)
 
-        h.advanceSeconds(46)
+        h.advanceSeconds(h.config.value.callRingWindow.inWholeSeconds.toInt() + 1)
         assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
     }
 
@@ -185,7 +185,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.settle()
 
-        h.advanceSeconds(46)
+        h.advanceSeconds(h.config.value.callRingWindow.inWholeSeconds.toInt() + 1)
 
         assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
     }
@@ -395,16 +395,18 @@ class DefaultCallServiceTest {
         h.settle()
         assertEquals(setOf(textRoom), h.service.ringing.value)
 
-        h.advanceSeconds(20)
-        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 20_000))
-        assertEquals(setOf(textRoom), h.service.ringing.value)
-
-        h.advanceSeconds(24)
-        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 44_000))
-        assertEquals(setOf(textRoom), h.service.ringing.value)
+        // Refreshed often enough that the presence itself doesn't expire.
+        val window = h.config.value.callRingWindow.inWholeSeconds.toInt()
+        var joinedAgo = 0
+        for (next in (20 until window step 20) + (window - 1)) {
+            h.advanceSeconds(next - joinedAgo)
+            joinedAgo = next
+            h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = joinedAgo * 1_000L))
+            assertEquals(setOf(textRoom), h.service.ringing.value)
+        }
 
         h.advanceSeconds(2)
-        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 46_000))
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = (joinedAgo + 2) * 1_000L))
         assertTrue(h.service.ringing.value.isEmpty())
         assertTrue(h.service.calls.value.containsKey(textRoom))
     }

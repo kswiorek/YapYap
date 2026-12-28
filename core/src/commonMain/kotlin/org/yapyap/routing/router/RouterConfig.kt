@@ -302,7 +302,7 @@ internal data class RouterConfig(
      * How long the calls declined on a device whose last link closed stay declined. At least `ownDeviceGrace` and
      * `OrchestratorConfig.callRingWindow`, so that a device that quits takes no decline back.
      */
-    val ownDeviceDeclinesKept: Duration = 45.seconds,
+    val ownDeviceDeclinesKept: Duration = 90.seconds,
     /** How long after what a device said something it sent earlier counts as overtaken, not as its clock set back. */
     val ownDeviceReorderSpan: Duration = 5.seconds,
     /** How long until a state that couldn't be sent to an own device is tried again, unless something changes first. */
