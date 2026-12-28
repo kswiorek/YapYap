@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -132,6 +133,8 @@ fun ChatComposer(
     onCancelReply: () -> Unit = {},
     /** Files wait in the attach tray: the touch send button is lit without text. */
     hasAttachments: Boolean = false,
+    /** Asked at a paste by keyboard: takes files off the clipboard and returns true, or leaves the paste to the input. */
+    onPasteFiles: () -> Boolean = { false },
 ) {
     val colors = yapColors
     val touch = touchInput()
@@ -250,6 +253,10 @@ fun ChatComposer(
                             .onPreviewKeyEvent { ev ->
                                 // Key-down only: press and release would both act. Numpad Enter is its own key.
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                // With Shift it is the system's "paste as text".
+                                val paste = ev.key == Key.V && (ev.isCtrlPressed || ev.isMetaPressed) &&
+                                        !ev.isShiftPressed && !ev.isAltPressed
+                                if (paste) return@onPreviewKeyEvent onPasteFiles()
                                 if (suggestions.isNotEmpty()) {
                                     when {
                                         ev.key == Key.DirectionDown -> selected = (current + 1) % suggestions.size

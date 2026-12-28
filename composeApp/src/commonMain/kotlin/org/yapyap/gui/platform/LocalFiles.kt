@@ -7,7 +7,7 @@ import org.yapyap.orchestrator.file.FileSource
 /**
  * A file the user picked, dropped or shared into the app, before the attach tray turns it into a `PickedFile`.
  * [copyOnly] marks one the app may read only for a while (Android grants a shared file for as long as the activity
- * lives): it must be sent as a copy, since a reference could not be read later.
+ * lives, a pasted picture is a temporary file): it must be sent as a copy, since a reference could not be read later.
  */
 data class LocalFile(
     val name: String,
@@ -31,6 +31,16 @@ expect suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
 
 /** The system's multi-select file picker; empty when the user cancels. Throws where unsupported. */
 expect suspend fun pickFiles(): List<LocalFile>
+
+/**
+ * Whether a paste is about files: ones copied in a file manager, or a picture, unless there is real text beside it (a
+ * table copied from an office app brings a picture of itself, and its text is meant). Never where only text can be
+ * pasted.
+ */
+expect fun clipboardHasFiles(): Boolean
+
+/** The files [clipboardHasFiles] found; a picture becomes a [LocalFile.copyOnly] PNG. Throws when they can't be read. */
+expect suspend fun readClipboardFiles(): List<LocalFile>
 
 /** The file extensions [pickImage] offers: the raster formats a profile image may have. */
 val PICKABLE_IMAGE_EXTENSIONS: List<String> = listOf("png", "jpg", "jpeg", "gif", "webp")

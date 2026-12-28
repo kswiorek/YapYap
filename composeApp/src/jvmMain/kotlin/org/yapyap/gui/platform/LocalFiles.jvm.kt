@@ -24,6 +24,7 @@ import yapyap.composeapp.generated.resources.file_dialog_save_copy
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.Toolkit
 import java.io.File
 import java.io.IOException
 import java.net.URI
@@ -97,6 +98,11 @@ actual suspend fun pickTextFile(title: String, filterName: String, extensions: L
     }
 }
 
+actual fun clipboardHasFiles(): Boolean = hasFiles(Toolkit.getDefaultToolkit().systemClipboard)
+
+actual suspend fun readClipboardFiles(): List<LocalFile> =
+    withContext(Dispatchers.IO) { readFiles(Toolkit.getDefaultToolkit().systemClipboard) }
+
 /** One file from the portal's or AWT's open dialog, offering only [extensions]; null when the user cancels. */
 private suspend fun pickOneFile(title: String, filterName: String, extensions: List<String>): File? {
     val portal = PortalFileDialogs.available
@@ -156,7 +162,7 @@ private fun FileSource.localFile(): File = when (this) {
     is FileSource.ContentUri -> throw UnsupportedOperationException("Content URIs exist only on Android")
 }
 
-private fun File.toLocalFile() = LocalFile(
+internal fun File.toLocalFile() = LocalFile(
     name = name,
     mimeType = runCatching { Files.probeContentType(toPath()) }.getOrNull(),
     sizeBytes = length(),

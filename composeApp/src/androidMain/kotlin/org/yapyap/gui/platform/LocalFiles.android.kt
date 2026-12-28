@@ -68,6 +68,10 @@ private val PICKABLE_IMAGE_TYPES = arrayOf("image/png", "image/jpeg", "image/gif
 actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? =
     throw UnsupportedOperationException("A phone runs no push gateway")
 
+actual fun clipboardHasFiles(): Boolean = false
+
+actual suspend fun readClipboardFiles(): List<LocalFile> = emptyList()
+
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 
