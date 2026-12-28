@@ -221,8 +221,10 @@ internal class AndroidMediaNative(
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
-    ): WebRtcMedia.VideoTrack = video.open(device, format, ended)
+    ): WebRtcMedia.VideoTrack = video.open(device, format, content, still, ended)
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> =
         HardwareVideoEncoderFactory(egl.eglBaseContext, true, false).supportedCodecs.mapNotNull { info ->
@@ -233,6 +235,12 @@ internal class AndroidMediaNative(
 
     override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack =
         throw UnsupportedOperationException("No desktop sound capture on Android")
+
+    override fun limitedTrack(
+        track: WebRtcMedia.VideoTrack,
+        content: VideoContent,
+        limit: VideoLimit,
+    ): WebRtcMedia.VideoTrack = video.limited(track, content, limit)
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()

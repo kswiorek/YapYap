@@ -20,6 +20,7 @@ class HomeNetworkTests {
         move(alice, aliceHome)
         move(bob, bobHome)
         inCall.forEach { it.command("hang-up") }
+        bob.limitReceiving()
         sandbox.stopTurn()
         awaitMessage(alice, bob, "before the test ${System.nanoTime()}")
         awaitMessage(bob, alice, "before the test ${System.nanoTime()}")
@@ -48,15 +49,18 @@ class HomeNetworkTests {
 
         carol.command("host-turn", sandbox.turn(), "testnet", "testnet")
         awaitSound()
+        shareWithinBobsLimit()
     }
 
     @Test
-    fun deviceMovesToAnotherNetworkDuringACall_soundComesBack() {
+    fun deviceMovesToAnotherNetworkDuringACall_soundAndPictureComeBack() {
         call()
         awaitSound()
+        shareWithinBobsLimit()
 
         move(bob, cafe)
         awaitSound()
+        awaitLimitedPicture()
         awaitMessage(alice, bob, "to the cafe")
         awaitMessage(bob, alice, "from the cafe")
     }
@@ -79,6 +83,16 @@ class HomeNetworkTests {
         alice.command("call", BOB)
         bob.command("call", ALICE)
     }
+
+    /** Alice shares her screen, and Bob, who takes less, gets it smaller. */
+    private fun shareWithinBobsLimit() {
+        bob.limitReceiving(height = 360, frameRate = 5)
+        alice.share(720, 30)
+        sandbox.watch(bob, alice)
+        awaitLimitedPicture()
+    }
+
+    private fun awaitLimitedPicture() = sandbox.awaitPicture(bob, alice, 360, 2.0..6.0)
 
     private fun awaitSound() = sandbox.awaitSoundBothWays(alice, bob, RECONNECTED)
 

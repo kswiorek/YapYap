@@ -1,11 +1,14 @@
 package org.yapyap.testfixtures
 
 import io.ktor.client.webrtc.WebRtcMedia
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.uuid.Uuid
 
 /**
@@ -16,7 +19,13 @@ internal object NoopMediaTracks : MediaTracks {
 
     override fun encoding(source: LocalSourceId): SenderEncoding? = null
 
-    override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId = RemoteStreamId(Uuid.random())
+    override val uploadBudget: StateFlow<Int?> = MutableStateFlow(null)
+
+    override val voiceLimit: StateFlow<VoiceLimit?> = MutableStateFlow(null)
+
+    override fun attached(source: LocalSourceId) = Unit
+
+    override fun remoteAdded(track: WebRtcMedia.Track, senderTrack: String): RemoteStreamId = RemoteStreamId(Uuid.random())
 
     override fun remoteEnded(stream: RemoteStreamId) = Unit
 }

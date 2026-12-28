@@ -145,6 +145,9 @@ payload type NACK `DECODE_FAILED` without storing — acceptable pre-fleet; bump
 on stays decodable (a layout change is a new body version with its decoder kept). Only
 transient rows (outbox, dedup, file transfers) may be reset by a breaking change. See `docs/modules/message-storage.md` §2.
 
+**Exception: call presence.** `CallPresence.receiving` is sent only to devices that say they read it, so that versions up to
+v0.4.2-beta3 stay in calls with newer ones (owner decision, 2026-12-28; kswiorek/YapYap#75 removes it).
+
 Sources: docs (envelope-redesign.md intro; room events.md §2) · confidence 84.
 Evidence:
 

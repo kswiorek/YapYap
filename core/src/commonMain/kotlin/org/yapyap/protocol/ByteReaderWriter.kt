@@ -312,6 +312,9 @@ internal const val MAX_PING_ROOMS: Int = 1024
 /** Decode bound for the watched accounts of one CallPresence. */
 internal const val MAX_CALL_WATCHING: Int = 64
 
+/** The smallest side of the frames a device may ask for in a call, in pixels: one block of a video codec. */
+internal const val MIN_CALL_VIDEO_SIDE: Int = 16
+
 /** Ringing calls one own-device state may name as declined. */
 internal const val MAX_DECLINED_CALLS: Int = 64
 

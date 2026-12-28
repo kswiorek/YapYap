@@ -2,6 +2,7 @@ package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
@@ -114,6 +115,7 @@ class SystemEnvelopeCodecTest {
                 CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA)),
                 CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
             ),
+            receiving = CallVideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrateBps = 200_000),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -131,6 +133,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -146,12 +149,13 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(muted = true),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val encoded = original.encode().copyOf()
         // layout: kind(1) + roomId(16) + state(1) + joinedAgo(8) + flags(1) + ...
-        encoded[1 + 16 + 1 + 8] = 0xF1.toByte()
+        encoded[1 + 16 + 1 + 8] = 0xE1.toByte()
         val decoded = SystemPayload.CallPresence.decode(encoded)
         assertEquals(CallFlags(muted = true), decoded.flags)
     }
@@ -164,6 +168,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -180,6 +185,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -192,6 +198,63 @@ class SystemEnvelopeCodecTest {
     }
 
     @Test
+    fun systemPayload_callPresence_partOfTheLimitSet_encodeDecode_roundTrip() {
+        for (receiving in listOf(CallVideoLimit(maxFrameRate = 5), CallVideoLimit(maxBitrateBps = 1), CallVideoLimit(MediaSize(16, 16)))) {
+            val original = SystemPayload.CallPresence(
+                roomId = RoomId(Uuid.random()),
+                state = CallPresenceState.JOINED,
+                joinedAgoMillis = 1L,
+                flags = CallFlags(),
+                watching = emptyList(),
+                receiving = receiving,
+                intervalMillis = 15_000,
+                sentAt = Instant.fromEpochMilliseconds(1_000L),
+            )
+            assertEquals(original, SystemPayload.decode(original.encode()))
+        }
+    }
+
+    /** The layout of the versions up to v0.4.2-beta3, which read no byte more and ignore the flags they don't know. */
+    @Test
+    fun systemPayload_callPresence_withoutLimits_isWhatOlderVersionsReadAndSend() {
+        val room = Uuid.random()
+        fun older(flags: Int) = ByteWriter(64).apply {
+            writeByte(8)
+            writeUuid(room)
+            writeByte(CallPresenceState.JOINED.wireValue)
+            writeLong(5)
+            writeByte(flags.toByte())
+            writeInt(1)
+            writeString("alice")
+            writeByte(1)
+            writeInt(15_000)
+            writeLong(1_000)
+        }.toByteArray()
+        val presence = SystemPayload.CallPresence(
+            roomId = RoomId(room),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 5,
+            flags = CallFlags(camera = true),
+            watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
+            intervalMillis = 15_000,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
+            receiving = null,
+        )
+
+        assertContentEquals(older(flags = 0x14), presence.encode())
+        assertEquals(presence, SystemPayload.decode(presence.encode()))
+        assertEquals(presence.copy(readsLimits = false), SystemPayload.decode(older(flags = 0x04)))
+    }
+
+    @Test
+    fun callVideoLimit_impossibleValue_isRefused() {
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(640, MIN_CALL_VIDEO_SIDE - 1)) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(MIN_CALL_VIDEO_SIDE - 1, 360)) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxFrameRate = 0) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxBitrateBps = -1) }
+    }
+
+    @Test
     fun systemPayload_callPresence_decode_rejectsTrailingBytes() {
         val original = SystemPayload.CallPresence(
             roomId = RoomId(Uuid.random()),
@@ -199,6 +262,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )

@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.transport.webrtc.backend.addTrackOnOwnTransceiver
 import org.yapyap.transport.webrtc.backend.receiverMid
 import org.yapyap.transport.webrtc.backend.tuneSender
@@ -71,6 +72,29 @@ class IosVideoTest {
     }
 
     @Test
+    fun limitedTrack_smallerSize_shrinksItsOwnFramesOnly() = runBlocking<Unit> {
+        val native = IosMediaNative(MediaConfig())
+        val (source, track) = videoTrack(native)
+        val limited = native.limitedTrack(track, VideoContent.MOTION, VideoLimit(maxSize = MediaSize(320, 180)))
+        val full = CompletableDeferred<Shown>()
+        val small = CompletableDeferred<Shown>()
+        val removeFull = native.addVideoSink(track) { full.complete(Shown.of(it)) }
+        val removeSmall = native.addVideoSink(limited) { small.complete(Shown.of(it)) }
+
+        source.show(rotation = 0)
+
+        val shrunk = withTimeout(5.seconds) { small.await() }
+        assertEquals(320 to 180, shrunk.width to shrunk.height)
+        assertTrue(shrunk.lightness(0.5, 0.25) < 80 && shrunk.lightness(0.5, 0.75) > 170, "Not the picture captured")
+        val whole = withTimeout(5.seconds) { full.await() }
+        assertEquals(WIDTH to HEIGHT, whole.width to whole.height)
+        removeSmall()
+        removeFull()
+        limited.close()
+        native.close()
+    }
+
+    @Test
     fun videoTrack_betweenTwoConnections_arrivesAsTuned() = runBlocking<Unit> {
         val native = IosMediaNative(MediaConfig())
         // The two meet on the loopback, whatever the simulator's network allows.
@@ -87,7 +111,6 @@ class IosVideoTest {
             maxBitrateBps = 900_000,
             maxFrameRate = 24,
             keep = SenderDegradation.RESOLUTION,
-            budgetBps = null,
         )
         tuneSender(native.engine, alice, sender, encoding, maxBitrateBps = 700_000, preferCodecs = true)
 

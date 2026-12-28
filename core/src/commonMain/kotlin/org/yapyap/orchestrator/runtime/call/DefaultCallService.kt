@@ -21,8 +21,11 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.Bitrate
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VideoFormat
+import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
@@ -44,6 +47,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WatchedSource
@@ -81,7 +85,8 @@ import kotlin.time.Instant
  * the microphone off, and leaving closes it. Under a voice gate, a listener on [CallMedia.voiceActivity] reports
  * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only, and one
  * whose microphone ends by itself goes on with another, or listen-only without one. A published camera or screen goes
- * only to the devices whose presence watches it from our account, and the call closes it on unpublish or leave.
+ * only to the devices whose presence watches it from our account, held to what that presence takes of a video (§9), and
+ * the call closes it on unpublish or leave. Our own presence asks the others the same way for what [setReceiveLimit] says.
  * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
  * user muted here, nor from accounts without WRITE (SPEAK) in the room, and our own microphone stays muted
  * without it (I15); a received camera or screen shows only while we watch it. Each stream is switched as it
@@ -109,6 +114,7 @@ internal class DefaultCallService(
         val joinedAt: Instant,
         val flags: CallFlags,
         val watching: List<CallWatch>,
+        val receiving: VideoLimit,
         val expiresAt: Instant,
     )
 
@@ -160,6 +166,12 @@ internal class DefaultCallService(
     // Playback volume per account (device null) and per device, and per account's screen share sound.
     private val userVolume = mutableMapOf<Pair<AccountId, PeerId?>, Double>()
     private val streamVolume = mutableMapOf<AccountId, Double>()
+
+    // The most video this device receives, its bitrate for all of it together.
+    private var receiveLimit = VideoLimit.NONE
+
+    // Our presence no longer asks for what it should: a video more or less to split the bitrate between.
+    private val ownStale = Channel<Unit>(Channel.CONFLATED)
 
     // Whether each received audio stream was last switched on, so only changes reach [media].
     private val streamsEnabled = mutableMapOf<RemoteStreamId, Boolean>()
@@ -267,6 +279,20 @@ internal class DefaultCallService(
                 media.endedSources.collect { source ->
                     guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle an ended source") {
                         onSourceEnded(source)
+                    }
+                }
+            },
+            scope.launch {
+                media.limitedOpened.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to route a limited video") {
+                        recompute()
+                    }
+                }
+            },
+            scope.launch {
+                for (stale in ownStale) {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to update call presence") {
+                        updateOwn()
                     }
                 }
             },
@@ -403,7 +429,13 @@ internal class DefaultCallService(
             } else {
                 null
             }
-            OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to first
+            OwnCall(
+                roomId = roomId,
+                joinedAt = clock.now(),
+                flags = selfFlagsLocked(),
+                watching = emptyList(),
+                receiving = receivingLocked(roomId, watching = emptyList()),
+            ) to first
         }
         localCallState.set(own)
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
@@ -468,12 +500,12 @@ internal class DefaultCallService(
 
     override suspend fun setMuted(muted: Boolean) {
         mutex.withLock { selfMuted = muted }
-        updateOwnFlags()
+        updateOwn()
     }
 
     override suspend fun setDeafened(deafened: Boolean) {
         mutex.withLock { selfDeafened = deafened }
-        updateOwnFlags()
+        updateOwn()
     }
 
     override suspend fun setTransmitting(on: Boolean) {
@@ -497,6 +529,11 @@ internal class DefaultCallService(
         require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
         mutex.withLock { streamVolume[account] = volume }
         recompute()
+    }
+
+    override suspend fun setReceiveLimit(limit: VideoLimit) {
+        mutex.withLock { receiveLimit = limit }
+        updateOwn()
     }
 
     override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate) {
@@ -589,15 +626,21 @@ internal class DefaultCallService(
         recompute()
     }
 
-    private suspend fun updateOwnFlags() {
+    /** Brings our flags and what we ask for up to date, and tells the others of a change. */
+    private suspend fun updateOwn() {
         ownMutex.withLock { localCallState.own.value?.let { updateOwnLocked(it) } }
         recompute()
     }
 
-    /** Takes [own] with our current flags as our place in the call, and announces it if it changed. Under [ownMutex]. */
+    /**
+     * Takes [own], with our current flags and what we ask for now, as our place in the call, and announces it if it
+     * changed. Under [ownMutex].
+     */
     private suspend fun updateOwnLocked(own: OwnCall) {
         val current = localCallState.own.value ?: return
-        val updated = own.copy(flags = mutex.withLock { selfFlagsLocked() })
+        val updated = mutex.withLock {
+            own.copy(flags = selfFlagsLocked(), receiving = receivingLocked(own.roomId, own.watching))
+        }
         if (updated != current) {
             localCallState.set(updated)
             applyFlags(updated.flags)
@@ -643,6 +686,26 @@ internal class DefaultCallService(
             }
         }
     }
+
+    /** What the others are asked for while we watch [watching]: [receiveLimit], its bitrate split between their videos. */
+    private fun receivingLocked(roomId: RoomId, watching: List<CallWatch>): CallVideoLimit {
+        val videos = remotes[roomId].orEmpty().values.sumOf { remote ->
+            WatchedSource.entries.count { remote.flags.sends(it) && isWatching(watching, remote.account, it) }
+        }.coerceAtLeast(1)
+        return CallVideoLimit(
+            maxSize = receiveLimit.maxSize,
+            maxFrameRate = receiveLimit.maxFrameRate,
+            maxBitrateBps = receiveLimit.maxBitrate?.let {
+                Bitrate((it.bitsPerSecond / videos).coerceAtLeast(1)).toIntBps()
+            },
+        )
+    }
+
+    private fun videoLimit(wire: CallVideoLimit): VideoLimit = VideoLimit(
+        maxSize = wire.maxSize,
+        maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
+        maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
+    )
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
         muted = selfMuted || selfDeafened || !canSpeak,
@@ -736,6 +799,7 @@ internal class DefaultCallService(
             joinedAt = event.receivedAt - presence.joinedAgoMillis.milliseconds,
             flags = presence.flags,
             watching = presence.watching,
+            receiving = presence.receiving?.let(::videoLimit) ?: VideoLimit(),
             expiresAt = event.receivedAt + lifetime,
         )
         mutex.withLock {
@@ -777,7 +841,7 @@ internal class DefaultCallService(
     private suspend fun onSpeakersChanged(roomId: RoomId) {
         if (localCallState.own.value?.roomId != roomId) return
         refreshSpeakers(roomId)
-        updateOwnFlags()
+        updateOwn()
     }
 
     /** Reads who in [roomId] lacks `WRITE` (SPEAK). */
@@ -857,6 +921,7 @@ internal class DefaultCallService(
                 )
             }
             if (own == null) audioLevelsFlow.value = AudioLevels.NONE
+            if (own != null && own.receiving != receivingLocked(own.roomId, own.watching)) ownStale.trySend(Unit)
             callCarrier.setOutgoingMedia(own?.let { routesLocked(it, local) }.orEmpty())
             switchStreamsLocked(own)
         }
@@ -864,15 +929,21 @@ internal class DefaultCallService(
 
     /**
      * Where our sources go (§7.3): the microphone to every other device in our call, a published camera or screen
-     * only to the devices whose presence watches it from our account.
+     * only to the devices whose presence watches it from our account. Viewers who take less than the whole video get it as
+     * a source of its own (§9), which carries their limit past the router.
      */
     private fun routesLocked(own: OwnCall, local: AccountId): Map<LocalSourceId, Set<CallHandle>> {
         val inCall = remotes[own.roomId].orEmpty()
         val routes = mutableMapOf<LocalSourceId, Set<CallHandle>>()
         mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
         for ((kind, source) in published) {
-            val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }.keys
-            if (targets.isNotEmpty()) routes[source] = targets
+            val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }
+            val limited = media.limited(source, targets.values.map { it.receiving }.toSet())
+            for ((handle, remote) in targets) {
+                // One still opening is routed once it is there ([CallMedia.limitedOpened]), not the whole video meanwhile.
+                val sent = limited[remote.receiving] ?: continue
+                routes[sent] = routes[sent].orEmpty() + handle
+            }
         }
         return routes
     }

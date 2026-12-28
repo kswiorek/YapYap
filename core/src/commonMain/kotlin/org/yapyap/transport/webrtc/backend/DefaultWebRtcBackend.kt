@@ -196,6 +196,13 @@ internal class DefaultWebRtcBackend(
                 probeOnce()
             }
         }
+        startedScope.launch {
+            mediaTracks.uploadBudget.collect { shareBudget() }
+        }
+        startedScope.launch {
+            // The current one is in every description from the start.
+            mediaTracks.voiceLimit.drop(1).collect { renegotiateVoices() }
+        }
         // One drainer per queue: handlers only trySend, never launch.
         startedScope.launch {
             for (signal in signalQueue) outgoingSignalFlow.emit(signal)
@@ -474,8 +481,9 @@ internal class DefaultWebRtcBackend(
         check(localDevice != null) { "WebRTC backend must be started before attaching a track" }
         val session = sessions.value[target] ?: error("Unknown session for target: $target")
         val encoding = mediaTracks.encoding(source)
+        val role = mediaTracks.local(source)?.id
         // Read before the session's lock: other sessions' locks are taken one at a time, never under this one.
-        val others = if (encoding == null) emptyList() else sendingSessions(source).filter { it !== session }
+        val others = if (encoding == null) 0 else sentVideos().count { it.session !== session || it.role != role }
         session.signalMutex.withLock {
             check(!session.disposed.value) { "WebRTC session to $target closed" }
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
@@ -496,12 +504,13 @@ internal class DefaultWebRtcBackend(
                     session,
                     sender,
                     encoding,
-                    perConnectionBitrate(encoding, others.size + 1, config.value.minBudgetShareBps),
+                    budgetShare(encoding, senders = others + 1),
                     preferCodecs = existing == null,
                 )
             }
         }
-        if (encoding?.budgetBps != null) retuneSharers(source, encoding, others, connections = others.size + 1)
+        mediaTracks.attached(source)
+        if (encoding != null && mediaTracks.uploadBudget.value != null) shareBudget()
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
@@ -523,46 +532,47 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
         val session = sessions.value[target] ?: return
-        var detached = false
         session.signalMutex.withLock {
             if (session.disposed.value) return
             // A source another one already replaced sends nothing here to pause.
             val id = session.sending.remove(source) ?: return
             session.senders[id]?.replaceTrack(null)
-            detached = true
         }
-        val encoding = mediaTracks.encoding(source)
-        if (detached && encoding != null && encoding.budgetBps != null) {
-            val sharers = sendingSessions(source)
-            retuneSharers(source, encoding, sharers, connections = sharers.size)
+        if (mediaTracks.uploadBudget.value != null) shareBudget()
+    }
+
+    /** A video [session] sends now, by its [role]: its source goes by another id to a viewer who takes less (§9). */
+    private class SentVideo(val session: Session, val role: String)
+
+    /**
+     * Every video being sent, each session read under its own lock, never two at once; by its encoding, as a source closed
+     * before its senders let go has none any more.
+     */
+    private suspend fun sentVideos(): List<SentVideo> = sessions.value.values.flatMap { session ->
+        session.signalMutex.withLock {
+            if (session.disposed.value) return@withLock emptyList()
+            session.sending.filterKeys { mediaTracks.encoding(it) != null }.values.map { SentVideo(session, it) }
         }
     }
 
-    /** The sessions still sending [source], each read under its own lock, never two at once. */
-    private suspend fun sendingSessions(source: LocalSourceId): List<Session> =
-        sessions.value.values.filter { session ->
-            session.signalMutex.withLock { !session.disposed.value && session.sending.containsKey(source) }
-        }
-
-    /**
-     * Re-tunes the senders of [source] in [sharers] to their share of [encoding]'s budget over [connections]
-     * (docs/modules/av/design.md §9), one session's lock at a time; senders not tuned again keep their last bitrate.
-     */
-    private suspend fun retuneSharers(
-        source: LocalSourceId,
-        encoding: SenderEncoding,
-        sharers: List<Session>,
-        connections: Int,
-    ) {
-        val bitrate = perConnectionBitrate(encoding, connections, config.value.minBudgetShareBps)
-        for (session in sharers) {
+    /** Tunes every video being sent to its share of the upload budget, one session's lock at a time. */
+    private suspend fun shareBudget() {
+        val videos = sentVideos()
+        for (video in videos) {
+            val session = video.session
             session.signalMutex.withLock {
                 if (session.disposed.value) return@withLock
-                val sender = session.sending[source]?.let { session.senders[it] } ?: return@withLock
-                tuneSenderSafely(session, sender, encoding, bitrate, preferCodecs = false)
+                val source = session.sending.entries.firstOrNull { it.value == video.role }?.key ?: return@withLock
+                val sender = session.senders[video.role] ?: return@withLock
+                val encoding = mediaTracks.encoding(source) ?: return@withLock
+                tuneSenderSafely(session, sender, encoding, budgetShare(encoding, videos.size), preferCodecs = false)
             }
         }
     }
+
+    /** The bitrate [encoding] is sent at now, as one of [senders] videos (docs/modules/av/design.md §9). */
+    private fun budgetShare(encoding: SenderEncoding, senders: Int): Int =
+        bitrateShare(encoding, mediaTracks.uploadBudget.value, senders, config.value.minVideoBitrateBps)
 
     /** Applies [encoding] to [sender]; a failure is logged, never thrown, so the attach or re-split still lands. */
     private fun tuneSenderSafely(
@@ -620,7 +630,7 @@ internal class DefaultWebRtcBackend(
                     )
                     // Ours may have been lost on the way: the polite side settles the glare on it, and ignores a
                     // copy of one it has already applied as stale.
-                    pc.localDescription?.let { emitSignal(session, WebRtcSignalKind.OFFER, it.sdp.encodeToByteArray()) }
+                    pc.localDescription?.let { emitDescription(session, WebRtcSignalKind.OFFER, it) }
                     return@withLock true
                 }
                 AppLog.info(
@@ -650,7 +660,10 @@ internal class DefaultWebRtcBackend(
             // channel is not open yet is (still) connecting.
             if (!session.envelopeIsOpen()) emitSessionEvent(WebRtcSessionEvent.Connecting(remote))
 
-            val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, offerSdp)
+            val offer = WebRtc.SessionDescription(
+                WebRtc.SessionDescriptionType.OFFER,
+                withMicrophoneTuned(offerSdp, sender = pc.localDescription?.sdp, mediaTracks.voiceLimit.value),
+            )
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
                 session.remoteSdp = offerSdp
@@ -666,7 +679,7 @@ internal class DefaultWebRtcBackend(
                 return@withLock true
             }
 
-            emitSignal(session, WebRtcSignalKind.ANSWER, answer.sdp.encodeToByteArray())
+            emitDescription(session, WebRtcSignalKind.ANSWER, answer)
             // A rolled-back offer took what it negotiated with it (a track added meanwhile, say), and its
             // negotiation-needed was spent on it: offer again now that the session is stable.
             if (rolledBack) session.renegotiationPending.value = true
@@ -813,12 +826,11 @@ internal class DefaultWebRtcBackend(
                 )
                 return@withLock
             }
-            val answer =
-                WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, signal.payload.decodeToString())
+            val answerSdp = signal.payload.decodeToString()
             // A late answer to a local offer rolled back in glare names the same session: its m-lines are the
             // rolled-back offer's and applying it to the replacement offer fails the session.
             val localOffer = session.peerConnection.localDescription?.sdp
-            if (!answerMatchesOffer(localOffer, answer.sdp)) {
+            if (!answerMatchesOffer(localOffer, answerSdp)) {
                 AppLog.info(
                     component = LogComponent.WEBRTC_BACKEND,
                     event = LogEvent.SESSION_STATE_CHANGED,
@@ -828,8 +840,11 @@ internal class DefaultWebRtcBackend(
                 return@withLock
             }
             try {
-                session.remoteSdp = answer.sdp
-                session.peerConnection.setRemoteDescription(answer)
+                session.remoteSdp = answerSdp
+                val answer = withMicrophoneTuned(answerSdp, sender = localOffer, mediaTracks.voiceLimit.value)
+                session.peerConnection.setRemoteDescription(
+                    WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, answer),
+                )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 failSession(session, "Failed to set remote answer: ${e.message ?: e}")
@@ -973,13 +988,29 @@ internal class DefaultWebRtcBackend(
         }
         watchForAnswer(session)
 
-        emitSignal(session, WebRtcSignalKind.OFFER, offer.sdp.encodeToByteArray())
+        emitDescription(session, WebRtcSignalKind.OFFER, offer)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
             message = "Emitted renegotiation offer",
             fields = mapOf("peer" to session.remotePeer),
         )
+    }
+
+    /**
+     * Offers again on every connection with a microphone on it: the descriptions say what voices are sent in
+     * ([withMicrophoneTuned]), so one exchange sets both directions.
+     */
+    private suspend fun renegotiateVoices() {
+        for (session in sessions.value.values) {
+            session.signalMutex.withLock {
+                if (session.disposed.value) return@withLock
+                val descriptions = listOfNotNull(session.peerConnection.localDescription?.sdp, session.remoteSdp)
+                if (descriptions.none(::sendsMicrophone)) return@withLock
+                session.renegotiationPending.value = true
+                maybeRenegotiateLocked(session)
+            }
+        }
     }
 
     /**
@@ -1164,14 +1195,14 @@ internal class DefaultWebRtcBackend(
         when (event) {
             is TrackEvent.Add -> {
                 session.endRemoteStream(trackId)
-                val stream = mediaTracks.remoteAdded(event.track)
+                // The role travels as the sender's track id, which our own track may not carry (§13.1).
+                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
+                val stream = mediaTracks.remoteAdded(event.track, senderTrack)
                 session.remoteStreams.update { it + (trackId to stream) }
                 val kind = when (event.track.kind) {
                     WebRtcMedia.TrackType.AUDIO -> WebRtcMediaKind.AUDIO
                     WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
                 }
-                // The role travels as the sender's track id, which our own track may not carry (§13.1).
-                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, senderTrack))
                 AppLog.debug(
                     component = LogComponent.WEBRTC_BACKEND,
@@ -1382,6 +1413,12 @@ internal class DefaultWebRtcBackend(
         if (payload.size > WEBRTC_MAX_PAYLOAD_BYTES) {
             throw TransportException.PayloadTooLarge(sizeBytes = payload.size, limitBytes = WEBRTC_MAX_PAYLOAD_BYTES)
         }
+    }
+
+    /** Queues [description] as [session]'s [kind], with what it says of voices ([withMicrophoneTuned]). */
+    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) {
+        val tuned = withMicrophoneTuned(description.sdp, session.remoteSdp, mediaTracks.voiceLimit.value)
+        emitSignal(session, kind, tuned.encodeToByteArray())
     }
 
     /**
@@ -1696,25 +1733,6 @@ internal fun answerMatchesOffer(offerSdp: String?, answerSdp: String): Boolean {
     return offer.size == answer.size && offer.zip(answer).all { (offered, answered) ->
         offered.kind == answered.kind && (answered.mid == null || offered.mid == answered.mid)
     }
-}
-
-private data class MediaSection(val kind: String, val mid: String?)
-
-private fun mediaSections(sdp: String): List<MediaSection> {
-    val sections = mutableListOf<MediaSection>()
-    var kind: String? = null
-    var mid: String? = null
-    for (line in sdp.lineSequence()) {
-        if (line.startsWith("m=")) {
-            kind?.let { sections += MediaSection(it, mid) }
-            kind = line.removePrefix("m=").substringBefore(' ').trim()
-            mid = null
-        } else if (kind != null && line.startsWith("a=mid:")) {
-            mid = line.removePrefix("a=mid:").trim()
-        }
-    }
-    kind?.let { sections += MediaSection(it, mid) }
-    return sections
 }
 
 /**

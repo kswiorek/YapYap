@@ -2,27 +2,28 @@ package org.yapyap.media
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.yapyap.protocol.envelopes.MediaSize
 
 class FittedTest {
-    private val fullHd = VideoSize(1920, 1080)
+    private val fullHd = MediaSize(1920, 1080)
 
     @Test
     fun fitted_uprightScreenLargerThanTheLimit_shrinksKeepingItsShape() {
-        assertEquals(VideoSize(864, 1920), fitted(VideoSize(1080, 2400), fullHd))
+        assertEquals(MediaSize(864, 1920), fitted(MediaSize(1080, 2400), fullHd))
     }
 
     @Test
     fun fitted_sameScreenLyingDown_isTheSameSizeTurned() {
-        assertEquals(VideoSize(1920, 864), fitted(VideoSize(2400, 1080), fullHd))
+        assertEquals(MediaSize(1920, 864), fitted(MediaSize(2400, 1080), fullHd))
     }
 
     @Test
     fun fitted_screenWithinTheLimit_isNotEnlargedOnlyMadeEven() {
-        assertEquals(VideoSize(480, 852), fitted(VideoSize(481, 853), fullHd))
+        assertEquals(MediaSize(480, 852), fitted(MediaSize(481, 853), fullHd))
     }
 
     @Test
     fun fitted_noLimit_keepsTheScreensSize() {
-        assertEquals(VideoSize(1440, 3120), fitted(VideoSize(1440, 3120), null))
+        assertEquals(MediaSize(1440, 3120), fitted(MediaSize(1440, 3120), null))
     }
 }

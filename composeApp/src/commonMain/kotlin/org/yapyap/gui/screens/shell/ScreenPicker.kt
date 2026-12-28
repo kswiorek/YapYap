@@ -38,10 +38,12 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StreamFrameRateChips
+import org.yapyap.gui.components.StreamPriorityChips
 import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.streamFrameRateLabel
 import org.yapyap.gui.components.streamResolutionLabel
 import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.prefs.StreamFrameRate
@@ -66,6 +68,8 @@ import yapyap.composeapp.generated.resources.call_share_loading
 import yapyap.composeapp.generated.resources.call_share_no_app_sound
 import yapyap.composeapp.generated.resources.call_share_no_sound
 import yapyap.composeapp.generated.resources.call_share_none
+import yapyap.composeapp.generated.resources.call_share_priority
+import yapyap.composeapp.generated.resources.call_share_priority_desc
 import yapyap.composeapp.generated.resources.call_share_quality
 import yapyap.composeapp.generated.resources.call_share_resolution
 import yapyap.composeapp.generated.resources.call_share_screen
@@ -209,13 +213,14 @@ private fun AudioFromSection(apps: List<AudioApp>?, selected: AudioAppId?, onSel
 
 /**
  * The "Stream quality" choice: a row showing the current size and frame rate, collapsed by default. Expanded, the
- * size and the frame rate are single-select chips. The high choices warn when there is no hardware encoder.
+ * size, the frame rate and the priority are single-select chips. The high choices warn when there is no hardware encoder.
  */
 @Composable
 private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boolean, onChange: (StreamQuality) -> Unit) {
     val colors = yapColors
     var expanded by remember { mutableStateOf(false) }
-    val heavy = quality.frameRate == StreamFrameRate.FPS_60 || quality.resolution == StreamResolution.SOURCE
+    val heavy = quality.frameRate in setOf(StreamFrameRate.FPS_60, StreamFrameRate.SOURCE) ||
+            quality.resolution == StreamResolution.SOURCE
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
         Row(
             Modifier.fillMaxWidth()
@@ -227,7 +232,7 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
                 stringResource(
                     Res.string.call_share_quality,
                     streamResolutionLabel(quality.resolution),
-                    quality.frameRate.fps,
+                    streamFrameRateLabel(quality.frameRate),
                 ),
                 style = yapType.bodySmMedium.copy(color = colors.textDefault),
                 maxLines = 1,
@@ -243,18 +248,17 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
         }
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp)) {
-                BasicText(
-                    stringResource(Res.string.call_share_resolution).uppercase(),
-                    style = yapType.headingXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
+                QualityHeading(stringResource(Res.string.call_share_resolution))
                 StreamResolutionChips(quality.resolution, onSelect = { onChange(quality.copy(resolution = it)) })
-                BasicText(
-                    stringResource(Res.string.call_share_frame_rate).uppercase(),
-                    style = yapType.headingXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
-                )
+                QualityHeading(stringResource(Res.string.call_share_frame_rate), Modifier.padding(top = 10.dp))
                 StreamFrameRateChips(quality.frameRate, onSelect = { onChange(quality.copy(frameRate = it)) })
+                QualityHeading(stringResource(Res.string.call_share_priority), Modifier.padding(top = 10.dp))
+                StreamPriorityChips(quality.priority, onSelect = { onChange(quality.copy(priority = it)) })
+                BasicText(
+                    stringResource(Res.string.call_share_priority_desc),
+                    style = yapType.bodyXs.copy(color = colors.textMuted),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
                 if (heavy && !hardwareEncoding) {
                     BasicText(
                         stringResource(Res.string.call_share_cpu_warning),
@@ -265,6 +269,15 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
             }
         }
     }
+}
+
+@Composable
+private fun QualityHeading(text: String, modifier: Modifier = Modifier) {
+    BasicText(
+        text.uppercase(),
+        style = yapType.headingXs.copy(color = yapColors.textMuted),
+        modifier = modifier.padding(bottom = 6.dp),
+    )
 }
 
 @Composable

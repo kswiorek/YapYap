@@ -93,3 +93,19 @@ withTransceivers(connection.getNative()) { transceivers ->
     transceivers.firstOrNull { it.receiver?.track()?.id() == trackId }?.mid
 }
 ```
+
+### Give viewers with different limits a video source each
+
+Never send one video source to viewers who are held to different sizes or frame rates: give each distinct limit a source
+of its own, fed the same frames (`MediaNative.limitedTrack`, asked for through `CallMedia.limited`). libwebrtc hands every
+sender's limits to the source, which turns itself down to the most limited one, so a viewer held to 360p at 5 fps takes
+everybody else's picture down too. Limiting the sender alone (`maxFramerate`, `scaleResolutionDownTo`) is right only when
+the source has no other viewer. This governs anything that makes one viewer's video smaller or slower than another's.
+
+Sources: code, live test · confidence 95.
+Evidence:
+
+- `VideoSenderTuningIntegrationTest.attachTrack_limitedViewer_shrinksOnlyTheirPicture`: with one shared source the
+  unlimited viewer got the limited one's 160 pixels at 5 fps; with a source each they keep the whole picture.
+- `DefaultMedia.limited`, `JvmMediaNative.limitedTrack`, `AndroidVideo.limited`, `IosMediaNative.limitedTrack`.
+- docs/modules/av/design.md §9 (how a viewer gets less than others).

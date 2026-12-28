@@ -210,6 +210,10 @@ class CallController(
         launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
         launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
         launch {
+            voice.map { it.receiveLimit() }.distinctUntilChanged()
+                .collect { limit -> guarded { calls.setReceiveLimit(limit) } }
+        }
+        launch {
             voice.map { it.voiceGate() == VoiceGate.PushToTalk }.distinctUntilChanged().collect { on ->
                 pushToTalkMutable.value = on
                 transmit.value = !on
@@ -219,6 +223,10 @@ class CallController(
         launch {
             voice.map { it.videoSettings() }.distinctUntilChanged()
                 .collect { settings -> guarded { media.setVideoSettings(settings) } }
+        }
+        launch {
+            voice.map { it.voiceData.limit }.distinctUntilChanged()
+                .collect { limit -> guarded { media.setVoiceLimit(limit) } }
         }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
@@ -336,7 +344,7 @@ class CallController(
             return@act
         }
         val voice = prefs.prefs.value.voice
-        turnOn { cameras.open(voice.cameraDevice, voice.cameraQuality.format) }
+        turnOn { cameras.open(voice.cameraDevice, voice.cameraFormat()) }
     }
 
     /**
@@ -348,7 +356,7 @@ class CallController(
         val other = camera.value?.other ?: return@act
         if (SourceKind.CAMERA !in call.self.published) return@act
         calls.unpublish(SourceKind.CAMERA)
-        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraQuality.format) }
+        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraFormat()) }
     }
 
     private suspend fun turnOn(open: suspend () -> OpenedCamera?) {
@@ -396,30 +404,24 @@ class CallController(
      * dialog asks which app to send. */
     fun shareOneApp(): Boolean = desktopAudio && prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
 
-    /** The screen share quality saved as the default, for the share dialog's first choice. */
+    /** The saved screen share quality, for the share dialog's first choice. */
     fun savedStreamQuality(): StreamQuality = prefs.prefs.value.voice.streamQuality()
 
     /** True when this device's GPU encodes video, so the high quality choices cost little CPU. */
     fun hardwareEncoding(): Boolean = media.hardwareVideoCodecs().isNotEmpty()
 
     /**
-     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
-     * saved default when null). A quality given is saved as the new default. Then the saved
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality]. Only
+     * its priority is saved: its size and frame rate are this share's, since the saved ones also say what this device
+     * receives. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
      * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (a phone, an older macOS) the
      * share goes out silent; other capture failures keep the screen shared and toast.
      */
-    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {
+    fun shareScreen(device: MediaDeviceId, quality: StreamQuality, audioApp: AudioAppId? = null) = act {
         if (current.value == null) return@act
-        if (quality != null) {
-            prefs.update { p ->
-                p.copy(
-                    voice = p.voice.copy(streamResolution = quality.resolution, streamFrameRate = quality.frameRate),
-                )
-            }
-        }
-        val format = quality?.format() ?: prefs.prefs.value.voice.streamQuality().format()
-        when (val opened = media.open(device, format)) {
+        prefs.update { p -> p.copy(voice = p.voice.copy(streamPriority = quality.priority)) }
+        when (val opened = media.open(device, quality.format(), quality.priority.content)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is Outcome.Refused) {
                 media.close(opened.source)
             } else {

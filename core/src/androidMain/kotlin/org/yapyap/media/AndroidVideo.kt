@@ -15,6 +15,7 @@ import android.view.Display
 import android.view.Surface
 import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.media.AndroidVideoTrack
+import io.ktor.client.webrtc.media.getNative
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.Camera2Enumerator
@@ -27,13 +28,13 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.ThreadUtils
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame as NativeFrame
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoSource.AspectRatio
 import org.webrtc.YuvHelper
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import java.nio.ByteBuffer
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.time.Duration
 
 /**
@@ -84,20 +85,31 @@ internal class AndroidVideoCapture(
     fun screens(): List<MediaDevice> =
         listOf(MediaDevice(SCREEN, MediaDeviceKind.SCREEN, label = "", systemPicker = true))
 
-    suspend fun open(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack = when {
-        device == SCREEN -> openScreen(format, ended)
-        device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, ended)
+    suspend fun open(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack = when {
+        device == SCREEN -> openScreen(format, content, still, ended)
+        device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, content, ended)
         else -> throw MediaDeviceGoneException(device)
     }
 
-    private suspend fun openCamera(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): AndroidVideoTrack {
+    private suspend fun openCamera(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+        ended: () -> Unit,
+    ): AndroidVideoTrack {
         check(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             "No permission to use the camera"
         }
         val name = device.value.removePrefix(CAMERA_PREFIX)
         if (name !in cameras.deviceNames) throw MediaDeviceGoneException(device)
         val events = CameraEvents(ended)
-        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA)
+        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA, content)
         try {
             // A phone lists ranges of frame rates; libwebrtc finds the one nearest to the rate asked for.
             val supported = cameras.getSupportedFormats(name).orEmpty()
@@ -112,11 +124,16 @@ internal class AndroidVideoCapture(
         }
     }
 
-    private suspend fun openScreen(format: VideoFormat, ended: () -> Unit): AndroidVideoTrack {
+    private suspend fun openScreen(
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): AndroidVideoTrack {
         // Bounded as every platform's picker is: the media queue waits for the answer.
         val grant = withTimeoutOrNull(pickerTimeout) { screenAccess.ask() } ?: throw ScreenPickCancelledException()
         try {
-            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN)
+            val capture = Capture(ScreenRecorder(grant, format.maxSize, still, ended), SourceKind.SCREEN, content)
             try {
                 capture.capturer.startCapture(0, 0, format.frameRate)
                 // The system records at whatever rate it draws.
@@ -135,13 +152,33 @@ internal class AndroidVideoCapture(
         }
     }
 
+    // Android's tracks take no content hint: a source is a screencast, encoded for detail, or it is not.
+    private fun videoSource(content: VideoContent): VideoSource = factory.createVideoSource(content == VideoContent.DETAIL)
+
+    /** [track]'s frames in a source of their own, shrunk and thinned out to [limit] there. */
+    fun limited(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit): AndroidVideoTrack {
+        val from = track.getNative()
+        val source = videoSource(content)
+        val pixels = limit.maxSize?.let { it.width * it.height }
+        source.adaptOutputFormat(AspectRatio.UNDEFINED, pixels, AspectRatio.UNDEFINED, pixels, limit.maxFrameRate)
+        source.capturerObserver.onCapturerStarted(true)
+        val frames = VideoSink(source.capturerObserver::onFrameCaptured)
+        from.addSink(frames)
+        return AndroidVideoTrack(factory.createVideoTrack(track.id, source)) {
+            from.removeSink(frames)
+            source.dispose()
+        }
+    }
+
     /** [capturer] feeding a video source of [role]. */
     private inner class Capture(
         val capturer: VideoCapturer,
         private val role: SourceKind,
+        content: VideoContent,
     ) {
         private val textures = SurfaceTextureHelper.create("capture-${role.trackId}", egl.eglBaseContext)
-        val source: VideoSource = factory.createVideoSource(role == SourceKind.SCREEN)
+
+        val source: VideoSource = videoSource(content)
 
         init {
             capturer.initialize(textures, context, source.capturerObserver)
@@ -171,12 +208,14 @@ internal class AndroidVideoCapture(
  */
 private class ScreenRecorder(
     private val grant: Intent,
-    private val most: VideoSize?,
+    private val most: MediaSize?,
+    private val still: StillPicture,
     private val ended: () -> Unit,
 ) : VideoCapturer {
     private lateinit var textures: SurfaceTextureHelper
     private lateinit var context: Context
     private lateinit var observer: CapturerObserver
+    private lateinit var frames: DrawnFrames
     private val displays by lazy { context.getSystemService(DisplayManager::class.java) }
 
     private var projection: MediaProjection? = null
@@ -187,7 +226,7 @@ private class ScreenRecorder(
         override fun onStop() = ended()
 
         /** From Android 14, for one app as for the whole screen. */
-        override fun onCapturedContentResize(width: Int, height: Int) = resize(VideoSize(width, height))
+        override fun onCapturedContentResize(width: Int, height: Int) = resize(MediaSize(width, height))
     }
 
     private val turns = object : DisplayManager.DisplayListener {
@@ -202,6 +241,7 @@ private class ScreenRecorder(
         this.textures = textures
         this.context = context
         this.observer = observer
+        frames = DrawnFrames(textures, still, observer::onFrameCaptured)
     }
 
     /** The size is the screen's own; [width] and [height] are unused. */
@@ -214,7 +254,7 @@ private class ScreenRecorder(
         recording.registerCallback(events, textures.handler)
         val size = fitted(screenSize(), most)
         textures.setTextureSize(size.width, size.height)
-        textures.startListening(observer::onFrameCaptured)
+        frames.start()
         val target = Surface(textures.surfaceTexture).also { surface = it }
         display = recording.createVirtualDisplay(
             "YapYap",
@@ -232,7 +272,7 @@ private class ScreenRecorder(
         }
     }
 
-    private fun resize(content: VideoSize) {
+    private fun resize(content: MediaSize) {
         val display = display ?: return
         val size = fitted(content, most)
         textures.setTextureSize(size.width, size.height)
@@ -241,7 +281,7 @@ private class ScreenRecorder(
 
     override fun stopCapture() = onThread {
         displays.unregisterDisplayListener(turns)
-        textures.stopListening()
+        frames.stop()
         display?.release()
         display = null
         surface?.release()
@@ -259,23 +299,12 @@ private class ScreenRecorder(
     override fun isScreencast(): Boolean = true
 
     @Suppress("DEPRECATION") // Its replacement needs a window, and a share goes on without one.
-    private fun screenSize(): VideoSize {
+    private fun screenSize(): MediaSize {
         val screen = Point().also { displays.getDisplay(Display.DEFAULT_DISPLAY).getRealSize(it) }
-        return VideoSize(screen.x, screen.y)
+        return MediaSize(screen.x, screen.y)
     }
 
     private fun onThread(block: () -> Unit) = ThreadUtils.invokeAtFrontUninterruptibly(textures.handler, block)
-}
-
-/** [screen] shrunk to fit [most], which is given lying down, whichever way the screen is; even, as encoders want it. */
-internal fun fitted(screen: VideoSize, most: VideoSize?): VideoSize {
-    val scale = if (most == null) 1.0 else minOf(
-        1.0,
-        max(most.width, most.height).toDouble() / max(screen.width, screen.height),
-        min(most.width, most.height).toDouble() / min(screen.width, screen.height),
-    )
-    fun even(side: Int) = ((side * scale).toInt() / 2 * 2).coerceAtLeast(2)
-    return VideoSize(even(screen.width), even(screen.height))
 }
 
 /** Completes [started] with the camera's first frame or its failure; a failure after that [ended] the capture. */

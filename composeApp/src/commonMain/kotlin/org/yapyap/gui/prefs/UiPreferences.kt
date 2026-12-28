@@ -2,6 +2,8 @@ package org.yapyap.gui.prefs
 
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -17,14 +19,16 @@ import org.yapyap.gui.state.roomOfKey
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
 import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
+import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -413,25 +417,45 @@ data class VoicePrefs(
     val cameraQuality: CameraQuality = CameraQuality.HD,
     /** The desktop sound a screen share carries: none, everything but YapYap, or the one app picked in the share dialog. */
     val streamAudio: StreamAudio = StreamAudio.ALL_EXCEPT_YAPYAP,
-    /** The default size of a screen share, used unless the share dialog picks another (docs/modules/av/design.md §9). */
+    /**
+     * The largest video this device sends and receives, screens and cameras; the share dialog may pick another for one
+     * share. Between two people the lower of their settings counts, here as for the frame rate and the data
+     * (docs/modules/av/design.md §9).
+     */
     val streamResolution: StreamResolution = StreamResolution.P1080,
-    /** The default frame rate of a screen share, used unless the share dialog picks another. */
+    /** The highest frame rate of the video this device sends and receives, as [streamResolution] is its size. */
     val streamFrameRate: StreamFrameRate = StreamFrameRate.FPS_30,
+    /** What a screen share keeps when it can't have both, used unless the share dialog picks the other. */
+    val streamPriority: StreamPriority = StreamPriority.DETAIL,
     /** The codec preferred for camera video; AUTO is the GPU's (docs/modules/av/design.md §12.4.11). */
     val cameraCodec: CodecChoice = CodecChoice.AUTO,
     /** The codec preferred for screen shares; AUTO is the GPU's. */
     val screenCodec: CodecChoice = CodecChoice.AUTO,
-    /** The most one video source sends in total, in megabits a second; null is no cap. */
-    val uploadBudgetMbps: Int? = null,
+    /**
+     * The most video this device sends, and the most it receives, in megabits a second, one of [DATA_LIMITS]; null is no
+     * limit. Saved under the name of the upload limit it grew out of, so that a limit set back then still holds.
+     */
+    @SerialName("uploadBudgetMbps")
+    val dataLimitMbps: Double? = null,
+    /** What each voice may use, this device's and the ones it hears; between two people the lower one counts. */
+    val voiceData: VoiceData = VoiceData.FULL,
 ) {
-    /** The saved default screen share quality. */
-    fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate)
+    /** The screen share quality the share dialog starts at. */
+    fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate, streamPriority)
 
-    /** The video the core is handed: the preferred codecs and the upload cap. */
+    /** The most video the core asks others for. */
+    fun receiveLimit(): VideoLimit = VideoLimit(streamResolution.size, streamFrameRate.fps, dataLimit())
+
+    /** What the camera is opened at: [cameraQuality], within [streamResolution] and [streamFrameRate]. */
+    fun cameraFormat(): VideoFormat = cameraQuality.format.within(receiveLimit())
+
+    private fun dataLimit(): Bitrate? = dataLimitMbps?.let { Bitrate((it * BITS_PER_MEGABIT).roundToLong().coerceAtLeast(1)) }
+
+    /** The video the core is handed: the preferred codecs and the most it sends. */
     fun videoSettings(): VideoSettings = VideoSettings(
         cameraCodec = cameraCodec.codec,
         screenCodec = screenCodec.codec,
-        uploadBudget = uploadBudgetMbps?.let { Bitrate(it * BITS_PER_MEGABIT) },
+        uploadBudget = dataLimit(),
     )
 
     /**
@@ -459,25 +483,40 @@ data class VoicePrefs(
     fun audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)
 }
 
-/** The screen share's largest frame size, saved by name; [SOURCE] keeps the screen's own size. */
+/** The largest frames of the video sent and received, saved by name; [SOURCE] keeps a screen's own size. */
 @Serializable
-enum class StreamResolution(val size: VideoSize?) {
+enum class StreamResolution(val size: MediaSize?) {
+    @SerialName("360p")
+    P360(MediaSize(640, 360)),
+
+    @SerialName("480p")
+    P480(MediaSize(854, 480)),
+
     @SerialName("720p")
-    P720(VideoSize(1280, 720)),
+    P720(MediaSize(1280, 720)),
 
     @SerialName("1080p")
-    P1080(VideoSize(1920, 1080)),
+    P1080(MediaSize(1920, 1080)),
 
     @SerialName("1440p")
-    P1440(VideoSize(2560, 1440)),
+    P1440(MediaSize(2560, 1440)),
 
     @SerialName("source")
     SOURCE(null),
 }
 
-/** The screen share's frame rate, saved by name. */
+/** The highest frame rate of the video sent and received, saved by name; [SOURCE] is as often as a screen draws. */
 @Serializable
-enum class StreamFrameRate(val fps: Int) {
+enum class StreamFrameRate(val fps: Int?) {
+    @SerialName("1")
+    FPS_1(1),
+
+    @SerialName("5")
+    FPS_5(5),
+
+    @SerialName("10")
+    FPS_10(10),
+
     @SerialName("15")
     FPS_15(15),
 
@@ -486,12 +525,59 @@ enum class StreamFrameRate(val fps: Int) {
 
     @SerialName("60")
     FPS_60(60),
+
+    @SerialName("source")
+    SOURCE(null),
 }
 
-/** A screen share's size and frame rate, as the share dialog picks them. */
-data class StreamQuality(val resolution: StreamResolution, val frameRate: StreamFrameRate) {
+/**
+ * The data limits to choose from, in megabits a second. The lowest is about what libwebrtc pads a shared screen to, so
+ * less would save nothing (docs/modules/av/design.md §9).
+ */
+val DATA_LIMITS = listOf(0.1, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 16.0)
+
+/** What a [mbps] limit comes to in megabytes an hour on the line at the most, rounded, as measured (docs/modules/av/design.md §9). */
+fun megabytesPerHour(mbps: Double): Int = (mbps * 500).roundToInt()
+
+/**
+ * What one voice may use while it speaks, saved by name: Opus at [kbps], and the [megabytesPerHour] that comes to on the
+ * line, as measured (docs/modules/av/design.md §9). Every one of them is easy to understand.
+ */
+@Serializable
+enum class VoiceData(val kbps: Int, val megabytesPerHour: Int) {
+    @SerialName("least")
+    LEAST(kbps = 8, megabytesPerHour = 12),
+
+    @SerialName("less")
+    LESS(kbps = 16, megabytesPerHour = 15),
+
+    @SerialName("full")
+    FULL(kbps = 32, megabytesPerHour = 32);
+
+    /** What each voice is held to; null for [FULL], which Opus takes by itself. */
+    val limit: Bitrate? get() = if (this == FULL) null else Bitrate(kbps * 1_000L)
+}
+
+/** What a screen share keeps when the connection or the computer can't carry both, saved by name. */
+@Serializable
+enum class StreamPriority(val content: VideoContent) {
+    /** A sharp picture, at fewer frames: text, a visual novel. */
+    @SerialName("detail")
+    DETAIL(VideoContent.DETAIL),
+
+    /** Smooth movement, less sharp: a film, a fast game. */
+    @SerialName("motion")
+    MOTION(VideoContent.MOTION),
+}
+
+/** A screen share's size, frame rate and priority, as the share dialog picks them. */
+data class StreamQuality(
+    val resolution: StreamResolution,
+    val frameRate: StreamFrameRate,
+    val priority: StreamPriority,
+) {
     /** The capture format the core opens the screen at. */
-    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps)
+    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps ?: VideoFormat.MAX_FRAME_RATE)
 }
 
 /** A codec the settings prefer, saved by name; [AUTO] leaves the choice to the GPU (null). */
@@ -527,7 +613,7 @@ fun loudnessPosition(level: Double): Double =
 /** The quietest level the loudness slider reaches, in dB below full scale. */
 const val LOUDNESS_FLOOR_DB = -60.0
 
-private const val BITS_PER_MEGABIT = 1_000_000L
+private const val BITS_PER_MEGABIT = 1_000_000
 
 /** Which desktop sound goes out with a screen share, saved by name. */
 @Serializable

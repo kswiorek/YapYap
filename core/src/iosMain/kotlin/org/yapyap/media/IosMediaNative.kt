@@ -7,7 +7,9 @@ import WebRTC.RTCDefaultVideoEncoderFactory
 import WebRTC.RTCInitializeSSL
 import WebRTC.RTCMediaConstraints
 import WebRTC.RTCPeerConnectionFactory
+import WebRTC.RTCVideoSource
 import WebRTCBridge.yapAttach
+import WebRTCBridge.yapCapture
 import WebRTCBridge.yapDetach
 import WebRTCBridge.yapVideoSink
 import WebRTCBridge.yapWriteBgra
@@ -32,6 +34,7 @@ import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
 import kotlinx.io.writeShortLe
 import kotlinx.io.writeString
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
@@ -104,21 +107,59 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
-    ): WebRtcMedia.VideoTrack = if (device == SCREEN) openScreen(format, ended) else openCamera(device, format)
+    ): WebRtcMedia.VideoTrack =
+        if (device == SCREEN) openScreen(format, content, still, ended) else openCamera(device, format, content)
 
-    private suspend fun openCamera(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
-        val size = format.maxSize ?: VideoSize(1280, 720)
-        val source = factory.videoSource()
-        source.adaptOutputFormatToWidth(size.width, size.height, format.frameRate)
-        val stop = startCamera(device, size, format.frameRate, source)
+    private suspend fun openCamera(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+    ): WebRtcMedia.VideoTrack {
+        val mode = wantedCameraMode(format)
+        val source = videoSource(content)
+        source.adaptOutputFormatToWidth(mode.width, mode.height, mode.frameRate)
+        val stop = startCamera(device, MediaSize(mode.width, mode.height), mode.frameRate, source)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.CAMERA.trackId), onDispose = stop)
     }
 
-    private fun openScreen(format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
-        val source = factory.videoSourceForScreenCast(true)
-        val stop = broadcast.start(format, source, ended)
+    private fun openScreen(
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
+        val source = videoSource(content)
+        val stop = broadcast.start(format, source, still, ended)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.SCREEN.trackId), onDispose = stop)
+    }
+
+    // iOS's tracks take no content hint: a source is a screencast, encoded for detail, or it is not.
+    private fun videoSource(content: VideoContent): RTCVideoSource =
+        factory.videoSourceForScreenCast(content == VideoContent.DETAIL)
+
+    override fun limitedTrack(
+        track: WebRtcMedia.VideoTrack,
+        content: VideoContent,
+        limit: VideoLimit,
+    ): WebRtcMedia.VideoTrack {
+        val from = track.getNative()
+        val source = videoSource(content)
+        var captured: MediaSize? = null
+        val sink = yapVideoSink { frame, width, height ->
+            val size = MediaSize(width, height)
+            if (size != captured) {
+                captured = size
+                // In the frame's own shape: libwebrtc crops to the one it is given.
+                val sent = fitted(size, limit.maxSize)
+                source.adaptOutputFormatToWidth(sent.width, sent.height, limit.maxFrameRate ?: VideoFormat.MAX_FRAME_RATE)
+            }
+            yapCapture(frame, source)
+        }
+        yapAttach(sink, from)
+        return IosVideoTrack(factory.videoTrackWithSource(source, trackId = track.id), onDispose = { yapDetach(sink, from) })
     }
 
     // VideoToolbox, on every iPhone; what it cannot take on libwebrtc encodes in software.

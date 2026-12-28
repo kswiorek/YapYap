@@ -68,6 +68,12 @@ internal class FakeMediaNative : MediaNative {
     /** Every [openVideo] call as (device, format), in call order. */
     val cameraOpens = mutableListOf<Pair<MediaDeviceId, VideoFormat>>()
 
+    /** What each [openVideo] call was opened for, in call order. */
+    val videoContents = mutableListOf<VideoContent>()
+
+    /** What holds back the frames of each video opened, in call order. */
+    val stillPictures = mutableListOf<StillPicture>()
+
     /** The video tracks [openVideo] handed out, in order. */
     val openedCameras = mutableListOf<FakeTrack>()
 
@@ -99,20 +105,34 @@ internal class FakeMediaNative : MediaNative {
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack {
         endVideo = ended
         cameraOpens += device to format
+        videoContents += content
+        stillPictures += still
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
         if (cameraNativeError) throw Error("Unhandled Exception")
         if (screenPickCancelled) throw ScreenPickCancelledException()
-        return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
+        val role = if (device.value.startsWith("screen")) "screen" else "camera"
+        return FakeTrack(role, WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
 
     /** The codecs [hardwareVideoCodecs] reports; set by a test. */
     var hardware: Set<VideoCodec> = emptySet()
+
+    /** The limits [limitedTrack] was asked for, in call order, and the tracks it handed out. */
+    val limitedOpens = mutableListOf<Pair<VideoLimit, FakeTrack>>()
+
+    override fun limitedTrack(
+        track: WebRtcMedia.VideoTrack,
+        content: VideoContent,
+        limit: VideoLimit,
+    ): WebRtcMedia.VideoTrack = FakeTrack(track.id, WebRtcMedia.TrackType.VIDEO).also { limitedOpens += limit to it }
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
 
@@ -211,4 +231,12 @@ internal class FakeTrack(
     override fun close() {
         closed = true
     }
+}
+
+/** A frame of 2 by 2 pixels whose every byte is [shade]. */
+internal class PlainFrame(private val shade: Byte) : VideoFrame {
+    override val width: Int = 2
+    override val height: Int = 2
+
+    override fun writeBgra(into: ByteArray) = into.fill(shade)
 }

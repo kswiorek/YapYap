@@ -6,6 +6,7 @@ import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.OpenResult
@@ -14,6 +15,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
 
 class CallControllerTextTest {
+    private val shareQuality = VoicePrefs().streamQuality()
 
     private fun callTest(test: suspend CallFixture.() -> Unit) = runTest { CallFixture(this).test() }
 
@@ -110,7 +112,7 @@ class CallControllerTextTest {
         media.soundResult = OpenResult.Failed
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), shareQuality)
         runCurrent()
 
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)

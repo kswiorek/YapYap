@@ -340,7 +340,8 @@ preserves local signed_prekeys rows only (one_time_prekeys is crypto-owned, not 
 
 One SessionTransport contract (sends only on open sessions), links never closed by a keeper, backend as single writer of
 session state (observers in start ()), never dial an unpublished onion (publish localTorEndpoint once), on Android a
-connection's transceivers read only through `withTransceivers` (the library's getters dispose held senders).
+connection's transceivers read only through `withTransceivers` (the library's getters dispose held senders), viewers with
+different video limits get a source each (libwebrtc turns a shared one down to the most limited viewer).
 
 #### Structure (`standards/backend/structure.md`)
 

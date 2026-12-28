@@ -156,10 +156,15 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
     }
 
     /**
-     * Has the picked screen sent to [frames] at [format]; the returned call ends the share. [ended] runs when the user
-     * ends it from the system's controls.
+     * Has the picked screen sent to [frames] at [format], one that stands still while [still] says so; the returned call
+     * ends the share. [ended] runs when the user ends it from the system's controls.
      */
-    fun start(format: VideoFormat, frames: RTCVideoCapturerDelegateProtocol, ended: () -> Unit): () -> Unit {
+    fun start(
+        format: VideoFormat,
+        frames: RTCVideoCapturerDelegateProtocol,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): () -> Unit {
         val connected = synchronized(lock) { connection.also { connection = null } } ?: throw ScreenPickCancelledException()
         val size = format.maxSize
         val request = intArrayOf(
@@ -176,7 +181,7 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
         // Closed by the reader alone, so that nothing reads a descriptor that has become another file's.
         readers.launch {
             try {
-                BroadcastReader(connected, frames).run()
+                BroadcastReader(connected, frames, still).run()
             } catch (e: IllegalArgumentException) {
                 logBroken(e)
             } catch (e: IllegalStateException) {
@@ -218,7 +223,11 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
 }
 
 /** Reads the extension's frames from [connection] until it closes, handing each to [frames]. */
-internal class BroadcastReader(private val connection: Int, private val frames: RTCVideoCapturerDelegateProtocol) {
+internal class BroadcastReader(
+    private val connection: Int,
+    private val frames: RTCVideoCapturerDelegateProtocol,
+    private val still: StillPicture,
+) {
     private val capturer = RTCVideoCapturer(delegate = frames)
     private var plane = ByteArray(0)
 
@@ -232,9 +241,13 @@ internal class BroadcastReader(private val connection: Int, private val frames: 
         try {
             var last: Pair<RTCCVPixelBuffer, Int>? = null
             while (true) {
-                if (awaitReadable(connection, REPEAT_AFTER)) last = readFrame() ?: return
-                // iOS sends nothing while the screen stands still; whoever starts watching then still needs a picture.
-                last?.let { (buffer, rotation) -> deliver(buffer, rotation) }
+                if (awaitReadable(connection, still.offerAgain)) {
+                    last = readFrame() ?: return
+                    still.sendAgain()
+                }
+                // iOS sends nothing while the screen stands still; the picture still has to get sharp, and whoever
+                // starts watching then needs it.
+                if (still.passes()) last?.let { (buffer, rotation) -> deliver(buffer, rotation) }
             }
         } finally {
             buffers.forEach { CVPixelBufferRelease(it) }
@@ -305,7 +318,6 @@ internal class BroadcastReader(private val connection: Int, private val frames: 
     private companion object {
         const val BUFFERS = 4
         const val MAX_SIDE = 8192
-        val REPEAT_AFTER = 1_000.milliseconds
     }
 }
 

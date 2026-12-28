@@ -20,7 +20,7 @@ RULES = [
     ("yapyap-runtime", LIB + r"(runtime/.*|app/libskiko-.*)"),
     ("yapyap-runtime", LIB + r"app/(webrtc-java|skiko-awt|bcprov|resource-lib-tor|resource-geoip|sqlite-jdbc|jna|jnativehook)-.*\.jar"),
     # Our own modules; some libraries have a core-jvm too, with a version in the name.
-    ("yapyap", LIB + r"app/(core|composeApp)-jvm(-[0-9a-f]+)?\.jar"),
+    ("yapyap", LIB + r"app/((core|composeApp)-jvm(-[0-9a-f]+)?|classpath)\.jar"),
     # Every other library: ProGuard keeps only what the app uses of one, so our own changes can change it.
     ("yapyap-libs", LIB + r"app/.*\.jar"),
 ]

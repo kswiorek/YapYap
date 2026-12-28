@@ -29,6 +29,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private const val WIDTH = 6
 private const val HEIGHT = 4
@@ -89,7 +91,8 @@ class BroadcastReaderTest {
         close(ends[0])
         val frames = RecordingFrames()
         try {
-            BroadcastReader(ends[1], frames).run()
+            val still = StillPicture(30.seconds, repeat = null, offerAgain = 1.seconds, TimeSource.Monotonic)
+            BroadcastReader(ends[1], frames, still).run()
         } finally {
             close(ends[1])
         }

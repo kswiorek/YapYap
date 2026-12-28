@@ -10,6 +10,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
@@ -22,6 +23,7 @@ internal data class OwnCall(
     val joinedAt: Instant,
     val flags: CallFlags,
     val watching: List<CallWatch>,
+    val receiving: CallVideoLimit,
 )
 
 /**
@@ -50,6 +52,7 @@ internal class LocalCallState(
             watching = own.watching,
             intervalMillis = config.value.callPresenceInterval.inWholeMilliseconds.toInt(),
             sentAt = clock.now(),
+            receiving = own.receiving,
         )
 
     override suspend fun callPresenceFor(account: AccountId): List<SystemPayload.CallPresence> {

@@ -9,6 +9,7 @@ import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
+import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.protocol.LocalSourceId
 import yapyap.composeapp.generated.resources.Res
@@ -44,7 +45,7 @@ class CameraOpener(
 
     /** [camera], as one found before; null when it could not be opened. */
     suspend fun open(camera: MediaDevice, format: VideoFormat): OpenedCamera? =
-        when (val result = runGuarded { media.open(camera.id, format) }.getOrElse { OpenResult.Failed }) {
+        when (val result = runGuarded { media.open(camera.id, format, VideoContent.MOTION) }.getOrElse { OpenResult.Failed }) {
             is OpenResult.Opened -> OpenedCamera(result.source, camera, otherThan(camera))
             OpenResult.DeviceGone -> failed(getString(Res.string.call_camera_gone))
             OpenResult.Failed -> failed(getString(Res.string.call_camera_failed))

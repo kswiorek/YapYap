@@ -12,6 +12,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.PeerPacketHarness
@@ -86,6 +87,7 @@ class CallPresenceServiceTest {
         joinedAgoMillis = joinedAgoMillis,
         flags = CallFlags(),
         watching = emptyList(),
+        receiving = CallVideoLimit(),
         intervalMillis = 15_000,
         sentAt = Instant.fromEpochMilliseconds(1_000L),
     )
@@ -102,7 +104,32 @@ class CallPresenceServiceTest {
 
         assertEquals(setOf(ownOtherDevice, peerDevice), s.sends.map { it.first }.toSet())
         assertEquals(2, s.sends.size)
-        s.sends.forEach { (_, envelope) -> assertEquals(presence(), decodedPresence(envelope)) }
+        s.sends.forEach { (_, envelope) -> assertEquals(presence().copy(receiving = null), decodedPresence(envelope)) }
+    }
+
+    @Test
+    fun sendPresence_videoLimits_goOnlyToDevicesThatSaidTheyReadThem() = runTest {
+        val s = setup()
+        listOf(peerDevice, silentDevice, ownOtherDevice).forEach(s::openLink)
+        s.service.onCallPresence(peerDevice, presence())
+        s.service.onCallPresence(silentDevice, presence().copy(receiving = null, readsLimits = false))
+
+        s.service.sendPresence(listOf(LOCAL_ACCOUNT, peerAccount), presence())
+
+        val sent = s.sends.associate { (device, envelope) -> device to decodedPresence(envelope).receiving }
+        assertEquals(mapOf(peerDevice to CallVideoLimit(), silentDevice to null, ownOtherDevice to null), sent)
+    }
+
+    @Test
+    fun sendPresence_deviceBackOnAnOlderVersion_getsNoLimitsAnyMore() = runTest {
+        val s = setup()
+        s.openLink(peerDevice)
+        s.service.onCallPresence(peerDevice, presence())
+        s.service.onCallPresence(peerDevice, presence().copy(receiving = null, readsLimits = false))
+
+        s.service.sendPresence(listOf(peerAccount), presence())
+
+        assertEquals(null, decodedPresence(s.sends.single().second).receiving)
     }
 
     @Test
@@ -204,7 +231,7 @@ class CallPresenceServiceTest {
 
         assertEquals(listOf(peerAccount), s.snapshots.requestedAccounts)
         assertEquals(listOf(peerDevice), s.sends.map { it.first })
-        assertEquals(snapshot, decodedPresence(s.sends.single().second))
+        assertEquals(snapshot.copy(receiving = null), decodedPresence(s.sends.single().second))
     }
 
     @Test

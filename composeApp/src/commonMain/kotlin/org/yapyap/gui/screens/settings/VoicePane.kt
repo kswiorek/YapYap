@@ -59,7 +59,9 @@ import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
+import org.yapyap.gui.components.StackedSettingsRow
 import org.yapyap.gui.components.StreamFrameRateChips
+import org.yapyap.gui.components.StreamPriorityChips
 import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -75,12 +77,15 @@ import org.yapyap.gui.platform.askCameraPermission
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.CodecChoice
+import org.yapyap.gui.prefs.DATA_LIMITS
 import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.VoiceData
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
+import org.yapyap.gui.prefs.megabytesPerHour
 import org.yapyap.gui.screens.shell.deviceLabel
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
@@ -94,9 +99,13 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
+import org.yapyap.media.VideoFormat
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_share_frame_rate
+import yapyap.composeapp.generated.resources.call_share_priority_desc
+import yapyap.composeapp.generated.resources.call_share_resolution
 import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_voice_advanced_video
 import yapyap.composeapp.generated.resources.settings_voice_camera
@@ -111,6 +120,9 @@ import yapyap.composeapp.generated.resources.settings_voice_camera_title
 import yapyap.composeapp.generated.resources.settings_voice_codec_auto
 import yapyap.composeapp.generated.resources.settings_voice_codec_desc
 import yapyap.composeapp.generated.resources.settings_voice_default
+import yapyap.composeapp.generated.resources.settings_voice_data
+import yapyap.composeapp.generated.resources.settings_voice_data_desc
+import yapyap.composeapp.generated.resources.settings_voice_data_limit
 import yapyap.composeapp.generated.resources.settings_voice_detection
 import yapyap.composeapp.generated.resources.settings_voice_detection_both
 import yapyap.composeapp.generated.resources.settings_voice_detection_desc
@@ -152,6 +164,15 @@ import yapyap.composeapp.generated.resources.settings_voice_ptt_system
 import yapyap.composeapp.generated.resources.settings_voice_ptt_system_change
 import yapyap.composeapp.generated.resources.settings_voice_ptt_system_desc
 import yapyap.composeapp.generated.resources.settings_voice_ptt_system_unknown
+import yapyap.composeapp.generated.resources.settings_voice_quality
+import yapyap.composeapp.generated.resources.settings_voice_quality_data
+import yapyap.composeapp.generated.resources.settings_voice_quality_data_desc
+import yapyap.composeapp.generated.resources.settings_voice_quality_data_limit
+import yapyap.composeapp.generated.resources.settings_voice_quality_data_none
+import yapyap.composeapp.generated.resources.settings_voice_quality_desc
+import yapyap.composeapp.generated.resources.settings_voice_quality_frame_rate_desc
+import yapyap.composeapp.generated.resources.settings_voice_quality_priority
+import yapyap.composeapp.generated.resources.settings_voice_quality_resolution_desc
 import yapyap.composeapp.generated.resources.settings_voice_screen_codec
 import yapyap.composeapp.generated.resources.settings_voice_silence
 import yapyap.composeapp.generated.resources.settings_voice_speech_detected
@@ -160,12 +181,6 @@ import yapyap.composeapp.generated.resources.settings_voice_stream_audio
 import yapyap.composeapp.generated.resources.settings_voice_stream_audio_desc
 import yapyap.composeapp.generated.resources.settings_voice_stream_off
 import yapyap.composeapp.generated.resources.settings_voice_stream_one
-import yapyap.composeapp.generated.resources.settings_voice_stream_quality
-import yapyap.composeapp.generated.resources.settings_voice_stream_quality_desc
-import yapyap.composeapp.generated.resources.settings_voice_upload_desc
-import yapyap.composeapp.generated.resources.settings_voice_upload_limit
-import yapyap.composeapp.generated.resources.settings_voice_upload_mbps
-import yapyap.composeapp.generated.resources.settings_voice_upload_none
 
 /** Microphone, speaker, camera, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
 @Composable
@@ -199,6 +214,15 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         DevicePicker(MediaDeviceKind.SPEAKER, devices, voice.outputDevice) { id ->
             updateVoice(session) { it.copy(outputDevice = id) }
         }
+    }
+    StackedSettingsRow(stringResource(Res.string.settings_voice_data), stringResource(Res.string.settings_voice_data_desc)) {
+        YapChipChoice(
+            options = VoiceData.entries.map { data ->
+                stringResource(Res.string.settings_voice_data_limit, data.megabytesPerHour, data.kbps) to data
+            },
+            selected = voice.voiceData,
+            onSelect = { data -> updateVoice(session) { it.copy(voiceData = data) } },
+        )
     }
     Spacer(Modifier.height(16.dp))
     MicTestSection(testWanted, test.takeIf { testWanted }) { testWanted = !testWanted }
@@ -239,7 +263,8 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                 )
             }
         }
-        CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraQuality)
+        CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraFormat())
+        VideoQualitySection(session, voice, capabilities.screenShare)
     }
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_voice_processing))
@@ -352,39 +377,62 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                 CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
             }
         }
+    }
+}
+
+/** The most this device sends and receives of any video: size, frame rate and data, and what its screen shares keep. */
+@Composable
+private fun VideoQualitySection(session: YapSession, voice: VoicePrefs, screenShare: Boolean) {
+    Spacer(Modifier.height(16.dp))
+    PaneTitle(stringResource(Res.string.settings_voice_quality))
+    BasicText(
+        stringResource(Res.string.settings_voice_quality_desc),
+        style = yapType.bodySm.copy(color = yapColors.textMuted),
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+    SettingsRow(
+        stringResource(Res.string.call_share_resolution),
+        stringResource(Res.string.settings_voice_quality_resolution_desc),
+        stackOnCompact = true,
+    ) {
+        StreamResolutionChips(
+            voice.streamResolution,
+            onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.call_share_frame_rate),
+        stringResource(Res.string.settings_voice_quality_frame_rate_desc),
+        stackOnCompact = true,
+    ) {
+        StreamFrameRateChips(
+            voice.streamFrameRate,
+            onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
+        )
+    }
+    StackedSettingsRow(
+        stringResource(Res.string.settings_voice_quality_data),
+        stringResource(Res.string.settings_voice_quality_data_desc),
+    ) {
+        YapChipChoice(
+            options = DATA_LIMITS.map { mbps ->
+                val shown = mbps.toString().removeSuffix(".0")
+                stringResource(Res.string.settings_voice_quality_data_limit, megabytesPerHour(mbps), shown) to mbps
+            } + (stringResource(Res.string.settings_voice_quality_data_none) to null),
+            selected = voice.dataLimitMbps,
+            onSelect = { mbps -> updateVoice(session) { it.copy(dataLimitMbps = mbps) } },
+        )
+    }
+    if (screenShare) {
         SettingsRow(
-            stringResource(Res.string.settings_voice_upload_limit),
-            stringResource(Res.string.settings_voice_upload_desc),
+            stringResource(Res.string.settings_voice_quality_priority),
+            stringResource(Res.string.call_share_priority_desc),
             stackOnCompact = true,
         ) {
-            val limits = buildList {
-                add(stringResource(Res.string.settings_voice_upload_none) to null)
-                listOf(2, 4, 8, 16).forEach { mbps -> add(stringResource(Res.string.settings_voice_upload_mbps, mbps) to mbps) }
-            }
-            YapChipChoice(
-                options = limits,
-                selected = voice.uploadBudgetMbps,
-                onSelect = { mbps -> updateVoice(session) { it.copy(uploadBudgetMbps = mbps) } },
+            StreamPriorityChips(
+                voice.streamPriority,
+                onSelect = { priority -> updateVoice(session) { it.copy(streamPriority = priority) } },
             )
-        }
-        if (capabilities.screenShare) {
-            SettingsRow(
-                stringResource(Res.string.settings_voice_stream_quality),
-                stringResource(Res.string.settings_voice_stream_quality_desc),
-                stackOnCompact = true,
-            ) {
-                Column {
-                    StreamResolutionChips(
-                        voice.streamResolution,
-                        onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    StreamFrameRateChips(
-                        voice.streamFrameRate,
-                        onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
-                    )
-                }
-            }
         }
     }
 }
@@ -514,18 +562,18 @@ private fun MicTestMeter(test: MicTest) {
 
 /**
  * Camera test start/stop row with a self-view below it. The camera is held by a LaunchedEffect keyed on the start flag,
- * the chosen camera and its quality, so changing either restarts the test and leaving the pane or pressing Stop closes it.
+ * the chosen camera and its format, so changing either restarts the test and leaving the pane or pressing Stop closes it.
  */
 @Composable
-private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime, cameraId: String?, quality: CameraQuality) {
+private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime, cameraId: String?, format: VideoFormat) {
     var wanted by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<OpenedCamera?>(null) }
     val opener = remember(session, runtime) {
         CameraOpener(runtime.media, ::askCameraPermission) { session.showToast(it, ToastKind.Error) }
     }
-    LaunchedEffect(wanted, cameraId, quality) {
+    LaunchedEffect(wanted, cameraId, format) {
         if (!wanted) return@LaunchedEffect
-        val opened = opener.open(cameraId, quality.format)
+        val opened = opener.open(cameraId, format)
         if (opened == null) {
             wanted = false
             return@LaunchedEffect

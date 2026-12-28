@@ -2,6 +2,7 @@ package org.yapyap.media
 
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.WebRtcPeerConnection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -16,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 
 /**
  * The mic test on real WebRTC with no sound card: the microphone is a synthetic 440 Hz tone pushed through a
@@ -39,6 +41,15 @@ class MicTestIntegrationTest {
                 withTimeout(15.seconds) { mic.level.first { it > 0.01f } }
                 withTimeout(15.seconds) { mic.playbackAvailable.first { it } }
                 mic.setPlayback(true)
+                suspend fun awaitPackets(aSecond: LongRange) = awaitUntil("$aSecond packets a second") {
+                    val before = packetsSent(mic)
+                    delay(1.seconds)
+                    packetsSent(mic) - before in aSecond
+                }
+                awaitPackets(40L..60L)
+                // As in a call, a limited voice comes in longer packets, also from the middle of the test.
+                media.setVoiceLimit(Bitrate(16_000))
+                awaitPackets(12L..22L)
                 delay(500.milliseconds)
                 // Stopped before the test closes: closing the test disposes the source the pusher feeds.
                 native.stopPushing()
@@ -80,6 +91,12 @@ class MicTestIntegrationTest {
                 }
             }
         }
+    }
+
+    /** What the loopback's sending connection, private to the test, has sent. */
+    private suspend fun packetsSent(test: MicTest): Long {
+        val sender = DefaultMicTest::class.java.getDeclaredField("sender").apply { isAccessible = true }
+        return WebRtcStatsParser.parse((sender.get(test) as WebRtcPeerConnection).getStatistics()).outbound.sumOf { it.packetsSent }
     }
 
     /**

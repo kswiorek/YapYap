@@ -318,7 +318,7 @@ fun ShellOverlays(
                     hardwareEncoding = calls.hardwareEncoding(),
                     onPick = { device, app, quality ->
                         close()
-                        calls.shareScreen(device, app, quality)
+                        calls.shareScreen(device, quality, app)
                     },
                     onDismiss = close,
                 )

@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import io.ktor.client.webrtc.TrackEvent
+import io.ktor.client.webrtc.WebRtc
 import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.WebRtcPeerConnection
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -29,7 +31,10 @@ import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.transport.webrtc.backend.withMicrophoneTuned
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 
 /**
@@ -89,7 +94,7 @@ internal class DefaultMicTest private constructor(
             receiver.trackEvents.collect { event ->
                 if (event is TrackEvent.Add && event.track.kind == WebRtcMedia.TrackType.AUDIO) {
                     stream.value?.let(media::remoteEnded)
-                    stream.value = media.remoteAdded(event.track)
+                    stream.value = media.remoteAdded(event.track, SourceKind.MIC.trackId)
                 }
             }
         }
@@ -123,6 +128,30 @@ internal class DefaultMicTest private constructor(
     ) {
         WebRtcStatsParser.parse(sender.getStatistics()).sources
             .filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()?.toFloat()
+    }
+
+    /** Sends the voice within [limit], as a call does, so that it sounds as others hear it. */
+    private suspend fun negotiate(limit: VoiceLimit?) {
+        val offer = sender.createOffer()
+        sender.setLocalDescription(offer)
+        receiver.setRemoteDescription(offer)
+        val answer = receiver.createAnswer()
+        receiver.setLocalDescription(answer)
+        val tuned = withMicrophoneTuned(answer.sdp, sender = offer.sdp, limit)
+        sender.setRemoteDescription(WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, tuned))
+    }
+
+    /** Negotiates again each time the voice limit is no longer [negotiated], the one the test started with. */
+    private fun followVoiceLimit(negotiated: VoiceLimit?) {
+        scope.launch {
+            media.voiceLimit.dropWhile { it == negotiated }.collect { limit ->
+                guarded(
+                    LogComponent.MEDIA,
+                    LogEvent.MEDIA_SOURCE_FAILED,
+                    "Changing the mic test's voice limit failed",
+                ) { negotiate(limit) }
+            }
+        }
     }
 
     /** Candidates cross once both descriptions are set; the replay holds the ones gathered before. */
@@ -160,13 +189,10 @@ internal class DefaultMicTest private constructor(
             try {
                 test.subscribe(gate)
                 sender.addTrack(track)
-                val offer = sender.createOffer()
-                sender.setLocalDescription(offer)
-                receiver.setRemoteDescription(offer)
-                val answer = receiver.createAnswer()
-                receiver.setLocalDescription(answer)
-                sender.setRemoteDescription(answer)
+                val limit = media.voiceLimit.value
+                test.negotiate(limit)
                 test.exchangeCandidates()
+                test.followVoiceLimit(limit)
             } catch (e: Exception) {
                 withContext(NonCancellable) { scope.coroutineContext[Job]?.cancelAndJoin() }
                 test.stream.value?.let(media::remoteEnded)

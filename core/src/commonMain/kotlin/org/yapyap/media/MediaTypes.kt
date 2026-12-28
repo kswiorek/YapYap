@@ -2,6 +2,7 @@ package org.yapyap.media
 
 import kotlin.jvm.JvmInline
 import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.envelopes.MediaSize
 
 /** A device's id, stable while it stays connected; it means nothing outside this device. */
 public data class MediaDeviceId(val value: String) {
@@ -61,28 +62,39 @@ public enum class AudioRoute {
     BLUETOOTH,
 }
 
-/** A frame size in pixels. */
-public data class VideoSize(val width: Int, val height: Int) {
-    init {
-        require(width > 0 && height > 0) { "A frame size is positive: ${width}x$height" }
-    }
-}
-
 /**
  * The format a camera or screen is captured at (docs/modules/av/design.md §9): frames of at most [maxSize] (null: the
- * source's own size) at [frameRate] frames a second. A camera takes its closest format at or below it; libwebrtc
- * lowers it further under load.
+ * source's own size) at up to [frameRate] frames a second ([MAX_FRAME_RATE]: as often as the source draws). A camera
+ * takes its closest format at or below it; libwebrtc lowers it further under load.
  */
-public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int) {
+public data class VideoFormat(val maxSize: MediaSize?, val frameRate: Int) {
     init {
         require(frameRate in 1..MAX_FRAME_RATE) { "Frame rate is 1 to $MAX_FRAME_RATE: $frameRate" }
     }
 
+    /** This format with the size and frame rate [limit] leaves of it. */
+    public fun within(limit: VideoLimit): VideoFormat = VideoFormat(
+        listOfNotNull(maxSize, limit.maxSize).minByOrNull { it.height },
+        minOf(frameRate, limit.maxFrameRate ?: MAX_FRAME_RATE),
+    )
+
     public companion object {
-        public const val MAX_FRAME_RATE: Int = 60
-        public val CAMERA_360P: VideoFormat = VideoFormat(VideoSize(640, 360), 30)
-        public val CAMERA_720P: VideoFormat = VideoFormat(VideoSize(1280, 720), 30)
+        public const val MAX_FRAME_RATE: Int = 240
+        public val CAMERA_360P: VideoFormat = VideoFormat(MediaSize(640, 360), 30)
+        public val CAMERA_720P: VideoFormat = VideoFormat(MediaSize(1280, 720), 30)
     }
+}
+
+/**
+ * What a video shows, so what its encoder keeps when the connection or the CPU cannot hold everything
+ * (docs/modules/av/design.md §9).
+ */
+public enum class VideoContent {
+    /** Text and still pictures: every frame stays sharp, and fewer of them are sent. */
+    DETAIL,
+
+    /** Movement: it stays smooth, and the frames get smaller. */
+    MOTION,
 }
 
 /** A video codec a sender may prefer (docs/modules/av/design.md §9). */
@@ -93,24 +105,49 @@ public enum class VideoCodec(public val mimeType: String) {
     AV1("video/AV1"),
 }
 
-/** A rate of bits a second, as an upload budget. */
+/** A rate of bits a second, as an upload budget or a voice's limit. */
 @JvmInline
 public value class Bitrate(public val bitsPerSecond: Long) {
     init {
         require(bitsPerSecond > 0) { "A bitrate is positive: $bitsPerSecond" }
     }
+
+    /** The bits a second as libwebrtc and the wire take them; more than fit are as many as fit. */
+    internal fun toIntBps(): Int = bitsPerSecond.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 /**
  * The video settings the GUI saves and hands to [Media.setVideoSettings] (docs/modules/av/design.md §12.4.11): a codec to
- * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), and the most one
- * source sends in total over every connection (null: no cap). They apply to the next track a connection takes.
+ * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), which the next track a
+ * connection takes is sent with, and the most all video is sent in together, whatever its kind and over every connection
+ * (null: no cap), which also applies to the video being sent.
  */
 public data class VideoSettings(
     val cameraCodec: VideoCodec? = null,
     val screenCodec: VideoCodec? = null,
     val uploadBudget: Bitrate? = null,
 )
+
+/**
+ * The most of a video somebody takes (docs/modules/av/design.md §9), e.g. on a metered connection: frames of at most
+ * [maxSize], at most [maxFrameRate] of them a second, in at most [maxBitrate]. Null leaves that to the video.
+ */
+public data class VideoLimit(
+    val maxSize: MediaSize? = null,
+    val maxFrameRate: Int? = null,
+    val maxBitrate: Bitrate? = null,
+) {
+    init {
+        require(maxFrameRate == null || maxFrameRate in 1..VideoFormat.MAX_FRAME_RATE) {
+            "Frame rate is 1 to ${VideoFormat.MAX_FRAME_RATE}: $maxFrameRate"
+        }
+    }
+
+    public companion object {
+        /** No limit at all. */
+        public val NONE: VideoLimit = VideoLimit()
+    }
+}
 
 /** What [Media.open] gave. */
 public sealed interface OpenResult {

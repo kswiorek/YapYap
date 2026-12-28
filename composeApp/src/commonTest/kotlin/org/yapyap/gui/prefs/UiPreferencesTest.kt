@@ -20,4 +20,36 @@ class UiPreferencesTest {
         assertEquals(off, prefs(BackgroundMode.PERIODIC).activePush())
         assertEquals(off, prefs(BackgroundMode.ALWAYS_ON).activePush())
     }
+
+    @Test
+    fun decode_videoQualityAndData_asSaved() {
+        for (limit in DATA_LIMITS + null) {
+            val voice = VoicePrefs(
+                streamResolution = StreamResolution.P360,
+                streamFrameRate = StreamFrameRate.SOURCE,
+                streamPriority = StreamPriority.MOTION,
+                dataLimitMbps = limit,
+            )
+
+            assertEquals(voice, UiPreferences.decode(UiPreferences(voice = voice).encode()).voice)
+        }
+    }
+
+    @Test
+    fun decode_uploadLimitOfAnEarlierVersion_isTheDataLimit() {
+        val voice = UiPreferences.decode("""{"voice":{"streamFrameRate":"15","uploadBudgetMbps":4}}""").voice
+
+        assertEquals(VoicePrefs(streamFrameRate = StreamFrameRate.FPS_15, dataLimitMbps = 4.0), voice)
+    }
+
+    @Test
+    fun megabytesPerHour_everyChoice_isARoundNumber() {
+        assertEquals(listOf(50, 100, 200, 400, 1000, 2000, 4000, 8000), DATA_LIMITS.map(::megabytesPerHour))
+    }
+
+    @Test
+    fun cameraFormat_qualityAboveTheCameras_keepsTheCameras() {
+        assertEquals(CameraQuality.HD.format, VoicePrefs(streamFrameRate = StreamFrameRate.SOURCE).cameraFormat())
+        assertEquals(CameraQuality.SD.format, VoicePrefs(cameraQuality = CameraQuality.SD).cameraFormat())
+    }
 }

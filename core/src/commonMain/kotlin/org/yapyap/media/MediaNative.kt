@@ -41,16 +41,30 @@ internal interface MediaNative : AutoCloseable {
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
      * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), and
-     * encoded for it (motion for a camera, detail for a screen): a camera in its [cameraMode] for [format], or
-     * scaled to it where the platform does that, a screen at most [format]'s size and frame rate.
+     * encoded for [content]: a camera in its [cameraMode] for [format], or scaled to it where the platform does that, a
+     * screen at most [format]'s size and frame rate, or as often as the displays draw without one.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
      * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
-     * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when
-     * [device] is not there any more, and otherwise when it cannot be opened. [ended] is called, on any thread, when
-     * the system stops the capture by itself (the system's own "stop sharing", a shared window closed, a camera
-     * unplugged or taken by another app), and may be called again; the track is still the caller's to close.
+     * for [MediaConfig.pickerTimeout]. A screen whose picture does not change goes out only when [still] lets it.
+     * Throws [MediaDeviceGoneException] when [device] is not there any more, and otherwise when it cannot be opened.
+     * [ended] is called, on any thread, when the system stops the capture by itself (the system's own "stop sharing", a
+     * shared window closed, a camera unplugged or taken by another app), and may be called again; the track is still
+     * the caller's to close.
      */
-    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack
+    suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack
+
+    /**
+     * A second local track of [track]'s frames, for viewers who take no more than [limit]: the same id and [content], but a source of its
+     * own, as libwebrtc turns a source down for all its senders to what the most limited one wants. Close it before
+     * [track], which it leaves open. Runs only on the media queue, as [addVideoSink] does.
+     */
+    fun limitedTrack(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit): WebRtcMedia.VideoTrack
 
     /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
     fun hardwareVideoCodecs(): Set<VideoCodec>

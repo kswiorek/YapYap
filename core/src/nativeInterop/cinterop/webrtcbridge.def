@@ -73,6 +73,14 @@ static void yapDetach(id sink, id track) {
     ((void (*)(id, SEL, id))objc_msgSend)(track, sel_registerName("removeRenderer:"), sink);
 }
 
+// Hands frame to source, an RTCVideoSource, as if a camera had captured it; the capturer it is told of goes unused.
+static void yapCapture(void *frame, id source) {
+    @autoreleasepool {
+        ((void (*)(id, SEL, id, id))objc_msgSend)(
+            source, sel_registerName("capturer:didCaptureVideoFrame:"), nil, (__bridge id)frame);
+    }
+}
+
 // Writes frame upright as packed BGRA rows of its upright width * 4 bytes.
 static void yapWriteBgra(void *frame, void *into) {
     @autoreleasepool {

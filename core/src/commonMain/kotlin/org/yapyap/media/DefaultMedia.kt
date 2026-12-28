@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -38,6 +39,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -55,6 +57,9 @@ import kotlin.uuid.Uuid
  * never dispose them (webrtc-java hands them out without a reference of ours, so disposing would free the
  * connection's), and closing the connection ends them without freeing them. What we own on one is its renderers:
  * the transport ends each stream here ([remoteEnded]), which removes them.
+ *
+ * A shared screen that stands still is hardly sent, or not at all ([StillPicture]), until a connection that has nothing
+ * of it takes it ([attached]); a renderer that starts meanwhile gets a copy of it ([KeptPicture]).
  *
  * Renderers ([showVideo]) are added and removed on the media queue, the native track keeping them unguarded; a
  * source's close and a stream's end remove theirs first, so the GUI never holds a native object.
@@ -135,11 +140,23 @@ internal class DefaultMedia(
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
     private val micTests = mutableSetOf<DefaultMicTest>()
     private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
+
+    // The sources that are another one held to a limit, also in [locals] once open; they end with it.
+    private val limitedSources = mutableMapOf<LocalSourceId, LimitedSource>()
     private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
     private var videoSettings = VideoSettings()
+    private val limitedOpenedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val limitedOpened: Flow<Unit> = limitedOpenedFlow.asSharedFlow()
+    private val uploadBudgetFlow = MutableStateFlow<Int?>(null)
+    override val uploadBudget: StateFlow<Int?> = uploadBudgetFlow.asStateFlow()
+    private val voiceLimitFlow = MutableStateFlow<VoiceLimit?>(null)
+    override val voiceLimit: StateFlow<VoiceLimit?> = voiceLimitFlow.asStateFlow()
     private val ended = MutableSharedFlow<LocalSourceId>()
     override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
+
+    // What each shared screen shows, ours and received; one of its [renderers] fills it.
+    private val keptPictures = mutableMapOf<WebRtcMedia.Track, KeptPicture>()
     private var closed = false
 
     /**
@@ -152,13 +169,32 @@ internal class DefaultMedia(
         return id
     }
 
-    /** Takes a video [track] in as a local source, remembering its role and [format] for [encoding]. */
-    private fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat): LocalSourceId {
+    /**
+     * Takes a video [track] in as a local source, remembering its role, [format] and [content] for [encoding]. [still] is
+     * what its capture holds frames back by.
+     */
+    fun addVideo(
+        track: WebRtcMedia.VideoTrack,
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture = stillPicture(content),
+    ): LocalSourceId {
         val id = addLocal(track)
         val role = SourceKind.ofTrackId(track.id) ?: return id
-        synchronized(lock) { videoSources[id] = VideoSource(role, format) }
+        synchronized(lock) {
+            videoSources[id] = VideoSource(role, format, content, still)
+            if (role == SourceKind.SCREEN) keepPicture(track)
+        }
         return id
     }
+
+    /** Repeating a `DETAIL` share's picture saves nothing: libwebrtc pads it for 2 s after every frame. */
+    private fun stillPicture(content: VideoContent) = StillPicture(
+        wait = config.stillPictureWait,
+        repeat = config.stillPictureRepeat.takeIf { content == VideoContent.MOTION },
+        offerAgain = config.stillPictureOfferAgain,
+        timeSource = timeSource,
+    )
 
     /** The received track behind [stream]; null once it ended. */
     fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
@@ -184,7 +220,7 @@ internal class DefaultMedia(
         return id
     }
 
-    override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+    override suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult {
         val notPicked = failingAs({ e -> notOpened(device, e) }) {
             native.awaitPick(device)
             null
@@ -195,7 +231,10 @@ internal class DefaultMedia(
         val limit = config.pickerTimeout + config.nativeCallStall
         val result = onQueue(failed = OpenResult.Failed, abandon = abandon, limit = limit) {
             failingAs({ e -> notOpened(device, e) }) {
-                val source = openEnding({ track -> addVideo(track, format) }) { ended -> native.openVideo(device, format, ended) }
+                val still = stillPicture(content)
+                val source = openEnding({ track -> addVideo(track, format, content, still) }) { ended ->
+                    native.openVideo(device, format, content, still, ended)
+                }
                 OpenResult.Opened(source)
             }
         }
@@ -337,6 +376,8 @@ internal class DefaultMedia(
     private fun dropLocal(source: LocalSourceId): Boolean = synchronized(lock) {
         val track = locals.remove(source) ?: return false
         videoSources.remove(source)
+        // Before the source: their tracks take its frames.
+        limitedSources.filterValues { it.source == source }.keys.forEach(::dropLimited)
         removeRenderers(track)
         later { track.close() }
         true
@@ -345,13 +386,77 @@ internal class DefaultMedia(
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
 
     override fun setVideoSettings(settings: VideoSettings) {
-        synchronized(lock) { videoSettings = settings }
+        synchronized(lock) {
+            videoSettings = settings
+            uploadBudgetFlow.value = settings.uploadBudget?.toIntBps()
+        }
+    }
+
+    override fun setVoiceLimit(limit: Bitrate?) {
+        voiceLimitFlow.value = limit?.let {
+            VoiceLimit(it.toIntBps().coerceIn(VoiceLimit.OPUS_BITRATES), config.limitedVoicePacket)
+        }
+    }
+
+    override fun attached(source: LocalSourceId) {
+        synchronized(lock) { videoSources[limitedSources[source]?.source ?: source] }?.still?.sendAgain()
+    }
+
+    override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
+        synchronized(lock) {
+            val track = locals[source] ?: return emptyMap()
+            val video = videoSources[source]
+            if (video == null || track !is WebRtcMedia.VideoTrack) return limits.associateWith { source }
+            val effective = limits.associateWith { effectiveLimit(video.role, video.format, it) }
+            val needed = effective.values.toSet() - VideoLimit.NONE
+            val known = limitedSources.filterValues { it.source == source }
+            known.filterValues { it.limit !in needed }.keys.forEach(::dropLimited)
+            for (limit in needed - known.values.map { it.limit }.toSet()) {
+                val id = LocalSourceId(Uuid.random())
+                limitedSources[id] = LimitedSource(source, limit)
+                later { openLimited(id, track, video.content, limit) }
+            }
+            val open = known.filterKeys { it in locals && it in limitedSources }.entries
+                .associate { (id, limited) -> limited.limit to id } + (VideoLimit.NONE to source)
+            effective.mapNotNull { (limit, held) -> open[held]?.let { limit to it } }.toMap()
+        }
+
+    /** Opens the track of the limited source [id], unless it was dropped while it waited; on the media queue. */
+    private fun openLimited(id: LocalSourceId, track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit) {
+        if (synchronized(lock) { id !in limitedSources }) return
+        val opened = failingAs({ e ->
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "A limited video source could not be opened",
+                fields = mapOf("source" to id.value, "error" to e.toString()),
+            )
+            null
+        }) { native.limitedTrack(track, content, limit) }
+        val wanted = synchronized(lock) {
+            if (opened == null) limitedSources.remove(id)
+            (opened != null && id in limitedSources).also { if (it) locals[id] = checkNotNull(opened) }
+        }
+        if (wanted) limitedOpenedFlow.tryEmit(Unit) else opened?.close()
+    }
+
+    /** Ends the limited source [id], under [lock]; one still opening closes itself. */
+    private fun dropLimited(id: LocalSourceId) {
+        limitedSources.remove(id)
+        locals.remove(id)?.let { track -> later { track.close() } }
     }
 
     override fun encoding(source: LocalSourceId): SenderEncoding? {
-        val (video, settings) = synchronized(lock) { videoSources[source] to videoSettings }
+        val limited: LimitedSource?
+        val video: VideoSource?
+        val settings: VideoSettings
+        synchronized(lock) {
+            limited = limitedSources[source]
+            video = videoSources[limited?.source ?: source]
+            settings = videoSettings
+        }
         video ?: return null
-        return senderEncoding(video.role, video.format, settings, hardware)
+        return senderEncoding(video.role, video.format, video.content, settings, hardware, limited?.limit ?: VideoLimit.NONE)
     }
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
@@ -434,12 +539,15 @@ internal class DefaultMedia(
 
     override fun local(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals[source] }
 
-    override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId {
+    override fun remoteAdded(track: WebRtcMedia.Track, senderTrack: String): RemoteStreamId {
         // Off at once, not behind the queue: nothing else holds the new track yet, and it must not play before the
         // call decides. The connection's track collector calls this, never the GUI.
         track.enable(false)
         val id = RemoteStreamId(Uuid.random())
-        synchronized(lock) { remotes[id] = track }
+        synchronized(lock) {
+            remotes[id] = track
+            if (track is WebRtcMedia.VideoTrack && senderTrack == SourceKind.SCREEN.trackId) keepPicture(track)
+        }
         return id
     }
 
@@ -452,7 +560,7 @@ internal class DefaultMedia(
         val video = track as? WebRtcMedia.VideoTrack ?: return null
         if (track.kind != WebRtcMedia.TrackType.VIDEO) return null
         if (closed) return null
-        val renderer = Renderer(video, frames)
+        val renderer = Renderer(video, frames, keptPictures[track])
         if (!later { renderer.add() }) return null
         renderers.getOrPut(track) { mutableSetOf() } += renderer
         return object : VideoSubscription {
@@ -466,16 +574,34 @@ internal class DefaultMedia(
         }
     }
 
+    /** Keeps what the shared screen [track] shows, for as long as it is in the books; under [lock]. */
+    private fun keepPicture(track: WebRtcMedia.VideoTrack) {
+        val picture = KeptPicture(config.keptPictureInterval, timeSource)
+        val renderer = Renderer(track, picture::offer, kept = null)
+        if (!later { renderer.add() }) return
+        keptPictures[track] = picture
+        renderers.getOrPut(track) { mutableSetOf() } += renderer
+    }
+
     /** Queues the removal of every renderer of [track], under [lock], before whatever ends it is queued. */
     private fun removeRenderers(track: WebRtcMedia.Track) {
+        keptPictures.remove(track)
         renderers.remove(track)?.forEach { renderer -> later { renderer.remove() } }
     }
 
-    /** One renderer on a native track; [add] and [remove] run only on the media queue, in that order. */
-    private inner class Renderer(private val track: WebRtcMedia.VideoTrack, private val frames: (VideoFrame) -> Unit) {
+    /**
+     * One renderer on a native track, which starts with the [kept] picture, if any; [add] and [remove] run only on the
+     * media queue, in that order.
+     */
+    private inner class Renderer(
+        private val track: WebRtcMedia.VideoTrack,
+        private val frames: (VideoFrame) -> Unit,
+        private val kept: KeptPicture?,
+    ) {
         private var stop: (() -> Unit)? = null
 
         fun add() {
+            kept?.show(frames)
             stop = native.addVideoSink(track, frames)
         }
 
@@ -548,7 +674,9 @@ internal class DefaultMedia(
         }
         val open = synchronized(lock) {
             videoSources.clear()
-            locals.values.toList().also { locals.clear() }
+            limitedSources.clear()
+            // The newest first: a limited source closes before the one whose frames it takes.
+            locals.values.reversed().also { locals.clear() }
         }
         open.forEach { it.close() }
         native.close()
@@ -587,8 +715,16 @@ private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)
 /** The queue's running call: [seq] tells two calls with the same [limit] apart. */
 private data class RunningCall(val seq: Long, val limit: Duration)
 
-/** A local video source's role and the format it is captured at. */
-private class VideoSource(val role: SourceKind, val format: VideoFormat)
+/** A local video source's role, the format it is captured at, what it shows and when that goes out. */
+private class VideoSource(
+    val role: SourceKind,
+    val format: VideoFormat,
+    val content: VideoContent,
+    val still: StillPicture,
+)
+
+/** [source] as viewers held to [limit] are sent it. */
+private data class LimitedSource(val source: LocalSourceId, val limit: VideoLimit)
 
 /**
  * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain

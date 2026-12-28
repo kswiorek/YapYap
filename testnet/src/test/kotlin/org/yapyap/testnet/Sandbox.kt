@@ -60,7 +60,8 @@ internal class Sandbox(label: String) : AutoCloseable {
     /** Creates the network [id] where no other sandbox has one, and returns its [prefix]. */
     private fun createNetwork(): String {
         repeat(NETWORK_ATTEMPTS) { attempt ->
-            val candidate = "44.${Random.nextInt(1, 255)}.${Random.nextInt(1, 255)}"
+            // The homes take 10 and the second number for theirs (see [home]); podman uses 10.88 and up itself.
+            val candidate = "44.${Random.nextInt(1, 88)}.${Random.nextInt(1, 255)}"
             try {
                 // The lower half is for the servers, whose addresses are known before they start.
                 podman(
@@ -113,7 +114,8 @@ internal class Sandbox(label: String) : AutoCloseable {
     private fun startIceServer(address: Int, kind: String) {
         val container = "$id-$kind-$address"
         podman(
-            "run", "--detach", "--name", container, "--network", "$id:ip=$prefix.$address", "--entrypoint", "stun-turn",
+            "run", "--detach", "--name", container, "--cap-add", "NET_ADMIN",
+            "--network", "$id:ip=$prefix.$address", "--entrypoint", "stun-turn",
             "yapyap-testnet-tor", kind,
         )
         servers += container
@@ -161,10 +163,18 @@ internal class Sandbox(label: String) : AutoCloseable {
 
     /** Adds a desktop; without a [sponsor] it founds the network, else it joins as a new account. With a
      *  [home] it is behind that home's router, else right on the internet. With [diskMegabytes] its data is on
-     *  a disk of that size, which is emptied when the device stops. */
-    fun desktop(name: String, sponsor: Desktop? = null, home: Home? = null, diskMegabytes: Int? = null): Desktop {
+     *  a disk of that size, which is emptied when the device stops. An [older] one runs the version that
+     *  `-PolderVersion` names. */
+    fun desktop(
+        name: String,
+        sponsor: Desktop? = null,
+        home: Home? = null,
+        diskMegabytes: Int? = null,
+        older: Boolean = false,
+    ): Desktop {
         val disk = diskMegabytes?.let { listOf("--tmpfs", "/device/data:rw,size=${it}m") }.orEmpty()
-        val desktop = Desktop(name, run(name, "yapyap-testnet-node", home?.network ?: id, options = disk))
+        val image = if (older) "yapyap-testnet-older-node" else "yapyap-testnet-node"
+        val desktop = Desktop(name, run(name, image, home?.network ?: id, options = disk))
         devices += desktop
         await("$name waiting for its setup", 60.seconds) { desktop.command("state") == "SetupRequired" }
         if (sponsor == null) {
@@ -235,6 +245,28 @@ internal class Sandbox(label: String) : AutoCloseable {
             both.all { device -> device.peersInCall().singleOrNull()?.audible == true }
         }
         note("${one.name} and ${other.name} hear each other after ${silent + heard}")
+    }
+
+    /** Has [viewer] watch the screen of [sharer] once it knows of it. */
+    fun watch(viewer: Desktop, sharer: Desktop) {
+        await("${viewer.name} knowing of ${sharer.name}'s screen", 20.seconds) {
+            sharer.name in viewer.command("sharing").lines()
+        }
+        viewer.command("watch", sharer.name)
+    }
+
+    /** Waits until the screen of [sharer] arrives at [viewer] in this [height], at a frame rate in [frameRate]. */
+    fun awaitPicture(viewer: Desktop, sharer: Desktop, height: Int, frameRate: ClosedFloatingPointRange<Double>) {
+        var last: Picture? = null
+        try {
+            val took = await("${sharer.name}'s screen at ${viewer.name}, $height high at $frameRate fps", 1.minutes) {
+                last = viewer.picture(sharer.name)
+                last?.let { it.height == height && it.frameRate in frameRate } == true
+            }
+            note("${viewer.name} sees ${sharer.name}'s screen as $last after $took")
+        } catch (e: AssertionError) {
+            throw AssertionError("${e.message}; last seen: $last", e)
+        }
     }
 
     /** Adds a relay to [owner]'s account. */

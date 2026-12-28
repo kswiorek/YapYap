@@ -3,6 +3,7 @@ package org.yapyap.gui.state
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.Bitrate
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
@@ -10,6 +11,7 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSettings
@@ -44,6 +46,9 @@ class RecordingMedia : Media {
     /** Every video setting handed to the core, in order. */
     val videoSettings = mutableListOf<VideoSettings>()
 
+    /** Every voice limit handed to the core, in order. */
+    val voiceLimits = mutableListOf<Bitrate?>()
+
     /** What [openDesktopAudio] answers. */
     var soundResult: OpenResult = OpenResult.Failed
 
@@ -56,9 +61,13 @@ class RecordingMedia : Media {
 
     override suspend fun listAudioApps(): List<AudioApp> = emptyList()
 
-    override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+    /** What every device was opened for, in order. */
+    val openedContents = mutableListOf<VideoContent>()
+
+    override suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult {
         openedDevices += device
         openedFormats += format
+        openedContents += content
         return screenResult
     }
 
@@ -66,6 +75,10 @@ class RecordingMedia : Media {
 
     override fun setVideoSettings(settings: VideoSettings) {
         videoSettings += settings
+    }
+
+    override fun setVoiceLimit(limit: Bitrate?) {
+        voiceLimits += limit
     }
 
     override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {

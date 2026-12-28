@@ -207,7 +207,7 @@ Two rules shape the N list beyond tuning:
 | `orderedDataChannel`, `maxRetransmits`, `maxPacketLifeTimeMs`                  | —   | **C**  | the protocol assumes an ordered, reliable channel; verify nothing else sets them before moving     |
 | `answerTimeout`, `disconnectedGrace`                                           | —   | **N**  | when a silent offer or a dropped connection is given up, on both peers                             |
 | `channelOpenTimeout`, `drainChannelTimeout`, `earlyIce*`, `reachabilityProbe*` | —   | I      |                                                                                                    |
-| `eventReplayDepth`, `bufferedAmountRecheck`, `minBudgetShareBps`               | —   | I      | local                                                                                              |
+| `eventReplayDepth`, `bufferedAmountRecheck`, `minVideoBitrateBps`              | —   | I      | local                                                                                              |
 
 ### Other
 
@@ -290,6 +290,10 @@ follow from the invariants.
       timestamps, which every build changes. `yapyap` requires the exact versions it was built with.
     - jpackage's launcher asks `rpm` for the files of its own package and starts only if `libapplauncher.so` and the
       `lib/app` and `lib/runtime` folders are among them, so `yapyap` owns those too.
+    - That launcher also passes itself its class path through a pipe and reads it only once. A user with very many pipes
+      open gets pipes of 8 KB, and a class path of 145 jars, cut off, crashed the app before Java started. So the image's
+      class path is one `classpath.jar` whose manifest names the others (`composeApp/build.gradle.kts`); it changes with
+      them, so `yapyap` holds it.
     - `rpm/packages.json` on the site says what the live packages hold. If it cannot be read, the site build fails and
       the old site stays: starting over would make everyone download everything. Only a 404 starts a new repository.
     - The release before the newest stays in the repository, because dnf goes by metadata up to 6 hours old. A withdrawn

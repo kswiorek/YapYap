@@ -9,8 +9,8 @@ bad luck, so that nobody has to collect logs from other people's devices.
 ```
 
 It needs podman (rootless) and about 7 GB of memory for the five groups that run at once; all of them take about 20
-minutes. Without `-Ptestnet=true` the tests are skipped, so a normal build doesn't run them. CI runs `CallTests` and
-`HomeNetworkTests` every night (`nightly-tests.yml`); run the rest by hand before a release. The first run
+minutes. Without `-Ptestnet=true` the tests are skipped, so a normal build doesn't run them. CI runs `CallTests`,
+`VideoCallTests` and `HomeNetworkTests` every night (`nightly-tests.yml`); run the rest by hand before a release. The first run
 downloads base images. After that the containers have no way out of the computer: nothing touches the real Tor network,
 a
 real YapYap network or `~/.yapyap`.
@@ -46,6 +46,16 @@ way out, so nobody's are reached.
 `call` command turns noise suppression and voice detection off, which would remove a tone. How loud a device arrives at
 the others says whether the call carries sound. It stays as last measured when a connection is lost, so after an
 interruption use `awaitSoundBothWays`.
+
+**Screens:** every desktop has a virtual screen of 1280 by 720 (Xvfb), captured as any desktop's (`MovingScreen.kt`). `share`
+puts squares on it that change 30 times a second: a few, which arrive in the size and frame rate asked for, or many
+(`wild`), which take all the data a video may have. `picture` says how high somebody's screen arrives and how many frames a
+second, and `traffic` how much a device receives and sends over all its connections. Video is encoded in software, and there
+are no cameras: a container has none.
+
+**An older version:** `-PolderVersion=v0.4.2-beta2`, a tag of this repository, also builds a desktop with that version's core
+(`Sandbox.desktop(older = true)`). It is built from the tag's own testnet with today's video commands; what those lack in the
+older core is in `testnet/older`.
 
 ## Writing a scenario
 
@@ -100,10 +110,29 @@ whose link only looked open, and it was dropped for a phone that had said goodby
 Direct and group calls between three desktops: ringing, declining, ringing out, sound both ways, mute, an app that
 crashes and comes back, and a short interruption. About 5 minutes.
 
+### Shared screens (`VideoCallTests`)
+
+Alice shares her screen with Bob and Carol, and everybody limits what they take or send (docs/modules/av/design.md §9). About 12
+minutes.
+
+- A viewer with a limit gets a smaller picture and the others keep theirs, also when the limit changes while it is shown.
+- A viewer's data limit holds for all they watch together, and a sender's is split between the viewers.
+- The limit is kept after the screen is shared again, a crash on either side and a short interruption.
+- Three people who are all muted cost each other about 15 kbit/s, where talking costs 146 (2026-12-28; Tor and the
+  connections' own checks included).
+- A voice limit set in the call by one person saves data both ways, and everybody is still heard.
+- A shared screen that stands still for half a minute costs almost nothing, somebody who starts to watch it then sees it,
+  and it goes on at full size when it moves again.
+
+### An older version in the call (`OlderVersionTests`)
+
+Bob's desktop runs an older version: calls ring and carry sound, he gets the full picture of a shared screen while Carol's
+limit holds, and his own screen arrives at both. Skipped without `-PolderVersion`. kswiorek/YapYap#75 removes it.
+
 ### Homes and changing networks (`HomeNetworkTests`)
 
 Alice and Bob are each behind a router. Calls connect directly through ordinary routers and need the TURN server between
-symmetric ones, a call goes on after one side changes networks, and messages of both sides arrive after one was
+symmetric ones, a call and a limited picture go on after one side changes networks, and messages of both sides arrive after one was
 offline. About 10 minutes.
 
 ### Devices added apart (`NewDevicesTests`)
@@ -166,6 +195,9 @@ Every 90 minutes it starts over with a new network and the next seed, whose logs
 
 ### Seen on the way
 
+- Every call over the TURN server lost its connection a second after it had one, and got it back about every 12 seconds. It
+  was the sandbox: coturn closes a relay when a packet to it cannot be sent, and the sandbox had no way to the addresses that
+  devices have at home. The server now sends those to nobody, as they get lost on the internet (2026-12-28).
 - A message that another desktop held for Bob could wait after he was back (65 to 90 seconds, in about every second run
   of `BobFrozenTest`), for two reasons, both fixed. His new link replaced the holder's old, dead one while that still
   looked open, and nobody was told that he returned. And his WebRTC offer to the holder waited behind one to Alice, who
