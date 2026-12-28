@@ -182,7 +182,7 @@ private fun FirstFrameCapture(source: FileSource, onCaptured: (ImageBitmap) -> U
         VideoPlayerSurface(
             playerState = state,
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.turned(videoShape(source)?.quarterTurns ?: 0),
+            modifier = Modifier.turned(videoShape(source)?.turn ?: Turn.None).fillMaxSize(),
         )
     }
 }

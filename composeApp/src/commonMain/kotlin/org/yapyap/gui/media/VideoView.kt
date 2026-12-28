@@ -50,7 +50,7 @@ typealias ShowVideo = (Video, (VideoFrame) -> Unit) -> VideoSubscription?
 
 /**
  * Shows [video]'s frames (docs/modules/av/design.md §8.5), [cropped] to fill the view (a camera) or fitted whole inside it
- * (a screen, whose edges matter), keeping their shape; [mirrored] flips them, as a self-view should. Draws nothing
+ * (a screen, whose edges matter), keeping their shape; [mirrored] flips them, as a self-view should, and [turn] turns them. Draws nothing
  * until the first frame (or ever, for a video that is gone), and stops the frames when it leaves composition.
  */
 @Composable
@@ -60,7 +60,8 @@ fun VideoView(
     mirrored: Boolean,
     modifier: Modifier = Modifier,
     cropped: Boolean = true,
-    /** Told the shape (width over height) of the picture each time it changes. */
+    turn: Turn = Turn.None,
+    /** Told the shape (width over height) of the picture, as it is turned, each time it changes. */
     onShape: (Float) -> Unit = {},
 ) {
     val picture = remember(video) { VideoPicture() }
@@ -71,12 +72,15 @@ fun VideoView(
     val image by picture.latest.collectAsState()
     image?.let { frame ->
         val currentOnShape by rememberUpdatedState(onShape)
-        LaunchedEffect(frame.width, frame.height) { currentOnShape(frame.width / frame.height.toFloat()) }
+        LaunchedEffect(frame.width, frame.height, turn) {
+            val shape = frame.width / frame.height.toFloat()
+            currentOnShape(if (turn.sideways) 1 / shape else shape)
+        }
         // Drawn here rather than by Image, which keeps its picture in a layer of its own: a new frame would redraw only
         // that layer, never this draw, which lets the next frame in, and the view would keep its first frame. The draw
         // reads the frame, so each new one runs it again.
         Spacer(
-            modifier.drawBehind {
+            modifier.turned(turn).drawBehind {
                 val fit = size.width / frame.width to size.height / frame.height
                 val scale = if (cropped) max(fit.first, fit.second) else min(fit.first, fit.second)
                 val width = frame.width * scale

@@ -13,8 +13,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.media.Turn
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamQuality
@@ -65,6 +67,14 @@ data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
     init {
         require(kind == SourceKind.CAMERA || kind == SourceKind.SCREEN) { "Only a camera or screen is shown: $kind" }
     }
+}
+
+/** How the user opened a screen's own window, which is also where leaving its fullscreen goes back to. */
+enum class StreamWindowStart {
+    Window,
+
+    /** Straight from the call; leaving fullscreen returns to the call. */
+    Fullscreen,
 }
 
 /** How long somebody speaks before a small window turns to their camera. */
@@ -162,10 +172,15 @@ class CallController(
     /** The video the call view shows as its stage. */
     val focused: StateFlow<CallVideoKey?> = focusedMutable.asStateFlow()
 
-    private val poppedOutMutable = MutableStateFlow<Set<CallVideoKey>>(emptySet())
+    private val poppedOutMutable = MutableStateFlow<Map<CallVideoKey, StreamWindowStart>>(emptyMap())
 
-    /** The screens shown in their own OS windows. */
-    val poppedOut: StateFlow<Set<CallVideoKey>> = poppedOutMutable.asStateFlow()
+    /** The screens shown in their own OS windows, with how each was opened. */
+    val poppedOut: StateFlow<Map<CallVideoKey, StreamWindowStart>> = poppedOutMutable.asStateFlow()
+
+    private val turnsMutable = MutableStateFlow<Map<CallVideoKey, Turn>>(emptyMap())
+
+    /** The videos this user turned, wherever they show; one is forgotten when it ends or is no longer watched. */
+    val turns: StateFlow<Map<CallVideoKey, Turn>> = turnsMutable.asStateFlow()
 
     /**
      * Applies the saved settings and keeps them applied, and keeps [speaking] and the video state current; runs
@@ -466,10 +481,15 @@ class CallController(
         focusedMutable.value = if (focusedMutable.value == key) null else key
     }
 
-    /** Shows [key], a screen, in its own OS window, and takes it off the stage. */
-    fun popOut(key: CallVideoKey) {
+    /** Turns [key] by 90 degrees, for this user only. */
+    fun turn(key: CallVideoKey, clockwise: Boolean) {
+        turnsMutable.update { it + (key to (it[key] ?: Turn.None).next(clockwise)) }
+    }
+
+    /** Shows [key], a screen, in its own OS window, opened as [start] says, and takes it off the stage. */
+    fun popOut(key: CallVideoKey, start: StreamWindowStart) {
         require(key.kind == SourceKind.SCREEN) { "Only a screen is popped out: ${key.kind}" }
-        poppedOutMutable.value += key
+        poppedOutMutable.value += key to start
         if (focusedMutable.value == key) focusedMutable.value = null
     }
 
@@ -540,7 +560,8 @@ class CallController(
         combine(calls.current, calls.calls) { call, rooms -> call to rooms }.collect { (call, rooms) ->
             val stillShown = { key: CallVideoKey -> call != null && isShown(call, rooms, key) }
             focusedMutable.value = focusedMutable.value?.takeIf(stillShown)
-            poppedOutMutable.value = poppedOutMutable.value.filter(stillShown).toSet()
+            poppedOutMutable.value = poppedOutMutable.value.filterKeys(stillShown)
+            turnsMutable.update { it.filterKeys(stillShown) }
         }
     }
 
@@ -548,6 +569,7 @@ class CallController(
     private fun dropVideo(key: CallVideoKey) {
         if (focusedMutable.value == key) focusedMutable.value = null
         poppedOutMutable.value -= key
+        turnsMutable.update { it - key }
     }
 
     private suspend fun guarded(block: suspend () -> Unit) {

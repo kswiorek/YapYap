@@ -35,6 +35,13 @@ interface FreedesktopScreenSaver : DBusInterface {
     @DBusMemberName("GetSessionIdleTime")
     fun sessionIdleTime(): UInt32
 
+    /** Keeps the screen on and unlocked until [unInhibit] gets the returned number, or the app leaves the bus. */
+    @DBusMemberName("Inhibit")
+    fun inhibit(app: String, reason: String): UInt32
+
+    @DBusMemberName("UnInhibit")
+    fun unInhibit(cookie: UInt32)
+
     class ActiveChanged(path: String, val active: Boolean) : DBusSignal(path, active)
 }
 
@@ -48,8 +55,8 @@ interface GnomeScreenSaver : DBusInterface {
 
 private const val MUTTER_BUS = "org.gnome.Mutter.IdleMonitor"
 private const val MUTTER_OBJECT = "/org/gnome/Mutter/IdleMonitor/Core"
-private const val SCREEN_SAVER_BUS = "org.freedesktop.ScreenSaver"
-private const val SCREEN_SAVER_OBJECT = "/ScreenSaver"
+internal const val SCREEN_SAVER_BUS = "org.freedesktop.ScreenSaver"
+internal const val SCREEN_SAVER_OBJECT = "/ScreenSaver"
 private const val GNOME_SCREEN_SAVER_BUS = "org.gnome.ScreenSaver"
 private const val GNOME_SCREEN_SAVER_OBJECT = "/org/gnome/ScreenSaver"
 

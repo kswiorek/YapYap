@@ -189,6 +189,8 @@ data class DesktopPrefs(
     val keepInTray: Boolean = true,
     /** Whether the user has been told, the first time they closed the window, that the app goes on in the tray. */
     val trayNoticeShown: Boolean = false,
+    /** The screen a stream was last moved to, where its fullscreen opens; null for the app's own. */
+    val streamScreen: String? = null,
 )
 
 @Serializable

@@ -23,8 +23,7 @@ class SmallCallTest {
     )
 
     private fun camera(account: AccountId) = tile(account, CallTileContent.Camera)
-    private fun screen(account: AccountId, poppedOut: Boolean = false) =
-        tile(account, CallTileContent.Screen(poppedOut))
+    private fun screen(account: AccountId) = tile(account, CallTileContent.Screen)
 
     private val all = listOf(camera(me), camera(anna), camera(ben), screen(ben))
 
@@ -42,11 +41,11 @@ class SmallCallTest {
 
     @Test
     fun smallVideo_poppedOutScreen_isLeftToItsOwnWindow() {
-        val tiles = listOf(camera(anna), screen(ben, poppedOut = true))
+        val tiles = listOf(camera(anna), camera(ben))
 
         assertEquals(
             CallVideoKey(anna, SourceKind.CAMERA),
-            smallVideo(tiles, CallVideoKey(ben, SourceKind.SCREEN), talker = null, localId = me),
+            smallVideo(tiles, focused = CallVideoKey(ben, SourceKind.SCREEN), talker = null, localId = me),
         )
     }
 

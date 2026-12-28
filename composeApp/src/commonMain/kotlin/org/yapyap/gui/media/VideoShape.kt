@@ -5,19 +5,19 @@ import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * How a video's picture is stored and shown. [frameWidth] and [frameHeight] are the decoded frame's
- * pixels; [quarterTurns] (0..3) turns it clockwise for display, as phones record portrait video as a
+ * pixels; [turn] turns it for display, as phones record portrait video as a
  * landscape frame plus a rotation the player does not apply.
  */
-data class VideoShape(val frameWidth: Int, val frameHeight: Int, val quarterTurns: Int) {
+data class VideoShape(val frameWidth: Int, val frameHeight: Int, val turn: Turn) {
     /** The decoded frame's width / height. */
     val frameAspect: Float get() = frameWidth.toFloat() / frameHeight
 
     /** Width / height as shown, after the turn. */
-    val displayAspect: Float get() = if (quarterTurns % 2 == 1) 1f / frameAspect else frameAspect
+    val displayAspect: Float get() = if (turn.sideways) 1f / frameAspect else frameAspect
 
     /** The size in pixels as shown, after the turn. */
     val displaySize: MediaSize
-        get() = if (quarterTurns % 2 == 1) MediaSize(frameHeight, frameWidth) else MediaSize(frameWidth, frameHeight)
+        get() = if (turn.sideways) MediaSize(frameHeight, frameWidth) else MediaSize(frameWidth, frameHeight)
 }
 
 /**
@@ -90,13 +90,13 @@ private class Mp4(private val bytes: ByteSource) {
         if (width == 0L || height == 0L) return null
         val a = box.u32(matrix).toInt()
         val b = box.u32(matrix + 4).toInt()
-        val turns = when {
-            a == 0 && b > 0 -> 1
-            a == 0 && b < 0 -> 3
-            a < 0 -> 2
-            else -> 0
+        val turn = when {
+            a == 0 && b > 0 -> Turn.Quarter
+            a == 0 && b < 0 -> Turn.ThreeQuarters
+            a < 0 -> Turn.Half
+            else -> Turn.None
         }
-        return VideoShape(width.toInt(), height.toInt(), turns)
+        return VideoShape(width.toInt(), height.toInt(), turn)
     }
 
     private companion object {
@@ -151,7 +151,7 @@ private class Mkv(private val bytes: ByteSource) {
         ?: return null
         if (width <= 0 || height <= 0) return null
         if (width > Int.MAX_VALUE || height > Int.MAX_VALUE) return null
-        return VideoShape(width.toInt(), height.toInt(), quarterTurns = 0)
+        return VideoShape(width.toInt(), height.toInt(), Turn.None)
     }
 
     private class Vint(val value: Long, val length: Int)
