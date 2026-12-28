@@ -330,8 +330,10 @@ fun RoomList(
 @Composable
 private fun ArchivedHeader(folded: Boolean, unread: Int, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().yapTouchTarget().yapClickable(role = Role.Button, onClick = onToggle)
-            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        // The gap above stays outside the highlight, which is even around the text.
+        Modifier.fillMaxWidth().padding(top = 4.dp).yapTouchTarget()
+            .yapClickable(role = Role.Button, onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SectionLabel(stringResource(Res.string.roomlist_archived), folded, Modifier.weight(1f))
