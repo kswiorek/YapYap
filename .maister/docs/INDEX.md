@@ -381,18 +381,21 @@ These standards apply to all testing code (unit, integration, governance).
 
 #### Test Writing (`standards/testing/test-writing.md`)
 
-Test behavior not implementation, clear names, mock external dependencies, fast execution, risk-based testing, balance
-coverage and velocity, critical path focus, appropriate depth.
+Test behavior not implementation, clear names, common first (a platform's test only for what exists on that platform),
+fake what is outside but use the real stores where database rules matter (`TestStores`), fast execution, risk-based
+testing, balance coverage and velocity, critical path focus, appropriate depth.
 
 #### Test Doubles (`standards/testing/test-doubles.md`)
 
 Hand-written Fake*/Noop*/Recording* doubles named by behavior (no mockito/mockk anywhere); shared doubles in
-org.yapyap.testfixtures, area fixtures colocated with their tests.
+org.yapyap.testfixtures, area fixtures colocated with their tests; one shared double per port and one harness per area,
+extended or wrapped, never copied.
 
 #### Test Style (`standards/testing/test-style.md`)
 
 kotlin.test with method_state_expectation names (no backticks, file name matches class), coroutine tests as
-expression-body runTest/runBlocking functions with deterministic doubles controlling time.
+expression-body runTest/runBlocking functions with deterministic doubles controlling time; wait for a signal or virtual
+time, never a fixed sleep.
 
 #### Governance Tests (`standards/testing/governance-tests.md`)
 

@@ -96,7 +96,7 @@ class ThreadsController(
     fun start() {
         scope.launch { refresh() }
         scope.launch {
-            messaging.incomingMessageEvents.collect { if (it.roomId == roomId) refresh() }
+            messaging.messageEvents.collect { if (it.roomId == roomId) refresh() }
         }
     }
 

@@ -44,7 +44,7 @@ class DesktopNotificationSinkTest {
     /** A dbus-java proxy handles a call named like one of [Object]'s methods itself, so the server never gets it. */
     @Test
     fun notificationsInterface_hasNoMethodNamedLikeOneOfObjects() {
-        val ofObject = Object::class.java.declaredMethods.map { it.name }.toSet()
+        val ofObject = Any::class.java.declaredMethods.map { it.name }.toSet()
         val declared = FreedesktopNotifications::class.java.declaredMethods.map { it.name }
         assertEquals(emptyList(), declared.filter { it in ofObject })
     }

@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -17,7 +16,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
 /** What a phone keeps quiet about (docs/modules/mobile/push-notifications.md §3.3, walkthroughs 3, 5 and 6). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class PhoneQuietTest {
     private val room = RoomId(Uuid.random())
     private val prefs = MutableStateFlow(NotificationPrefs())

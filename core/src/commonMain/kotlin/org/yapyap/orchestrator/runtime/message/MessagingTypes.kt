@@ -277,7 +277,7 @@ public sealed interface OutgoingSendState {
 }
 
 /**
- * "Something new in this room" signal carrying the policy-vetted
+ * "Something new in this room" signal, of the local account's messages too, carrying the policy-vetted
  * [MessageDisplayItem], unformatted — presentation (truncation, "sent a file"
  * labels) is the GUI's call. The emit path is gated on the renderable check
  * (docs/modules/room events.md §3, enforced in SQL), so hidden messages and
@@ -285,7 +285,7 @@ public sealed interface OutgoingSendState {
  * remains the source of truth for initial population and re-pulls (e.g.
  * after a REJECTED drop).
  */
-public data class IncomingMessageEvent(
+public data class MessageEvent(
     val roomId: RoomId,
     val senderAccountId: AccountId,
     val item: MessageDisplayItem,

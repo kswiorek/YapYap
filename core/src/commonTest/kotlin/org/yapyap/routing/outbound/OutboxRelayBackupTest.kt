@@ -1,7 +1,6 @@
 package org.yapyap.routing.outbound
 
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -14,20 +13,18 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.policy.RelaySelectionPolicy
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.router.RelayStatus
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.outboxProcessorUnderTest
+import org.yapyap.routing.router.testEnvelope
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.RelayBackup
-import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
+import org.yapyap.testfixtures.virtualClock
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -39,7 +36,6 @@ import kotlin.uuid.Uuid
  * Relays back up a direct message only once the direct path looks doubtful — no link, no ACK
  * in time, or a retry — and at most once per message. While a link delivers, they carry nothing.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OutboxRelayBackupTest {
 
     private val local = PeerId("backuplocalaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -49,20 +45,27 @@ class OutboxRelayBackupTest {
     private val relayTor = TorEndpoint("relay.onion", 80)
     private val otherRelay = PeerId("backuprelaydddddddddddddddddddddddddddddddddddddddddddddddddddddd")
     private val otherRelayTor = TorEndpoint("other-relay.onion", 80)
-    private val nowSeconds = 10_000L
+    private val now = epochSeconds(10_000)
     private val config = RouterConfig(retryLoopMaxIdlePoll = 60.seconds, relayBackupAfter = 30.seconds)
 
     private class StaticRelaySelection(var relays: List<PeerId>) : RelaySelectionPolicy {
         override suspend fun selectRelays(targetDevice: PeerId): List<PeerId> = relays
     }
 
+    private val stores = mutableListOf<TestStores>()
+
+    @AfterTest
+    fun close() = stores.forEach { it.close() }
+
     private inner class Harness(
-        val tor: RecordingTorTransport,
-        val outbox: TrackingPacketOutbox,
-        val processor: OutboxProcessor,
-        val clock: FakeClock,
+        val kernel: KernelHarness,
         val selection: StaticRelaySelection,
     ) {
+        val tor get() = kernel.tor
+        val outbox get() = kernel.outbox
+        val processor get() = kernel.processor
+        val clock get() = kernel.clock
+
         /** Relay copies made so far (copies target the relay; the direct targets the peer). */
         val backedUp: List<BinaryEnvelope> get() = outbox.enqueued.filter { it.target == relay }
 
@@ -75,6 +78,8 @@ class OutboxRelayBackupTest {
                 // waiting on its outcome, so it never owes a backup.
                 tag = OutboxTag.Message(MessageId(Uuid.random())),
             )
+
+        suspend fun backupOf(envelope: BinaryEnvelope): RelayBackup? = outbox.row(envelope.packetId)?.relayBackup
     }
 
     private fun TestScope.harness(
@@ -82,46 +87,27 @@ class OutboxRelayBackupTest {
         relays: List<PeerId> = listOf(relay),
         relayLinked: Boolean = true,
     ): Harness {
-        val tor = RecordingTorTransport()
-        if (!linked) tor.unlinkedEndpoints += peerTor
-        if (!relayLinked) tor.unlinkedEndpoints += relayTor
         val selection = StaticRelaySelection(relays)
-        val outbox = TrackingPacketOutbox()
-        val clock = FakeClock(epochSeconds(nowSeconds))
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = local,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
+        val kernel = KernelHarness(
+            identity = FakeIdentities(
+                localDeviceId = local,
+                devices = mapOf(AccountId("backup-account") to listOf(peer)),
+                torEndpoints = mapOf(peer to peerTor, relay to relayTor, otherRelay to otherRelayTor),
             ),
-            peersByAccount = mapOf(AccountId("backup-account") to listOf(peer)),
-            torByPeer = mutableMapOf(peer to peerTor, relay to relayTor, otherRelay to otherRelayTor),
-        )
-        val processor = outboxProcessorUnderTest(
-            tor = tor,
-            identity = identity,
-            outbox = outbox,
-            clock = clock,
-            routerConfig = config,
+            stores = TestStores().also { stores += it },
+            clock = virtualClock(now),
+            config = config,
             relaySelection = selection,
         )
-        processor.runIn(backgroundScope)
+        if (!linked) kernel.tor.unlinkedEndpoints += peerTor
+        if (!relayLinked) kernel.tor.unlinkedEndpoints += relayTor
+        kernel.processor.runIn(backgroundScope)
         runCurrent()
-        return Harness(tor, outbox, processor, clock, selection)
+        return Harness(kernel, selection)
     }
 
-    private fun message(type: PacketType = PacketType.MESSAGE) = BinaryEnvelope(
-        packetId = Uuid.random(),
-        packetType = type,
-        dispositionRequested = true,
-        createdAt = epochSeconds(nowSeconds),
-        expiresAt = epochSeconds(nowSeconds + 3_600),
-        source = local,
-        target = peer,
-        routingHeader = byteArrayOf(1, 2, 3),
-        content = ByteArray(0),
-        signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-    )
+    private fun message(type: PacketType = PacketType.MESSAGE) =
+        testEnvelope(source = local, target = peer, type = type)
 
     @Test
     fun relayStatus_heldCopy_countsUntilItsTargetConfirms() = runTest {
@@ -170,10 +156,9 @@ class OutboxRelayBackupTest {
         assertEquals(1, h.backedUp.size)
         assertContentEquals(msg.routingHeader, h.backedUp.single().routingHeader)
         assertContentEquals(msg.content, h.backedUp.single().content)
-        assertEquals(RelayBackup.DEPOSITED, h.outbox.relayBackupOf(msg.packetId))
+        assertEquals(RelayBackup.DEPOSITED, h.backupOf(msg))
 
         // The retry (the attempt went unacknowledged) finds the backup already made.
-        h.clock.advanceBy(config.torRetryDelay)
         h.processor.wake()
         advanceTimeBy(config.torRetryDelay)
         runCurrent()
@@ -229,13 +214,13 @@ class OutboxRelayBackupTest {
         val msg = message()
         h.enqueue(msg)
         runCurrent()
-        assertEquals(RelayBackup.PENDING, h.outbox.relayBackupOf(msg.packetId))
+        assertEquals(RelayBackup.PENDING, h.backupOf(msg))
 
         h.selection.relays = listOf(relay)
         h.processor.onPeerOnline(peer)
         runCurrent()
         assertEquals(1, h.backedUp.size)
-        assertEquals(RelayBackup.DEPOSITED, h.outbox.relayBackupOf(msg.packetId))
+        assertEquals(RelayBackup.DEPOSITED, h.backupOf(msg))
     }
 
     @Test

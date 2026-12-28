@@ -5,6 +5,13 @@ on:
   push:
     tags:
       - "v*"
+  # The nightly build (nightly-build.yml) takes the packages from here and publishes them itself.
+  workflow_call:
+    inputs:
+      version:
+        description: The version to build, in place of a tag's.
+        type: string
+        required: true
 
 jobs:
   build:
@@ -35,6 +42,8 @@ jobs:
 
       - name: Resolve the app version
         shell: bash
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
         run: tools/release/app-version.sh
 
       # Linux: tools needed by jpackage for deb/rpm/AppImage
@@ -178,20 +187,7 @@ jobs:
           path: dist
 
       - name: Zip portables (installers stay straight)
-        run: |
-          ls -R dist
-          if [ -z "$(find dist -type f)" ]; then
-            echo "::error::No build produced any files"
-            exit 1
-          fi
-          cd dist
-          # GitHub changes a ~ in a file's name, which a beta's RPM has.
-          find . -type f -name '*~*' | while read -r file; do mv "$file" "${file//\~/-}"; done
-          for d in YapYap-portable-*; do
-            [ -d "$d" ] && zip -r "$d.zip" "$d"
-          done
-          ls -lh *.zip */*.rpm */*.msi */*.exe */*.dmg 2>/dev/null || true
-        shell: bash
+        run: tools/release/pack-desktop.sh dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

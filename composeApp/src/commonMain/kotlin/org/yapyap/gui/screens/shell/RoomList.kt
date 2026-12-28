@@ -43,7 +43,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
-import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
@@ -337,11 +337,8 @@ fun RoomRow(
                 .map { it.accountId }
             GroupAvatar(others, item.title, bg.compositeOver(colors.bgApp), avatar)
         } else {
-            Box {
-                YapAvatar(otherId, item.title, size = avatar)
-                val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
-                StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
-            }
+            val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
+            StatusAvatar(otherId, item.title, online, avatar, 12.dp)
         }
         Spacer(Modifier.width(if (compact) 12.dp else 8.dp))
         Column(Modifier.weight(1f)) {

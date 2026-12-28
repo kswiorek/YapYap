@@ -34,6 +34,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapIconButton
@@ -41,6 +42,7 @@ import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.desc_close_view
@@ -58,6 +60,11 @@ private val SEARCH_WIDTH = 152.dp
 /** On a Compact window the header is as tall as the top bar and its buttons are touch targets. */
 private val COMPACT_HEIGHT = 56.dp
 private val COMPACT_ICON_PADDING = 14.dp
+
+private val PICTURE = 28.dp
+
+/** Whom a DM is with: [online] is null while it is not known. */
+class HeaderPerson(val account: AccountId, val online: Boolean?)
 
 /** One header action, defined once and drawn inline in the full header or in Compact's inline/More layout. */
 private class ChatHeaderAction(
@@ -80,7 +87,8 @@ private class ChatHeaderActions(
 )
 
 /**
- * The fixed 49 dp bar above the messages, laid out like Discord's channel header: the room title, then the call
+ * The fixed 49 dp bar above the messages, laid out like Discord's channel header: the room title (in a DM after the
+ * person's picture and presence), then the call
  * button (when the room can be called), threads, pinned messages and members (the open panel's button is lit), the
  * search field, and finally leave and close. With [onBack] (the chat stacked over the room list, on Compact and
  * Medium windows) a back button leads, search is a button and there is no close. A Compact window has room for 48 dp
@@ -91,6 +99,8 @@ fun ChatHeader(
     title: String,
     /** The title is the members' names of an unnamed group room ([RoomTitle]). */
     memberTitled: Boolean,
+    /** The other person of a DM, whose picture and presence lead the title; null in every other room. */
+    person: HeaderPerson?,
     activePanel: SidePanelKind?,
     onOpenThreads: () -> Unit,
     onOpenPinned: () -> Unit,
@@ -152,7 +162,7 @@ fun ChatHeader(
         ),
     )
     if (narrow || LocalWidthClass.current == WidthClass.Compact && onBack != null) {
-        ShortChatHeader(title, memberTitled, actions, onStartCall, onBack, modifier)
+        ShortChatHeader(title, memberTitled, person, actions, onStartCall, onBack, modifier)
         return
     }
     Row(
@@ -168,6 +178,7 @@ fun ChatHeader(
             )
             Spacer(Modifier.width(4.dp))
         }
+        person?.let { PersonPicture(it, title) }
         RoomTitle(
             title,
             memberTitled,
@@ -194,6 +205,12 @@ fun ChatHeader(
         actions.leave?.let { HeaderActionButton(it) }
         if (onBack == null) HeaderActionButton(actions.close)
     }
+}
+
+@Composable
+private fun PersonPicture(person: HeaderPerson, name: String) {
+    StatusAvatar(person.account, name, person.online, PICTURE, dotSize = 10.dp)
+    Spacer(Modifier.width(8.dp))
 }
 
 @Composable
@@ -245,6 +262,7 @@ private fun SearchEntry(active: Boolean, onClick: () -> Unit) {
 private fun ShortChatHeader(
     title: String,
     memberTitled: Boolean,
+    person: HeaderPerson?,
     actions: ChatHeaderActions,
     onStartCall: (() -> Unit)?,
     onBack: (() -> Unit)?,
@@ -275,11 +293,13 @@ private fun ShortChatHeader(
                 padding = padding,
             )
         }
+        Spacer(Modifier.width(if (onBack == null) 8.dp else 4.dp))
+        person?.let { PersonPicture(it, title) }
         RoomTitle(
             title,
             memberTitled,
             (if (compact) yapType.headingMd else yapType.bodyMdMedium).copy(color = colors.textStrong),
-            Modifier.weight(1f).padding(start = if (onBack == null) 8.dp else 4.dp),
+            Modifier.weight(1f),
         )
         onStartCall?.let { StartCallButton(it, padding = padding) }
         actions.search?.let { HeaderActionButton(it, padding = padding) }

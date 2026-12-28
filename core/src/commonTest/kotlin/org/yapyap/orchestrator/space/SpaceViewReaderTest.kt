@@ -1,9 +1,14 @@
 package org.yapyap.orchestrator.space
 
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.ServiceWorld
 import org.yapyap.orchestrator.store.RoomMember
-import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
@@ -11,44 +16,39 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSpaceRepository
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.uuid.Uuid
 
 class SpaceViewReaderTest {
 
-    private val rooms = FakeRoomRepository()
-    private val spaceRepository = FakeSpaceRepository()
-    private val reader = SpaceViewReader(rooms, spaceRepository, DefaultCryptoProvider())
+    private val world = ServiceWorld()
+    private val reader = SpaceViewReader(world.stores.rooms, world.stores.spaces, DefaultCryptoProvider())
     private val spaceId = SpaceId(RoomId(Uuid.random()))
-    private val owner = AccountId("space-owner")
+    private val owner = listOf(RoomMember(AccountId("space-owner"), RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE))
 
-    private suspend fun commit(room: RoomId, type: RoomType, space: SpaceId?) = rooms.commitFold(
-        roomId = room,
-        name = "room",
-        type = type,
-        spaceId = space,
-        settings = RoomSettings.STANDALONE,
-        members = listOf(RoomMember(owner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)),
-        boundaries = emptyMap(),
-    )
+    @BeforeTest
+    fun seedOwner() = runTest { world.account(owner.single().accountId) }
 
-    /** Commits the space's control room and a catalog linking [linked] with their types. */
-    private suspend fun commitControl(linked: Map<RoomId, RoomType>) {
-        commit(spaceId.roomId, RoomType.SPACE_CONTROL, null)
-        spaceRepository.catalogs[spaceId] = SpaceCatalog(
+    @AfterTest
+    fun closeWorld() = world.close()
+
+    private suspend fun commit(room: RoomId, type: RoomType, space: SpaceId?) =
+        world.commitRoom(room, type, owner, space = space)
+
+    /** Commits the space's control room with a catalog linking [linked] with their types. */
+    private suspend fun commitControl(linked: Map<RoomId, RoomType>) = world.commitRoom(
+        spaceId.roomId,
+        RoomType.SPACE_CONTROL,
+        owner,
+        catalog = SpaceCatalog(
             links = linked,
             access = emptyMap(),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
             roles = emptyList(),
             assignments = emptyMap(),
-        )
-    }
+        ),
+    )
 
-    private suspend fun policyOf(room: RoomId): RoomPolicy = reader.policyOf(checkNotNull(rooms.roomOf(room)))
+    private suspend fun policyOf(room: RoomId): RoomPolicy = reader.policyOf(checkNotNull(world.stores.rooms.roomOf(room)))
 
     @Test
     fun policyOf_standaloneTextRoom_isStandaloneAndHoldsCalls() = runTest {

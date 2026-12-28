@@ -1,6 +1,5 @@
 package org.yapyap.transport.tor
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -15,7 +14,6 @@ import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
 /** A refresh made before the network carries anything is wasted, so it is repeated until Tor works. */
-@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkRefreshRetryTest {
 
     private val config = TorBackendConfig(networkRefreshRetryDelay = 20.seconds, networkRefreshRetries = 3)

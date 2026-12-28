@@ -2,75 +2,32 @@ package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.AlertFor
-import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.session.NotificationContent
 import org.yapyap.gui.session.NotificationKind
-import org.yapyap.gui.session.NotificationSink
-import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.room
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class MissingMessagesNotifierTest {
-    private val dm = item(RoomType.DIRECT)
-    private val group = item(RoomType.TEXT_CHANNEL)
+    private val dm = item(room(name = "Room", type = RoomType.DIRECT))
+    private val group = item(room(name = "Room"))
     private val dmId = dm.details.roomId
     private val groupId = group.details.roomId
     private val messaging = FakeMessagingService()
     private val watched = MutableStateFlow(false)
     private val activeElsewhere = MutableStateFlow(false)
     private val woken = MutableStateFlow(false)
-    private val prefs = UiPreferencesController(
-        CoroutineScope(Dispatchers.Unconfined), readFile = { null }, writeFile = {}, onWriteError = {},
-    )
-    private val shown = mutableListOf<RoomId>()
-    private val cleared = mutableListOf<RoomId>()
-    private val sink = object : NotificationSink {
-        override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
-            assertEquals(NotificationKind.MISSING_MESSAGES, kind)
-            shown += roomId
-        }
-
-        override fun clear(kind: NotificationKind, roomId: RoomId) {
-            assertEquals(NotificationKind.MISSING_MESSAGES, kind)
-            cleared += roomId
-        }
-    }
-
-    private fun item(type: RoomType) = RoomListItem(
-        details = RoomDetails(
-            RoomId(Uuid.random()),
-            "Room",
-            type,
-            spaceId = null,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        ),
-        preview = null,
-        pinned = false,
-        muted = false,
-        hidden = false,
-        unread = false,
-        mentions = 0,
-        title = "Room",
-        placement = RoomPlacement.MAIN,
-    )
+    private val prefs = memoryPrefs(CoroutineScope(Dispatchers.Unconfined))
+    private val sink = RecordingNotificationSink(NotificationKind.MISSING_MESSAGES)
+    private val shown: List<RoomId> get() = sink.shown.map { it.roomId }
 
     private fun TestScope.start(): MissingMessagesNotifier {
         val notifier = MissingMessagesNotifier(
@@ -103,11 +60,11 @@ class MissingMessagesNotifierTest {
         val nextRun = start()
         nextRun.atRunEnd()
         assertEquals(1, shown.size)
-        assertTrue(cleared.isEmpty())
+        assertTrue(sink.cleared.isEmpty())
 
         messaging.missingNewest.value = emptySet()
         runCurrent()
-        assertTrue(groupId in cleared)
+        assertTrue(groupId in sink.cleared)
         messaging.missingNewest.value = setOf(groupId)
         runCurrent()
         nextRun.atRunEnd()
@@ -145,6 +102,6 @@ class MissingMessagesNotifierTest {
         start().atRunEnd()
         watched.value = true
         runCurrent()
-        assertEquals(listOf(groupId), cleared)
+        assertEquals(listOf(groupId), sink.cleared)
     }
 }

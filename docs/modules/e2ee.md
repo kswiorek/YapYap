@@ -215,7 +215,7 @@ encrypted. They are bound to the ciphertext body via ChaCha20-Poly1305 AAD:
 
 Tampering with any header field causes AEAD verification failure rather than silent corruption.
 
-**Tests:** `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*` and
+**Tests:** `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*`, `decrypt_tamperedBody*` and
 `decrypt_outOfOrder_rejectsTamperedHeaderOnSkippedMessage`.
 
 ### Session lifecycle (supersede & maintenance)
@@ -362,7 +362,7 @@ SQLCipher protects at rest. Persistence hardening:
 
 **Tests:** `initiatorEphemeralPrivateKey_notPersistedAfterBootstrap`; `DoubleRatchetSessionTest` —
 `decrypt_lateMessageOnSupersededDhChain_usesSkippedKey`, `decrypt_orphanOnSupersededDhChain_failsWithoutSkippedKey`,
-`snapshot_restore_preservesSupersededDhSkippedKeys`; `SkippedMessageKeysPersistenceJvmTest`.
+`snapshot_restore_preservesSupersededDhSkippedKeys`; `SkippedMessageKeysPersistenceTest`.
 
 ---
 
@@ -433,7 +433,7 @@ or string lengths. Hostile frames could cause large allocations (partially mitig
 
 No runtime config threading — limits are protocol constants at the codec layer.
 
-**Tests:** `CryptoWireLimitsTest` — oversized session wire blob, DH key length, ratchet body length; round-trip sanity.
+**Tests:** `CryptoWireLimitsTest` — oversized session wire blob, DH key length, ratchet body length.
 
 #### 12. Identity / session reset — ✅ Closed (by design)
 
@@ -665,8 +665,8 @@ and `fileTransferTtl < supersededSessionRetention`.
 | `DefaultCryptoSessionManagerTest` | Bootstrap, `FOUR_DH` rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, generation reset, idle supersede, retention prune, `sessionGeneration`    |
 | `CryptoSessionRecoveryTest`       | Every way a session breaks repairs both ways round: too many lost messages, a lost first flight, missing sessions, an unknown prekey, both giving up at once; no needless or looping restarts; late first messages; random histories |
 | `CryptoMaintenanceTest`           | Banned peers' sessions deleted, active peers' kept                                                                                                                             |
-| `DefaultCryptoSessionStoreJvmTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
-| `SkippedMessageKeysPersistenceJvmTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
+| `DefaultCryptoSessionStoreTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
+| `SkippedMessageKeysPersistenceTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
 | `KmpCryptoProviderTest`           | AEAD round-trip, AAD round-trip, tamper rejection                                                                                                                              |
 
 ### Integration tests (recommended backlog)

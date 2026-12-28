@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,8 +19,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Pen
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.StatusDot
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.theme.yapColors
@@ -48,13 +46,13 @@ fun UserPanel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (local != null) {
-            Box {
-                YapAvatar(local.accountId, local.displayName, size = 32.dp)
-                StatusDot(
-                    local.availability.label == AvailabilityLabel.ONLINE,
-                    Modifier.align(Alignment.BottomEnd).size(10.dp),
-                )
-            }
+            StatusAvatar(
+                local.accountId,
+                local.displayName,
+                local.availability.label == AvailabilityLabel.ONLINE,
+                size = 32.dp,
+                dotSize = 10.dp,
+            )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(

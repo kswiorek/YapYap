@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,17 +12,21 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -32,16 +35,20 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -66,6 +73,10 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.media.ZoomState
+import org.yapyap.gui.media.zoomViewport
+import org.yapyap.gui.media.zoomed
+import org.yapyap.gui.platform.LocalFullScreen
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.CallTile
 import org.yapyap.gui.state.CallTileContent
@@ -113,7 +124,7 @@ import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.room_unknown_user
 
 /** A touch screen lower than this (a phone on its side) shows a large video alone, its controls fading. */
-internal val LOW_SCREEN = 480.dp
+private val LOW_SCREEN = 480.dp
 private val CONTROLS_SHOWN = 3.seconds
 
 /** How far one step of the mouse wheel moves a row of tiles. */
@@ -180,6 +191,9 @@ class CallViewLayout(
     /** Changes between the call in its pane and over the whole window. */
     val onToggleWhole: (() -> Unit)?,
     val whole: Boolean,
+    /** Gives the large video the phone's whole screen, or ends that; null where there is no such thing. */
+    val onToggleFullscreen: (() -> Unit)?,
+    val fullscreen: Boolean,
 )
 
 /**
@@ -243,6 +257,7 @@ fun CallView(
                 onSwitchCamera = videos.onSwitchCamera.takeIf { own && tile.content == CallTileContent.Camera },
                 onPreview = { previewing = !previewing },
                 onStopSharing = screens?.stop,
+                onFullscreen = layout.onToggleFullscreen.takeIf { tile === stage },
             ),
             modifier = tileModifier,
             stage = tile === stage,
@@ -262,24 +277,30 @@ fun CallView(
                 )
             }
         }
-        if (stage != null && touchInput() && height < LOW_SCREEN) {
+        if (stage != null && videoAlone(layout.fullscreen, height)) {
+            val unfocus = { stage.videoKey?.let(videoActions.onFocus) ?: Unit }
             val small = CallViewLayout(
-                onBack = { stage.videoKey?.let(videoActions.onFocus) },
+                onBack = if (layout.fullscreen) layout.onToggleFullscreen else unfocus,
                 onToggleSplit = null,
                 split = false,
                 onToggleWhole = null,
                 whole = false,
+                onToggleFullscreen = null,
+                fullscreen = false,
             )
             var controlsShown by rememberFadingControls()
             ControlsOverVideo(
                 shown = controlsShown,
                 video = {
-                    BareVideo(
+                    var landscape by remember(stage.videoKey) { mutableStateOf(false) }
+                    WholeScreen(landscape = layout.fullscreen && landscape)
+                    ZoomableVideo(
                         videoOf(stage),
                         videos.show,
                         mirrored(stage),
-                        Modifier.fillMaxSize()
-                            .clickable(interactionSource = null, indication = null) { controlsShown = !controlsShown },
+                        Modifier.toWindowEdges(),
+                        onTap = { controlsShown = !controlsShown },
+                        onShape = { landscape = it > 1f },
                     )
                 },
                 top = { CallHeader(shown, people, null, small) },
@@ -514,6 +535,72 @@ internal fun BareVideo(
         }
     }
 }
+
+/**
+ * [BareVideo] that zooms: a pinch, the scroll wheel, and a double tap or click unless [onDoubleTap] takes it. Zoomed in, it
+ * is dragged around.
+ */
+@Composable
+internal fun ZoomableVideo(
+    video: Video?,
+    show: ShowVideo,
+    mirrored: Boolean,
+    modifier: Modifier,
+    onTap: () -> Unit = {},
+    onDoubleTap: (() -> Unit)? = null,
+    onShape: (Float) -> Unit = {},
+) {
+    val zoom = remember(video) { ZoomState() }
+    // Not known until the first frame; the zoom then keeps to the picture's edges, not to the black around it.
+    var shape by remember(video) { mutableStateOf<Float?>(null) }
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    Box(
+        modifier.background(Color.Black).clipToBounds().zoomViewport(
+            zoom,
+            onTap = { currentOnTap() },
+            onDoubleTap = { point -> currentOnDoubleTap?.invoke() ?: zoom.toggle(point) },
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        BareVideo(
+            video,
+            show,
+            mirrored,
+            (shape?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize()).zoomed(zoom),
+            onShape = {
+                shape = it
+                onShape(it)
+            },
+        )
+    }
+}
+
+/** While this is in composition the video has the phone's screen to itself ([LocalFullScreen]). */
+@Composable
+private fun WholeScreen(landscape: Boolean) {
+    val screen = LocalFullScreen.current ?: return
+    LaunchedEffect(screen, landscape) { screen.enter(landscape) }
+    DisposableEffect(screen) { onDispose(screen::exit) }
+}
+
+/** Fills the window under a display cutout and the system's bars too, which the app's root keeps clear of. */
+@Composable
+private fun Modifier.toWindowEdges(): Modifier {
+    val insets = WindowInsets.safeDrawing
+    return layout { measurable, constraints ->
+        val left = insets.getLeft(this, layoutDirection)
+        val top = insets.getTop(this)
+        val width = constraints.maxWidth + left + insets.getRight(this, layoutDirection)
+        val height = constraints.maxHeight + top + insets.getBottom(this)
+        val video = measurable.measure(Constraints.fixed(width, height))
+        layout(constraints.maxWidth, constraints.maxHeight) { video.place(-left, -top) }
+    }
+}
+
+/** Whether a large video shows with nothing beside it: asked for, or on a phone's side, where there is no room for more. */
+@Composable
+internal fun videoAlone(fullscreen: Boolean, height: Dp): Boolean = touchInput() && (fullscreen || height < LOW_SCREEN)
 
 /** Whether the controls over a video show, for touch: at first and from each time it is set, for a while. */
 @Composable

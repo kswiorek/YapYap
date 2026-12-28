@@ -5,16 +5,13 @@ import io.ktor.client.webrtc.WebRtc
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
@@ -23,20 +20,21 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
-import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
-import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.TransportException
+import org.yapyap.transport.testEnvelope
+import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
+import org.yapyap.transport.webrtc.types.WebRtcSessionState
+import kotlinx.coroutines.CoroutineStart
+import kotlin.time.Duration
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.network.NetworkState
@@ -57,7 +55,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -73,119 +70,38 @@ import kotlin.uuid.Uuid
 class WebRtcInMemorySignalingIntegrationTest {
 
     @Test
-    fun defaultWebRtcTransport_twoPeers_relayBootstrapSignals_andDeliverEnvelope() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun defaultWebRtcTransport_twoPeers_relayBootstrapSignals_andDeliverEnvelope() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
+        val (sent, received) = deliver(alice, bob, byteArrayOf(0x01, 0x02, 0x03, 0x04))
 
-        val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val alice = DefaultWebRtcTransport(backendA)
-        val bob = DefaultWebRtcTransport(backendB)
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val relayJobs = mutableListOf<Job>()
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-
-            relayJobs += relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { sig ->
-                    bob.handleSignal(sig)
-                }
-            }
-            relayJobs += relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { sig ->
-                    alice.handleSignal(sig)
-                }
-            }
-
-            val (received, envelope) =
-                withTimeout(30L.seconds) {
-                    coroutineScope {
-                        val inbound = async {
-                            bob.incomingEnvelopes.first { it.source == peerA }
-                        }
-                        yield()
-
-                        alice.openSession(peerB)
-
-                        alice.sessionStates.first {
-                            it[peerB]?.phase == WebRtcSessionPhase.CONNECTED
-                        }
-                        bob.sessionStates.first {
-                            it[peerA]?.phase == WebRtcSessionPhase.CONNECTED
-                        }
-
-                        val t0 = epochSeconds(1_800_000_000L)
-                        val out =
-                            BinaryEnvelope(
-                                packetId = Uuid.random(),
-                                packetType = PacketType.MESSAGE,
-                                dispositionRequested = true,
-                                createdAt = t0,
-                                expiresAt = t0 + 1.hours,
-                                source = peerA,
-                                target = peerB,
-                                routingHeader = MessageHeader(origin = peerA, finalTarget = peerB).encode(),
-                                content = byteArrayOf(0x01, 0x02, 0x03, 0x04),
-                                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-                            )
-
-                        sendEnvelopeWhenChannelReady(alice, peerB, out)
-
-                        Pair(inbound.await(), out)
-                    }
-                }
-
-            assertEquals(peerA, received.source)
-            assertEquals(envelope.packetId, received.envelope.packetId)
-            assertEquals(envelope.packetType, received.envelope.packetType)
-            assertContentEquals(envelope.content, received.envelope.content)
-        } finally {
-            relayJobs.forEach { it.cancel() }
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            engineA.close()
-            engineB.close()
-        }
+        assertEquals(alice.id, received.source)
+        assertEquals(sent.packetId, received.envelope.packetId)
+        assertEquals(sent.packetType, received.envelope.packetType)
+        assertContentEquals(sent.content, received.envelope.content)
     }
 
     /** The native side refuses a TURN server without credentials, and with it every other server of the list. */
     @Test
-    fun openSession_offeredServerTheNativeSideRefuses_stillOffersWithTheConfiguredOnes() = runBlocking<Unit> {
-        val peerA = PeerId("a".repeat(64))
-        val engine = testWebRtcEngine()
+    fun openSession_offeredServerTheNativeSideRefuses_stillOffersWithTheConfiguredOnes() = peersTest {
         val refused = listOf(WebRtcIceServerConfig(listOf("turn:relay.example:3478")))
-        val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                MutableStateFlow(WebRtcBackendConfig()),
-                engine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = IceServerSource { refused },
-            ),
-        )
-        try {
-            assertFails {
-                engine.createPeerConnection { iceServers = refused.map { WebRtc.IceServer(it.urls, it.username, it.password) } }
+        val alice = peer(peerA, iceServers = IceServerSource { refused })
+
+        assertFails {
+            alice.engine.createPeerConnection {
+                iceServers = refused.map { WebRtc.IceServer(it.urls, it.username, it.password) }
             }
-            alice.start(peerA)
-            withTimeout(20.seconds) {
-                coroutineScope {
-                    val offer = async { alice.outgoingSignals.first { it.signal.kind == WebRtcSignalKind.OFFER } }
-                    yield()
-                    alice.openSession(PeerId("b".repeat(64)))
-                    offer.await()
+        }
+        withTimeout(20.seconds) {
+            coroutineScope {
+                val offer = async(start = CoroutineStart.UNDISPATCHED) {
+                    alice.transport.outgoingSignals.first { it.signal.kind == WebRtcSignalKind.OFFER }
                 }
+                alice.transport.openSession(peerB)
+                offer.await()
             }
-        } finally {
-            runCatching { alice.stop() }
-            engine.close()
         }
     }
 
@@ -216,95 +132,18 @@ class WebRtcInMemorySignalingIntegrationTest {
      * retry absorbs in production but a single-shot await cannot.
      */
     @Test
-    fun defaultWebRtcTransport_twoPeers_deliversMaxSize() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun defaultWebRtcTransport_twoPeers_deliversMaxSize() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
+        val overhead = testEnvelope(ByteArray(0), alice.id, bob.id).encode().size
+        val content = ByteArray(WEBRTC_MAX_PAYLOAD_BYTES - overhead) { (it % 251).toByte() }
+        val (sent, received) = deliver(alice, bob, content)
 
-        val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val alice = DefaultWebRtcTransport(backendA)
-        val bob = DefaultWebRtcTransport(backendB)
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val relayJobs = mutableListOf<Job>()
-
-        val routingHeader = MessageHeader(origin = peerA, finalTarget = peerB).encode()
-        val payload =
-            ByteArray(size = WEBRTC_MAX_PAYLOAD_BYTES - BinaryEnvelope.ENCODED_OVERHEAD_BYTES - routingHeader.size) { (it % 251).toByte() }
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-
-            relayJobs += relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { sig ->
-                    bob.handleSignal(sig)
-                }
-            }
-            relayJobs += relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { sig ->
-                    alice.handleSignal(sig)
-                }
-            }
-
-            val (received, envelope) =
-                withTimeout(120L.seconds) {
-                    coroutineScope {
-                        alice.openSession(peerB)
-
-                        alice.sessionStates.first {
-                            it[peerB]?.phase == WebRtcSessionPhase.CONNECTED
-                        }
-                        bob.sessionStates.first {
-                            it[peerA]?.phase == WebRtcSessionPhase.CONNECTED
-                        }
-
-                        repeat(3) {
-                            val candidate = BinaryEnvelope(
-                                packetId = Uuid.random(),
-                                packetType = PacketType.MESSAGE,
-                                dispositionRequested = true,
-                                createdAt = epochSeconds(1_800_000_000L),
-                                expiresAt = epochSeconds(1_800_000_000L) + 1.hours,
-                                source = peerA,
-                                target = peerB,
-                                routingHeader = routingHeader,
-                                content = payload,
-                                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-                            )
-                            sendEnvelopeWhenChannelReady(alice, peerB, candidate)
-                            // Fresh subscription per attempt (replay covers already-delivered).
-                            val got = try {
-                                withTimeout(15.seconds) {
-                                    bob.incomingEnvelopes.first {
-                                        it.source == peerA && it.envelope.packetId == candidate.packetId
-                                    }
-                                }
-                            } catch (e: TimeoutCancellationException) {
-                                null
-                            }
-                            if (got != null) return@coroutineScope Pair(got, candidate)
-                        }
-                        error("Large envelope was not delivered in 3 attempts")
-                    }
-                }
-
-            assertEquals(peerA, received.source)
-            assertEquals(envelope.packetId, received.envelope.packetId)
-            assertEquals(envelope.packetType, received.envelope.packetType)
-            assertEquals(envelope.content.size, received.envelope.content.size)
-            assertContentEquals(envelope.content, received.envelope.content)
-        } finally {
-            relayJobs.forEach { it.cancel() }
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            engineA.close()
-            engineB.close()
-        }
+        assertEquals(sent.packetId, received.envelope.packetId)
+        assertEquals(sent.packetType, received.envelope.packetType)
+        assertContentEquals(sent.content, received.envelope.content)
     }
 
     /**
@@ -312,71 +151,20 @@ class WebRtcInMemorySignalingIntegrationTest {
      * instead of being silently lost on the wire.
      */
     @Test
-    fun defaultWebRtcTransport_twoPeers_rejectsOversizeEnvelopeFast() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun defaultWebRtcTransport_twoPeers_rejectsOversizeEnvelopeFast() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        // The content alone hits the limit, so the encoded envelope exceeds it.
+        val out = testEnvelope(ByteArray(WEBRTC_MAX_PAYLOAD_BYTES), alice.id, bob.id)
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
-
-        val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val alice = DefaultWebRtcTransport(backendA)
-        val bob = DefaultWebRtcTransport(backendB)
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val relayJobs = mutableListOf<Job>()
-
-        // Payload alone hits the limit, so the encoded envelope exceeds it.
-        val payload = ByteArray(size = WEBRTC_MAX_PAYLOAD_BYTES) { (it % 251).toByte() }
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-
-            relayJobs += relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { sig ->
-                    bob.handleSignal(sig)
-                }
-            }
-            relayJobs += relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { sig ->
-                    alice.handleSignal(sig)
-                }
-            }
-
-            alice.openSession(peerB)
-            alice.sessionStates.first {
-                it[peerB]?.phase == WebRtcSessionPhase.CONNECTED
-            }
-
-            val out = BinaryEnvelope(
-                packetId = Uuid.random(),
-                packetType = PacketType.MESSAGE,
-                dispositionRequested = true,
-                createdAt = epochSeconds(1_800_000_000L),
-                expiresAt = epochSeconds(1_800_000_000L) + 1.hours,
-                source = peerA,
-                target = peerB,
-                routingHeader = MessageHeader(origin = peerA, finalTarget = peerB).encode(),
-                content = payload,
-                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-            )
-
-            val failure = assertFailsWith<TransportException.PayloadTooLarge> {
-                withTimeout(15.seconds) { alice.sendEnvelope(peerB, out) }
-            }
-            // The limit applies to the on-wire message (encoded envelope), not the payload.
-            assertEquals(out.encode().size, failure.sizeBytes)
-            assertEquals(WEBRTC_MAX_PAYLOAD_BYTES, failure.limitBytes)
-        } finally {
-            relayJobs.forEach { it.cancel() }
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            engineA.close()
-            engineB.close()
+        val failure = assertFailsWith<TransportException.PayloadTooLarge> {
+            withTimeout(15.seconds) { alice.transport.sendEnvelope(bob.id, out) }
         }
+
+        // The limit applies to the on-wire message (encoded envelope), not the payload.
+        assertEquals(out.encode().size, failure.sizeBytes)
+        assertEquals(WEBRTC_MAX_PAYLOAD_BYTES, failure.limitBytes)
     }
 
     /**
@@ -387,72 +175,17 @@ class WebRtcInMemorySignalingIntegrationTest {
      * accept either terminal phase, since native stacks may report CLOSED or FAILED first.
      */
     @Test
-    fun remoteClose_surfacesTerminalState() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun remoteClose_surfacesTerminalState() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
+        alice.transport.closeSession(bob.id)
 
-        val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        val alice = DefaultWebRtcTransport(backendA)
-        val bob = DefaultWebRtcTransport(backendB)
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val relayJobs = mutableListOf<Job>()
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-
-            relayJobs += relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { sig ->
-                    bob.handleSignal(sig)
-                }
-            }
-            relayJobs += relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { sig ->
-                    alice.handleSignal(sig)
-                }
-            }
-
-            alice.openSession(peerB)
-            withTimeout(30L.seconds) {
-                alice.sessionStates.first {
-                    it[peerB]?.phase == WebRtcSessionPhase.CONNECTED
-                }
-                bob.sessionStates.first {
-                    it[peerA]?.phase == WebRtcSessionPhase.CONNECTED
-                }
-            }
-
-            alice.closeSession(peerB)
-
-            val (aliceState, bobState) = withTimeout(60L.seconds) {
-                val aliceClosed = alice.sessionStates.first {
-                    it[peerB]?.phase == WebRtcSessionPhase.CLOSED
-                }
-                val bobTerminal = bob.sessionStates.first {
-                    val phase = it[peerA]?.phase
-                    phase == WebRtcSessionPhase.CLOSED || phase == WebRtcSessionPhase.FAILED
-                }
-                aliceClosed to bobTerminal
-            }
-            assertEquals(WebRtcSessionPhase.CLOSED, aliceState[peerB]?.phase)
-            val bobPhase = bobState[peerA]?.phase
-            assertTrue(
-                bobPhase == WebRtcSessionPhase.CLOSED || bobPhase == WebRtcSessionPhase.FAILED,
-                "expected bob to observe a terminal state, got $bobPhase",
-            )
-        } finally {
-            relayJobs.forEach { it.cancel() }
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            engineA.close()
-            engineB.close()
+        withTimeout(60.seconds) {
+            alice.transport.sessionStates.first { it[bob.id]?.phase == WebRtcSessionPhase.CLOSED }
         }
+        awaitEnded(bob, alice)
     }
 
     /**
@@ -460,83 +193,40 @@ class WebRtcInMemorySignalingIntegrationTest {
      * frames both ways in order, and a remote close reports Removed only after the last frame arrived.
      */
     @Test
-    fun fileChannel_carriesFramesBothWays_andRemovedFollowsTheLastFrame() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun fileChannel_carriesFramesBothWays_andRemovedFollowsTheLastFrame() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        val frameCount = 50
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val aliceEngine = testWebRtcEngine()
-        val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                aliceEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                bobEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            relayScope.launch { alice.outgoingSignals.map { it.signal }.collect { bob.handleSignal(it) } }
-            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
-
-            alice.openSession(peerB)
-            withTimeout(30L.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            val frameCount = 50
-            withTimeout(30L.seconds) {
-                coroutineScope {
-                    val bobActive = async {
-                        bob.fileChannelEvents.first { it is WebRtcFileChannelEvent.Active }.channel
-                    }
-                    val bobFrames = async { bob.incomingFileFrames.take(frameCount).toList() }
-                    val bobRemoved = async {
-                        bob.fileChannelEvents.first { it is WebRtcFileChannelEvent.Removed }.channel
-                    }
-                    yield()
-
-                    val channel = alice.openFileChannel(peerB)
-                    repeat(frameCount) { i -> alice.sendFileFrame(channel, byteArrayOf(i.toByte())) }
-
-                    val inbound = bobActive.await()
-                    assertEquals(channel.label, inbound.label)
-                    assertEquals(peerA, inbound.peer)
-                    assertEquals(
-                        (0 until frameCount).map { it.toByte() },
-                        bobFrames.await().map { it.payload.single() })
-
-                    // And back, on the channel bob adopted.
-                    val reply = async { alice.incomingFileFrames.first() }
-                    yield()
-                    bob.sendFileFrame(inbound, byteArrayOf(0x7f))
-                    assertEquals(channel, reply.await().channel)
-
-                    alice.closeFileChannel(channel)
-                    assertEquals(inbound, bobRemoved.await())
+        withTimeout(30.seconds) {
+            coroutineScope {
+                val bobActive = async(start = CoroutineStart.UNDISPATCHED) {
+                    bob.transport.fileChannelEvents.first { it is WebRtcFileChannelEvent.Active }.channel
                 }
+                val bobFrames = async(start = CoroutineStart.UNDISPATCHED) {
+                    bob.transport.incomingFileFrames.take(frameCount).toList()
+                }
+                val bobRemoved = async(start = CoroutineStart.UNDISPATCHED) {
+                    bob.transport.fileChannelEvents.first { it is WebRtcFileChannelEvent.Removed }.channel
+                }
+
+                val channel = alice.transport.openFileChannel(bob.id)
+                repeat(frameCount) { i -> alice.transport.sendFileFrame(channel, byteArrayOf(i.toByte())) }
+
+                val inbound = bobActive.await()
+                assertEquals(channel.label, inbound.label)
+                assertEquals(alice.id, inbound.peer)
+                assertEquals((0 until frameCount).map { it.toByte() }, bobFrames.await().map { it.payload.single() })
+
+                // And back, on the channel bob adopted.
+                val reply = async(start = CoroutineStart.UNDISPATCHED) { alice.transport.incomingFileFrames.first() }
+                bob.transport.sendFileFrame(inbound, byteArrayOf(0x7f))
+                assertEquals(channel, reply.await().channel)
+
+                alice.transport.closeFileChannel(channel)
+                assertEquals(inbound, bobRemoved.await())
             }
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
         }
     }
 
@@ -545,94 +235,59 @@ class WebRtcInMemorySignalingIntegrationTest {
      * down: the session never leaves CONNECTED and a file channel opened before carries frames after.
      */
     @Test
-    fun networkSwitch_restartsIce_andKeepsTheSessionAndItsChannels() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val monitor = object : NetworkMonitor {
-            override val state: StateFlow<NetworkState> = network
-        }
-        val aliceEngine = testWebRtcEngine()
-        val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                bobEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-
+    fun networkSwitch_restartsIce_andKeepsTheSessionAndItsChannels() = peersTest {
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, monitor = network)
+        val bob = peer(peerB)
         val aliceOffers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
         val bobAnswers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            relayScope.launch {
-                alice.outgoingSignals.collect { outgoing ->
-                    if (outgoing.signal.kind == WebRtcSignalKind.OFFER) aliceOffers.update { it + outgoing }
-                    bob.handleSignal(outgoing.signal)
-                }
+        background.launch {
+            alice.transport.outgoingSignals.collect { outgoing ->
+                if (outgoing.signal.kind == WebRtcSignalKind.OFFER) aliceOffers.update { it + outgoing }
+                bob.transport.handleSignal(outgoing.signal)
             }
-            relayScope.launch {
-                bob.outgoingSignals.collect { outgoing ->
-                    alice.handleSignal(outgoing.signal)
-                    if (outgoing.signal.kind == WebRtcSignalKind.ANSWER) bobAnswers.update { it + outgoing }
-                }
-            }
-
-            alice.openSession(peerB)
-            withTimeout(30L.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            val aliceLeftConnected = MutableStateFlow(false)
-            relayScope.launch {
-                alice.sessionStates.collect {
-                    if (it[peerB]?.phase != WebRtcSessionPhase.CONNECTED) aliceLeftConnected.value = true
-                }
-            }
-
-            withTimeout(30L.seconds) {
-                coroutineScope {
-                    val frames = async { bob.incomingFileFrames.take(2).toList() }
-                    yield()
-                    val channel = alice.openFileChannel(peerB)
-                    alice.sendFileFrame(channel, byteArrayOf(1))
-
-                    val offersBefore = aliceOffers.value.size
-                    val answersBefore = bobAnswers.value.size
-                    network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-                    val restartOffer = aliceOffers.first { it.size > offersBefore }.last()
-                    val restartAnswer = bobAnswers.first { it.size > answersBefore }.last()
-                    assertTrue(
-                        iceUfrag(restartOffer.signal.payload.decodeToString()) !=
-                            iceUfrag(aliceOffers.value.first().signal.payload.decodeToString()),
-                        "the network change must renegotiate with fresh ICE credentials",
-                    )
-                    assertFalse(aliceOffers.value.first().overSession, "a new session is signaled over Tor")
-                    assertFalse(restartOffer.overSession, "an ICE restart's offer goes over Tor")
-                    assertFalse(restartAnswer.overSession, "the answer to a remote ICE restart goes over Tor")
-
-                    alice.sendFileFrame(channel, byteArrayOf(2))
-                    assertEquals(listOf<Byte>(1, 2), frames.await().map { it.payload.single() })
-                }
-            }
-            assertTrue(alice.hasSession(peerB))
-            assertEquals(false, aliceLeftConnected.value, "an ICE restart must not report the session as down")
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
         }
+        background.launch {
+            bob.transport.outgoingSignals.collect { outgoing ->
+                alice.transport.handleSignal(outgoing.signal)
+                if (outgoing.signal.kind == WebRtcSignalKind.ANSWER) bobAnswers.update { it + outgoing }
+            }
+        }
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        val aliceLeftConnected = MutableStateFlow(false)
+        background.launch {
+            alice.transport.sessionStates.collect {
+                if (it[bob.id]?.phase != WebRtcSessionPhase.CONNECTED) aliceLeftConnected.value = true
+            }
+        }
+
+        withTimeout(30.seconds) {
+            coroutineScope {
+                val frames = async(start = CoroutineStart.UNDISPATCHED) { bob.transport.incomingFileFrames.take(2).toList() }
+                val channel = alice.transport.openFileChannel(bob.id)
+                alice.transport.sendFileFrame(channel, byteArrayOf(1))
+
+                val offersBefore = aliceOffers.value.size
+                val answersBefore = bobAnswers.value.size
+                network.switch()
+                val restartOffer = aliceOffers.first { it.size > offersBefore }.last()
+                val restartAnswer = bobAnswers.first { it.size > answersBefore }.last()
+                assertTrue(
+                    iceUfrag(restartOffer.signal.payload.decodeToString()) !=
+                        iceUfrag(aliceOffers.value.first().signal.payload.decodeToString()),
+                    "the network change must renegotiate with fresh ICE credentials",
+                )
+                assertFalse(aliceOffers.value.first().overSession, "a new session is signaled over Tor")
+                assertFalse(restartOffer.overSession, "an ICE restart's offer goes over Tor")
+                assertFalse(restartAnswer.overSession, "the answer to a remote ICE restart goes over Tor")
+
+                alice.transport.sendFileFrame(channel, byteArrayOf(2))
+                assertEquals(listOf<Byte>(1, 2), frames.await().map { it.payload.single() })
+            }
+        }
+        assertTrue(alice.transport.hasSession(bob.id))
+        assertEquals(false, aliceLeftConnected.value, "an ICE restart must not report the session as down")
     }
 
     /**
@@ -640,71 +295,17 @@ class WebRtcInMemorySignalingIntegrationTest {
      * connection that carries envelopes.
      */
     @Test
-    fun remotelyClosedSession_reopensAsAFreshConnection() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
+    fun remotelyClosedSession_reopensAsAFreshConnection() = peersTest {
+        val (alice, bob) = pair()
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        alice.transport.closeSession(bob.id)
+        awaitEnded(bob, alice)
 
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val aliceEngine = testWebRtcEngine()
-        val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                aliceEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                bobEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
+        bob.transport.openSession(alice.id)
+        awaitConnected(bob, alice)
 
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            relayScope.launch { alice.outgoingSignals.map { it.signal }.collect { bob.handleSignal(it) } }
-            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
-
-            alice.openSession(peerB)
-            withTimeout(30L.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            alice.closeSession(peerB)
-            withTimeout(60L.seconds) {
-                bob.sessionStates.first {
-                    val phase = it[peerA]?.phase
-                    phase == WebRtcSessionPhase.CLOSED || phase == WebRtcSessionPhase.FAILED
-                }
-            }
-
-            val received = withTimeout(30L.seconds) {
-                coroutineScope {
-                    val inbound = async { alice.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    bob.openSession(peerA)
-                    bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(bob, peerA, testEnvelope(peerB, peerA))
-                    inbound.await()
-                }
-            }
-            assertEquals(peerB, received.source)
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
-        }
+        assertEquals(bob.id, deliver(bob, alice).second.source)
     }
 
     /**
@@ -713,73 +314,26 @@ class WebRtcInMemorySignalingIntegrationTest {
      * connection can only form if Bob kept the candidates that came first.
      */
     @Test
-    fun iceCandidatesBeforeTheOffer_areKeptForTheSessionItCreates(): Unit = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val aliceEngine = testWebRtcEngine()
-        val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                aliceEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(
-                config,
-                bobEngine,
-                networkMonitor = null,
-                mediaTracks = NoopMediaTracks,
-                iceServerSource = NoOfferedIceServers
-            )
-        )
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            val heldOffer = CompletableDeferred<WebRtcSignal>()
-            val forwardedIce = MutableStateFlow(0)
-            relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { signal ->
-                    when (signal.kind) {
-                        WebRtcSignalKind.OFFER -> if (!heldOffer.complete(signal)) bob.handleSignal(signal)
-                        WebRtcSignalKind.ICE -> {
-                            bob.handleSignal(signal)
-                            forwardedIce.update { it + 1 }
-                        }
-
-                        WebRtcSignalKind.ANSWER, WebRtcSignalKind.REFUSAL -> bob.handleSignal(signal)
-                    }
-                }
-            }
-            relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { signal ->
-                    if (signal.kind != WebRtcSignalKind.ICE) alice.handleSignal(signal)
-                }
-            }
-
-            alice.openSession(peerB)
-            withTimeout(30L.seconds) {
-                val offer = heldOffer.await()
-                forwardedIce.first { it > 0 }
-                delay(500L.milliseconds) // let the rest of Alice's candidates overtake the offer too
-                bob.handleSignal(offer)
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
+    fun iceCandidatesBeforeTheOffer_areKeptForTheSessionItCreates() = peersTest {
+        val alice = peer(peerA)
+        val bob = peer(peerB)
+        val heldOffer = CompletableDeferred<WebRtcSignal>()
+        val forwardedIce = MutableStateFlow(0)
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && heldOffer.complete(signal)) return@relay
+            bob.transport.handleSignal(signal)
+            if (signal.kind == WebRtcSignalKind.ICE) forwardedIce.update { it + 1 }
         }
+        relay(bob) { signal -> if (signal.kind != WebRtcSignalKind.ICE) alice.transport.handleSignal(signal) }
+
+        alice.transport.openSession(bob.id)
+        val offer = withTimeout(30.seconds) {
+            forwardedIce.first { it > 0 }
+            heldOffer.await()
+        }
+        delay(500.milliseconds) // let the rest of Alice's candidates overtake the offer too
+        bob.transport.handleSignal(offer)
+        awaitConnected(alice, bob)
     }
 
     /**
@@ -788,60 +342,27 @@ class WebRtcInMemorySignalingIntegrationTest {
      * fresh session that connects.
      */
     @Test
-    fun firstOfferLost_failsTheSessionAfterTheAnswerTimeout_andTheNextOpenConnects() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-
-        val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT))
-        val aliceEngine = testWebRtcEngine()
-        val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        )
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        )
-
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            val firstOfferLost = CompletableDeferred<Unit>()
-            relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER && firstOfferLost.complete(Unit)) return@collect
-                    bob.handleSignal(signal)
-                }
-            }
-            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
-
-            val opened = TimeSource.Monotonic.markNow()
-            alice.openSession(peerB)
-            val failed = withTimeout(ANSWER_TIMEOUT + 10.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.FAILED }
-            }
-            assertTrue(opened.elapsedNow() >= ANSWER_TIMEOUT, "failed before the answer timeout")
-            assertTrue("unanswered" in failed[peerB]?.reason.orEmpty(), "reason: ${failed[peerB]?.reason}")
-            assertFalse(alice.hasSession(peerB))
-
-            val received = withTimeout(30.seconds) {
-                coroutineScope {
-                    val inbound = async { bob.incomingEnvelopes.first { it.source == peerA } }
-                    yield()
-                    alice.openSession(peerB)
-                    alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(alice, peerB, testEnvelope(peerA, peerB))
-                    inbound.await()
-                }
-            }
-            assertEquals(peerA, received.source)
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
+    fun firstOfferLost_failsTheSessionAfterTheAnswerTimeout_andTheNextOpenConnects() = peersTest {
+        val config = WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT)
+        val alice = peer(peerA, config)
+        val bob = peer(peerB, config)
+        val firstOfferLost = CompletableDeferred<Unit>()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && firstOfferLost.complete(Unit)) return@relay
+            bob.transport.handleSignal(signal)
         }
+        relay(bob) { alice.transport.handleSignal(it) }
+
+        val opened = TimeSource.Monotonic.markNow()
+        alice.transport.openSession(bob.id)
+        val failed = awaitFailed(alice, bob, ANSWER_TIMEOUT + 10.seconds)
+        assertTrue(opened.elapsedNow() >= ANSWER_TIMEOUT, "failed before the answer timeout")
+        assertTrue("unanswered" in failed.reason.orEmpty(), "reason: ${failed.reason}")
+        assertFalse(alice.transport.hasSession(bob.id))
+
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        assertEquals(alice.id, deliver(alice, bob).second.source)
     }
 
     /**
@@ -849,75 +370,31 @@ class WebRtcInMemorySignalingIntegrationTest {
      * connection without its answer. A fresh session then carries envelopes.
      */
     @Test
-    fun iceRestartOfferLost_failsTheSession_andAFreshOneCarriesAnEnvelope() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-
-        val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT))
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val monitor = object : NetworkMonitor {
-            override val state: StateFlow<NetworkState> = network
-        }
-        val aliceEngine = testWebRtcEngine()
-        val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
-        val bobEngine = testWebRtcEngine()
-        val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
-        )
-
+    fun iceRestartOfferLost_failsTheSession_andAFreshOneCarriesAnEnvelope() = peersTest {
+        val config = WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT)
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, config, monitor = network)
+        val bob = peer(peerB, config)
         val dropOffers = MutableStateFlow(false)
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER && dropOffers.value) return@collect
-                    bob.handleSignal(signal)
-                }
-            }
-            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
-
-            alice.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            dropOffers.value = true
-            network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-            val failed = withTimeout(ANSWER_TIMEOUT + 10.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.FAILED }
-            }
-            assertTrue("unanswered" in failed[peerB]?.reason.orEmpty(), "reason: ${failed[peerB]?.reason}")
-            // Alice's end closed the connection, so Bob's session goes too.
-            withTimeout(60.seconds) {
-                bob.sessionStates.first {
-                    val phase = it[peerA]?.phase
-                    phase == WebRtcSessionPhase.CLOSED || phase == WebRtcSessionPhase.FAILED
-                }
-            }
-
-            dropOffers.value = false
-            val received = withTimeout(30.seconds) {
-                coroutineScope {
-                    val inbound = async { bob.incomingEnvelopes.first { it.source == peerA } }
-                    yield()
-                    alice.openSession(peerB)
-                    alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(alice, peerB, testEnvelope(peerA, peerB))
-                    inbound.await()
-                }
-            }
-            assertEquals(peerA, received.source)
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && dropOffers.value) return@relay
+            bob.transport.handleSignal(signal)
         }
+        relay(bob) { alice.transport.handleSignal(it) }
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+
+        dropOffers.value = true
+        network.switch()
+        val failed = awaitFailed(alice, bob, ANSWER_TIMEOUT + 10.seconds)
+        assertTrue("unanswered" in failed.reason.orEmpty(), "reason: ${failed.reason}")
+        // Alice's end closed the connection, so Bob's session goes too.
+        awaitEnded(bob, alice)
+
+        dropOffers.value = false
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        assertEquals(alice.id, deliver(alice, bob).second.source)
     }
 
     /**
@@ -927,102 +404,59 @@ class WebRtcInMemorySignalingIntegrationTest {
      * timeout.
      */
     @Test
-    fun glareWithBothOffersUnanswered_bothSidesRecover() = runBlocking {
-        val peerA = PeerId("a".repeat(64)) // impolite: the smaller id
-        val peerB = PeerId("b".repeat(64))
-
-        val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT))
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val monitor = object : NetworkMonitor {
-            override val state: StateFlow<NetworkState> = network
-        }
-        val aliceEngine = testWebRtcEngine()
-        val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
-        val bobEngine = testWebRtcEngine()
-        val bob =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
-
+    fun glareWithBothOffersUnanswered_bothSidesRecover() = peersTest {
+        val config = WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT)
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, config, monitor = network) // impolite: the smaller id
+        val bob = peer(peerB, config, monitor = network)
         val phase = MutableStateFlow(RelayPhase.PASS)
         val aliceOfferLost = MutableStateFlow(false)
         val freshOffers = MutableStateFlow(0)
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.start(peerA)
-            bob.start(peerB)
-            relayScope.launch {
-                alice.outgoingSignals.map { it.signal }.collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER) when (phase.value) {
-                        RelayPhase.PASS -> Unit
-                        RelayPhase.STUCK -> {
-                            aliceOfferLost.value = true
-                            return@collect
-                        }
-
-                        RelayPhase.GLARE -> {
-                            freshOffers.update { it + 1 }
-                            freshOffers.first { it >= 2 }
-                        }
-                    }
-                    bob.handleSignal(signal)
-                }
-            }
-            relayScope.launch {
-                bob.outgoingSignals.map { it.signal }.collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER) when (phase.value) {
-                        RelayPhase.PASS -> Unit
-                        // Bob's offer arrives only once Alice waits on her own, so she ignores it.
-                        RelayPhase.STUCK -> aliceOfferLost.first { it }
-                        RelayPhase.GLARE -> {
-                            freshOffers.update { it + 1 }
-                            freshOffers.first { it >= 2 }
-                        }
-                    }
-                    alice.handleSignal(signal)
-                }
-            }
-
-            alice.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            phase.value = RelayPhase.STUCK
-            network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-            withTimeout(ANSWER_TIMEOUT + 30.seconds) {
-                alice.sessionStates.first { it[peerB]?.phase?.isTerminal == true }
-                bob.sessionStates.first { it[peerA]?.phase?.isTerminal == true }
-            }
-
-            // Each side's fresh offer reaches the other only once both are out: a glare of new sessions.
-            phase.value = RelayPhase.GLARE
-            withTimeout(30.seconds) {
-                coroutineScope {
-                    val atBob = async { bob.incomingEnvelopes.first { it.source == peerA } }
-                    val atAlice = async { alice.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    launch { alice.openSession(peerB) }
-                    launch { bob.openSession(peerA) }
-                    alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                    bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(alice, peerB, testEnvelope(peerA, peerB))
-                    sendEnvelopeWhenChannelReady(bob, peerA, testEnvelope(peerB, peerA))
-                    atBob.await()
-                    atAlice.await()
-                }
-            }
-
-            delay(ANSWER_TIMEOUT + 2.seconds)
-            assertTrue(alice.hasSession(peerB), "an answered offer must not fail its session")
-            assertTrue(bob.hasSession(peerA), "a rolled-back offer must not fail its session")
-        } finally {
-            relayScope.cancel()
-            runCatching { alice.stop() }
-            runCatching { bob.stop() }
-            aliceEngine.close()
-            bobEngine.close()
+        suspend fun awaitBothFreshOffers() {
+            freshOffers.update { it + 1 }
+            freshOffers.first { it >= 2 }
         }
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER) when (phase.value) {
+                RelayPhase.PASS -> Unit
+                RelayPhase.STUCK -> {
+                    aliceOfferLost.value = true
+                    return@relay
+                }
+
+                RelayPhase.GLARE -> awaitBothFreshOffers()
+            }
+            bob.transport.handleSignal(signal)
+        }
+        relay(bob) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER) when (phase.value) {
+                RelayPhase.PASS -> Unit
+                // Bob's offer arrives only once Alice waits on her own, so she ignores it.
+                RelayPhase.STUCK -> aliceOfferLost.first { it }
+                RelayPhase.GLARE -> awaitBothFreshOffers()
+            }
+            alice.transport.handleSignal(signal)
+        }
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+
+        phase.value = RelayPhase.STUCK
+        network.switch()
+        withTimeout(ANSWER_TIMEOUT + 30.seconds) {
+            alice.transport.sessionStates.first { it[bob.id]?.phase?.isTerminal == true }
+            bob.transport.sessionStates.first { it[alice.id]?.phase?.isTerminal == true }
+        }
+
+        // Each side's fresh offer reaches the other only once both are out: a glare of new sessions.
+        phase.value = RelayPhase.GLARE
+        exchange(alice, bob) {
+            launch { alice.transport.openSession(bob.id) }
+            launch { bob.transport.openSession(alice.id) }
+        }
+
+        delay(ANSWER_TIMEOUT + 2.seconds)
+        assertTrue(alice.transport.hasSession(bob.id), "an answered offer must not fail its session")
+        assertTrue(bob.transport.hasSession(alice.id), "a rolled-back offer must not fail its session")
     }
 
     /**
@@ -1032,62 +466,28 @@ class WebRtcInMemorySignalingIntegrationTest {
      * connects to the new Bob, envelopes going both ways.
      */
     @Test
-    fun peerReplacedMidSession_refusesTheOldSessionsIceRestart_andTheNextOpenConnects() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val alice = TestPeer(config, monitor(network))
-        val oldBob = TestPeer(config)
-        val newBob = TestPeer(config)
-
+    fun peerReplacedMidSession_refusesTheOldSessionsIceRestart_andTheNextOpenConnects() = peersTest {
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, monitor = network)
+        val oldBob = peer(peerB)
+        val newBob = peer(peerB)
         val bob = MutableStateFlow(oldBob)
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            oldBob.transport.start(peerB)
-            newBob.transport.start(peerB)
-            relayScope.launch { alice.signals().collect { bob.value.transport.handleSignal(it) } }
-            // A process that is gone sends nothing more.
-            relayScope.launch { oldBob.signals().collect { if (bob.value === oldBob) alice.transport.handleSignal(it) } }
-            relayScope.launch { newBob.signals().collect { alice.transport.handleSignal(it) } }
+        relay(alice) { bob.value.transport.handleSignal(it) }
+        // A process that is gone sends nothing more.
+        relay(oldBob) { if (bob.value === oldBob) alice.transport.handleSignal(it) }
+        relay(newBob) { alice.transport.handleSignal(it) }
+        alice.transport.openSession(oldBob.id)
+        awaitConnected(alice, oldBob)
 
-            alice.transport.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                oldBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
+        bob.value = newBob
+        val restarted = TimeSource.Monotonic.markNow()
+        network.switch()
+        val failed = awaitFailed(alice, newBob, 10.seconds)
+        assertTrue("refused" in failed.reason.orEmpty(), "reason: ${failed.reason}")
 
-            bob.value = newBob
-            val restarted = TimeSource.Monotonic.markNow()
-            network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-            val failed = withTimeout(10.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.FAILED }
-            }
-            assertTrue("refused" in failed[peerB]?.reason.orEmpty(), "reason: ${failed[peerB]?.reason}")
-
-            // The link keeper re-opens a link that was up past stableLinkAfter at once.
-            withTimeout(30.seconds) {
-                coroutineScope {
-                    val atBob = async { newBob.transport.incomingEnvelopes.first { it.source == peerA } }
-                    val atAlice = async { alice.transport.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    alice.transport.openSession(peerB)
-                    alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                    newBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(alice.transport, peerB, testEnvelope(peerA, peerB))
-                    sendEnvelopeWhenChannelReady(newBob.transport, peerA, testEnvelope(peerB, peerA))
-                    atBob.await()
-                    atAlice.await()
-                }
-            }
-            assertTrue(restarted.elapsedNow() < 20.seconds, "recovered in ${restarted.elapsedNow()}")
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            oldBob.close()
-            newBob.close()
-        }
+        // The link keeper re-opens a link that was up past stableLinkAfter at once.
+        exchange(alice, newBob) { launch { alice.transport.openSession(newBob.id) } }
+        assertTrue(restarted.elapsedNow() < 20.seconds, "recovered in ${restarted.elapsedNow()}")
     }
 
     /**
@@ -1097,81 +497,43 @@ class WebRtcInMemorySignalingIntegrationTest {
      * the refusal names a session Alice no longer has. The new link stays up and carries envelopes both ways.
      */
     @Test
-    fun replacedPeerOffersFirst_replacesTheOldSession_andTheLateIceRestartChangesNothing(): Unit = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val alice = TestPeer(config, monitor(network))
-        val oldBob = TestPeer(config)
-        val newBob = TestPeer(config)
-
+    fun replacedPeerOffersFirst_replacesTheOldSession_andTheLateIceRestartChangesNothing() = peersTest {
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, monitor = network)
+        val oldBob = peer(peerB)
+        val newBob = peer(peerB)
         val bob = MutableStateFlow(oldBob)
         val holdOffers = MutableStateFlow(false)
         val heldOffer = CompletableDeferred<WebRtcSignal>()
         val refusals = MutableStateFlow(0)
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            oldBob.transport.start(peerB)
-            newBob.transport.start(peerB)
-            relayScope.launch {
-                alice.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER && holdOffers.value && heldOffer.complete(signal)) {
-                        return@collect
-                    }
-                    bob.value.transport.handleSignal(signal)
-                }
-            }
-            relayScope.launch { oldBob.signals().collect { if (bob.value === oldBob) alice.transport.handleSignal(it) } }
-            relayScope.launch {
-                newBob.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.REFUSAL) refusals.update { it + 1 }
-                    alice.transport.handleSignal(signal)
-                }
-            }
-
-            alice.transport.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                oldBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            bob.value = newBob
-            holdOffers.value = true
-            network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-            val iceRestart = withTimeout(10.seconds) { heldOffer.await() }
-
-            newBob.transport.openSession(peerA)
-            withTimeout(30.seconds) {
-                newBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            val connection = alice.transport.sessionStates.value[peerB]?.connection
-
-            newBob.transport.handleSignal(iceRestart)
-            withTimeout(10.seconds) { refusals.first { it > 0 } }
-            delay(1.seconds)
-            assertEquals(WebRtcSessionPhase.CONNECTED, alice.transport.sessionStates.value[peerB]?.phase)
-            assertEquals(connection, alice.transport.sessionStates.value[peerB]?.connection)
-
-            withTimeout(30.seconds) {
-                coroutineScope {
-                    val atBob = async { newBob.transport.incomingEnvelopes.first { it.source == peerA } }
-                    val atAlice = async { alice.transport.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    sendEnvelopeWhenChannelReady(alice.transport, peerB, testEnvelope(peerA, peerB))
-                    sendEnvelopeWhenChannelReady(newBob.transport, peerA, testEnvelope(peerB, peerA))
-                    atBob.await()
-                    atAlice.await()
-                }
-            }
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            oldBob.close()
-            newBob.close()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && holdOffers.value && heldOffer.complete(signal)) return@relay
+            bob.value.transport.handleSignal(signal)
         }
+        relay(oldBob) { if (bob.value === oldBob) alice.transport.handleSignal(it) }
+        relay(newBob) { signal ->
+            if (signal.kind == WebRtcSignalKind.REFUSAL) refusals.update { it + 1 }
+            alice.transport.handleSignal(signal)
+        }
+        alice.transport.openSession(oldBob.id)
+        awaitConnected(alice, oldBob)
+
+        bob.value = newBob
+        holdOffers.value = true
+        network.switch()
+        val iceRestart = withTimeout(10.seconds) { heldOffer.await() }
+
+        newBob.transport.openSession(alice.id)
+        awaitConnected(newBob, alice)
+        val connection = alice.transport.sessionStates.value[newBob.id]?.connection
+
+        newBob.transport.handleSignal(iceRestart)
+        withTimeout(10.seconds) { refusals.first { it > 0 } }
+        delay(1.seconds)
+        assertEquals(WebRtcSessionPhase.CONNECTED, alice.transport.sessionStates.value[newBob.id]?.phase)
+        assertEquals(connection, alice.transport.sessionStates.value[newBob.id]?.connection)
+
+        exchange(alice, newBob)
     }
 
     /**
@@ -1181,63 +543,32 @@ class WebRtcInMemorySignalingIntegrationTest {
      * then connects.
      */
     @Test
-    fun offerNamingASessionTheReceiverNoLongerHas_isRefusedWhileItHasAnother() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
-        val alice = TestPeer(config, monitor(network))
-        val oldBob = TestPeer(config)
-        val newBob = TestPeer(config)
-
+    fun offerNamingASessionTheReceiverNoLongerHas_isRefusedWhileItHasAnother() = peersTest {
+        val network = SwitchableNetwork()
+        val alice = peer(peerA, monitor = network)
+        val oldBob = peer(peerB)
+        val newBob = peer(peerB)
         val bob = MutableStateFlow(oldBob)
         val newBobsOffer = CompletableDeferred<WebRtcSignal>()
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            oldBob.transport.start(peerB)
-            newBob.transport.start(peerB)
-            relayScope.launch { alice.signals().collect { bob.value.transport.handleSignal(it) } }
-            relayScope.launch { oldBob.signals().collect { if (bob.value === oldBob) alice.transport.handleSignal(it) } }
-            relayScope.launch {
-                newBob.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER && newBobsOffer.complete(signal)) return@collect
-                    alice.transport.handleSignal(signal)
-                }
-            }
-
-            alice.transport.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                oldBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-
-            bob.value = newBob
-            newBob.transport.openSession(peerA)
-            val held = withTimeout(10.seconds) { newBobsOffer.await() }
-            network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
-            val failed = withTimeout(10.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.FAILED }
-            }
-            assertTrue("refused" in failed[peerB]?.reason.orEmpty(), "reason: ${failed[peerB]?.reason}")
-
-            val received = withTimeout(30.seconds) {
-                coroutineScope {
-                    val inbound = async { alice.transport.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    alice.transport.handleSignal(held)
-                    newBob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(newBob.transport, peerA, testEnvelope(peerB, peerA))
-                    inbound.await()
-                }
-            }
-            assertEquals(peerB, received.source)
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            oldBob.close()
-            newBob.close()
+        relay(alice) { bob.value.transport.handleSignal(it) }
+        relay(oldBob) { if (bob.value === oldBob) alice.transport.handleSignal(it) }
+        relay(newBob) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && newBobsOffer.complete(signal)) return@relay
+            alice.transport.handleSignal(signal)
         }
+        alice.transport.openSession(oldBob.id)
+        awaitConnected(alice, oldBob)
+
+        bob.value = newBob
+        newBob.transport.openSession(alice.id)
+        val held = withTimeout(10.seconds) { newBobsOffer.await() }
+        network.switch()
+        val failed = awaitFailed(alice, newBob, 10.seconds)
+        assertTrue("refused" in failed.reason.orEmpty(), "reason: ${failed.reason}")
+
+        alice.transport.handleSignal(held)
+        awaitConnected(newBob, alice)
+        assertEquals(newBob.id, deliver(newBob, alice).second.source)
     }
 
     /**
@@ -1246,55 +577,28 @@ class WebRtcInMemorySignalingIntegrationTest {
      * offer is stale. The session stays up, the same connection, and carries an envelope after.
      */
     @Test
-    fun lateFirstOffer_fromAnOlderOrThePairedSession_leavesTheLiveSessionUp() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val alice = TestPeer(config)
-        val bob = TestPeer(config)
-
+    fun lateFirstOffer_fromAnOlderOrThePairedSession_leavesTheLiveSessionUp() = peersTest {
+        val alice = peer(peerA)
+        val bob = peer(peerB)
         val firstOffer = CompletableDeferred<WebRtcSignal>()
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            bob.transport.start(peerB)
-            relayScope.launch {
-                alice.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER) firstOffer.complete(signal)
-                    bob.transport.handleSignal(signal)
-                }
-            }
-            relayScope.launch { bob.signals().collect { alice.transport.handleSignal(it) } }
-
-            alice.transport.openSession(peerB)
-            withTimeout(30.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                bob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            val connection = bob.transport.sessionStates.value[peerA]?.connection
-
-            val offer = firstOffer.await()
-            val older = Uuid.generateV7NonMonotonicAt(Clock.System.now() - 1.minutes)
-            bob.transport.handleSignal(offer.copy(sourceSession = WebRtcSessionId(older)))
-            bob.transport.handleSignal(offer)
-            delay(2.seconds)
-            assertEquals(WebRtcSessionPhase.CONNECTED, bob.transport.sessionStates.value[peerA]?.phase)
-            assertEquals(connection, bob.transport.sessionStates.value[peerA]?.connection)
-
-            val received = withTimeout(30.seconds) {
-                coroutineScope {
-                    val inbound = async { bob.transport.incomingEnvelopes.first { it.source == peerA } }
-                    yield()
-                    sendEnvelopeWhenChannelReady(alice.transport, peerB, testEnvelope(peerA, peerB))
-                    inbound.await()
-                }
-            }
-            assertEquals(peerA, received.source)
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            bob.close()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER) firstOffer.complete(signal)
+            bob.transport.handleSignal(signal)
         }
+        relay(bob) { alice.transport.handleSignal(it) }
+        alice.transport.openSession(bob.id)
+        awaitConnected(alice, bob)
+        val connection = bob.transport.sessionStates.value[alice.id]?.connection
+
+        val offer = firstOffer.await()
+        val older = Uuid.generateV7NonMonotonicAt(Clock.System.now() - 1.minutes)
+        bob.transport.handleSignal(offer.copy(sourceSession = WebRtcSessionId(older)))
+        bob.transport.handleSignal(offer)
+        delay(2.seconds)
+        assertEquals(WebRtcSessionPhase.CONNECTED, bob.transport.sessionStates.value[alice.id]?.phase)
+        assertEquals(connection, bob.transport.sessionStates.value[alice.id]?.connection)
+
+        assertEquals(alice.id, deliver(alice, bob).second.source)
     }
 
     /**
@@ -1303,55 +607,30 @@ class WebRtcInMemorySignalingIntegrationTest {
      * link forms in about a round trip, well before the answer timeout that would end it otherwise.
      */
     @Test
-    fun glareWithTheImpoliteOfferLost_connectsOnTheOfferSentAgain() = runBlocking {
-        val peerA = PeerId("a".repeat(64)) // impolite: the smaller id
-        val peerB = PeerId("b".repeat(64))
+    fun glareWithTheImpoliteOfferLost_connectsOnTheOfferSentAgain() = peersTest {
         val answerTimeout = 20.seconds
-        val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = answerTimeout))
-        val alice = TestPeer(config)
-        val bob = TestPeer(config)
-
+        val config = WebRtcBackendConfig(answerTimeout = answerTimeout)
+        val alice = peer(peerA, config) // impolite: the smaller id
+        val bob = peer(peerB, config)
         val aliceOfferLost = CompletableDeferred<Unit>()
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            bob.transport.start(peerB)
-            relayScope.launch {
-                alice.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER && aliceOfferLost.complete(Unit)) return@collect
-                    bob.transport.handleSignal(signal)
-                }
-            }
-            relayScope.launch {
-                bob.signals().collect { signal ->
-                    // Bob's offer reaches Alice only once she waits on her lost one, so she ignores it.
-                    if (signal.kind == WebRtcSignalKind.OFFER) aliceOfferLost.await()
-                    alice.transport.handleSignal(signal)
-                }
-            }
-
-            val opened = TimeSource.Monotonic.markNow()
-            withTimeout(answerTimeout / 2) {
-                coroutineScope {
-                    val atBob = async { bob.transport.incomingEnvelopes.first { it.source == peerA } }
-                    val atAlice = async { alice.transport.incomingEnvelopes.first { it.source == peerB } }
-                    yield()
-                    launch { alice.transport.openSession(peerB) }
-                    launch { bob.transport.openSession(peerA) }
-                    alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-                    bob.transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-                    sendEnvelopeWhenChannelReady(alice.transport, peerB, testEnvelope(peerA, peerB))
-                    sendEnvelopeWhenChannelReady(bob.transport, peerA, testEnvelope(peerB, peerA))
-                    atBob.await()
-                    atAlice.await()
-                }
-            }
-            assertTrue(opened.elapsedNow() < answerTimeout, "connected after ${opened.elapsedNow()}")
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            bob.close()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER && aliceOfferLost.complete(Unit)) return@relay
+            bob.transport.handleSignal(signal)
         }
+        relay(bob) { signal ->
+            // Bob's offer reaches Alice only once she waits on her lost one, so she ignores it.
+            if (signal.kind == WebRtcSignalKind.OFFER) aliceOfferLost.await()
+            alice.transport.handleSignal(signal)
+        }
+
+        val opened = TimeSource.Monotonic.markNow()
+        withTimeout(answerTimeout / 2) {
+            exchange(alice, bob) {
+                launch { alice.transport.openSession(bob.id) }
+                launch { bob.transport.openSession(alice.id) }
+            }
+        }
+        assertTrue(opened.elapsedNow() < answerTimeout, "connected after ${opened.elapsedNow()}")
     }
 
     /**
@@ -1360,59 +639,47 @@ class WebRtcInMemorySignalingIntegrationTest {
      * and a refusal always is.
      */
     @Test
-    fun signalsOfAnEndedSession_areNoLongerCurrent_butARefusalAlwaysIs() = runBlocking {
-        val peerA = PeerId("a".repeat(64))
-        val peerB = PeerId("b".repeat(64))
-        val config = MutableStateFlow(WebRtcBackendConfig())
-        val alice = TestPeer(config)
-        val bob = TestPeer(config)
+    fun signalsOfAnEndedSession_areNoLongerCurrent_butARefusalAlwaysIs() = peersTest {
+        val alice = peer(peerA)
+        val bob = peer(peerB)
         val aliceOffers = Channel<WebRtcSignal>(Channel.UNLIMITED)
-        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            alice.transport.start(peerA)
-            bob.transport.start(peerB)
-            relayScope.launch {
-                alice.signals().collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER) aliceOffers.send(signal)
-                    bob.transport.handleSignal(signal)
-                }
-            }
-            relayScope.launch { bob.signals().collect { alice.transport.handleSignal(it) } }
-
-            alice.transport.openSession(peerB)
-            val first = withTimeout(10.seconds) { aliceOffers.receive() }
-            withTimeout(30.seconds) {
-                alice.transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            assertTrue(alice.transport.isCurrent(first))
-
-            alice.transport.closeSession(peerB)
-            assertFalse(alice.transport.isCurrent(first))
-            val refusal = WebRtcSignal(
-                WebRtcSignalKind.REFUSAL, peerA, peerB, WebRtcSessionId.next(), first.sourceSession, ByteArray(0),
-            )
-            assertTrue(alice.transport.isCurrent(refusal))
-
-            alice.transport.openSession(peerB)
-            val next = withTimeout(10.seconds) { aliceOffers.receive() }
-            assertNotEquals(first.sourceSession, next.sourceSession)
-            assertTrue(alice.transport.isCurrent(next))
-            assertFalse(alice.transport.isCurrent(first))
-        } finally {
-            relayScope.cancel()
-            alice.close()
-            bob.close()
+        relay(alice) { signal ->
+            if (signal.kind == WebRtcSignalKind.OFFER) aliceOffers.send(signal)
+            bob.transport.handleSignal(signal)
         }
+        relay(bob) { alice.transport.handleSignal(it) }
+
+        alice.transport.openSession(bob.id)
+        val first = withTimeout(10.seconds) { aliceOffers.receive() }
+        awaitConnected(alice, bob)
+        assertTrue(alice.transport.isCurrent(first))
+
+        alice.transport.closeSession(bob.id)
+        assertFalse(alice.transport.isCurrent(first))
+        val refusal = WebRtcSignal(
+            WebRtcSignalKind.REFUSAL, alice.id, bob.id, WebRtcSessionId.next(), first.sourceSession, ByteArray(0),
+        )
+        assertTrue(alice.transport.isCurrent(refusal))
+
+        alice.transport.openSession(bob.id)
+        val next = withTimeout(10.seconds) { aliceOffers.receive() }
+        assertNotEquals(first.sourceSession, next.sourceSession)
+        assertTrue(alice.transport.isCurrent(next))
+        assertFalse(alice.transport.isCurrent(first))
     }
 
-    /** One peer's stack for the session-id tests: its transport over a backend on an engine of its own. */
-    private class TestPeer(config: StateFlow<WebRtcBackendConfig>, monitor: NetworkMonitor? = null) {
+    /** One peer's stack: its transport over a backend on an engine of its own. */
+    private class TestPeer(val id: PeerId, config: WebRtcBackendConfig, monitor: NetworkMonitor?, iceServers: IceServerSource) {
         val engine = testWebRtcEngine()
         val transport = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, engine, networkMonitor = monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
+            DefaultWebRtcBackend(
+                MutableStateFlow(config),
+                engine,
+                networkMonitor = monitor,
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = iceServers,
+            ),
         )
-
-        fun signals() = transport.outgoingSignals.map { it.signal }
 
         suspend fun close() {
             runCatching { transport.stop() }
@@ -1420,57 +687,111 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
     }
 
-    private fun monitor(network: StateFlow<NetworkState>) = object : NetworkMonitor {
-        override val state: StateFlow<NetworkState> = network
+    private class SwitchableNetwork : NetworkMonitor {
+        override val state = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
+
+        fun switch() {
+            state.value = NetworkState(online = true, generation = state.value.generation + 1, change = NetworkChange.SWITCHED)
+        }
+    }
+
+    /** The peers of one test and the coroutines that carry signals between them, closed when it ends. */
+    private class Peers {
+        val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val peers = mutableListOf<TestPeer>()
+
+        /** A started peer. */
+        suspend fun peer(
+            id: PeerId,
+            config: WebRtcBackendConfig = WebRtcBackendConfig(),
+            monitor: NetworkMonitor? = null,
+            iceServers: IceServerSource = NoOfferedIceServers,
+        ): TestPeer = TestPeer(id, config, monitor, iceServers).also {
+            peers += it
+            it.transport.start(id)
+        }
+
+        /** Hands every signal [from] sends to [deliver], one at a time. */
+        fun relay(from: TestPeer, deliver: suspend (WebRtcSignal) -> Unit) {
+            background.launch { from.transport.outgoingSignals.map { it.signal }.collect { deliver(it) } }
+        }
+
+        /** Alice and Bob, each one's signals going straight to the other. */
+        suspend fun pair(): Pair<TestPeer, TestPeer> {
+            val alice = peer(peerA)
+            val bob = peer(peerB)
+            relay(alice) { bob.transport.handleSignal(it) }
+            relay(bob) { alice.transport.handleSignal(it) }
+            return alice to bob
+        }
+
+        suspend fun awaitConnected(a: TestPeer, b: TestPeer) {
+            withTimeout(30.seconds) {
+                a.transport.sessionStates.first { it[b.id]?.phase == WebRtcSessionPhase.CONNECTED }
+                b.transport.sessionStates.first { it[a.id]?.phase == WebRtcSessionPhase.CONNECTED }
+            }
+        }
+
+        /** [at] sees its session with [of] end; the native stacks may report it CLOSED or FAILED. */
+        suspend fun awaitEnded(at: TestPeer, of: TestPeer) {
+            withTimeout(60.seconds) { at.transport.sessionStates.first { it[of.id]?.phase?.isTerminal == true } }
+        }
+
+        suspend fun awaitFailed(at: TestPeer, of: TestPeer, within: Duration): WebRtcSessionState = withTimeout(within) {
+            at.transport.sessionStates.first { it[of.id]?.phase == WebRtcSessionPhase.FAILED }.getValue(of.id)
+        }
+
+        /** Sends an envelope over the connected session and returns it with what arrived. */
+        suspend fun deliver(
+            from: TestPeer,
+            to: TestPeer,
+            content: ByteArray = byteArrayOf(1),
+        ): Pair<BinaryEnvelope, WebRtcIncomingEnvelope> = withTimeout(30.seconds) {
+            coroutineScope {
+                val sent = testEnvelope(content, from.id, to.id)
+                val arrived = async(start = CoroutineStart.UNDISPATCHED) {
+                    to.transport.incomingEnvelopes.first { it.envelope.packetId == sent.packetId }
+                }
+                from.transport.sendEnvelope(to.id, sent)
+                sent to arrived.await()
+            }
+        }
+
+        /** Runs [open], waits until both ends are connected, and sends an envelope each way. */
+        suspend fun exchange(a: TestPeer, b: TestPeer, open: CoroutineScope.() -> Unit = {}) {
+            coroutineScope {
+                open()
+                awaitConnected(a, b)
+                deliver(a, b)
+                deliver(b, a)
+            }
+        }
+
+        suspend fun close() {
+            background.cancel()
+            peers.forEach { it.close() }
+        }
+    }
+
+    private fun peersTest(block: suspend Peers.() -> Unit) = runBlocking<Unit> {
+        val peers = Peers()
+        try {
+            peers.block()
+        } finally {
+            peers.close()
+        }
     }
 
     private fun iceUfrag(sdp: String): String? =
         sdp.lineSequence().firstOrNull { it.startsWith("a=ice-ufrag:") }?.substringAfter(':')?.trim()
 
-    private fun testEnvelope(source: PeerId, target: PeerId): BinaryEnvelope {
-        val t0 = epochSeconds(1_800_000_000L)
-        return BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = t0,
-            expiresAt = t0 + 1.hours,
-            source = source,
-            target = target,
-            routingHeader = MessageHeader(origin = source, finalTarget = target).encode(),
-            content = byteArrayOf(0x01),
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
-    }
-
-    /**
-     * CONNECTED now means the envelope channel is open for send (the transport only
-     * reports it on channel OPEN), so the first send normally succeeds immediately.
-     * The retry loop is retained as a safety net against residual native races.
-     */
-    private suspend fun sendEnvelopeWhenChannelReady(
-        transport: DefaultWebRtcTransport,
-        target: PeerId,
-        envelope: BinaryEnvelope,
-    ) {
-        withTimeout(90_000L.milliseconds) {
-            var last: Exception? = null
-            repeat(300) {
-                try {
-                    transport.sendEnvelope(target, envelope)
-                    return@withTimeout
-                } catch (e: IllegalStateException) {
-                    last = e
-                    delay(100L.milliseconds)
-                }
-            }
-            throw AssertionError("Timed out waiting for data channel to open", last)
-        }
-    }
-
     private enum class RelayPhase { PASS, STUCK, GLARE }
 
     private companion object {
         val ANSWER_TIMEOUT = 3.seconds
+
+        /** The smaller id, so the impolite side of a glare. */
+        val peerA = PeerId("a".repeat(64))
+        val peerB = PeerId("b".repeat(64))
     }
 }

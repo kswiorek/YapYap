@@ -10,6 +10,10 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
     }
+    // Virtual time: runCurrent, advanceTimeBy, UnconfinedTestDispatcher.
+    sourceSets.test {
+        languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi")
+    }
 }
 
 java {

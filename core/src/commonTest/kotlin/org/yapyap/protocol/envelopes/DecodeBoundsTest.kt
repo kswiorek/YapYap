@@ -42,8 +42,13 @@ class DecodeBoundsTest {
         return out
     }
 
-    private fun assertEveryBadCountFails(bytes: ByteArray, countOffset: Int, decode: (ByteArray) -> Any) {
-        for (bad in listOf(Int.MAX_VALUE, 0x10000000, -1, Int.MIN_VALUE, MAX_WIRE_ID_LIST + 1)) {
+    private fun assertEveryBadCountFails(
+        bytes: ByteArray,
+        countOffset: Int,
+        max: Int = MAX_WIRE_ID_LIST,
+        decode: (ByteArray) -> Any,
+    ) {
+        for (bad in listOf(Int.MAX_VALUE, 0x10000000, -1, Int.MIN_VALUE, max + 1)) {
             assertFailsWith<IllegalArgumentException>("count $bad") { decode(bytes.withIntAt(countOffset, bad)) }
         }
     }
@@ -105,13 +110,8 @@ class DecodeBoundsTest {
     @Test
     fun pingDecode_roomCountOutOfBounds_fails() {
         val bytes = SystemPayload.Ping(Uuid.random(), false, 0.5, listOf(RoomId(Uuid.random()) to listOf(id()))).encode()
-        val countOffset = 1 + 16 + 1 + 1
 
-        for (bad in listOf(Int.MAX_VALUE, -1, MAX_PING_ROOMS + 1)) {
-            assertFailsWith<IllegalArgumentException>("rooms $bad") {
-                SystemPayload.Ping.decode(bytes.withIntAt(countOffset, bad))
-            }
-        }
+        assertEveryBadCountFails(bytes, countOffset = 1 + 16 + 1 + 1, max = MAX_PING_ROOMS) { SystemPayload.Ping.decode(it) }
     }
 
     @Test
@@ -132,12 +132,9 @@ class DecodeBoundsTest {
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         ).encode()
-        val countOffset = 1 + 16 + 1 + 8 + 1
 
-        for (bad in listOf(Int.MAX_VALUE, -1, MAX_CALL_WATCHING + 1)) {
-            assertFailsWith<IllegalArgumentException>("watching $bad") {
-                SystemPayload.CallPresence.decode(bytes.withIntAt(countOffset, bad))
-            }
+        assertEveryBadCountFails(bytes, countOffset = 1 + 16 + 1 + 8 + 1, max = MAX_CALL_WATCHING) {
+            SystemPayload.CallPresence.decode(it)
         }
     }
 
@@ -145,10 +142,8 @@ class DecodeBoundsTest {
     fun ownDeviceStateDecode_declinedCountOutOfBounds_fails() {
         val bytes = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()).encode()
 
-        for (bad in listOf(Int.MAX_VALUE, -1, MAX_DECLINED_CALLS + 1)) {
-            assertFailsWith<IllegalArgumentException>("declined $bad") {
-                SystemPayload.OwnDeviceState.decode(bytes.withIntAt(1 + 1, bad))
-            }
+        assertEveryBadCountFails(bytes, countOffset = 1 + 1, max = MAX_DECLINED_CALLS) {
+            SystemPayload.OwnDeviceState.decode(it)
         }
     }
 
@@ -156,10 +151,8 @@ class DecodeBoundsTest {
     fun roomCreatedDecode_memberCountOutOfBounds_fails() {
         val bytes = RoomEventPayload.RoomCreated(listOf(AccountId("a")), "room", RoomType.TEXT_CHANNEL, null).encode()
 
-        for (bad in listOf(Int.MAX_VALUE, -1, MAX_ROOM_CREATED_MEMBERS + 1)) {
-            assertFailsWith<IllegalArgumentException>("members $bad") {
-                RoomEventPayload.RoomCreated.decode(bytes.withIntAt(1, bad))
-            }
+        assertEveryBadCountFails(bytes, countOffset = 1, max = MAX_ROOM_CREATED_MEMBERS) {
+            RoomEventPayload.RoomCreated.decode(it)
         }
     }
 

@@ -66,7 +66,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal",
         "org.yapyap.orchestrator.runtime.message.MessagingService",
         "org.yapyap.orchestrator.runtime.message.MessageDisplayItem",
-        "org.yapyap.orchestrator.runtime.message.IncomingMessageEvent",
+        "org.yapyap.orchestrator.runtime.message.MessageEvent",
         "org.yapyap.orchestrator.runtime.message.RoomPreview",
         "org.yapyap.orchestrator.runtime.message.RoomMessageWindow",
         "org.yapyap.orchestrator.runtime.message.SendMessageResult",

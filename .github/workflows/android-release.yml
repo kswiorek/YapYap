@@ -5,6 +5,13 @@ on:
   push:
     tags:
       - "v*"
+  # The nightly build (nightly-build.yml) takes the packages from here and publishes them itself.
+  workflow_call:
+    inputs:
+      version:
+        description: The version to build, in place of a tag's.
+        type: string
+        required: true
 
 jobs:
   build:
@@ -27,6 +34,8 @@ jobs:
 
       - name: Resolve the app version
         shell: bash
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
         run: tools/release/app-version.sh
 
       # The release key lives in the repository's secrets, never in the repository: the keystore file in base64.

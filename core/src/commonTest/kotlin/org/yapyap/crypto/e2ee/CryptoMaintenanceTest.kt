@@ -8,137 +8,126 @@ import org.yapyap.crypto.e2ee.session.RatchetSessionState
 import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.e2ee.session.X3dhMode
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.OpkStatus
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
-import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CryptoMaintenanceTest {
 
-    private val crypto = DefaultCryptoProvider()
+    private val peers = CryptoPeers()
     private val bannedPeer = PeerId("maintenance-banned-peer")
     private val activePeer = PeerId("maintenance-active-peer")
 
+    @AfterTest
+    fun closePeers() = peers.close()
+
+    /** A device that has rows for the banned and the active peer, the first one banned. */
+    private suspend fun device(): CryptoDevice {
+        val device = peers.device(peers.identity("local"))
+        device.addPeerRow(bannedPeer)
+        device.addPeerRow(activePeer)
+        device.ban(bannedPeer)
+        return device
+    }
+
     @Test
     fun run_bannedPeer_deletesAllItsSessions() = runTest {
-        val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
-        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.RESPONDER, canonical = false))
-        store.save(sessionRecord(bannedPeer, generation = 2, role = SessionRole.RESPONDER, canonical = true))
-        assertEquals(3, store.loadSessions(bannedPeer).size)
+        val device = device()
+        device.store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        device.store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.RESPONDER, canonical = false))
+        device.store.save(sessionRecord(bannedPeer, generation = 2, role = SessionRole.RESPONDER, canonical = true))
+        assertEquals(3, device.store.loadSessions(bannedPeer).size)
 
-        cryptoHousekeepingFor(
-            sessionStore = store,
-            clock = FakeClock(epochSeconds(0)),
-            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
-        ).run()
+        device.maintain()
 
-        assertTrue(store.loadSessions(bannedPeer).isEmpty())
+        assertTrue(device.store.loadSessions(bannedPeer).isEmpty())
     }
 
     @Test
     fun run_activePeer_keepsItsSessions() = runTest {
-        val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
-        store.save(sessionRecord(activePeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        val device = device()
+        device.store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        device.store.save(sessionRecord(activePeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
 
-        cryptoHousekeepingFor(
-            sessionStore = store,
-            clock = FakeClock(epochSeconds(0)),
-            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
-        ).run()
+        device.maintain()
 
-        assertTrue(store.loadSessions(bannedPeer).isEmpty())
-        val kept = store.loadSessions(activePeer).single()
+        assertTrue(device.store.loadSessions(bannedPeer).isEmpty())
+        val kept = device.store.loadSessions(activePeer).single()
         assertEquals(SessionStatus.ACTIVE, kept.meta.status)
         assertTrue(kept.canonical)
     }
 
     @Test
     fun run_consumedOneTimePreKey_isFinished() = runTest {
-        val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
-        val store = MapBackedCryptoSessionStore(oneTimePreKeys)
-        val consumed = oneTimePreKeys.offerFor(activePeer)
-        val reserved = oneTimePreKeys.offerFor(bannedPeer)
-        store.save(sessionRecord(activePeer, generation = 1, role = SessionRole.RESPONDER, canonical = true), consumed.id)
-        assertEquals(OpkStatus.CONSUMED, oneTimePreKeys.statusOf(consumed.id))
+        val device = device()
+        val secondPeer = PeerId("maintenance-second-active-peer")
+        device.addPeerRow(secondPeer)
+        val consumed = device.oneTimePreKeys.offerFor(activePeer)
+        val reserved = device.oneTimePreKeys.offerFor(secondPeer)
+        device.store.save(
+            sessionRecord(activePeer, generation = 1, role = SessionRole.RESPONDER, canonical = true),
+            consumed.id,
+        )
+        assertEquals(OpkStatus.CONSUMED, device.statusOf(consumed.id))
 
-        cryptoHousekeepingFor(sessionStore = store, oneTimePreKeys = oneTimePreKeys).run()
+        device.maintain()
 
-        assertNull(oneTimePreKeys.statusOf(consumed.id))
-        assertTrue(consumed.id !in oneTimePreKeys.privateKeyIds)
-        assertEquals(OpkStatus.RESERVED, oneTimePreKeys.statusOf(reserved.id))
-        assertTrue(reserved.id in oneTimePreKeys.privateKeyIds)
+        assertNull(device.statusOf(consumed.id))
+        assertFalse(device.holdsPrivateKey(consumed.id))
+        assertEquals(OpkStatus.RESERVED, device.statusOf(reserved.id))
+        assertTrue(device.holdsPrivateKey(reserved.id))
     }
 
     @Test
     fun run_bannedPeerWithoutSessions_forgetsReservationAndStoredOffer() = runTest {
-        val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
-        val peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore()
-        val bannedReservation = oneTimePreKeys.offerFor(bannedPeer)
-        val activeReservation = oneTimePreKeys.offerFor(activePeer)
-        peerOneTimePreKeys.store(bannedPeer, oneTimePreKeys.offerFor(PeerId("other-peer")))
-        peerOneTimePreKeys.store(activePeer, activeReservation)
+        val device = device()
+        val otherPeer = PeerId("other-peer")
+        device.addPeerRow(otherPeer)
+        val bannedReservation = device.oneTimePreKeys.offerFor(bannedPeer)
+        val activeReservation = device.oneTimePreKeys.offerFor(activePeer)
+        device.peerOneTimePreKeys.store(bannedPeer, device.oneTimePreKeys.offerFor(otherPeer))
+        device.peerOneTimePreKeys.store(activePeer, activeReservation)
 
-        cryptoHousekeepingFor(
-            sessionStore = MapBackedCryptoSessionStore(),
-            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
-            oneTimePreKeys = oneTimePreKeys,
-            peerOneTimePreKeys = peerOneTimePreKeys,
-        ).run()
+        device.maintain()
 
-        assertNull(oneTimePreKeys.statusOf(bannedReservation.id))
-        assertTrue(bannedReservation.id !in oneTimePreKeys.privateKeyIds)
-        assertNull(oneTimePreKeys.reservedIdFor(bannedPeer))
-        assertNull(peerOneTimePreKeys.peek(bannedPeer))
-        assertEquals(activeReservation.id, oneTimePreKeys.reservedIdFor(activePeer))
-        assertEquals(activeReservation, peerOneTimePreKeys.peek(activePeer))
+        assertNull(device.statusOf(bannedReservation.id))
+        assertFalse(device.holdsPrivateKey(bannedReservation.id))
+        assertNull(device.reservedFor(bannedPeer))
+        assertNull(device.offerFrom(bannedPeer))
+        assertEquals(activeReservation.id, device.reservedFor(activePeer))
+        assertEquals(activeReservation, device.offerFrom(activePeer))
     }
 
     @Test
     fun run_peerWhoseLockIsHeld_waitsForItBeforeSweepingTheirSessions() = runTest {
-        val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
-        val peerLocks = CryptoPeerLocks()
-        val maintenance = cryptoHousekeepingFor(
-            sessionStore = store,
-            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
-            peerLocks = peerLocks,
-        )
+        val device = device()
+        device.store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
 
-        val sweep = peerLocks.withPeerLock(bannedPeer) {
-            val running = launch { maintenance.run() }
+        val sweep = device.peerLocks.withPeerLock(bannedPeer) {
+            val running = launch { device.maintain() }
             testScheduler.runCurrent()
-            assertEquals(1, store.loadSessions(bannedPeer).size)
+            assertEquals(1, device.store.loadSessions(bannedPeer).size)
             running
         }
         sweep.join()
 
-        assertTrue(store.loadSessions(bannedPeer).isEmpty())
+        assertTrue(device.store.loadSessions(bannedPeer).isEmpty())
     }
 
     @Test
     fun run_peerWhoseLockIsHeld_doesNotBlockOtherPeers() = runTest {
-        val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
-        val peerLocks = CryptoPeerLocks()
-        val maintenance = cryptoHousekeepingFor(
-            sessionStore = store,
-            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
-            peerLocks = peerLocks,
-        )
+        val device = device()
+        device.store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
 
-        peerLocks.withPeerLock(activePeer) { maintenance.run() }
+        device.peerLocks.withPeerLock(activePeer) { device.maintain() }
 
-        assertTrue(store.loadSessions(bannedPeer).isEmpty())
+        assertTrue(device.store.loadSessions(bannedPeer).isEmpty())
     }
 
     private fun sessionRecord(

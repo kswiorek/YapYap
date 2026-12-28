@@ -1,12 +1,11 @@
 package org.yapyap.routing.outbound
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
-import org.yapyap.crypto.e2ee.testTransportLimits
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protection.envelope.WebRtcSignalProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
@@ -17,24 +16,14 @@ import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
-import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.testTorPeers
+import org.yapyap.routing.router.passthroughProtections
+import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 
 class WebRtcSignalerTest {
 
@@ -67,39 +56,28 @@ class WebRtcSignalerTest {
         val tor = RecordingTorTransport()
         val webRtc = RecordingWebRtcTransport()
         val clock = FakeClock(now)
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = localPeer,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-            ),
-            peersByAccount = mapOf(AccountId("signaler-account") to listOf(remotePeer, gonePeer)),
-            torByPeer = mutableMapOf(
+        val identity = FakeIdentities(
+            localPeer,
+            devices = mapOf(AccountId("signaler-account") to listOf(remotePeer, gonePeer)),
+            torEndpoints = mapOf(
                 remotePeer to TorEndpoint("peer.onion", 80),
                 gonePeer to TorEndpoint("gone.onion", 80),
             ),
         )
-        val routerConfig = RouterConfig()
-        val passthrough = PassthroughFakeEnvelopeProtectionService()
+        val passthrough = passthroughProtections()
         val signals = RecordingSignalProtection(passthrough.signal)
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = localPeer,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = EnvelopeProtections(
+        val ctx = testRoutingContext(
+            identity,
+            tor,
+            webRtc,
+            clock,
+            protections = EnvelopeProtections(
                 hop = passthrough.hop,
                 signal = signals,
                 message = passthrough.message,
                 bootstrap = passthrough.bootstrap,
                 file = passthrough.file,
             ),
-            clock = clock,
-            routerConfig = MutableStateFlow(routerConfig),
         )
         return Setup(tor, webRtc, WebRtcSignaler(ctx, EnvelopeDispatcher(ctx)), signals)
     }
@@ -114,7 +92,7 @@ class WebRtcSignalerTest {
     )
 
     @Test
-    fun signal_overSessionWithOpenSession_sendsOverWebRtcOnly() = runBlocking {
+    fun signal_overSessionWithOpenSession_sendsOverWebRtcOnly() = runTest {
         val s = setup()
         s.webRtc.simulateEnvelopeChannelOpen(remotePeer)
 
@@ -129,7 +107,7 @@ class WebRtcSignalerTest {
     }
 
     @Test
-    fun signal_routingHeaderNamesTheKindAndBothSessions() = runBlocking {
+    fun signal_routingHeaderNamesTheKindAndBothSessions() = runTest {
         val s = setup()
         val signal = testSignal()
 
@@ -140,7 +118,7 @@ class WebRtcSignalerTest {
     }
 
     @Test
-    fun signal_notOverSession_sendsOverTor() = runBlocking {
+    fun signal_notOverSession_sendsOverTor() = runTest {
         val s = setup()
         s.webRtc.simulateEnvelopeChannelOpen(remotePeer)
 
@@ -154,7 +132,7 @@ class WebRtcSignalerTest {
     }
 
     @Test
-    fun signal_overSessionWithoutOpenSession_sendsOverTor() = runBlocking {
+    fun signal_overSessionWithoutOpenSession_sendsOverTor() = runTest {
         val s = setup()
 
         s.signaler.signal(testSignal(), overSession = true)
@@ -167,7 +145,7 @@ class WebRtcSignalerTest {
     }
 
     @Test
-    fun signal_webRtcSendFails_fallsBackToTor() = runBlocking {
+    fun signal_webRtcSendFails_fallsBackToTor() = runTest {
         val s = setup()
         s.webRtc.simulateEnvelopeChannelOpen(remotePeer)
         s.webRtc.sendEnvelopeFailure = IllegalStateException("simulated direct send failure")
@@ -185,109 +163,85 @@ class WebRtcSignalerTest {
     }
 
     @Test
-    fun runIn_collectsOutgoingSignals_andRoutesEachByItsFlag() = runBlocking {
+    fun runIn_collectsOutgoingSignals_andRoutesEachByItsFlag() = runTest {
         val s = setup()
         s.webRtc.simulateEnvelopeChannelOpen(remotePeer)
-        val job = s.signaler.runIn(this)
-        try {
-            yield() // let the signaler subscribe before anything is emitted
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(payload = 11), overSession = true))
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(payload = 22), overSession = false))
+        s.signaler.runIn(backgroundScope)
+        runCurrent() // the signaler subscribes before anything is emitted
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(payload = 11), overSession = true))
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(payload = 22), overSession = false))
 
-            var waited = 0
-            while ((s.webRtc.sendEnvelopeCalls.size < 1 || s.tor.sends.size < 1) && waited < 1_000) {
-                yield()
-                waited++
-            }
+        runCurrent()
 
-            assertEquals(1, s.webRtc.sendEnvelopeCalls.size)
-            assertEquals(1, s.tor.sends.size)
-            val (_, webRtcEnvelope) = s.webRtc.sendEnvelopeCalls.single()
-            assertEquals(PacketType.SIGNAL, webRtcEnvelope.packetType)
-            assertEquals(remotePeer, webRtcEnvelope.target)
-            val (_, torEnvelope) = s.tor.sends.single()
-            assertEquals(PacketType.SIGNAL, torEnvelope.packetType)
-            assertEquals(remotePeer, torEnvelope.target)
-        } finally {
-            job.cancelAndJoin()
-        }
+        assertEquals(1, s.webRtc.sendEnvelopeCalls.size)
+        assertEquals(1, s.tor.sends.size)
+        val (_, webRtcEnvelope) = s.webRtc.sendEnvelopeCalls.single()
+        assertEquals(PacketType.SIGNAL, webRtcEnvelope.packetType)
+        assertEquals(remotePeer, webRtcEnvelope.target)
+        val (_, torEnvelope) = s.tor.sends.single()
+        assertEquals(PacketType.SIGNAL, torEnvelope.packetType)
+        assertEquals(remotePeer, torEnvelope.target)
     }
 
     @Test
-    fun runIn_oneTargetsSendHangs_theOtherTargetsSignalGoes() = runBlocking {
+    fun runIn_oneTargetsSendHangs_theOtherTargetsSignalGoes() = runTest {
         val s = setup()
         s.tor.beforeSend = { endpoint, _ -> if (endpoint.onionAddress == "gone.onion") awaitCancellation() }
-        val job = s.signaler.runIn(this)
-        try {
-            yield() // let the signaler subscribe before anything is emitted
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false))
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(), overSession = false))
+        s.signaler.runIn(backgroundScope)
+        runCurrent() // the signaler subscribes before anything is emitted
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false))
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(), overSession = false))
 
-            withTimeout(5.seconds) { while (s.tor.sends.none { it.first.onionAddress == "peer.onion" }) yield() }
-        } finally {
-            job.cancelAndJoin()
-        }
+        runCurrent()
+
+        assertEquals(listOf("peer.onion"), s.tor.sends.map { it.first.onionAddress })
     }
 
     @Test
-    fun runIn_peerCannotBeReached_nothingIsSealedForIt() = runBlocking {
+    fun runIn_peerCannotBeReached_nothingIsSealedForIt() = runTest {
         val s = setup()
         s.tor.beforeConnect = { endpoint -> if (endpoint.onionAddress == "gone.onion") error("unreachable") }
-        val job = s.signaler.runIn(this)
-        try {
-            yield() // let the signaler subscribe before anything is emitted
-            repeat(3) { s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false)) }
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(), overSession = false))
+        s.signaler.runIn(backgroundScope)
+        runCurrent() // the signaler subscribes before anything is emitted
+        repeat(3) { s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false)) }
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(), overSession = false))
 
-            withTimeout(5.seconds) { while (s.tor.connectCalls.size < 4 || s.tor.sends.isEmpty()) yield() }
+        runCurrent()
 
-            assertEquals(listOf(remotePeer), s.signals.sealedFor)
-        } finally {
-            job.cancelAndJoin()
-        }
+        assertEquals(4, s.tor.connectCalls.size)
+        assertEquals(1, s.tor.sends.size)
+        assertEquals(listOf(remotePeer), s.signals.sealedFor)
     }
 
     @Test
-    fun runIn_signalWhoseSessionEndedWhileThePeerWasDialed_isNotSealed() = runBlocking {
+    fun runIn_signalWhoseSessionEndedWhileThePeerWasDialed_isNotSealed() = runTest {
         val s = setup()
         val signal = testSignal()
         s.tor.beforeConnect = { s.webRtc.endedSessions += signal.sourceSession }
-        val job = s.signaler.runIn(this)
-        try {
-            yield() // let the signaler subscribe before anything is emitted
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(signal, overSession = false))
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false))
+        s.signaler.runIn(backgroundScope)
+        runCurrent() // the signaler subscribes before anything is emitted
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(signal, overSession = false))
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(testSignal(target = gonePeer), overSession = false))
 
-            withTimeout(5.seconds) { while (s.tor.sends.isEmpty()) yield() }
+        runCurrent()
 
-            assertEquals(listOf(gonePeer), s.signals.sealedFor)
-        } finally {
-            job.cancelAndJoin()
-        }
+        assertEquals(listOf(gonePeer), s.signals.sealedFor)
     }
 
     @Test
-    fun runIn_signalWhoseSessionEndedWhileItWaited_isNotSent_andTheNextIs() = runBlocking {
+    fun runIn_signalWhoseSessionEndedWhileItWaited_isNotSent_andTheNextIs() = runTest {
         val s = setup()
         val ended = testSignal(payload = 11)
         val live = testSignal(payload = 22)
         s.webRtc.endedSessions += ended.sourceSession
-        val job = s.signaler.runIn(this)
-        try {
-            yield() // let the signaler subscribe before anything is emitted
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(ended, overSession = false))
-            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(live, overSession = false))
+        s.signaler.runIn(backgroundScope)
+        runCurrent() // the signaler subscribes before anything is emitted
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(ended, overSession = false))
+        s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(live, overSession = false))
 
-            var waited = 0
-            while (s.tor.sends.isEmpty() && waited < 1_000) {
-                yield()
-                waited++
-            }
+        runCurrent()
 
-            val (_, envelope) = s.tor.sends.single()
-            assertEquals(SignalHeader.of(live), SignalHeader.decode(envelope.routingHeader))
-        } finally {
-            job.cancelAndJoin()
-        }
+        val (_, envelope) = s.tor.sends.single()
+        assertEquals(SignalHeader.of(live), SignalHeader.decode(envelope.routingHeader))
     }
 }

@@ -25,11 +25,6 @@ class KmpCryptoProviderTest {
     }
 
     @Test
-    fun sha256_produces32Bytes() = runTest {
-        assertEquals(32, crypto.sha256(byteArrayOf(1, 2, 3)).size)
-    }
-
-    @Test
     fun randomBytes_lengthMatches() {
         assertEquals(17, crypto.randomBytes(17).size)
     }

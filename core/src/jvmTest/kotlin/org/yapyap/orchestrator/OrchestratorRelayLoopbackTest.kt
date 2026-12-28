@@ -1,11 +1,11 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.testfixtures.TempDirs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.orchestrator.runtime.onboarding.SponsorOutcome
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.wiring.LoopbackTransport
@@ -15,7 +15,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * A headless relay over loopback Tor (docs/modules/headless/plan.md H4): a client founds the network, the relay sets up as
@@ -28,7 +27,8 @@ class OrchestratorRelayLoopbackTest {
 
     @Test
     fun relayNode_sponsoredByItsOwner_completesOnboardingWithoutADirectPath(): Unit = runBlocking {
-        val root = Path(SystemTemporaryDirectory, "yapyap-relay-loopback-${Uuid.random().toString().take(8)}")
+        val dirs = TempDirs()
+        val root = dirs.create("yapyap-relay-loopback")
         val clientDir = Path(root, "client")
         val relayDir = Path(root, "relay")
         for (dir in listOf(clientDir, relayDir)) SystemFileSystem.createDirectories(dir)
@@ -59,14 +59,7 @@ class OrchestratorRelayLoopbackTest {
         } finally {
             runCatching { relay.stop() }
             runCatching { client.stop() }
-            runCatching { deleteRecursively(root) }
+            runCatching { dirs.deleteAll() }
         }
-    }
-
-    private fun deleteRecursively(path: Path) {
-        if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
-            SystemFileSystem.list(path).forEach { deleteRecursively(it) }
-        }
-        SystemFileSystem.delete(path, mustExist = false)
     }
 }

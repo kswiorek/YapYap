@@ -1,25 +1,17 @@
 package org.yapyap.orchestrator.runtime.account
 
-
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.ServiceWorld
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.fold.global.GlobalEventProjector
-import org.yapyap.orchestrator.fold.global.IdentityStateChange
-import org.yapyap.orchestrator.fold.global.NetworkPolicySource
-import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.runtime.Outcome
@@ -29,85 +21,22 @@ import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
-import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SignedPreKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.testfixtures.FakeIdentityResolver
-import org.yapyap.testfixtures.FakeMetadataRepository
-import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.GlobalPublish
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.fileIdOfName
 import org.yapyap.testfixtures.testFileAccess
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Instant
-
-private class RecordingProjector : GlobalEventProjector {
-    override suspend fun deviceAddedAt(deviceId: PeerId): Instant? = null
-    override val stateChanges: Flow<IdentityStateChange> = emptyFlow()
-    val removedDevices = mutableListOf<PeerId>()
-    val removedAccounts = mutableListOf<AccountId>()
-    val removedSuccessors = mutableListOf<AccountId?>()
-    var frontierUnavailable = false
-    var survivors: List<PeerId> = emptyList()
-
-    override fun start(scope: CoroutineScope) = Unit
-    override suspend fun stop() = Unit
-    override suspend fun publishGenesisAccount(
-        account: AccountIdentity,
-        device: DeviceIdentity,
-        deviceType: DeviceType,
-        torEndpoint: TorEndpoint,
-        accountKeySignature: ByteArray,
-    ) = Unit
-
-    override suspend fun publishSponsoredNewAccount(invite: Invite, grantAdmin: Boolean) = Unit
-    override suspend fun publishOwnAccountDevice(invite: Invite) = Unit
-    override suspend fun publishRelayedDevice(request: RecoveryRequest) = Unit
-    override suspend fun publishGrantAdmin(targetAccountId: AccountId) = Unit
-    override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = Unit
-    override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) {
-        if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
-        removedAccounts += targetAccountId
-        removedSuccessors += successorAccountId
-    }
-
-    val published = mutableListOf<Pair<List<MetadataEntry>, List<MediaEntry>>>()
-
-    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
-        if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
-        published += entries to media
-    }
-    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
-    override val networkPolicySource: StateFlow<NetworkPolicySource> =
-        MutableStateFlow(NetworkPolicySource.Default)
-    override suspend fun publishSetNetworkPolicySource(url: String) = Unit
-    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
-    override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
-    override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
-        if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
-        removedDevices += targetDeviceId
-    }
-
-    override suspend fun seedProvisionalMember(accountId: AccountId) = Unit
-
-    override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = survivors
-}
 
 private class FakeProvisioning : IdentityProvisioning {
     var recoveryKeyValid = false
@@ -127,416 +56,255 @@ private class FakeProvisioning : IdentityProvisioning {
     override suspend fun provisionPendingSignedPreKey(): LocalSignedPreKey = error("not used")
 }
 
-
 class DefaultAccountServiceTest {
 
-    private val localAccount = AccountId("local-account")
     private val otherAccount = AccountId("other-account")
     private val successorAccount = AccountId("successor-account")
-    private val localDevice = PeerId("local-device")
     private val siblingDevice = PeerId("sibling-device")
     private val successorDevice = PeerId("successor-device")
     private val strangerDevice = PeerId("stranger-device")
     private val unknownDevice = PeerId("unknown-device")
 
-    private inner class Fixture(owner: Boolean = false) {
-        val projector = RecordingProjector()
-        val resolver = FakeIdentityResolver(
-            localAccountId = localAccount,
-            localDeviceId = localDevice,
-            accountByDevice = mapOf(
-                localDevice to localAccount,
-                siblingDevice to localAccount,
-                strangerDevice to otherAccount,
-            ),
-            localOwner = owner,
-        )
-        val repo = InMemoryIdentityStore()
-        val provisioning = FakeProvisioning()
-        val onboardingState = MutableStateFlow(OnboardingState.IDLE)
+    private val world = ServiceWorld()
+    private val localAccount = world.localAccount
+    private val localDevice = world.localDevice
+    private val provisioning = FakeProvisioning()
+    private val onboardingState = MutableStateFlow(OnboardingState.IDLE)
+    private val attachments = RecordingOutgoingAttachments()
+    private val orchestratorConfig = MutableStateFlow(OrchestratorConfig())
 
-        // Device→account bindings and the owner flag are stubbed on [resolver]; rows come from [repo].
-        private val reader = object : IdentityReader by repo {
-            override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
-                resolver.getAccountIdForDevice(deviceId)
+    /** Sizes of the pickable sources; a path absent here is unreadable. */
+    private val sourceSizes = mutableMapOf<String, Long>()
+    private val fileAccess = object : FileAccess by testFileAccess() {
+        override suspend fun size(source: FileSource): Long? =
+            sourceSizes[(source as FileSource.LocalPath).path.name]
+    }
+    private val service = DefaultAccountService(
+        world.globalEvents, world.identities, world.stores.identity, provisioning, onboardingState,
+        world.stores.metadata, ProfileImageImporter(attachments, fileAccess, MutableStateFlow(1000L)),
+        orchestratorConfig,
+    )
 
-            override suspend fun isLocalAccountOwner(): Boolean = resolver.isLocalAccountOwner()
-        }
-        val metadata = FakeMetadataRepository()
-        val attachments = RecordingOutgoingAttachments()
-        val smallFileMaxBytes = MutableStateFlow(1000L)
-        val orchestratorConfig = MutableStateFlow(OrchestratorConfig())
+    @AfterTest
+    fun closeWorld() = world.close()
 
-        /** Sizes of the pickable sources; a path absent here is unreadable. */
-        val sourceSizes = mutableMapOf<String, Long>()
-        private val fileAccess = object : FileAccess by testFileAccess() {
-            override suspend fun size(source: FileSource): Long? =
-                sourceSizes[(source as FileSource.LocalPath).path.name]
-        }
-        val service = DefaultAccountService(
-            projector, resolver, reader, provisioning, onboardingState,
-            metadata, ProfileImageImporter(attachments, fileAccess, smallFileMaxBytes), orchestratorConfig,
-        )
+    private suspend fun seedLocal(provisional: Boolean = false, owner: Boolean = false) =
+        world.local(if (owner) AccountRole.OWNER else AccountRole.MEMBER, provisional)
 
-        fun image(name: String, mimeType: String? = "image/png", size: Long? = 10L): ProfileImageChange.Replace {
-            if (size != null) sourceSizes[name] = size
-            return ProfileImageChange.Replace(
-                PickedFile(
-                    name,
-                    mimeType,
-                    FileSource.LocalPath(Path("/pics/$name")),
-                    keepCopy = true,
-                    mediaSize = MediaSize(8, 6)
-                ),
-            )
-        }
+    private suspend fun seedSibling(provisional: Boolean = false, deviceType: DeviceType = DeviceType.DESKTOP) =
+        world.device(localAccount, siblingDevice, deviceType, provisional)
 
-        suspend fun seedCommittedMedia(vararg entries: Pair<String, MediaRef>) {
-            val subject = MetadataSubject.Account(localAccount)
-            metadata.replace(
-                subject,
-                RoomId.GLOBAL,
-                emptyList(),
-                entries.map { (key, ref) -> StoredMediaRef(subject, RoomId.GLOBAL, key, ref) })
-        }
+    private suspend fun seedAccount(account: AccountId, device: PeerId?) {
+        world.account(account)
+        if (device != null) world.device(account, device)
+    }
 
-        suspend fun seedLocal(provisional: Boolean) {
-            repo.insertLocalDevice(localAccount, dummyDevice(localDevice), provisional)
-        }
+    private fun published() = world.globalEvents.published
 
-        suspend fun seedSibling(provisional: Boolean, deviceType: DeviceType = DeviceType.DESKTOP) {
-            repo.insertPeerDevice(
-                localAccount,
-                deviceType,
-                dummyDevice(siblingDevice),
-                TorEndpoint(onionAddress = "sibling.onion", port = 80),
-                provisional,
-            )
-        }
+    private fun removedDevices() = world.globalEvents.publishedOf<GlobalPublish.RemoveDevice>().map { it.target }
 
-        suspend fun seedAccount(
-            account: AccountId,
-            device: PeerId,
-            provisional: Boolean = false,
-            withDevice: Boolean = true,
-        ) {
-            repo.insertPeerAccount(
-                identity = AccountIdentity(
-                    accountId = account,
-                    displayName = account.id,
-                    signingKey = SigningPublicKey(byteArrayOf(1)),
-                ),
-                role = AccountRole.MEMBER,
-                status = IdentityStatus.ACTIVE,
-                displayName = account.id,
-                provisional = provisional,
-            )
-            if (withDevice) {
-                repo.insertPeerDevice(
-                    account,
-                    DeviceType.DESKTOP,
-                    dummyDevice(device),
-                    TorEndpoint(onionAddress = "${device.id}.onion", port = 80),
-                    provisional,
-                )
+    private fun assertRefused(refusal: GlobalEventRefusal, outcome: Outcome<GlobalEventRefusal>, case: String? = null) {
+        assertEquals(Outcome.Refused(refusal), outcome, case)
+        assertEquals(emptyList(), published(), case ?: "a refusal publishes nothing")
+    }
+
+    /** The three removals, each of which the local account may do with a confirmed [siblingDevice] besides it. */
+    private val removals: List<Pair<String, suspend () -> Outcome<GlobalEventRefusal>>> = listOf(
+        "removeOwnDevice" to { service.removeOwnDevice(siblingDevice) },
+        "removeThisDevice" to { service.removeThisDevice() },
+        "removeOwnAccount" to { service.removeOwnAccount() },
+    )
+
+    // --- rules that hold for every removal -----------------------------------------------------------------
+
+    @Test
+    fun removals_duringOnboarding_refuseOnboardingActive() = runTest {
+        seedLocal()
+        seedSibling()
+
+        for (state in listOf(OnboardingState.AWAITING_INTRO, OnboardingState.SYNCING)) {
+            onboardingState.value = state
+            for ((case, run) in removals) {
+                assertRefused(GlobalEventRefusal.OnboardingActive, run(), "$case while $state")
             }
         }
-
-        private fun dummyDevice(id: PeerId) = DeviceIdentity(
-            deviceId = id,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        )
     }
 
     @Test
+    fun removals_provisionalLocalDevice_refuseNotReady() = runTest {
+        seedLocal(provisional = true)
+
+        for ((case, run) in removals.drop(1)) assertRefused(GlobalEventRefusal.NotReady, run(), case)
+    }
+
+    @Test
+    fun removals_frontierUnavailable_refuseNotReady() = runTest {
+        seedLocal()
+        seedSibling()
+        world.globalEvents.onPublish = { throw DagException.FrontierUnavailable(RoomId.GLOBAL) }
+
+        for ((case, run) in removals) assertRefused(GlobalEventRefusal.NotReady, run(), case)
+    }
+
+    // --- removeOwnDevice -----------------------------------------------------------------------------------
+
+    @Test
     fun removeOwnDevice_sibling_publishes() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false)
+        seedLocal()
+        seedSibling()
 
-        val outcome = fixture.service.removeOwnDevice(siblingDevice)
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(siblingDevice), fixture.projector.removedDevices)
+        assertEquals(Outcome.Published, service.removeOwnDevice(siblingDevice))
+        assertEquals(listOf(siblingDevice), removedDevices())
     }
 
     @Test
     fun removeOwnDevice_unknownDevice_refusesTargetNotFound() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
+        seedLocal()
 
-        val outcome = fixture.service.removeOwnDevice(unknownDevice)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
+        assertRefused(GlobalEventRefusal.TargetNotFound, service.removeOwnDevice(unknownDevice))
     }
 
     @Test
     fun removeOwnDevice_strangerDevice_refusesNotOwnDevice() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
+        seedLocal()
+        seedAccount(otherAccount, strangerDevice)
 
-        val outcome = fixture.service.removeOwnDevice(strangerDevice)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.NotOwnDevice), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
+        assertRefused(GlobalEventRefusal.NotOwnDevice, service.removeOwnDevice(strangerDevice))
     }
 
     @Test
     fun removeOwnDevice_localDevice_delegatesToRemoveThisDevice() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false)
+        seedLocal()
+        seedSibling()
 
-        val outcome = fixture.service.removeOwnDevice(localDevice)
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(localDevice), fixture.projector.removedDevices)
+        assertEquals(Outcome.Published, service.removeOwnDevice(localDevice))
+        assertEquals(listOf(localDevice), removedDevices())
     }
 
     @Test
     fun removeOwnDevice_provisionalTarget_refusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = true)
+        seedLocal()
+        seedSibling(provisional = true)
 
-        val outcome = fixture.service.removeOwnDevice(siblingDevice)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeOwnDevice_frontierUnavailable_refusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false)
-        fixture.projector.frontierUnavailable = true
-
-        val outcome = fixture.service.removeOwnDevice(siblingDevice)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeOwnDevice_whileSyncing_refusesOnboardingActive() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false)
-        fixture.onboardingState.value = OnboardingState.SYNCING
-
-        val outcome = fixture.service.removeOwnDevice(siblingDevice)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeThisDevice_publishes() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false)
-
-        val outcome = fixture.service.removeThisDevice()
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(localDevice), fixture.projector.removedDevices)
-    }
-
-    @Test
-    fun removeThisDevice_provisionalLocal_refusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = true)
-
-        val outcome = fixture.service.removeThisDevice()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeThisDevice_whileAwaitingIntro_refusesOnboardingActive() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.onboardingState.value = OnboardingState.AWAITING_INTRO
-
-        val outcome = fixture.service.removeThisDevice()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeOwnAccount_publishes() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-
-        val outcome = fixture.service.removeOwnAccount()
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(localAccount), fixture.projector.removedAccounts)
-    }
-
-    @Test
-    fun removeOwnAccount_provisionalLocal_refusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = true)
-
-        val outcome = fixture.service.removeOwnAccount()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
-    }
-
-    @Test
-    fun removeOwnAccount_whileSyncing_refusesOnboardingActive() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.onboardingState.value = OnboardingState.SYNCING
-
-        val outcome = fixture.service.removeOwnAccount()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
-    }
-
-    @Test
-    fun removeThisDevice_lastDeviceWithoutKey_refusesRecoveryKeyRequired() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-
-        val outcome = fixture.service.removeThisDevice()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
-    }
-
-    @Test
-    fun removeThisDevice_lastDeviceWithValidKey_publishes() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.provisioning.recoveryKeyValid = true
-
-        val outcome = fixture.service.removeThisDevice(recoveryKey = "YYR1.valid.key")
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(localDevice), fixture.projector.removedDevices)
-    }
-
-    @Test
-    fun removeThisDevice_lastDeviceWithInvalidKey_refusesRecoveryKeyRequired() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-
-        val outcome = fixture.service.removeThisDevice(recoveryKey = "not-a-key")
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
+        assertRefused(GlobalEventRefusal.NotReady, service.removeOwnDevice(siblingDevice))
     }
 
     @Test
     fun removeOwnDevice_lastConfirmedDeviceWithoutKey_refusesRecoveryKeyRequired() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = true)
-        fixture.seedSibling(provisional = false)
+        seedLocal(provisional = true)
+        seedSibling()
 
-        val outcome = fixture.service.removeOwnDevice(siblingDevice)
+        assertRefused(GlobalEventRefusal.RecoveryKeyRequired, service.removeOwnDevice(siblingDevice))
+    }
 
-        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
+    // --- removeThisDevice and removeOwnAccount -------------------------------------------------------------
+
+    @Test
+    fun removeThisDevice_publishes() = runTest {
+        seedLocal()
+        seedSibling()
+
+        assertEquals(Outcome.Published, service.removeThisDevice())
+        assertEquals(listOf(localDevice), removedDevices())
+    }
+
+    @Test
+    fun removeOwnAccount_publishes() = runTest {
+        seedLocal()
+
+        assertEquals(Outcome.Published, service.removeOwnAccount())
+        assertEquals(listOf<GlobalPublish>(GlobalPublish.RemoveAccount(localAccount, null)), published())
+    }
+
+    @Test
+    fun removeThisDevice_lastDeviceWithoutKey_refusesRecoveryKeyRequired() = runTest {
+        seedLocal()
+
+        assertRefused(GlobalEventRefusal.RecoveryKeyRequired, service.removeThisDevice())
+    }
+
+    @Test
+    fun removeThisDevice_lastDeviceWithValidKey_publishes() = runTest {
+        seedLocal()
+        provisioning.recoveryKeyValid = true
+
+        assertEquals(Outcome.Published, service.removeThisDevice(recoveryKey = "YYR1.valid.key"))
+        assertEquals(listOf(localDevice), removedDevices())
+    }
+
+    @Test
+    fun removeThisDevice_lastDeviceWithInvalidKey_refusesRecoveryKeyRequired() = runTest {
+        seedLocal()
+
+        assertRefused(GlobalEventRefusal.RecoveryKeyRequired, service.removeThisDevice(recoveryKey = "not-a-key"))
     }
 
     @Test
     fun removeThisDevice_onlySiblingIsARelay_refusesRecoveryKeyRequired() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedSibling(provisional = false, deviceType = DeviceType.HEADLESS)
+        seedLocal()
+        seedSibling(deviceType = DeviceType.HEADLESS)
 
-        val outcome = fixture.service.removeThisDevice()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
-        assertTrue(fixture.projector.removedDevices.isEmpty())
+        assertRefused(GlobalEventRefusal.RecoveryKeyRequired, service.removeThisDevice())
     }
 
     @Test
-    fun removeOwnAccount_ownerWithoutSuccessor_refusesInvalidSuccessor() = runTest {
-        val fixture = Fixture(owner = true)
-        fixture.seedLocal(provisional = false)
+    fun removeOwnAccount_ownerWithoutAFoldValidSuccessor_refusesInvalidSuccessor() = runTest {
+        seedLocal(owner = true)
+        seedAccount(successorAccount, device = null)
 
-        val outcome = fixture.service.removeOwnAccount()
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
-    }
-
-    @Test
-    fun removeOwnAccount_ownerWithSelfSuccessor_refusesInvalidSuccessor() = runTest {
-        val fixture = Fixture(owner = true)
-        fixture.seedLocal(provisional = false)
-
-        val outcome = fixture.service.removeOwnAccount(localAccount)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
-    }
-
-    @Test
-    fun removeOwnAccount_ownerWithUnknownSuccessor_refusesInvalidSuccessor() = runTest {
-        val fixture = Fixture(owner = true)
-        fixture.seedLocal(provisional = false)
-
-        val outcome = fixture.service.removeOwnAccount(AccountId("ghost-account"))
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
-    }
-
-    @Test
-    fun removeOwnAccount_ownerWithDeviceLessSuccessor_refusesInvalidSuccessor() = runTest {
-        val fixture = Fixture(owner = true)
-        fixture.seedLocal(provisional = false)
-        fixture.seedAccount(successorAccount, successorDevice, withDevice = false)
-
-        val outcome = fixture.service.removeOwnAccount(successorAccount)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
+        val successors = mapOf(
+            "none" to null,
+            "itself" to localAccount,
+            "unknown" to AccountId("ghost-account"),
+            "without a device" to successorAccount,
+        )
+        for ((case, successor) in successors) {
+            assertRefused(GlobalEventRefusal.InvalidSuccessor, service.removeOwnAccount(successor), case)
+        }
     }
 
     @Test
     fun removeOwnAccount_ownerWithValidSuccessor_publishesHandover() = runTest {
-        val fixture = Fixture(owner = true)
-        fixture.seedLocal(provisional = false)
-        fixture.seedAccount(successorAccount, successorDevice)
+        seedLocal(owner = true)
+        seedAccount(successorAccount, successorDevice)
 
-        val outcome = fixture.service.removeOwnAccount(successorAccount)
-
-        assertEquals(Outcome.Published, outcome)
-        assertEquals(listOf(localAccount), fixture.projector.removedAccounts)
-        assertEquals(listOf<AccountId?>(successorAccount), fixture.projector.removedSuccessors)
+        assertEquals(Outcome.Published, service.removeOwnAccount(successorAccount))
+        assertEquals(listOf<GlobalPublish>(GlobalPublish.RemoveAccount(localAccount, successorAccount)), published())
     }
 
     @Test
     fun removeOwnAccount_nonOwnerWithSuccessor_refusesInvalidSuccessor() = runTest {
-        val fixture = Fixture()
-        fixture.seedLocal(provisional = false)
-        fixture.seedAccount(successorAccount, successorDevice)
+        seedLocal()
+        seedAccount(successorAccount, successorDevice)
 
-        val outcome = fixture.service.removeOwnAccount(successorAccount)
-
-        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
-        assertTrue(fixture.projector.removedAccounts.isEmpty())
+        assertRefused(GlobalEventRefusal.InvalidSuccessor, service.removeOwnAccount(successorAccount))
     }
 
-    @Test
-    fun devicesAddedBy_delegatesToProjector() = runTest {
-        val fixture = Fixture()
-        fixture.projector.survivors = listOf(siblingDevice)
+    // --- updateProfile -------------------------------------------------------------------------------------
 
-        assertEquals(listOf(siblingDevice), fixture.service.devicesAddedBy(localDevice))
+    private fun image(name: String, mimeType: String? = "image/png", size: Long? = 10L): ProfileImageChange.Replace {
+        if (size != null) sourceSizes[name] = size
+        return ProfileImageChange.Replace(
+            PickedFile(
+                name,
+                mimeType,
+                FileSource.LocalPath(Path("/pics/$name")),
+                keepCopy = true,
+                mediaSize = MediaSize(8, 6)
+            ),
+        )
     }
+
+    private suspend fun seedCommittedMedia(vararg entries: Pair<String, MediaRef>) {
+        val subject = MetadataSubject.Account(localAccount)
+        world.metadata(
+            subject,
+            RoomId.GLOBAL,
+            media = entries.map { (key, ref) -> StoredMediaRef(subject, RoomId.GLOBAL, key, ref) },
+        )
+    }
+
+    private fun profilePublishes() = world.globalEvents.publishedOf<GlobalPublish.AccountMetadata>()
 
     private fun update(
         displayName: String = "Zoe",
@@ -553,173 +321,158 @@ class DefaultAccountServiceTest {
 
     @Test
     fun updateProfile_duringOnboarding_refusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.onboardingState.value = OnboardingState.AWAITING_INTRO
+        onboardingState.value = OnboardingState.AWAITING_INTRO
 
-        assertEquals(refusedWith(ProfileUpdateRefusal.NotReady), fixture.service.updateProfile(update()))
-        assertTrue(fixture.projector.published.isEmpty())
+        assertEquals(refusedWith(ProfileUpdateRefusal.NotReady), service.updateProfile(update()))
+        assertEquals(emptyList(), published())
     }
 
     @Test
     fun updateProfile_blankName_refusesInvalidName() = runTest {
-        val fixture = Fixture()
-
+        
         assertEquals(
             refusedWith(ProfileUpdateRefusal.InvalidName),
-            fixture.service.updateProfile(update(displayName = " "))
+            service.updateProfile(update(displayName = " "))
         )
-        assertTrue(fixture.projector.published.isEmpty())
+        assertEquals(emptyList(), published())
     }
 
     @Test
     fun updateProfile_overlongName_refusesInvalidName() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(displayName = "x".repeat(65)))
+        
+        val result = service.updateProfile(update(displayName = "x".repeat(65)))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.InvalidName), result)
     }
 
     @Test
     fun updateProfile_badFieldKey_refusesInvalidFieldKey() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(fields = mapOf("Bad Key" to "v")))
+        
+        val result = service.updateProfile(update(fields = mapOf("Bad Key" to "v")))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.InvalidFieldKey), result)
     }
 
     @Test
     fun updateProfile_fieldKeyName_refusesInvalidFieldKey() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(fields = mapOf("name" to "Other")))
+        
+        val result = service.updateProfile(update(fields = mapOf("name" to "Other")))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.InvalidFieldKey), result)
     }
 
     @Test
     fun updateProfile_fieldsOverBudget_refusesFieldsOverBudget() = runTest {
-        val fixture = Fixture()
-        fixture.orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
+        orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
 
-        val result = fixture.service.updateProfile(update(fields = mapOf("bio" to "x".repeat(40))))
+        val result = service.updateProfile(update(fields = mapOf("bio" to "x".repeat(40))))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.FieldsOverBudget), result)
-        assertTrue(fixture.projector.published.isEmpty())
+        assertEquals(emptyList(), published())
     }
 
     @Test
     fun updateProfile_fieldsExactlyAtBudgetWithLongName_publishes() = runTest {
-        val fixture = Fixture()
-        fixture.orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
+        orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
 
         val result =
-            fixture.service.updateProfile(update(displayName = "é".repeat(64), fields = mapOf("bio" to "x".repeat(17))))
+            service.updateProfile(update(displayName = "é".repeat(64), fields = mapOf("bio" to "x".repeat(17))))
 
         assertEquals(Outcome.Published, result)
     }
 
     @Test
     fun updateProfile_svgMime_refusesImageUnreadable() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(avatar = fixture.image("a.svg", mimeType = "image/svg+xml")))
+        
+        val result = service.updateProfile(update(avatar = image("a.svg", mimeType = "image/svg+xml")))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
-        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+        assertTrue(attachments.prepareCalls.isEmpty())
     }
 
     @Test
     fun updateProfile_nonImageMime_refusesImageUnreadable() = runTest {
-        val fixture = Fixture()
-
+        
         val result =
-            fixture.service.updateProfile(update(avatar = fixture.image("a.pdf", mimeType = "application/pdf")))
+            service.updateProfile(update(avatar = image("a.pdf", mimeType = "application/pdf")))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
-        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+        assertTrue(attachments.prepareCalls.isEmpty())
     }
 
     @Test
     fun updateProfile_unreadableSource_refusesImageUnreadable() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(avatar = fixture.image("gone.png", size = null)))
+        
+        val result = service.updateProfile(update(avatar = image("gone.png", size = null)))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
     }
 
     @Test
     fun updateProfile_imageOverSmallFileLimit_refusesImageTooLarge() = runTest {
-        val fixture = Fixture()
-
-        val result = fixture.service.updateProfile(update(avatar = fixture.image("big.png", size = 1001L)))
+        
+        val result = service.updateProfile(update(avatar = image("big.png", size = 1001L)))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.TooLarge)), result)
-        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+        assertTrue(attachments.prepareCalls.isEmpty())
     }
 
     @Test
     fun updateProfile_importRefusals_mapToProfileRefusals() = runTest {
-        val fixture = Fixture()
-        val avatar = fixture.image("a.png")
+        val avatar = image("a.png")
 
-        fixture.attachments.refusal = SendRefusal.NoSpace
+        attachments.refusal = SendRefusal.NoSpace
         assertEquals(
             refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.NoSpace)),
-            fixture.service.updateProfile(update(avatar = avatar))
+            service.updateProfile(update(avatar = avatar))
         )
-        fixture.attachments.refusal = SendRefusal.FileUnreadable
+        attachments.refusal = SendRefusal.FileUnreadable
         assertEquals(
             refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)),
-            fixture.service.updateProfile(update(avatar = avatar))
+            service.updateProfile(update(avatar = avatar))
         )
-        fixture.attachments.refusal = SendRefusal.SendFailed
+        attachments.refusal = SendRefusal.SendFailed
         assertEquals(
             refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)),
-            fixture.service.updateProfile(update(avatar = avatar))
+            service.updateProfile(update(avatar = avatar))
         )
-        assertTrue(fixture.projector.published.isEmpty())
+        assertEquals(emptyList(), published())
     }
 
     @Test
     fun updateProfile_keep_keepsCommittedMediaAndPublishesNameFirst() = runTest {
-        val fixture = Fixture()
-        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
+        seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
 
-        val result = fixture.service.updateProfile(update(fields = mapOf("bio" to "hi")))
+        val result = service.updateProfile(update(fields = mapOf("bio" to "hi")))
 
         assertEquals(Outcome.Published, result)
-        val (entries, media) = fixture.projector.published.single()
+        val (entries, media) = profilePublishes().single()
         assertEquals(listOf(MetadataEntry("name", "Zoe"), MetadataEntry("bio", "hi")), entries)
         assertEquals(
             setOf(MediaEntry("avatar", oldAvatar), MediaEntry("bg", oldBackground), MediaEntry("banner", coldRef)),
             media.toSet(),
         )
-        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+        assertTrue(attachments.prepareCalls.isEmpty())
     }
 
     @Test
     fun updateProfile_remove_dropsOnlyThatImage() = runTest {
-        val fixture = Fixture()
-        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
+        seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
 
-        fixture.service.updateProfile(update(avatar = ProfileImageChange.Remove))
+        service.updateProfile(update(avatar = ProfileImageChange.Remove))
 
-        val media = fixture.projector.published.single().second
+        val media = profilePublishes().single().media
         assertEquals(setOf(MediaEntry("bg", oldBackground), MediaEntry("banner", coldRef)), media.toSet())
     }
 
     @Test
     fun updateProfile_replace_publishesPreparedRefAndConfirms() = runTest {
-        val fixture = Fixture()
-        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground)
+        seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground)
 
-        val result = fixture.service.updateProfile(update(avatar = fixture.image("new.png")))
+        val result = service.updateProfile(update(avatar = image("new.png")))
 
         assertEquals(Outcome.Published, result)
-        val media = fixture.projector.published.single().second
+        val media = profilePublishes().single().media
         assertEquals(
             setOf(
                 MediaEntry("avatar", MediaRef(fileIdOfName("new.png"), "image/png", 100L, MediaSize(8, 6))),
@@ -727,28 +480,26 @@ class DefaultAccountServiceTest {
             ),
             media.toSet(),
         )
-        assertEquals(listOf(fileIdOfName("new.png")), fixture.attachments.confirmed.map { it.fileId })
-        assertTrue(fixture.attachments.released.isEmpty())
+        assertEquals(listOf(fileIdOfName("new.png")), attachments.confirmed.map { it.fileId })
+        assertTrue(attachments.released.isEmpty())
     }
 
     @Test
     fun updateProfile_frontierUnavailable_releasesAndRefusesNotReady() = runTest {
-        val fixture = Fixture()
-        fixture.projector.frontierUnavailable = true
+        world.globalEvents.onPublish = { throw DagException.FrontierUnavailable(RoomId.GLOBAL) }
 
-        val result = fixture.service.updateProfile(update(avatar = fixture.image("new.png")))
+        val result = service.updateProfile(update(avatar = image("new.png")))
 
         assertEquals(refusedWith(ProfileUpdateRefusal.NotReady), result)
-        assertEquals(listOf(fileIdOfName("new.png")), fixture.attachments.released.map { it.fileId })
-        assertTrue(fixture.attachments.confirmed.isEmpty())
+        assertEquals(listOf(fileIdOfName("new.png")), attachments.released.map { it.fileId })
+        assertTrue(attachments.confirmed.isEmpty())
     }
 
     @Test
     fun updateProfile_noImagesAndNothingCommitted_publishesEmptyMedia() = runTest {
-        val fixture = Fixture()
+        
+        service.updateProfile(update())
 
-        fixture.service.updateProfile(update())
-
-        assertEquals(emptyList(), fixture.projector.published.single().second)
+        assertEquals(emptyList(), profilePublishes().single().media)
     }
 }

@@ -83,6 +83,9 @@ newest release tag, or the tag's own on an unchanged tagged commit.
    which file is for what (`tools/release/downloads.md`; change it with the packages). For a summary above them, tag
    with a message (`git tag -a`). A rerun writes the text again, over any edit made on GitHub.
 
+`nightly-build.yml` publishes the state of `master` every night as the pre-release `nightly`, in place of the one before.
+It is offered to nobody either.
+
 The Android release key never enters the repository. The workflow reads it from four repository secrets:
 `ANDROID_KEYSTORE_BASE64` (the keystore file, `base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. A local signed build reads the same values as the Gradle properties

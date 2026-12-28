@@ -1,7 +1,6 @@
 package org.yapyap.testfixtures
 
 import kotlinx.io.files.Path
-import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.orchestrator.file.FileCoverageReader
 import org.yapyap.orchestrator.file.FileDescriptor
 import org.yapyap.orchestrator.file.FileDescriptorReader
@@ -12,16 +11,11 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.FileManifest
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileIngestResult
 import org.yapyap.routing.file.port.FileOfferVerdict
-import org.yapyap.routing.file.port.FilePlaintextSource
-import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.router.FakeFilePorts
 import kotlin.time.Instant
 
@@ -114,18 +108,4 @@ internal class FakeReceives : FileReceiveReader {
 /** Held coverage: nothing held unless a test sets [coverage] (tests needing served bytes set it). */
 internal class FakeCoverage(var coverage: FileCoverage? = null) : FileCoverageReader {
     override suspend fun heldCoverage(fileId: FileId): FileCoverage? = coverage
-}
-
-/** Local identity stub reporting a fixed account. */
-internal class FakeLocalIdentity(private val account: AccountId) : LocalIdentity {
-    override suspend fun getLocalDeviceIdentity(): DeviceIdentity = error("not used")
-    override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
-    override suspend fun getLocalDeviceId(): PeerId = error("not used")
-    override suspend fun getLocalAccountId(): AccountId = account
-}
-
-/** A plaintext source that holds nothing: for tests that wire the large path but never serve. */
-internal object NoPlaintext : FilePlaintextSource {
-    override suspend fun open(fileId: FileId, fromOffset: Long): PlaintextStream? = null
-    override suspend fun describe(fileId: FileId): FileManifest? = null
 }

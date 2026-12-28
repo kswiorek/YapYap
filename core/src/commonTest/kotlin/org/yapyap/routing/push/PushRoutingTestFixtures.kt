@@ -1,33 +1,23 @@
 package org.yapyap.routing.push
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.withContext
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
-import kotlin.test.fail
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 
 internal val LOCAL_DEVICE = PeerId("pushlocaldevice")
 internal val SENDER_DEVICE = PeerId("pushsenderdevice")
@@ -64,23 +54,18 @@ internal fun unifiedPushTarget(
  */
 internal class PushTestWorld(
     deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
-    routerConfig: RouterConfig = RouterConfig(),
+    val config: RouterConfig = RouterConfig(),
     /** The routing clock instead of [clock], such as one that follows the test scheduler. */
     time: Clock? = null,
 ) {
     val clock = FakeClock(epochSeconds(10_000L))
+    private val routingClock = time ?: clock
     val tor = RecordingTorTransport()
     val webRtc = RecordingWebRtcTransport()
-
-    /** The devices with a Tor endpoint, which counts as linked. */
-    val torByPeer = mutableMapOf(OTHER_GATEWAY_DEVICE to OTHER_GATEWAY_ENDPOINT)
-    val identity = FakeIdentityResolverForRouter(
-        localDevice = DeviceIdentity(
-            deviceId = LOCAL_DEVICE,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        ),
-        peersByAccount = mapOf(
+    val identity = FakeIdentities(
+        localDeviceId = LOCAL_DEVICE,
+        localAccountId = AccountId("push-local-account"),
+        devices = mapOf(
             AccountId("push-local-account") to listOf(LOCAL_DEVICE, OWN_PHONE_DEVICE, OWN_DESKTOP_DEVICE),
             AccountId("push-sender-account") to listOf(SENDER_DEVICE),
             PHONE_ACCOUNT to listOf(
@@ -88,19 +73,21 @@ internal class PushTestWorld(
             ),
             AccountId("push-gateway-account") to listOf(OTHER_GATEWAY_DEVICE),
         ),
-        torByPeer = torByPeer,
-        deviceStatuses = deviceStatuses,
-        localAccount = AccountId("push-local-account"),
-    )
-    val config: RouterConfig = routerConfig
+        torEndpoints = mapOf(OTHER_GATEWAY_DEVICE to OTHER_GATEWAY_ENDPOINT),
+    ).also { it.deviceStatuses += deviceStatuses }
     val ctx: RoutingContext = testRoutingContext(
         identity = identity,
         tor = tor,
         webRtc = webRtc,
-        clock = time ?: clock,
-        routerConfig = routerConfig,
-        protections = PassthroughFakeEnvelopeProtectionService(),
+        clock = routingClock,
+        routerConfig = config,
     )
+
+    /**
+     * The router's kernel over this world, for a test that needs the outbox or the system sender. It has its own
+     * [RoutingContext], so such a test uses the kernel's and not [ctx].
+     */
+    fun kernel(stores: TestStores) = KernelHarness(identity, stores, tor, webRtc, routingClock, config)
 
     /** Brings a WebRTC link to [peer] up the way the real transport does: channel open, then CONNECTED. */
     fun openLink(peer: PeerId) {
@@ -112,18 +99,4 @@ internal class PushTestWorld(
         webRtc.simulateEnvelopeChannelClosed(peer)
         webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CLOSED))
     }
-}
-
-/**
- * Runs the test scheduler until [condition] holds. Between runs it waits a little real time, since the key parsing
- * may finish off the test scheduler.
- */
-@OptIn(ExperimentalCoroutinesApi::class)
-internal suspend fun TestScope.settleUntil(condition: () -> Boolean) {
-    repeat(500) {
-        runCurrent()
-        if (condition()) return
-        withContext(Dispatchers.Default) { delay(10.milliseconds) }
-    }
-    fail("Condition not reached")
 }

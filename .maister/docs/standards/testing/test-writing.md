@@ -8,9 +8,18 @@ Focus on what code does, not how it does it, to allow safe refactoring.
 
 Use descriptive names explaining what's tested and expected (`shouldReturnErrorWhenUserNotFound`).
 
-### Mock External Dependencies
+### Common First
 
-Isolate tests by mocking databases, APIs, and external services.
+A test lives in `commonTest` unless what it checks exists on only one platform: a platform's own implementation (an
+`actual`, a keystore, a system service) or the build itself (the governance tests read the sources). A test that needs a
+platform only for its setup gets that setup through an `expect` fixture (`PlatformTestFixtures`) and stays common. A
+platform's test covers only what its implementation adds, not the shared rules again.
+
+### Fake What Is Outside, Use the Real Stores
+
+Replace the network, the operating system and other services with test doubles. Don't replace the database where its
+rules matter (visibility, ordering, uniqueness, foreign keys): `TestStores` opens the app's real stores over a fresh
+in-memory database. A fake store is fine only where the test doesn't depend on those rules, such as making a write fail.
 
 ### Fast Execution
 

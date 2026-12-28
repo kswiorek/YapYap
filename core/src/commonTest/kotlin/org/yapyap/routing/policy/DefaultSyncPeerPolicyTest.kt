@@ -1,14 +1,15 @@
 package org.yapyap.routing.policy
 
-import kotlinx.coroutines.test.runTest
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.TorEndpoint
-import org.yapyap.routing.message.SyncRoutingStack
-import org.yapyap.routing.message.buildSyncRoutingStack
-import org.yapyap.routing.message.testDeviceIdentity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.coroutines.test.runTest
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.TorEndpoint
+import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.router.testRoutingContext
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 
 class DefaultSyncPeerPolicyTest {
 
@@ -16,41 +17,43 @@ class DefaultSyncPeerPolicyTest {
     private val peerA = PeerId("policy-peer-a")
     private val peerB = PeerId("policy-peer-b")
 
-    private fun stack(torLinked: List<PeerId> = emptyList()): SyncRoutingStack {
-        val stack = buildSyncRoutingStack(localDevice = testDeviceIdentity(localDevice))
-        torLinked.forEach { stack.ctx.torPeers.bind(it, TorEndpoint("${it.id}.onion", 80)) }
-        return stack
+    private val webRtc = RecordingWebRtcTransport()
+
+    private fun context(torLinked: List<PeerId> = emptyList()): RoutingContext {
+        val ctx = testRoutingContext(FakeIdentities(localDevice), webRtc = webRtc)
+        torLinked.forEach { ctx.torPeers.bind(it, TorEndpoint("${it.id}.onion", 80)) }
+        return ctx
     }
 
     @Test
     fun prefersWebRtcLinkOverTorLink() = runTest {
-        val stack = stack(torLinked = listOf(peerB))
-        stack.webRtc.openSession(peerA)
+        val ctx = context(torLinked = listOf(peerB))
+        webRtc.openSession(peerA)
         // Opening is not usability: the policy prefers a usable channel.
-        stack.webRtc.simulateEnvelopeChannelOpen(peerA)
+        webRtc.simulateEnvelopeChannelOpen(peerA)
 
-        assertEquals(peerA, DefaultSyncPeerPolicy(stack.ctx).pickNextDevice(listOf(peerB, peerA), emptySet()))
+        assertEquals(peerA, DefaultSyncPeerPolicy(ctx).pickNextDevice(listOf(peerB, peerA), emptySet()))
     }
 
     @Test
     fun unlinkedDevicesAreNeverAsked() = runTest {
         // A device that merely looks online would leave the request waiting for a link.
-        val stack = stack()
+        val ctx = context()
 
-        assertNull(DefaultSyncPeerPolicy(stack.ctx).pickNextDevice(listOf(peerA, peerB), emptySet()))
+        assertNull(DefaultSyncPeerPolicy(ctx).pickNextDevice(listOf(peerA, peerB), emptySet()))
     }
 
     @Test
     fun skipsDeclinedDevices() = runTest {
-        val stack = stack(torLinked = listOf(peerA, peerB))
+        val ctx = context(torLinked = listOf(peerA, peerB))
 
-        assertNull(DefaultSyncPeerPolicy(stack.ctx).pickNextDevice(listOf(peerA, peerB), setOf(peerA, peerB)))
+        assertNull(DefaultSyncPeerPolicy(ctx).pickNextDevice(listOf(peerA, peerB), setOf(peerA, peerB)))
     }
 
     @Test
     fun unansweredDevicesGoLast() = runTest {
-        val stack = stack(torLinked = listOf(peerA, peerB))
-        val policy = DefaultSyncPeerPolicy(stack.ctx)
+        val ctx = context(torLinked = listOf(peerA, peerB))
+        val policy = DefaultSyncPeerPolicy(ctx)
 
         assertEquals(peerB, policy.pickNextDevice(listOf(peerA, peerB), emptySet(), unanswered = setOf(peerA)))
         assertEquals(peerA, policy.pickNextDevice(listOf(peerA), emptySet(), unanswered = setOf(peerA)))

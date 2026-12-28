@@ -1,9 +1,15 @@
 package org.yapyap.routing.router
 
-import kotlinx.coroutines.delay
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapKeySource
 import org.yapyap.protocol.AccountId
@@ -16,22 +22,15 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Intro
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.tor.TorIncomingEnvelope
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 class PerCarrierDeliveriesTest {
 
@@ -40,12 +39,6 @@ class PerCarrierDeliveriesTest {
     private val remoteAccount = AccountId("percarrier-account")
     private val remoteTor = TorEndpoint("remote.onion", 80)
     private val now = 10_000L
-
-    private fun localRecord() = DeviceIdentity(
-        deviceId = local,
-        signingKey = SigningPublicKey(byteArrayOf(1)),
-        encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-    )
 
     private fun textPayload() = DagPayload.Text(
         messageId = MessageId(Uuid.random()),
@@ -66,84 +59,50 @@ class PerCarrierDeliveriesTest {
         dagHeadTipIds = emptyList(),
     )
 
-    private fun ackEnvelope(packetId: Uuid, packetType: PacketType): TorIncomingEnvelope =
-        TorIncomingEnvelope(
-            remoteTor,
-            BinaryEnvelope(
-                packetId = Uuid.random(),
-                packetType = PacketType.SYSTEM,
-                dispositionRequested = true,
-                createdAt = epochSeconds(now),
-                expiresAt = epochSeconds(now + 1_000),
-                source = remote,
-                target = local,
-                routingHeader = SystemPayload.PacketAck(packetId, packetType).encode(),
-                content = byteArrayOf(),
-                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-            ),
-        )
+    private fun ackOf(sent: BinaryEnvelope) = dispositionOf(sent, from = remoteTor)
 
     @Test
-    fun messageAck_onlyOnMessages_bootstrapAck_onlyOnBootstrap() = runBlocking {
-        val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
-        val outbox = TrackingPacketOutbox()
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = localRecord(),
-            peersByAccount = mapOf(remoteAccount to listOf(remote)),
-            torByPeer = mutableMapOf(remote to remoteTor),
-        )
+    fun messageAck_onlyOnMessages_bootstrapAck_onlyOnBootstrap() = routerTest { stores ->
         val crypto = DefaultCryptoProvider()
         val bootstrapSecret = ByteArray(32) { 7 }
-        val router = defaultRouterUnderTest(
-            tor = tor,
-            identity = identity,
-            outbox = outbox,
-            clock = FakeClock(epochSeconds(now)),
-            routerConfig = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
-            envelopeProtections = passthroughProtections(
-                crypto = crypto,
-                keySource = BootstrapKeySource { bootstrapSecret },
+        val h = RouterHarness(
+            FakeIdentities(
+                local,
+                devices = mapOf(remoteAccount to listOf(remote)),
+                torEndpoints = mapOf(remote to remoteTor),
             ),
+            stores,
+            tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
+            clock = FakeClock(epochSeconds(now)),
+            config = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
+            protections = passthroughProtections(crypto = crypto, keySource = BootstrapKeySource { bootstrapSecret }),
         )
-        router.start()
-        try {
-            val messageDeliveries = mutableListOf<MessageAck>()
-            val bootstrapDeliveries = mutableListOf<BootstrapAck>()
-            val mj = launch { router.messages.deliveries.collect { messageDeliveries += it } }
-            val bj = launch { router.bootstrap.deliveries.collect { bootstrapDeliveries += it } }
+        h.running {
+            coroutineScope {
+                val messageDeliveries = MutableStateFlow<List<MessageAck>>(emptyList())
+                val bootstrapDeliveries = MutableStateFlow<List<BootstrapAck>>(emptyList())
+                val mj = launch(start = CoroutineStart.UNDISPATCHED) {
+                    h.router.messages.deliveries.collect { ack -> messageDeliveries.update { it + ack } }
+                }
+                val bj = launch(start = CoroutineStart.UNDISPATCHED) {
+                    h.router.bootstrap.deliveries.collect { ack -> bootstrapDeliveries.update { it + ack } }
+                }
 
-            // MESSAGE path.
-            router.messages.sendMessage(remoteAccount, textPayload(), Audience.USERS)
-            withTimeout(10.seconds) {
-                while (outbox.enqueued.none { it.packetType == PacketType.MESSAGE }) delay(20.milliseconds)
-            }
-            val messagePacketId = outbox.enqueued.first { it.packetType == PacketType.MESSAGE }.packetId
-            tor.tryEmitIncoming(ackEnvelope(messagePacketId, PacketType.MESSAGE))
-            withTimeout(10.seconds) {
-                while (messageDeliveries.isEmpty()) delay(20.milliseconds)
-            }
-            delay(400.milliseconds)
-            assertEquals(1, messageDeliveries.size)
-            assertTrue(bootstrapDeliveries.isEmpty(), "MESSAGE ACK must not appear on bootstrap.deliveries")
+                // MESSAGE path.
+                h.router.messages.sendMessage(remoteAccount, textPayload(), Audience.USERS)
+                h.tor.tryEmitIncoming(ackOf(h.outbox.awaitEnqueued { it.packetType == PacketType.MESSAGE }))
+                messageDeliveries.first { it.isNotEmpty() }
 
-            // BOOTSTRAP path.
-            router.bootstrap.sendBootstrap(
-                introPayload(),
-                target = remote,
-                sharedSecret = bootstrapSecret,
-            )
-            val bootstrapPacketId = outbox.enqueued.single { it.packetType == PacketType.BOOTSTRAP }.packetId
-            tor.tryEmitIncoming(ackEnvelope(bootstrapPacketId, PacketType.BOOTSTRAP))
-            withTimeout(10.seconds) {
-                while (bootstrapDeliveries.isEmpty()) delay(20.milliseconds)
+                // BOOTSTRAP path. Its delivery comes after everything the message's ACK caused.
+                h.router.bootstrap.sendBootstrap(introPayload(), target = remote, sharedSecret = bootstrapSecret)
+                h.tor.tryEmitIncoming(ackOf(h.outbox.awaitEnqueued { it.packetType == PacketType.BOOTSTRAP }))
+                bootstrapDeliveries.first { it.isNotEmpty() }
+
+                assertEquals(1, bootstrapDeliveries.value.size, "MESSAGE ACK must not appear on bootstrap.deliveries")
+                assertEquals(1, messageDeliveries.value.size, "BOOTSTRAP ACK must not appear on messages.deliveries")
+                mj.cancel()
+                bj.cancel()
             }
-            delay(400.milliseconds)
-            assertEquals(1, bootstrapDeliveries.size)
-            assertEquals(1, messageDeliveries.size, "BOOTSTRAP ACK must not appear on messages.deliveries")
-            mj.cancel()
-            bj.cancel()
-        } finally {
-            router.stop()
         }
     }
 }

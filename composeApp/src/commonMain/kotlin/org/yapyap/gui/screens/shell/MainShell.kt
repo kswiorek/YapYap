@@ -858,9 +858,10 @@ private fun ShellContent(
                 callPlacement(callRoom, chatWidth.value)
             }
             val callViewed = placement == CallPlacement.SPLIT || placement == CallPlacement.FULL
-            // A large video on a phone's side takes the whole window by itself.
-            val lowScreen = touchInput() && maxHeight < LOW_SCREEN && shellCalls.focused != null
-            val callWhole = callViewed && (callPane.whole || lowScreen)
+            val videoAlone = shellCalls.focused != null && videoAlone(callPane.fullscreen, maxHeight)
+            val callWhole = callViewed && (callPane.whole || videoAlone)
+            // Another video that becomes large later does not start with the whole screen.
+            LaunchedEffect(callPane, shellCalls.focused) { callPane.fullscreen = false }
             val ownCallViewed = callViewed && callRoom?.joined == true
             // Also after the system's window was closed over the call's view: this runs once the app is on screen again.
             LaunchedEffect(ownCallViewed, smallCall.closed) { if (ownCallViewed) smallCall.reopen() }
@@ -879,6 +880,7 @@ private fun ShellContent(
                     roomId = roomId,
                     title = item.title,
                     memberTitled = item.memberTitled,
+                    directAccount = item.details.directAccount,
                     localId = localId,
                     names = names,
                     nameColours = nameColours,
@@ -962,11 +964,8 @@ private fun ShellContent(
                     placement = placement,
                     width = chatWidth,
                     state = callPane,
-                    call = {
-                        if (!callWhole) {
-                            CallPane(shellCalls, item, callPane, placement, chatWidth, onBack, Modifier.fillMaxSize())
-                        }
-                    },
+                    callWhole = callWhole,
+                    call = { CallPane(shellCalls, item, callPane, placement, chatWidth, onBack, Modifier.fillMaxSize()) },
                     chat = { chatAlone(item, roomMarks, onBack) },
                 )
             }
@@ -1144,7 +1143,11 @@ private fun ShellContent(
             }
             if (callWhole && chatItem != null) {
                 BackPressHandler {
-                    if (callPane.whole) callPane.whole = false else shellCalls.focused?.let(calls::toggleFocus)
+                    when {
+                        callPane.fullscreen -> callPane.fullscreen = false
+                        callPane.whole -> callPane.whole = false
+                        else -> shellCalls.focused?.let(calls::toggleFocus)
+                    }
                 }
                 CallPane(
                     shellCalls, chatItem, callPane, placement, chatWidth, onBack = null,

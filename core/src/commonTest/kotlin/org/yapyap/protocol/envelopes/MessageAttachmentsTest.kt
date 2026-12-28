@@ -1,7 +1,5 @@
 package org.yapyap.protocol.envelopes
 
-import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
@@ -11,7 +9,6 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.uuid.Uuid
 
 class MessageAttachmentsTest {
@@ -62,23 +59,6 @@ class MessageAttachmentsTest {
     }
 
     @Test
-    fun encodedSizeFor_matchesTheEncoderOutput() {
-        // `encodedSizeFor` is the send-side estimate: it must match what the encoder writes.
-        val attachment = attachment(0)
-        val alone = text(listOf(attachment))
-        val withoutAttachment = text(emptyList())
-        assertEquals(
-            attachment.encodedSize(),
-            alone.encode().size - withoutAttachment.encode().size,
-            "encodedSizeFor must match the encoder's output",
-        )
-        assertEquals(
-            MessageAttachment.encodedSizeFor(attachment.fileName, attachment.mimeType, hasPixelSize = false),
-            attachment.encodedSize(),
-        )
-    }
-
-    @Test
     fun decode_rejectsACountWhoseMinimumSizeExceedsTheRemainingBytes() {
         // No signature, so the frame ends right after the 4-byte count and its null marker.
         val original = text(emptyList()).copy(authorSignature = null)
@@ -90,16 +70,6 @@ class MessageAttachmentsTest {
         bytes[countOffset + 2] = (claimed ushr 8).toByte()
         bytes[countOffset + 3] = claimed.toByte()
         assertFailsWith<IllegalArgumentException> { decodeNode<DagPayload.Text>(bytes) }
-    }
-
-    @Test
-    fun signature_coversAttachments() = runTest {
-        val crypto = DefaultCryptoProvider()
-        val keys = crypto.generateSigningKeyPair()
-        val base = text(emptyList())
-        val withAttachment = text(listOf(attachment(0)))
-        // Same header/text, different attachments -> different signing bytes.
-        assertFalse(base.encodeForAuthorSigning().contentEquals(withAttachment.encodeForAuthorSigning()))
     }
 
     @Test

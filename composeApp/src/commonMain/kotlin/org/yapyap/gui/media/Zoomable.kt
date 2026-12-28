@@ -88,9 +88,14 @@ class ZoomState {
 
 /**
  * The viewport of a [zoomed] piece of media: pinch and drag on touch, the scroll wheel and a drag with a pointer, a
- * double tap or click to zoom in or back out. A single tap beside the media at its fitted size is [onTapBeside].
+ * double tap or click, which zooms in or back out unless [onDoubleTap] says otherwise. [onTap] is a single tap. Both are
+ * told the point in the viewport.
  */
-fun Modifier.zoomViewport(state: ZoomState, onTapBeside: () -> Unit): Modifier =
+fun Modifier.zoomViewport(
+    state: ZoomState,
+    onTap: (Offset) -> Unit,
+    onDoubleTap: (Offset) -> Unit = state::toggle,
+): Modifier =
     onSizeChanged(state::onViewportSize)
         .pointerInput(state) {
             detectTransformGestures { centroid, pan, zoom, _ ->
@@ -98,12 +103,7 @@ fun Modifier.zoomViewport(state: ZoomState, onTapBeside: () -> Unit): Modifier =
                 state.panBy(pan)
             }
         }
-        .pointerInput(state, onTapBeside) {
-            detectTapGestures(
-                onDoubleTap = state::toggle,
-                onTap = { if (!state.isZoomed && !state.isOnContent(it)) onTapBeside() },
-            )
-        }
+        .pointerInput(state, onTap, onDoubleTap) { detectTapGestures(onDoubleTap = onDoubleTap, onTap = onTap) }
         .pointerInput(state) {
             awaitPointerEventScope {
                 while (true) {

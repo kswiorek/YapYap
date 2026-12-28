@@ -1,7 +1,6 @@
 package org.yapyap.routing.link
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -10,6 +9,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.PeerId
+import org.yapyap.testfixtures.virtualClock
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
 import org.yapyap.transport.session.SessionTransport
@@ -17,13 +17,10 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class LinkKeeperTest {
 
     private val alice = PeerId("a".repeat(64))
@@ -89,6 +86,12 @@ class LinkKeeperTest {
         stableLinkAfter = 60.seconds,
     )
 
+    /** Lets [duration] pass, including what is due at its very end. */
+    private fun TestScope.pass(duration: Duration) {
+        advanceTimeBy(duration)
+        runCurrent()
+    }
+
     private fun TestScope.harness(
         targets: List<PeerId>,
         reachable: Set<PeerId> = targets.toSet(),
@@ -101,9 +104,6 @@ class LinkKeeperTest {
         val targetList = targets.toMutableList()
         val opened = mutableListOf<PeerId>()
         val failed = mutableListOf<PeerId>()
-        val clock = object : Clock {
-            override fun now(): Instant = Instant.fromEpochMilliseconds(testScheduler.currentTime)
-        }
         val keeper = LinkKeeper(
             name = "test",
             sessions = sessions,
@@ -111,7 +111,7 @@ class LinkKeeperTest {
             ready = readyFlow,
             worksAgain = worksAgain,
             config = MutableStateFlow(keeperConfig),
-            clock = clock,
+            clock = virtualClock(),
             onOpened = { opened += it },
             onFailed = { peer, _ -> failed += peer; null },
             random = Random(42),
@@ -124,8 +124,7 @@ class LinkKeeperTest {
     @Test
     fun opensALinkToEveryTarget() = runTest {
         val h = harness(listOf(alice, bob, carol))
-        advanceTimeBy(5.seconds)
-        runCurrent()
+        pass(5.seconds)
         assertEquals(setOf(alice, bob, carol), h.sessions.opens.toSet())
         assertEquals(setOf(alice, bob, carol), h.opened.toSet())
         assertTrue(listOf(alice, bob, carol).all { h.sessions.hasSession(it) })
@@ -134,8 +133,7 @@ class LinkKeeperTest {
     @Test
     fun opensAtMostMaxConcurrentAtOnce() = runTest {
         val h = harness(listOf(alice, bob, carol))
-        advanceTimeBy(5.seconds)
-        runCurrent()
+        pass(5.seconds)
         assertEquals(2, h.sessions.maxInFlight)
         assertEquals(3, h.opened.size, "the third opens once a slot frees")
     }
@@ -144,15 +142,12 @@ class LinkKeeperTest {
     fun failedOpen_backsOffExponentially() = runTest {
         val h = harness(listOf(bob), reachable = emptySet())
         // Open #1 at 0 s fails at 1 s; the next is due 7.5–12.5 s later (10 s ± 25%).
-        advanceTimeBy(8.seconds)
-        runCurrent()
+        pass(8.seconds)
         assertEquals(1, h.sessions.opens.size, "no retry inside the first backoff")
-        advanceTimeBy(6.seconds)
-        runCurrent()
+        pass(6.seconds)
         assertEquals(2, h.sessions.opens.size, "retried after the first backoff")
         // Second failure: 20 s ± 25%, so nothing within the next 14 s.
-        advanceTimeBy(14.seconds)
-        runCurrent()
+        pass(14.seconds)
         assertEquals(2, h.sessions.opens.size, "the backoff doubled")
         assertEquals(listOf(bob, bob), h.failed)
     }
@@ -160,8 +155,7 @@ class LinkKeeperTest {
     @Test
     fun noOpensWhileNotReady_andBecomingReadyRetriesAtOnce() = runTest {
         val h = harness(listOf(alice), ready = false)
-        advanceTimeBy(30.seconds)
-        runCurrent()
+        pass(30.seconds)
         assertEquals(0, h.sessions.opens.size)
 
         h.ready.value = true
@@ -172,11 +166,9 @@ class LinkKeeperTest {
     @Test
     fun droppedLink_isReopenedRightAway() = runTest {
         val h = harness(listOf(alice))
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertTrue(h.sessions.hasSession(alice))
-        advanceTimeBy(60.seconds)
-        runCurrent()
+        pass(60.seconds)
 
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
@@ -186,16 +178,14 @@ class LinkKeeperTest {
     @Test
     fun forgetFailures_skipsTheBackoff() = runTest {
         val h = harness(listOf(bob), reachable = emptySet())
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertEquals(1, h.sessions.opens.size)
 
         h.sessions.reachable += bob
         h.keeper.forgetFailures()
         runCurrent()
         assertEquals(2, h.sessions.opens.size, "fresh evidence the peer is up: try now")
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertTrue(h.sessions.hasSession(bob))
     }
 
@@ -212,8 +202,7 @@ class LinkKeeperTest {
     @Test
     fun newTarget_isPickedUpOnTheNextPass() = runTest {
         val h = harness(listOf(alice))
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         h.targets += carol
         h.keeper.nudge()
         runCurrent()
@@ -223,40 +212,33 @@ class LinkKeeperTest {
     @Test
     fun linkThatDropsQuickly_backsOffAndRepeatedDropsGrowTheDelay() = runTest {
         val h = harness(listOf(alice))
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertEquals(1, h.sessions.opens.size)
 
         // Up for about 1 s, then dropped: one failure, next attempt 7.5-12.5 s away.
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
         assertEquals(1, h.sessions.opens.size, "a flapping link is not re-opened at once")
-        advanceTimeBy(6.seconds)
-        runCurrent()
+        pass(6.seconds)
         assertEquals(1, h.sessions.opens.size, "still inside the first backoff")
-        advanceTimeBy(7.seconds)
-        runCurrent()
+        pass(7.seconds)
         assertEquals(2, h.sessions.opens.size, "re-opened once the backoff elapsed")
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertTrue(h.sessions.hasSession(alice))
 
         // Drops again quickly: the second failure waits 15-25 s.
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
-        advanceTimeBy(14.seconds)
-        runCurrent()
+        pass(14.seconds)
         assertEquals(2, h.sessions.opens.size, "the delay grew")
-        advanceTimeBy(12.seconds)
-        runCurrent()
+        pass(12.seconds)
         assertEquals(3, h.sessions.opens.size)
     }
 
     @Test
     fun beingConnectedBriefly_doesNotWipeAFlapPenalty() = runTest {
         val h = harness(listOf(alice))
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
         // The link comes back on its own (peer dialed us) while the penalty is pending.
@@ -265,16 +247,14 @@ class LinkKeeperTest {
         runCurrent()
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
-        advanceTimeBy(14.seconds)
-        runCurrent()
+        pass(14.seconds)
         assertEquals(1, h.sessions.opens.size, "two quick drops: the second backoff is 15-25 s")
     }
 
     @Test
     fun becomingReady_clearsTheFlapBackoff() = runTest {
         val h = harness(listOf(alice))
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
         assertEquals(1, h.sessions.opens.size)
@@ -289,8 +269,7 @@ class LinkKeeperTest {
     @Test
     fun worksAgain_clearsTheBackoff() = runTest {
         val h = harness(listOf(bob), reachable = emptySet())
-        advanceTimeBy(2.seconds)
-        runCurrent()
+        pass(2.seconds)
         assertEquals(1, h.sessions.opens.size)
 
         h.sessions.reachable += bob
@@ -333,8 +312,7 @@ class LinkKeeperTest {
         val h = harness(listOf(bob), reachable = emptySet(), ready = false)
         h.sessions.openTime = 5.seconds
         h.ready.value = true
-        advanceTimeBy(1.seconds)
-        runCurrent()
+        pass(1.seconds)
         assertEquals(1, h.sessions.inFlight)
         return h
     }

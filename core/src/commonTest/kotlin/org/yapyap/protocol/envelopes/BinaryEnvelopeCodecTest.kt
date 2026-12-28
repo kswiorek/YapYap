@@ -16,169 +16,71 @@ class BinaryEnvelopeCodecTest {
     private val target = PeerId("devtargetbbbbbbbbbbbbbbbbbbbbbbbbbb.onion")
     private val signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES) { it.toByte() }
 
-    @Test
-    fun encode_decode_roundTrip_emptyPayload() {
-        val original = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = epochSeconds(100L),
-            expiresAt = epochSeconds(200L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(),
-            content = byteArrayOf(),
-            signature = signature,
-        )
-        val decoded = BinaryEnvelope.decode(original.encode())
-        assertEquals(original.packetType, decoded.packetType)
-        assertEquals(original.dispositionRequested, decoded.dispositionRequested)
-        assertEquals(original.createdAt, decoded.createdAt)
-        assertEquals(original.expiresAt, decoded.expiresAt)
-        assertEquals(original.source, decoded.source)
-        assertEquals(original.target, decoded.target)
-        assertEquals(original.packetId, decoded.packetId)
-        assertContentEquals(original.routingHeader, decoded.routingHeader)
-        assertContentEquals(original.content, decoded.content)
-        assertContentEquals(original.signature, decoded.signature)
-    }
+    private fun envelope(
+        packetType: PacketType = PacketType.MESSAGE,
+        dispositionRequested: Boolean = true,
+        createdAt: Long = 1L,
+        expiresAt: Long = 2L,
+        routingHeader: ByteArray = byteArrayOf(),
+        content: ByteArray = byteArrayOf(),
+    ) = BinaryEnvelope(
+        packetId = sampleId,
+        packetType = packetType,
+        dispositionRequested = dispositionRequested,
+        createdAt = epochSeconds(createdAt),
+        expiresAt = epochSeconds(expiresAt),
+        source = source,
+        target = target,
+        routingHeader = routingHeader,
+        content = content,
+        signature = signature,
+    )
 
     @Test
-    fun encode_decode_roundTrip_dispositionNotRequested() {
-        val original = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = false,
-            createdAt = epochSeconds(100L),
-            expiresAt = epochSeconds(200L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(1, 2),
-            content = byteArrayOf(),
-            signature = signature,
-        )
-        val decoded = BinaryEnvelope.decode(original.encode())
-        assertEquals(false, decoded.dispositionRequested)
-    }
-
-    @Test
-    fun encode_decode_roundTrip_nonEmptyPayload() {
-        val routingHeader = byteArrayOf(0x00, 0x7f)
-        val content = byteArrayOf(0x00, 0x7f, 0xff.toByte())
-        val original = BinaryEnvelope(
-            packetId = sampleId,
+    fun encode_decode_roundTrips() = assertRoundTrips(
+        BinaryEnvelope::encode,
+        BinaryEnvelope::decode,
+        "empty payload" to envelope(createdAt = 100L, expiresAt = 200L),
+        "disposition not requested" to envelope(dispositionRequested = false, routingHeader = byteArrayOf(1, 2)),
+        "non-empty payload" to envelope(
             packetType = PacketType.FILE,
-            dispositionRequested = true,
-            createdAt = epochSeconds(0L),
-            expiresAt = epochSeconds(0L),
-            source = source,
-            target = target,
-            routingHeader = routingHeader,
-            content = content,
-            signature = signature,
-        )
-        val decoded = BinaryEnvelope.decode(original.encode())
-        assertContentEquals(routingHeader, decoded.routingHeader)
-        assertContentEquals(content, decoded.content)
-        assertEquals(PacketType.FILE, decoded.packetType)
+            createdAt = 0L,
+            expiresAt = 0L,
+            routingHeader = byteArrayOf(0x00, 0x7f),
+            content = byteArrayOf(0x00, 0x7f, 0xff.toByte()),
+        ),
+    ) { expected, actual, case ->
+        assertEquals(expected.packetId, actual.packetId, case)
+        assertEquals(expected.packetType, actual.packetType, case)
+        assertEquals(expected.dispositionRequested, actual.dispositionRequested, case)
+        assertEquals(expected.createdAt, actual.createdAt, case)
+        assertEquals(expected.expiresAt, actual.expiresAt, case)
+        assertEquals(expected.source, actual.source, case)
+        assertEquals(expected.target, actual.target, case)
+        assertContentEquals(expected.routingHeader, actual.routingHeader, case)
+        assertContentEquals(expected.content, actual.content, case)
+        assertContentEquals(expected.signature, actual.signature, case)
     }
 
     @Test
     fun init_rejectsExpiresBeforeCreated() {
-        assertFailsWith<IllegalArgumentException> {
-            BinaryEnvelope(
-                packetId = sampleId,
-                packetType = PacketType.SYSTEM,
-                dispositionRequested = false,
-                createdAt = epochSeconds(10L),
-                expiresAt = epochSeconds(9L),
-                source = source,
-                target = target,
-                routingHeader = byteArrayOf(),
-                content = byteArrayOf(),
-                signature = signature,
-            )
-        }
+        assertFailsWith<IllegalArgumentException> { envelope(createdAt = 10L, expiresAt = 9L) }
     }
 
     @Test
-    fun decode_rejectsBadMagic() {
-        val good = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.SIGNAL,
-            dispositionRequested = true,
-            createdAt = epochSeconds(1L),
-            expiresAt = epochSeconds(2L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(1),
-            content = byteArrayOf(1),
-            signature = signature,
-        ).encode()
-        val bad = good.copyOf()
-        bad[0] = 0x00
-        assertFailsWith<IllegalArgumentException> {
-            BinaryEnvelope.decode(bad)
-        }
+    fun decode_rejectsBadMagicVersionAndTrailingBytes() {
+        val good = envelope(routingHeader = byteArrayOf(1), content = byteArrayOf(1)).encode()
+
+        assertEveryRefused(
+            "bad magic" to { BinaryEnvelope.decode(good.copyOf().also { it[0] = 0x00 }) },
+            "unsupported version" to { BinaryEnvelope.decode(good.copyOf().also { it[4] = 1 }) },
+            "trailing byte" to { BinaryEnvelope.decode(good + byteArrayOf(0x00)) },
+        )
     }
 
     @Test
-    fun decode_rejectsUnsupportedVersion() {
-        val good = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.SYSTEM,
-            dispositionRequested = false,
-            createdAt = epochSeconds(1L),
-            expiresAt = epochSeconds(1L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(),
-            content = byteArrayOf(),
-            signature = signature,
-        ).encode()
-        val tampered = good.copyOf()
-        tampered[4] = 1
-        assertFailsWith<IllegalArgumentException> {
-            BinaryEnvelope.decode(tampered)
-        }
-    }
-
-    @Test
-    fun decode_rejectsTruncatedBuffer() {
-        val good = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = epochSeconds(1L),
-            expiresAt = epochSeconds(2L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(1, 2, 3),
-            content = byteArrayOf(1, 2, 3),
-            signature = signature,
-        ).encode()
-        assertFailsWith<IllegalArgumentException> {
-            BinaryEnvelope.decode(good.copyOfRange(0, good.size - 1))
-        }
-    }
-
-    @Test
-    fun decode_rejectsTrailingBytes() {
-        val good = BinaryEnvelope(
-            packetId = sampleId,
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = epochSeconds(1L),
-            expiresAt = epochSeconds(2L),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(),
-            content = byteArrayOf(),
-            signature = signature,
-        ).encode()
-        val withTrail = good + byteArrayOf(0x00)
-        assertFailsWith<IllegalArgumentException> {
-            BinaryEnvelope.decode(withTrail)
-        }
-    }
+    fun decode_rejectsTruncatedBuffer() = assertEveryTruncationRefused(
+        envelope(routingHeader = byteArrayOf(1, 2, 3), content = byteArrayOf(1, 2, 3)).encode(),
+        BinaryEnvelope::decode,
+    )
 }

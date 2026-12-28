@@ -75,7 +75,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 - **Purpose**: full integration tests (docs/modules/testnet.md): real desktop nodes without the GUI and the released relay image
   in podman containers on a private Tor network. Tests only, nothing of it ships; run with
-  `./gradlew :testnet:test -Ptestnet=true`, skipped otherwise and in CI
+  `./gradlew :testnet:test -Ptestnet=true`, skipped otherwise; CI runs only its call scenarios, every night
 
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 

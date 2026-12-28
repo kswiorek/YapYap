@@ -1,8 +1,13 @@
 package org.yapyap.routing.message
 
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -18,18 +23,10 @@ import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.port.SpaceOfferIntake
 import org.yapyap.routing.message.port.SpaceOfferVerdict
-import org.yapyap.routing.policy.DefaultSyncPeerPolicy
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.routing.router.RouterLifecycle
-import org.yapyap.testfixtures.RecordingPushWakes
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
+import org.yapyap.routing.router.KernelHarness
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 
 class SpaceOfferInboundTest {
     private val localDevice = PeerId("offer-local-device")
@@ -45,33 +42,24 @@ class SpaceOfferInboundTest {
         nameHint = "Club",
     )
 
-    private val local = buildSyncRoutingStack(
-        localDevice = testDeviceIdentity(localDevice),
-        peersByAccount = mapOf(remoteAccount to listOf(remoteDevice)),
-        torByPeer = mutableMapOf(remoteDevice to TorEndpoint("offer-remote.onion", 80)),
-    )
-    private val remote = buildSyncRoutingStack(
-        localDevice = testDeviceIdentity(remoteDevice),
-        peersByAccount = mapOf(localAccount to listOf(localDevice)),
-    )
+    private val stores = TestStores()
 
-    private fun service(spaceOffers: SpaceOfferIntake?) = MessageService(
-        ctx = local.ctx,
-        lifecycle = RouterLifecycle().apply { markStarted() },
-        outboxProcessor = local.outboxProcessor,
-        systemSender = local.systemSender,
-        syncAttemptStore = InMemorySyncAttemptStore(),
-        syncProvider = RecordingSyncPayloadProvider(),
-        spaceOffers = spaceOffers,
-        readStates = null,
-        peerPolicy = DefaultSyncPeerPolicy(local.ctx),
-        maxIdlePoll = MutableStateFlow(1.seconds),
-        torLinkKeeper = local.torLinkKeeper,
-        webRtcLinkKeeper = local.webRtcLinkKeeper,
-        frontiers = emptyFlow(),
-        pushWakes = RecordingPushWakes(),
-        packetDeduplicator = InMemoryPacketDeduplicator(),
+    @AfterTest
+    fun close() = stores.close()
+
+    private val local = KernelHarness(
+        FakeIdentities(
+            localDevice,
+            devices = mapOf(remoteAccount to listOf(remoteDevice)),
+            torEndpoints = mapOf(remoteDevice to TorEndpoint("offer-remote.onion", 80)),
+        ),
+        stores,
     )
+    private val remote =
+        KernelHarness(FakeIdentities(remoteDevice, devices = mapOf(localAccount to listOf(localDevice))), stores)
+
+    private fun service(spaceOffers: SpaceOfferIntake?) =
+        local.messageService(syncProvider = RecordingSyncPayloadProvider(), spaceOffers = spaceOffers)
 
     private class RecordingMessageInbound : MessageInbound {
         val offers = mutableListOf<Pair<SpaceOfferPayload.Offer, PeerId>>()
@@ -93,10 +81,10 @@ class SpaceOfferInboundTest {
     @Test
     fun handle_offer_dispatchesToOnSpaceOfferAndAcks() = runTest {
         val inbound = RecordingMessageInbound()
-        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, InMemoryPacketDeduplicator())
+        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, stores.deduplicator)
         val sent = offer()
 
-        val result = handler.handle(remote.outboundMessenger.buildEnvelope(localDevice, sent, 90.seconds))
+        val result = handler.handle(remote.messenger.buildEnvelope(localDevice, sent, 90.seconds))
 
         assertIs<InboundHandleResult.Success>(result)
         assertEquals(listOf(sent to remoteDevice), inbound.offers)
@@ -105,10 +93,10 @@ class SpaceOfferInboundTest {
     @Test
     fun handle_unknownOfferType_isAckedAndDropped() = runTest {
         val inbound = RecordingMessageInbound()
-        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, InMemoryPacketDeduplicator())
+        val handler = MessageInboundHandler(local.ctx, MutableSharedFlow(), inbound, stores.deduplicator)
         val unknown = SpaceOfferPayload.Unknown(byteArrayOf(MessagePayloadFamily.SPACE_OFFER.wireValue, 99, 5))
 
-        val result = handler.handle(remote.outboundMessenger.buildEnvelope(localDevice, unknown, 90.seconds))
+        val result = handler.handle(remote.messenger.buildEnvelope(localDevice, unknown, 90.seconds))
 
         assertIs<InboundHandleResult.Success>(result)
         assertTrue(inbound.offers.isEmpty())
@@ -162,35 +150,12 @@ class SpaceOfferInboundTest {
 
     @Test
     fun sendSpaceOffer_queuesForEveryDeviceOfTheTarget() = runTest {
-        val service = remoteService()
-        val loopJob = remote.outboxProcessor.runIn(this)
-        try {
-            val report = service.sendSpaceOffer(localAccount, offer())
+        val service = remote.messageService(syncProvider = RecordingSyncPayloadProvider())
+        remote.processor.runIn(backgroundScope)
 
-            assertEquals(1, report.devicesTotal)
-            assertEquals(1, remote.outbox.enqueued.size)
-            assertEquals(localDevice, remote.outbox.enqueued.single().target)
-        } finally {
-            loopJob.cancel()
-        }
+        val report = service.sendSpaceOffer(localAccount, offer())
+
+        assertEquals(1, report.devicesTotal)
+        assertEquals(listOf(localDevice), remote.outbox.enqueued.map { it.target })
     }
-
-    private fun remoteService() = MessageService(
-        ctx = remote.ctx,
-        lifecycle = RouterLifecycle().apply { markStarted() },
-        outboxProcessor = remote.outboxProcessor,
-        systemSender = remote.systemSender,
-        syncAttemptStore = InMemorySyncAttemptStore(),
-        syncProvider = RecordingSyncPayloadProvider(),
-        spaceOffers = null,
-        readStates = null,
-        peerPolicy = DefaultSyncPeerPolicy(remote.ctx),
-        maxIdlePoll = MutableStateFlow(1.seconds),
-        torLinkKeeper = remote.torLinkKeeper,
-        webRtcLinkKeeper = remote.webRtcLinkKeeper,
-        frontiers = emptyFlow(),
-        pushWakes = RecordingPushWakes(),
-        packetDeduplicator = InMemoryPacketDeduplicator(),
-    )
 }
-

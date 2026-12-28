@@ -1,7 +1,6 @@
 package org.yapyap
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -25,7 +24,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class BackgroundRunnerTest {
     private val prefs =
         MutableStateFlow(UiPreferences(notifications = NotificationPrefs(background = BackgroundMode.PUSH)))

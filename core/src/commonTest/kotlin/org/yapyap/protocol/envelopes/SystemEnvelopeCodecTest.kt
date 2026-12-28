@@ -10,12 +10,9 @@ import org.yapyap.protocol.SyncId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -72,44 +69,22 @@ class SystemEnvelopeCodecTest {
     }
 
     @Test
-    fun systemPayload_ping_probe_encodeDecode_roundTrip() {
-        val original = SystemPayload.Ping(
+    fun systemPayload_ping_encodeDecode_roundTrips() {
+        fun ping(isReply: Boolean, availability: Double, vararg frontiers: Int) = SystemPayload.Ping(
             pingId = samplePacketId,
-            isReply = false,
-            selfReportedAvailability = 0.2,
-            roomFrontiers = listOf(
-                RoomId(Uuid.random()) to listOf(MessageId(Uuid.random()), MessageId(Uuid.random())),
-                RoomId(Uuid.random()) to listOf(MessageId(Uuid.random())),
-            ),
+            isReply = isReply,
+            selfReportedAvailability = availability,
+            roomFrontiers = frontiers.map { tips -> RoomId(Uuid.random()) to List(tips) { MessageId(Uuid.random()) } },
         )
-        val decoded = SystemPayload.Ping.decode(original.encode())
-        assertPingEquals(original, decoded)
-        assertFalse(decoded.isReply, "probe must round-trip as a non-reply")
-    }
-
-    @Test
-    fun systemPayload_ping_reply_encodeDecode_roundTrip() {
-        val original = SystemPayload.Ping(
-            pingId = samplePacketId,
-            isReply = true,
-            selfReportedAvailability = 0.8,
-            roomFrontiers = emptyList(),
+        assertRoundTrips(
+            SystemPayload.Ping::encode,
+            SystemPayload.Ping::decode,
+            "probe with two rooms" to ping(false, 0.2, 2, 1),
+            "probe with one room" to ping(false, 0.5, 1),
+            "probe with no frontiers" to ping(false, 1.0),
+            "reply with no frontiers" to ping(true, 0.8),
+            assertSame = ::assertPingEquals,
         )
-        val decoded = SystemPayload.Ping.decode(original.encode())
-        assertPingEquals(original, decoded)
-        assertTrue(decoded.isReply, "reply must round-trip as a reply")
-    }
-
-    @Test
-    fun systemPayload_ping_emptyFrontiers_encodeDecode_roundTrip() {
-        val original = SystemPayload.Ping(
-            pingId = samplePacketId,
-            isReply = false,
-            selfReportedAvailability = 1.0,
-            roomFrontiers = emptyList(),
-        )
-        val decoded = SystemPayload.Ping.decode(original.encode())
-        assertPingEquals(original, decoded)
     }
 
     @Test
@@ -265,20 +240,17 @@ class SystemEnvelopeCodecTest {
 
     @Test
     fun systemPayload_pushWake_emptyOrOverBoundSealedPayload_refused() {
-        assertFailsWith<IllegalArgumentException> {
-            SystemPayload.PushWake(PeerId("phone"), ByteArray(0))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            SystemPayload.PushWake(
-                PeerId("phone"),
-                ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1),
-            )
-        }
+        val overBound = ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1)
         val writer = ByteWriter(MAX_PUSH_SEALED_PAYLOAD_BYTES + 32)
         writer.writeByte(SystemEnvelopeKind.PUSH_WAKE.wireValue)
         writer.writePeerId(PeerId("phone"))
-        writer.writeNullableByteArray(ByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES + 1))
-        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(writer.toByteArray()) }
+        writer.writeNullableByteArray(overBound)
+
+        assertEveryRefused(
+            "empty payload" to { SystemPayload.PushWake(PeerId("phone"), ByteArray(0)) },
+            "over-bound payload" to { SystemPayload.PushWake(PeerId("phone"), overBound) },
+            "over-bound payload on the wire" to { SystemPayload.decode(writer.toByteArray()) },
+        )
     }
 
     @Test
@@ -334,26 +306,6 @@ class SystemEnvelopeCodecTest {
         }
     }
 
-    private fun assertSystemPayloadEquals(expected: SystemPayload, actual: SystemPayload) {
-        when {
-            expected is SystemPayload.PacketAck && actual is SystemPayload.PacketAck ->
-                assertPacketAckEquals(expected, actual)
-
-            expected is SystemPayload.PacketNack && actual is SystemPayload.PacketNack ->
-                assertPacketNackEquals(expected, actual)
-
-            expected is SystemPayload.Ping && actual is SystemPayload.Ping ->
-                assertPingEquals(expected, actual)
-
-            expected is SystemPayload.TypingIndicator && actual is SystemPayload.TypingIndicator ->
-                assertEquals(expected, actual)
-
-            expected is SystemPayload.LogOff && actual is SystemPayload.LogOff -> Unit
-
-            else -> fail("Payload kinds differ: ${expected::class} vs ${actual::class}")
-        }
-    }
-
     private fun assertPacketAckEquals(expected: SystemPayload.PacketAck, actual: SystemPayload.PacketAck) {
         assertEquals(expected.packetId, actual.packetId)
         assertEquals(expected.packetType, actual.packetType)
@@ -373,15 +325,16 @@ class SystemEnvelopeCodecTest {
         assertEquals(expected.knownIds, actual.knownIds)
     }
 
-    private fun assertPingEquals(expected: SystemPayload.Ping, actual: SystemPayload.Ping) {
-        assertEquals(expected.pingId, actual.pingId)
-        assertEquals(expected.isReply, actual.isReply)
-        assertEquals(expected.roomFrontiers, actual.roomFrontiers)
+    private fun assertPingEquals(expected: SystemPayload.Ping, actual: SystemPayload.Ping, case: String) {
+        assertEquals(expected.pingId, actual.pingId, case)
+        assertEquals(expected.isReply, actual.isReply, case)
+        assertEquals(expected.roomFrontiers, actual.roomFrontiers, case)
         // The wire value is quantised to a byte (1/255 granularity).
         assertEquals(
             expected.selfReportedAvailability,
             actual.selfReportedAvailability,
-            absoluteTolerance = 1.0 / 255.0
+            absoluteTolerance = 1.0 / 255.0,
+            message = case,
         )
     }
 }

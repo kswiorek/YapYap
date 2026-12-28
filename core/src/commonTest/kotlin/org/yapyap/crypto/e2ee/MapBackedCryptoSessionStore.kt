@@ -20,16 +20,7 @@ internal class MapBackedCryptoSessionStore(
     private val records = mutableMapOf<SessionKey, CryptoSessionRecord>()
     private val initiatorGenerationMarks = mutableMapOf<String, Int>()
 
-    /** Number of [loadSessions] and [loadActiveCanonical] calls, for tests asserting a path does not read. */
-    var loadCount: Int = 0
-        private set
-
-    /** Number of [save] calls. */
-    var saveCount: Int = 0
-        private set
-
     override suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord? {
-        loadCount++
         return records.values
             .firstOrNull {
                 it.peerDeviceId == peerDeviceId &&
@@ -40,7 +31,6 @@ internal class MapBackedCryptoSessionStore(
     }
 
     override suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord> {
-        loadCount++
         return records.values
             .filter { it.peerDeviceId == peerDeviceId }
             .sortedWith(compareBy({ it.meta.sessionGeneration }, { it.meta.role.name }))
@@ -48,7 +38,6 @@ internal class MapBackedCryptoSessionStore(
     }
 
     override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
-        saveCount++
         if (record.canonical && record.meta.status == SessionStatus.ACTIVE) {
             demoteOtherCanonicalSessions(
                 record.peerDeviceId,

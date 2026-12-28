@@ -1,16 +1,19 @@
 @file:OptIn(ExperimentalKotlinGradlePluginApi::class)
 
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -82,6 +85,8 @@ kotlin {
 
     sourceSets.all {
         languageSettings.optIn("kotlin.uuid.ExperimentalUuidApi")
+        // Virtual time: runCurrent, advanceTimeBy, UnconfinedTestDispatcher.
+        if (name.endsWith("Test")) languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi")
     }
 
     sourceSets {
@@ -354,10 +359,19 @@ val appVersion = providers.gradleProperty("appVersion").get()
 val appReleaseNumbers = gradle.extra["appReleaseNumbers"] as String
 
 // Windows Installer upgrades only to a higher version and compares three plain numbers, so the last one also ranks a
-// beta below its release: 1.2.3 is 1.2.399 and its beta 4 is 1.2.304.
+// beta below its release: 1.2.3 is 1.2.399 and its beta 4 is 1.2.304. A nightly counts days instead (1.2.10362), above
+// every release's number. Its rank does not matter, since jpackage's installer also replaces a higher version, but two
+// nightlies of one tag must differ: Windows refuses another package of the installed version.
 fun windowsPackageVersion(): String {
     val (major, minor, patch) = appReleaseNumbers.split('.').map(String::toInt)
-    return "$major.$minor.${patch * 100 + gradle.extra["appBuildNumber"] as Int}"
+    val nightly = gradle.extra["appNightlyDate"] as String
+    val number = if (nightly.isEmpty()) {
+        patch * 100 + gradle.extra["appBuildNumber"] as Int
+    } else {
+        val day = LocalDate.parse(nightly, DateTimeFormatter.BASIC_ISO_DATE)
+        10_000 + ChronoUnit.DAYS.between(LocalDate.of(2026, 1, 1), day).toInt()
+    }
+    return "$major.$minor.$number"
 }
 
 val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
@@ -460,8 +474,8 @@ compose.desktop {
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))
-                // rpm and dpkg rank 1.2.3~beta4 below 1.2.3.
-                packageVersion = appVersion.replace('-', '~')
+                // rpm ranks 1.2.3~beta4 below 1.2.3, and 1.2.3~beta4+20270131 between beta 4 and beta 5.
+                packageVersion = appVersion.replace("-nightly", "+").replace('-', '~')
                 // The desktop entry's Categories: without one the menu files it under Lost & Found.
                 menuGroup = "Network;InstantMessaging;Chat;"
                 appCategory = "net"

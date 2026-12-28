@@ -1,0 +1,124 @@
+name: Nightly build
+
+# The desktop and Android packages of master, every night, as the one pre-release `nightly`: it replaces the last one's,
+# and the update feed and the package repositories ignore it (docs/modules/updates.md §4.1). No relay.
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC: 3:43 in Copenhagen in winter, 4:43 in summer. Not on the hour, when GitHub is busiest and drops runs.
+    - cron: "43 2 * * *"
+
+permissions:
+  contents: read
+
+# Two at once would publish over each other.
+concurrency:
+  group: nightly-build
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # No version, and so no build, when master has not changed since the last nightly. A run by hand always builds.
+      - name: Name the version
+        id: version
+        run: |
+          git fetch --tags --force
+          last="$(git rev-parse --verify --quiet 'refs/tags/nightly^{commit}' || true)"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$last" = "$GITHUB_SHA" ]; then
+            echo "Nothing new since the last nightly" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          version="$(tools/release/nightly-version.sh)"
+          echo "$version" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Both hold a job that publishes a tag's release and may write; it is skipped here, but the permission has to be given.
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    secrets: inherit
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android-release.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [ plan, desktop, android ]
+    # Also when the desktop builds are not all there: GitHub often has no Intel Mac. The first step checks the rest.
+    if: ${{ !cancelled() && needs.plan.outputs.version != '' && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      # Before the download: a checkout empties the folder.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: dist
+
+      - name: Collect the packages
+        run: |
+          tools/release/pack-desktop.sh dist
+          mkdir files
+          find dist -type f \( -name '*.rpm' -o -name '*.msi' -o -name '*.exe' -o -name '*.dmg' \) \
+            -not -path '*/YapYap-portable-*/*' -exec cp {} files/ \;
+          cp dist/YapYap-portable-*.zip dist/YapYap-android/* files/
+          # Without one of these the last nightly stays. A missing dmg is only said.
+          for needed in '*.rpm' '*.msi' '*.exe' 'YapYap-portable-Linux.zip' 'YapYap-portable-Windows.zip' '*.apk'; do
+            if [ -z "$(find files -name "$needed")" ]; then
+              echo "::error::The build has no $needed"
+              exit 1
+            fi
+          done
+          [ -n "$(find files -name '*.dmg')" ] || echo "::warning::No macOS package this time"
+          ls -lh files
+
+      - name: Write the release notes
+        run: |
+          git fetch --tags --force
+          git tag --force nightly "$GITHUB_SHA"
+          {
+            echo "**$VERSION**, built from $GITHUB_SHA."
+            echo
+            echo "The newest state of the app, replaced every night and not tried by anyone yet. The next beta or release"
+            echo "installs over it. Going back to an older version may not work with the data a nightly has changed."
+            echo
+            tools/release/notes.sh nightly | grep -v '^| \*\*Relay\*\*'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      # The new one is a draft until all its files are up, so the last nightly is there until then.
+      - name: Replace the last nightly
+        run: |
+          gh release delete nightly-next --yes 2> /dev/null || true
+          gh release create nightly-next --draft --prerelease --target "$GITHUB_SHA" --title "Nightly $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" files/*
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          gh release edit nightly-next --tag nightly --target "$GITHUB_SHA" --draft=false --prerelease --latest=false

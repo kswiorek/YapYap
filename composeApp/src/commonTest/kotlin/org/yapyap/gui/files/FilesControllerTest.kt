@@ -1,6 +1,5 @@
 package org.yapyap.gui.files
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -13,7 +12,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class FilesControllerTest {
     private val fileA = FileId("a".repeat(64))
     private val fileB = FileId("b".repeat(64))

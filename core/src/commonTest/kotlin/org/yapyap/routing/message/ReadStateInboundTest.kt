@@ -1,10 +1,14 @@
 package org.yapyap.routing.message
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -15,24 +19,14 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.routing.message.port.ReadStateIntake
-import org.yapyap.routing.policy.DefaultSyncPeerPolicy
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.routing.router.RouterLifecycle
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.store.RelayBackup
-import org.yapyap.testfixtures.RecordingPushWakes
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ReadStateInboundTest {
     private val localDevice = PeerId("read-local-device")
     private val ownLaptop = PeerId("read-own-laptop")
@@ -54,45 +48,38 @@ class ReadStateInboundTest {
         }
     }
 
-    private val stack = buildSyncRoutingStack(
-        localDevice = testDeviceIdentity(localDevice),
-        peersByAccount = mapOf(
-            localAccount to listOf(localDevice, ownLaptop, ownPhone),
-            otherAccount to listOf(otherDevice),
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
+
+    private val h = KernelHarness(
+        FakeIdentities(
+            localDevice,
+            devices = mapOf(
+                localAccount to listOf(localDevice, ownLaptop, ownPhone),
+                otherAccount to listOf(otherDevice),
+            ),
         ),
+        stores,
     )
 
-    private fun service(readStates: ReadStateIntake?) = MessageService(
-        ctx = stack.ctx,
-        lifecycle = RouterLifecycle().apply { markStarted() },
-        outboxProcessor = stack.outboxProcessor,
-        systemSender = stack.systemSender,
-        syncAttemptStore = InMemorySyncAttemptStore(),
-        syncProvider = RecordingSyncPayloadProvider(),
-        spaceOffers = null,
-        readStates = readStates,
-        peerPolicy = DefaultSyncPeerPolicy(stack.ctx),
-        maxIdlePoll = MutableStateFlow(1.seconds),
-        torLinkKeeper = stack.torLinkKeeper,
-        webRtcLinkKeeper = stack.webRtcLinkKeeper,
-        frontiers = emptyFlow(),
-        pushWakes = RecordingPushWakes(),
-        packetDeduplicator = InMemoryPacketDeduplicator(),
-    )
+    private fun service(readStates: ReadStateIntake?) =
+        h.messageService(syncProvider = RecordingSyncPayloadProvider(), readStates = readStates)
 
     private fun link(device: PeerId) {
-        stack.webRtc.simulateEnvelopeChannelOpen(device)
-        stack.webRtc.setSessionState(WebRtcSessionState(device, WebRtcSessionPhase.CONNECTED))
+        h.webRtc.simulateEnvelopeChannelOpen(device)
+        h.webRtc.setSessionState(WebRtcSessionState(device, WebRtcSessionPhase.CONNECTED))
     }
 
     @Test
     fun handle_readStateFromAnOwnDevice_isStoredAndAcked() = runTest {
         val intake = RecordingIntake()
-        val handler =
-            MessageInboundHandler(stack.ctx, MutableSharedFlow(), service(intake), InMemoryPacketDeduplicator())
+        val handler = MessageInboundHandler(h.ctx, MutableSharedFlow(), service(intake), stores.deduplicator)
+        val sender = KernelHarness(FakeIdentities(ownLaptop), stores)
 
         val result = handler.handle(
-            buildSyncRoutingStack(testDeviceIdentity(ownLaptop)).outboundMessenger.buildEnvelope(localDevice, state),
+            sender.messenger.buildEnvelope(localDevice, state),
         )
 
         assertFalse(assertIs<InboundHandleResult.Success>(result).userTraffic)
@@ -121,16 +108,16 @@ class ReadStateInboundTest {
     fun sendReadState_linkedOnly_reachesOnlyOwnDevicesWithALink() = runTest {
         val service = service(null)
         assertFalse(service.sendReadState(state, linkedOnly = true))
-        assertTrue(stack.outbox.enqueued.isEmpty())
+        assertTrue(h.outbox.enqueued.isEmpty())
 
         link(ownLaptop)
         link(otherDevice)
         service.sendReadState(state, linkedOnly = true)
-        assertEquals(listOf(ownLaptop), stack.outbox.enqueued.map { it.target })
-        assertEquals(RelayBackup.PENDING, stack.outbox.relayBackupOf(stack.outbox.enqueued.single().packetId), "relays help when it gets lost")
+        assertEquals(listOf(ownLaptop), h.outbox.enqueued.map { it.target })
+        assertEquals(RelayBackup.PENDING, h.outbox.row(h.outbox.enqueued.single().packetId)?.relayBackup, "relays help when it gets lost")
 
         assertTrue(service.sendReadState(state, linkedOnly = false))
-        assertEquals(listOf(ownLaptop, ownLaptop, ownPhone), stack.outbox.enqueued.map { it.target })
+        assertEquals(listOf(ownLaptop, ownLaptop, ownPhone), h.outbox.enqueued.map { it.target })
     }
 
     @Test

@@ -94,6 +94,33 @@ class ChosenAudioDeviceIntegrationTest {
         }
     }
 
+    /** libwebrtc shuts the audio module down with the last connection, unless the native stack keeps one. */
+    @Test
+    fun openMic_afterTheLastConnectionClosed_opensOnTheChosenMicrophone() = runBlocking {
+        val default = MediaDeviceId("mic:${pactl("get-default-source").trim()}")
+        val microphone = listed(MediaDeviceKind.MIC).first { it != default }
+        native.engine.createPeerConnection().close()
+
+        native.setRecordingDevice(microphone, active = false)
+        val track = native.openMic(AudioOptions()) {}
+        native.audioModule.initRecording()
+        native.audioModule.startRecording()
+
+        assertStreamsOn(microphone, MICROPHONES)
+        track.close()
+    }
+
+    @Test
+    fun setPlayoutDevice_afterTheLastConnectionClosed_callPlaysThere() = runBlocking {
+        val default = MediaDeviceId("speaker:${pactl("get-default-sink").trim()}")
+        val speaker = listed(MediaDeviceKind.SPEAKER).first { it != default }
+        native.engine.createPeerConnection().close()
+
+        native.setPlayoutDevice(speaker, active = true)
+
+        assertStreamsOn(speaker, SPEAKERS)
+    }
+
     private suspend fun listed(kind: MediaDeviceKind): List<MediaDeviceId> {
         val devices = native.devices().first().filter { it.kind == kind }.map { it.id }
         check(devices.size > 1) { "This test needs two devices of kind $kind, and the sound server has $devices" }

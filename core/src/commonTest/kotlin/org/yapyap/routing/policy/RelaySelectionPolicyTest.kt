@@ -1,29 +1,20 @@
 package org.yapyap.routing.policy
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.testTransportLimits
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.presence.FakePeerAvailabilityStore
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
-import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.testTorPeers
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
+import org.yapyap.routing.presence.FakePeerAvailabilityStore
+import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.testRoutingContext
+import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.epochSeconds
 
 class RelaySelectionPolicyTest {
 
@@ -104,10 +95,13 @@ class RelaySelectionPolicyTest {
         val other = peer("other")
 
         val ctx = testRoutingContext(
-            localDevice = DeviceIdentity(self, SigningPublicKey(byteArrayOf(1)), EncryptionPublicKey(byteArrayOf(2))),
-            peersByAccount = mapOf(
-                AccountId("acct-t") to listOf(target, sibling),
-                AccountId("acct-o") to listOf(other),
+            FakeIdentities(
+                self,
+                devices = mapOf(
+                    AccountId("acct-self") to listOf(self),
+                    AccountId("acct-t") to listOf(target, sibling),
+                    AccountId("acct-o") to listOf(other),
+                ),
             ),
         )
 
@@ -116,8 +110,8 @@ class RelaySelectionPolicyTest {
             routerConfig = MutableStateFlow(RouterConfig()),
             store = FakePeerAvailabilityStore(),
         )
-        seedEffectiveScores(registry, mapOf(sibling to 0.8, other to 0.6))
-        // Target and self never asked for a score; self/target are excluded from candidates anyway.
+        // Self and target score best: only their exclusion keeps them out.
+        seedEffectiveScores(registry, mapOf(self to 0.99, target to 0.95, sibling to 0.8, other to 0.6))
 
         val policy = DefaultRelaySelectionPolicy(ctx, registry, MutableStateFlow(RouterConfig()))
         val relays = policy.selectRelays(target)
@@ -137,10 +131,12 @@ class RelaySelectionPolicyTest {
         val unknown = peer("unknown")
 
         val ctx = testRoutingContext(
-            localDevice = DeviceIdentity(self, SigningPublicKey(byteArrayOf(1)), EncryptionPublicKey(byteArrayOf(2))),
-            peersByAccount = mapOf(
-                AccountId("acct-t") to listOf(target),
-                AccountId("acct-k") to listOf(known, unknown),
+            FakeIdentities(
+                self,
+                devices = mapOf(
+                    AccountId("acct-t") to listOf(target),
+                    AccountId("acct-k") to listOf(known, unknown),
+                ),
             ),
         )
 
@@ -156,30 +152,6 @@ class RelaySelectionPolicyTest {
 
         assertTrue(relays.contains(known))
         assertFalse(relays.contains(unknown))
-    }
-
-    /** Minimal context: no dispatchers, outbox, or background jobs to leak across runTest cases. */
-    private fun testRoutingContext(
-        localDevice: DeviceIdentity,
-        peersByAccount: Map<AccountId, List<PeerId>>,
-    ): RoutingContext {
-        val clock = FakeClock(epochSeconds(1_000L))
-        val identity = FakeIdentityResolverForRouter(localDevice, peersByAccount)
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        return RoutingContext(
-            localIdentity = identity,
-            localDeviceId = localDevice.deviceId,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = MutableStateFlow(RouterConfig()),
-        )
     }
 
     /** Boosts measured scores with one sweep, then sets reported so effective == [scores]. */

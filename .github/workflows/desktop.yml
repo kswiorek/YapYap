@@ -3,17 +3,20 @@ name: Desktop
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore: [ "docs/**", ".maister/**", "**.md" ]
   push:
     branches: [ master ]
+    paths-ignore: [ "docs/**", ".maister/**", "**.md" ]
+
+# A newer push to a pull request replaces the run of the one before it, which would keep holding its machines.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Not macos-15-intel, which GitHub often has no machine for; only the release build needs an Intel Mac.
-        os: [ ubuntu-latest, macos-15 ]
-    runs-on: ${{ matrix.os }}
+    # Linux only: macOS and Windows run every night (nightly-tests.yml). GitHub has few Macs, and iOS needs two per push.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
@@ -26,9 +29,8 @@ jobs:
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
           cache-cleanup: never
 
-      # The Linux runners have no display: AWT/Swing test setup and Compose resources need one, so run under Xvfb.
+      # The runner has no display: AWT/Swing test setup and Compose resources need one, so run under Xvfb.
       - name: Install Xvfb
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb
@@ -37,9 +39,4 @@ jobs:
       - name: Run desktop JVM tests
         run: |
           chmod +x gradlew
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest :headless:test -PenableAndroid=false --console=plain
-          else
-            ./gradlew :core:jvmTest :composeApp:jvmTest -PenableAndroid=false --console=plain
-          fi
-        shell: bash
+          xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest :headless:test -PenableAndroid=false --console=plain

@@ -27,6 +27,7 @@ internal fun logInboundProtectionFailure(
         "disposition" to exception.disposition.name,
         "reason" to exception.reason.name,
         "error" to exception.message,
+        "cause" to exception.cause,
     )
     // A duplicate is expected traffic (the same content by two routes), not a failure.
     if (exception is ProtectionException.Duplicate) {

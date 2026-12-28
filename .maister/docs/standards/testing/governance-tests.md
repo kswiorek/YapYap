@@ -55,7 +55,7 @@ Sources: docs (e2ee.md — Test coverage) · confidence 88.
 Evidence:
 
 - e2ee.md (Unit tests): the `X3dhHandshakeTest`, `DoubleRatchetSessionTest`, `DefaultCryptoSessionManagerTest`,
-  `CryptoMaintenanceTest`, `DefaultCryptoSessionStoreJvmTest` and `KmpCryptoProviderTest` rows.
+  `CryptoMaintenanceTest`, `DefaultCryptoSessionStoreTest` and `KmpCryptoProviderTest` rows.
 - e2ee.md (Integration tests): rows marked done with named tests — `simultaneousInit_bothDecryptAndContinue`,
   `firstMessageLost_secondMessageStillCarriesHandshake`, `message2ArrivesBeforeMessage1_bobBootstrapFromSecond`,
   `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch`, `idleSupersede_newGenerationHandshakeRoundTrip`,
@@ -91,7 +91,7 @@ flakes accordingly. Existing router tests (`DefaultRouterContractTest`, `Default
 classes where practical (recording transports, a fake dispatcher).
 
 A fault that needs several devices, closing and restarting them, or a relay belongs in the sandbox (`:testnet`,
-docs/modules/testnet.md), which is opt-in with `-Ptestnet=true`.
+docs/modules/testnet.md), which is opt-in with `-Ptestnet=true`. CI runs only its call scenarios, every night.
 
 Sources: docs (transport.md; router.md), config, CI config · confidence 84.
 Evidence:

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -108,8 +109,16 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         stopCalls.add(Unit)
     }
 
+    private val openCount = MutableStateFlow(0)
+
     override suspend fun openSession(key: PeerId) {
         openSessionCalls.add(key)
+        openCount.update { it + 1 }
+    }
+
+    /** Waits until [openSession] was asked for [peer]. */
+    suspend fun awaitOpenSession(peer: PeerId) {
+        openCount.first { peer in openSessionCalls }
     }
 
     /**

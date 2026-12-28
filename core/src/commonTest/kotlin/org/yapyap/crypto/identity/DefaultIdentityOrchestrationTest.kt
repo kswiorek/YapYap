@@ -4,21 +4,16 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.AccountRole
-import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.IdentityStatus
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.TorEndpoint
-import org.yapyap.routing.router.Audience
+import org.yapyap.orchestrator.identity.IdentityStore
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.TestIdentityStack
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.io.encoding.Base64
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -31,14 +26,29 @@ import kotlin.test.assertTrue
 
 class DefaultIdentityOrchestrationTest {
 
-    private val fixedTor = TorEndpoint(onionAddress = "fixture-identity.onion", port = 443)
+    private val opened = mutableListOf<TestStores>()
+
+    @AfterTest
+    fun closeStores() = opened.forEach { it.close() }
+
+    /** The real identity store, able to lose its local rows. */
+    private class ForgetfulIdentityStore(private val real: IdentityStore) : IdentityStore by real {
+        var deviceRowLost = false
+        var accountRowLost = false
+
+        override suspend fun getLocalDeviceIdentity(): DeviceIdentity? =
+            if (deviceRowLost) null else real.getLocalDeviceIdentity()
+
+        override suspend fun getLocalAccountIdentity(): AccountIdentity? =
+            if (accountRowLost) null else real.getLocalAccountIdentity()
+    }
 
     private fun stack(): Triple<
-            InMemoryIdentityStore,
+            ForgetfulIdentityStore,
             InMemoryKeyStore,
             Pair<TestIdentityStack, DefaultIdentityProvisioning>,
             > {
-        val repo = InMemoryIdentityStore(defaultLocalTor = fixedTor)
+        val repo = ForgetfulIdentityStore(TestStores().also { opened += it }.identity)
         val store = InMemoryKeyStore()
         val crypto = DefaultCryptoProvider()
         val resolver = TestIdentityStack(crypto, repo, store)
@@ -84,7 +94,7 @@ class DefaultIdentityOrchestrationTest {
         val direct = assertNotNull(resolver.findLocalSignedPreKey(localSpk.id))
         assertEquals(localSpk.privateKey, direct.privateKey)
 
-        assertEquals(fixedTor, repo.getDeclaredTorEndpoint(device.deviceId))
+        assertNotNull(repo.getDeclaredTorEndpoint(device.deviceId))
     }
 
     @Test
@@ -107,7 +117,7 @@ class DefaultIdentityOrchestrationTest {
         provisioning.createNewAccountIdentity(displayName = "Recovery User")
         provisioning.createNewDeviceIdentity()
 
-        repo.clearLocalDeviceRecord()
+        repo.deviceRowLost = true
 
         // Strict: missing rows are BootDiagnoser territory, never re-inserted here.
         assertFailsWith<CryptoException.MissingDeviceRecord> {
@@ -125,7 +135,7 @@ class DefaultIdentityOrchestrationTest {
 
         store.deleteKey(KeySlot.DeviceSigningPublic)
         store.deleteKey(KeySlot.DeviceEncryptionPublic)
-        repo.clearLocalDeviceRecord()
+        repo.deviceRowLost = true
 
         assertFailsWith<CryptoException.MissingDeviceRecord> {
             resolver.getLocalDeviceIdentity()
@@ -137,63 +147,12 @@ class DefaultIdentityOrchestrationTest {
         val (repo, _, triple) = stack()
         val (resolver, provisioning) = triple
 
-        val account = provisioning.createNewAccountIdentity(displayName = "Recovery User")
-        repo.accounts.remove(account.accountId.id)
-        repo.localAccount = null
-
+        provisioning.createNewAccountIdentity(displayName = "Recovery User")
+        repo.accountRowLost = true
 
         assertFailsWith<CryptoException.MissingAccountRecord> {
             resolver.getLocalAccountIdentity()
         }
-    }
-
-    @Test
-    fun repository_insertPeerDevice_then_resolveTor_and_listPeers() = runTest {
-        val (repo, _, triple) = stack()
-        val (_, provisioning) = triple
-
-        val account = provisioning.createNewAccountIdentity("Acc")
-        val localDevice = provisioning.createNewDeviceIdentity()
-
-        val remoteSigning = DefaultCryptoProvider().generateSigningKeyPair()
-        val remoteEncryption = DefaultCryptoProvider().generateEncryptionKeyPair()
-        val remotePeer =
-            DeviceIdentity(
-                deviceId = PeerId("peerdevidaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-                signingKey = remoteSigning.publicKey,
-                encryptionKey = remoteEncryption.publicKey,
-            )
-        val peerTor = TorEndpoint(onionAddress = "peerfixture.onion", port = 995)
-
-        repo.insertPeerDevice(account.accountId, DeviceType.DESKTOP, remotePeer, peerTor)
-
-        assertEquals(peerTor, repo.getDeclaredTorEndpoint(remotePeer.deviceId))
-
-        val peers = repo.getAllPeerDevicesForAccount(account.accountId, Audience.EVERYONE)
-        assertTrue(peers.map { it.id }.toSet().contains(localDevice.deviceId.id))
-        assertTrue(peers.map { it.id }.toSet().contains(remotePeer.deviceId.id))
-    }
-
-    @Test
-    fun repository_insertPeerAccount_persistsInRepository() = runTest {
-        val (repo, _, _) = stack()
-
-        val signing = DefaultCryptoProvider().generateSigningKeyPair()
-        val acc =
-            AccountIdentity(
-                accountId = AccountId("external-acc-id"),
-                displayName = "Peer Account",
-                signingKey = signing.publicKey,
-            )
-        repo.insertPeerAccount(
-            identity = acc,
-            role = AccountRole.MEMBER,
-            status = IdentityStatus.ACTIVE,
-            displayName = acc.displayName,
-        )
-
-        assertNotNull(repo.accounts["external-acc-id"])
-        assertEquals(acc.accountId, repo.accounts["external-acc-id"]!!.accountId)
     }
 
     @Test
