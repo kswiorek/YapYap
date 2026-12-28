@@ -55,22 +55,19 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Comment
-import compose.icons.fontawesomeicons.solid.Compress
-import compose.icons.fontawesomeicons.solid.Expand
-import compose.icons.fontawesomeicons.solid.ExternalLinkAlt
+import compose.icons.fontawesomeicons.solid.CommentSlash
 import compose.icons.fontawesomeicons.solid.WindowMaximize
-import kotlin.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
+import compose.icons.fontawesomeicons.solid.WindowRestore
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.TurnButtons
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.ShowVideo
+import org.yapyap.gui.media.Turn
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.media.ZoomState
@@ -83,6 +80,7 @@ import org.yapyap.gui.state.CallTileContent
 import org.yapyap.gui.state.CallTileOptions
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.Speaking
+import org.yapyap.gui.state.StreamWindowStart
 import org.yapyap.gui.state.TILE_SHAPE
 import org.yapyap.gui.state.TileBox
 import org.yapyap.gui.state.TileScroll
@@ -116,16 +114,19 @@ import yapyap.composeapp.generated.resources.call_share_waiting
 import yapyap.composeapp.generated.resources.call_speaking
 import yapyap.composeapp.generated.resources.call_status_with_time
 import yapyap.composeapp.generated.resources.call_undeafen
-import yapyap.composeapp.generated.resources.call_video_pop_out
 import yapyap.composeapp.generated.resources.call_voice_empty
 import yapyap.composeapp.generated.resources.call_whole
 import yapyap.composeapp.generated.resources.call_whole_exit
 import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.room_unknown_user
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** A touch screen lower than this (a phone on its side) shows a large video alone, its controls fading. */
 private val LOW_SCREEN = 480.dp
-private val CONTROLS_SHOWN = 3.seconds
+internal val CONTROLS_SHOWN = 3.seconds
 
 /** How far one step of the mouse wheel moves a row of tiles. */
 private val WHEEL_STEP = 48.dp
@@ -140,7 +141,12 @@ class CallVideos(
     val selfMirrored: Boolean,
     /** Changes between a phone's front and back camera; null where there is no other to change to. */
     val onSwitchCamera: (() -> Unit)?,
-)
+    /** How this user turned each video; one that is not here is as it arrived. */
+    val turns: Map<CallVideoKey, Turn>,
+    val onTurn: (key: CallVideoKey, clockwise: Boolean) -> Unit,
+) {
+    fun turnOf(key: CallVideoKey?): Turn = turns[key] ?: Turn.None
+}
 
 /** The call a view shows: who is in it, and our own part where this device is. */
 class CallShown(
@@ -157,7 +163,7 @@ class CallShown(
     val cameras: Boolean,
     /** The video shown large, when it is one of the call's. */
     val focused: CallVideoKey?,
-    /** Screens shown in windows of their own. */
+    /** Screens shown in windows of their own; a strip stands for each. */
     val poppedOut: Set<CallVideoKey>,
 ) {
     val participants: List<CallParticipant> get() = call?.participants.orEmpty()
@@ -177,7 +183,7 @@ class CallVideoActions(
     /** Makes a video large, or small again. */
     val onFocus: (CallVideoKey) -> Unit,
     /** Null where the platform has no windows. */
-    val onPopOut: ((CallVideoKey) -> Unit)?,
+    val onPopOut: ((CallVideoKey, StreamWindowStart) -> Unit)?,
     val onBringBack: (CallVideoKey) -> Unit,
 )
 
@@ -240,6 +246,10 @@ fun CallView(
         val account = tile.participant.account
         val own = account == people.localId
         val key = tile.videoKey
+        val watched = tile === stage && tile.content == CallTileContent.Screen
+        val ownWindow = key?.takeIf { watched }?.let { screen ->
+            videoActions.onPopOut?.let { popOut -> { start: StreamWindowStart -> popOut(screen, start) } }
+        }
         CallTileView(
             tile = tile,
             people = people,
@@ -253,19 +263,24 @@ fun CallView(
             actions = CallTileActions(
                 onClick = key?.takeIf { tile.video }?.let { { videoActions.onFocus(it) } },
                 onWatch = screens?.takeIf { tile.unwatched && self != null }?.let { { it.watch(account) } },
-                onBringBack = key?.takeUnless { tile.video }?.let { { videoActions.onBringBack(it) } },
                 onSwitchCamera = videos.onSwitchCamera.takeIf { own && tile.content == CallTileContent.Camera },
                 onPreview = { previewing = !previewing },
                 onStopSharing = screens?.stop,
-                onFullscreen = layout.onToggleFullscreen.takeIf { tile === stage },
+                onTurn = key?.takeIf { tile === stage }?.let { { clockwise -> videos.onTurn(it, clockwise) } },
+                onPopOut = ownWindow?.let { { it(StreamWindowStart.Window) } },
+                onFullscreen = layout.onToggleFullscreen.takeIf { tile === stage }
+                    ?: ownWindow?.let { { it(StreamWindowStart.Fullscreen) } },
             ),
             modifier = tileModifier,
             stage = tile === stage,
+            turn = videos.turnOf(key),
+            stream = if (watched) streamActions(account, people, screens) else null,
             onShape = onShape,
         )
     }
     BoxWithConstraints(modifier.background(yapColors.bgApp)) {
         val height = maxHeight
+        val touch = touchInput()
         val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
             if (self != null) {
                 CallControls(self, actions, screens, outputControl, controlsModifier)
@@ -299,26 +314,42 @@ fun CallView(
                         videos.show,
                         mirrored(stage),
                         Modifier.toWindowEdges(),
+                        turn = videos.turnOf(stage.videoKey),
                         onTap = { controlsShown = !controlsShown },
                         onShape = { landscape = it > 1f },
                     )
                 },
-                top = { CallHeader(shown, people, null, small) },
+                top = {
+                    CallHeader(
+                        shown,
+                        people,
+                        small,
+                        onTurn = stage.videoKey?.let { { clockwise -> videos.onTurn(it, clockwise) } },
+                    )
+                },
                 bottom = { controls(Modifier.padding(top = 12.dp, bottom = 12.dp)) },
             )
             return@BoxWithConstraints
         }
         var trayOpen by rememberSaveable { mutableStateOf(false) }
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val popOut = stage?.videoKey?.takeIf { it.kind == SourceKind.SCREEN }
-                ?.let { key -> videoActions.onPopOut?.let { { it(key) } } }
-            CallHeader(shown, people, popOut, layout)
+            CallHeader(shown, people, layout)
+            shown.poppedOut.forEach { key ->
+                key(key) {
+                    PoppedOutStrip(
+                        streamActions(key.account, people, screens),
+                        onBringBack = { videoActions.onBringBack(key) },
+                        Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    )
+                }
+            }
             TileArea(tiles, stage, speaking, people, Modifier.weight(1f).fillMaxWidth(), drawTile)
             if (self != null) {
                 CallTray(
                     open = trayOpen,
                     onOpen = { trayOpen = it },
-                    stream = stage?.takeIf { it.content is CallTileContent.Screen }?.participant?.account
+                    // A pointer has them on the video ([StreamBar]).
+                    stream = stage?.takeIf { touch && it.content == CallTileContent.Screen }?.participant?.account
                         ?.let { streamActions(it, people, screens) },
                     others = shown.participants.map { it.account }.filter { it != people.localId },
                     people = people,
@@ -455,7 +486,13 @@ private fun SpeakerNote(name: String, modifier: Modifier) {
 }
 
 @Composable
-private fun CallHeader(shown: CallShown, people: CallPeople, onPopOut: (() -> Unit)?, layout: CallViewLayout) {
+private fun CallHeader(
+    shown: CallShown,
+    people: CallPeople,
+    layout: CallViewLayout,
+    /** Turns the video this is over; null where it is over none. */
+    onTurn: ((clockwise: Boolean) -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -474,19 +511,17 @@ private fun CallHeader(shown: CallShown, people: CallPeople, onPopOut: (() -> Un
             // The tiles' place says that nobody is here.
             if (shown.participants.isNotEmpty() || shown.stalled) CallStatus(shown, people.localId)
         }
-        onPopOut?.let {
-            YapIconButton(FontAwesomeIcons.Solid.ExternalLinkAlt, stringResource(Res.string.call_video_pop_out), it)
-        }
+        onTurn?.let { turn -> TurnButtons(turn) }
         layout.onToggleSplit?.let {
             YapIconButton(
-                if (layout.split) FontAwesomeIcons.Solid.WindowMaximize else FontAwesomeIcons.Solid.Comment,
+                if (layout.split) FontAwesomeIcons.Solid.CommentSlash else FontAwesomeIcons.Solid.Comment,
                 stringResource(if (layout.split) Res.string.call_layout_full else Res.string.call_layout_split),
                 it,
             )
         }
         layout.onToggleWhole?.let {
             YapIconButton(
-                if (layout.whole) FontAwesomeIcons.Solid.Compress else FontAwesomeIcons.Solid.Expand,
+                if (layout.whole) FontAwesomeIcons.Solid.WindowRestore else FontAwesomeIcons.Solid.WindowMaximize,
                 stringResource(if (layout.whole) Res.string.call_whole_exit else Res.string.call_whole),
                 it,
             )
@@ -522,11 +557,12 @@ internal fun BareVideo(
     show: ShowVideo,
     mirrored: Boolean,
     modifier: Modifier,
+    turn: Turn = Turn.None,
     onShape: (Float) -> Unit = {},
 ) {
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (video != null) {
-            VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = false, onShape = onShape)
+            VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = false, turn = turn, onShape = onShape)
         } else {
             BasicText(
                 stringResource(Res.string.call_share_waiting),
@@ -546,11 +582,12 @@ internal fun ZoomableVideo(
     show: ShowVideo,
     mirrored: Boolean,
     modifier: Modifier,
+    turn: Turn = Turn.None,
     onTap: () -> Unit = {},
     onDoubleTap: (() -> Unit)? = null,
     onShape: (Float) -> Unit = {},
 ) {
-    val zoom = remember(video) { ZoomState() }
+    val zoom = remember(video, turn) { ZoomState() }
     // Not known until the first frame; the zoom then keeps to the picture's edges, not to the black around it.
     var shape by remember(video) { mutableStateOf<Float?>(null) }
     val currentOnTap by rememberUpdatedState(onTap)
@@ -568,6 +605,7 @@ internal fun ZoomableVideo(
             show,
             mirrored,
             (shape?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize()).zoomed(zoom),
+            turn = turn,
             onShape = {
                 shape = it
                 onShape(it)

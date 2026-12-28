@@ -62,6 +62,7 @@
     <string name="call_share_stop">Stop sharing</string>
     <string name="call_share_of">%1$s's screen</string>
     <string name="call_share_stop_watching">Stop watching</string>
+    <string name="call_share_own_window">%1$s is playing in its own window</string>
     <string name="call_share_waiting">Waiting for the stream…</string>
     <string name="call_share_watch">Watch stream</string>
     <string name="call_share_yours">You're sharing your screen</string>
@@ -72,6 +73,9 @@
     <string name="call_video_pop_out">Pop out</string>
     <string name="call_video_fullscreen">Fullscreen</string>
     <string name="call_video_exit_fullscreen">Exit fullscreen</string>
+    <string name="call_video_other_screen">Move to another screen</string>
+    <string name="desc_turn_left">Turn left</string>
+    <string name="desc_turn_right">Turn right</string>
     <string name="call_video_bring_back">Bring back</string>
     <string name="call_share_gone">That screen or window is gone; pick another</string>
     <string name="call_share_failed">Couldn't start sharing</string>
@@ -88,6 +92,8 @@
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_user_volume">User volume</string>
+    <string name="call_stream_mute">Mute the stream</string>
+    <string name="call_stream_unmute">Unmute the stream</string>
     <string name="call_stream_volume">Stream volume</string>
     <string name="call_volume_percent">%1$d %</string>
     <string name="call_muted_for_me">Muted for you</string>

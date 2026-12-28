@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
-import compose.icons.fontawesomeicons.solid.Compress
 import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.ExclamationTriangle
 import compose.icons.fontawesomeicons.solid.Expand
@@ -47,15 +46,19 @@ import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.PictureButton
+import org.yapyap.gui.components.TurnButtons
 import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapFilledIconButton
-import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.pictureDisc
 import org.yapyap.gui.media.ShowVideo
+import org.yapyap.gui.media.Turn
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.CallTile
 import org.yapyap.gui.state.CallTileContent
 import org.yapyap.gui.theme.YapRadius
@@ -84,7 +87,6 @@ import yapyap.composeapp.generated.resources.call_share_yours_watched
 import yapyap.composeapp.generated.resources.call_stream_volume
 import yapyap.composeapp.generated.resources.call_unmute_for_me
 import yapyap.composeapp.generated.resources.call_user_volume
-import yapyap.composeapp.generated.resources.call_video_bring_back
 import yapyap.composeapp.generated.resources.call_video_fullscreen
 import yapyap.composeapp.generated.resources.room_unknown_user
 
@@ -125,20 +127,24 @@ class CallTileActions(
     /** Makes its video large, or small again. */
     val onClick: (() -> Unit)?,
     val onWatch: (() -> Unit)?,
-    val onBringBack: (() -> Unit)?,
     /** Changes between a phone's front and back camera. */
     val onSwitchCamera: (() -> Unit)?,
     /** Shows or hides what our own share sends. */
     val onPreview: (() -> Unit)?,
     val onStopSharing: (() -> Unit)?,
-    /** Gives its video the phone's whole screen. */
+    /** Turns its video by 90 degrees; only the large one has the buttons. */
+    val onTurn: ((clockwise: Boolean) -> Unit)?,
+    /** Shows its video in a window of its own. */
+    val onPopOut: (() -> Unit)?,
+    /** Gives its video a whole screen. */
     val onFullscreen: (() -> Unit)?,
 )
 
 /**
  * One [tile] of a call at whatever size its parent gives it: a camera or screen, or the person's picture, with the name
  * and the marks on top. A right-click (on touch a long press) on another person offers a mute and volumes for this user
- * only. As the [stage] it shows its video whole, and says that it waits for it; smaller, a video fills the tile.
+ * only. As the [stage] it shows its video whole, and says that it waits for it; smaller, a video fills the tile. For a
+ * pointer the large video's controls show while it moves over it, a screen's as a [StreamBar] that needs [stream].
  */
 @Composable
 fun CallTileView(
@@ -154,6 +160,9 @@ fun CallTileView(
     actions: CallTileActions,
     modifier: Modifier = Modifier,
     stage: Boolean = false,
+    turn: Turn = Turn.None,
+    /** The volume and the rest of the screen this tile shows; null for any other tile. */
+    stream: StreamActions? = null,
     /** Told the shape (width over height) of the video each time it changes. */
     onShape: (Float) -> Unit = {},
 ) {
@@ -161,14 +170,22 @@ fun CallTileView(
     val account = tile.participant.account
     val name = people.names[account] ?: stringResource(Res.string.room_unknown_user)
     val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
-    val screen = tile.content is CallTileContent.Screen || tile.content is CallTileContent.OwnScreen
+    val screen = tile.content == CallTileContent.Screen || tile.content is CallTileContent.OwnScreen
+    val touch = touchInput()
+    val pointer = rememberPointerControls()
     PersonMenu(account, tile.participant.streaming, people, modifier) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(if (screen && video != null) Color.Black else colors.bgRaised)
                 .border(3.dp, ring, RoundedCornerShape(YapRadius.md))
-                .then(actions.onClick?.let { Modifier.clickable(role = Role.Button, onClick = it) } ?: Modifier),
+                .then(if (stage && !touch) pointer.watch() else Modifier)
+                .then(
+                    // Without the usual highlight, which would dim a video for as long as the pointer is over it.
+                    actions.onClick?.let {
+                        Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = it)
+                    } ?: Modifier,
+                ),
         ) {
             val narrow = maxWidth < NARROW
             val row = !tile.video && maxHeight < ROW_HEIGHT && maxWidth >= ROW_WIDTH
@@ -177,16 +194,25 @@ fun CallTileView(
                 return@BoxWithConstraints
             }
             if (video != null) {
-                VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = !stage, onShape = onShape)
+                VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = !stage, turn = turn, onShape = onShape)
             } else {
                 Placeholder(tile, name, connection, stage, minOf(PICTURE, maxHeight * 0.5f))
+            }
+            if (stage && !touch && stream != null && actions.onTurn != null && actions.onFullscreen != null) {
+                StreamBar(
+                    stream,
+                    StreamBarButtons(actions.onTurn, actions.onPopOut, onToggleFullscreen = actions.onFullscreen),
+                    pointer,
+                    Modifier.align(Alignment.BottomCenter),
+                )
+                return@BoxWithConstraints
             }
             if (screen || tile.participant.streaming && tile.unwatched) {
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)) { LiveBadge() }
             }
             Column(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalAlignment = Alignment.End) {
                 actions.onSwitchCamera?.let {
-                    VideoButton(FontAwesomeIcons.Solid.SyncAlt, stringResource(Res.string.call_camera_switch), it)
+                    PictureButton(FontAwesomeIcons.Solid.SyncAlt, stringResource(Res.string.call_camera_switch), it)
                 }
                 if (!screen) ConnectionBadge(connection)
             }
@@ -196,7 +222,7 @@ fun CallTileView(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Box(Modifier.weight(1f)) { TileLabel(tile, name, people) }
-                TileButtons(tile, actions, narrow)
+                TileButtons(tile, actions, narrow, overVideo = stage && (touch || pointer.shown))
             }
         }
     }
@@ -220,7 +246,7 @@ private fun BoxScope.Placeholder(
             size = picture,
         )
 
-        is CallTileContent.Screen, is CallTileContent.OwnScreen -> if (stage) {
+        CallTileContent.Screen, is CallTileContent.OwnScreen -> if (stage) {
             BasicText(
                 stringResource(Res.string.call_share_waiting),
                 style = yapType.bodySm.copy(color = colors.textMuted),
@@ -280,7 +306,7 @@ private fun TileLabel(tile: CallTile, name: String, people: CallPeople) {
     val content = tile.content
     val text = when (content) {
         CallTileContent.Person, CallTileContent.Camera -> name
-        is CallTileContent.Screen -> stringResource(Res.string.call_share_of, name)
+        CallTileContent.Screen -> stringResource(Res.string.call_share_of, name)
         is CallTileContent.OwnScreen -> {
             val unknown = stringResource(Res.string.room_unknown_user)
             val watchers = content.watchers.map { people.names[it] ?: unknown }.sorted()
@@ -327,9 +353,9 @@ private fun Marks(participant: CallParticipant, people: CallPeople) {
     }
 }
 
-/** Watching, bringing back a screen from its window, the whole screen, and our own share's preview and stop. */
+/** Watching, turning and the whole screen for a large video ([overVideo]), and our own share's preview and stop. */
 @Composable
-private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolean) {
+private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolean, overVideo: Boolean) {
     actions.onWatch?.let {
         val label = stringResource(Res.string.call_share_watch)
         if (narrow) {
@@ -338,11 +364,11 @@ private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolea
             YapButton(label, it, compact = true, icon = FontAwesomeIcons.Solid.Eye)
         }
     }
-    actions.onBringBack?.let {
-        YapFilledIconButton(FontAwesomeIcons.Solid.Compress, stringResource(Res.string.call_video_bring_back), it)
-    }
-    actions.onFullscreen?.let {
-        VideoButton(FontAwesomeIcons.Solid.Expand, stringResource(Res.string.call_video_fullscreen), it)
+    if (overVideo) {
+        actions.onTurn?.let { onTurn -> TurnButtons(onTurn, Modifier.pictureDisc(), 16.dp, Color.White) }
+        actions.onFullscreen?.let {
+            PictureButton(FontAwesomeIcons.Solid.Expand, stringResource(Res.string.call_video_fullscreen), it)
+        }
     }
     val own = tile.content as? CallTileContent.OwnScreen ?: return
     actions.onPreview?.let {
@@ -363,19 +389,6 @@ private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolea
             )
         }
     }
-}
-
-/** A button on top of a video, on a dark circle so that it shows on a bright picture too. */
-@Composable
-private fun VideoButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    YapIconButton(
-        icon,
-        label,
-        onClick,
-        Modifier.clip(CircleShape).background(yapColors.scrim),
-        size = 16.dp,
-        tint = Color.White,
-    )
 }
 
 @Composable

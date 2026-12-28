@@ -12,7 +12,7 @@ class VideoShapeTest {
         val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080))))
 
         assertEquals(16f / 9f, shape.frameAspect, ASPECT_TOLERANCE)
-        assertEquals(0, shape.quarterTurns)
+        assertEquals(Turn.None, shape.turn)
         assertEquals(16f / 9f, shape.displayAspect, ASPECT_TOLERANCE)
     }
 
@@ -49,14 +49,14 @@ class VideoShapeTest {
         val shape = shapeOf(mp4(moov = box("moov", audio + video)))
 
         assertEquals(4f / 3f, shape.frameAspect, ASPECT_TOLERANCE)
-        assertEquals(0, shape.quarterTurns)
+        assertEquals(Turn.None, shape.turn)
     }
 
     @Test
     fun containerShape_clockwiseMatrix_turnsOneQuarter() {
         val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080, a = 0, b = UNIT, c = -UNIT, d = 0))))
 
-        assertEquals(1, shape.quarterTurns)
+        assertEquals(Turn.Quarter, shape.turn)
         assertEquals(1080f / 1920f, shape.displayAspect, ASPECT_TOLERANCE)
     }
 
@@ -64,7 +64,7 @@ class VideoShapeTest {
     fun containerShape_counterClockwiseMatrix_turnsThreeQuarters() {
         val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080, a = 0, b = -UNIT, c = UNIT, d = 0))))
 
-        assertEquals(3, shape.quarterTurns)
+        assertEquals(Turn.ThreeQuarters, shape.turn)
         assertEquals(1080f / 1920f, shape.displayAspect, ASPECT_TOLERANCE)
     }
 
@@ -72,7 +72,7 @@ class VideoShapeTest {
     fun containerShape_upsideDownMatrix_turnsTwoQuarters() {
         val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080, a = -UNIT, b = 0, c = 0, d = -UNIT))))
 
-        assertEquals(2, shape.quarterTurns)
+        assertEquals(Turn.Half, shape.turn)
         assertEquals(16f / 9f, shape.displayAspect, ASPECT_TOLERANCE)
     }
 
@@ -81,7 +81,7 @@ class VideoShapeTest {
         val shape = shapeOf(mp4(moov = moov(tkhd(1280, 720, version = 1))))
 
         assertEquals(16f / 9f, shape.frameAspect, ASPECT_TOLERANCE)
-        assertEquals(0, shape.quarterTurns)
+        assertEquals(Turn.None, shape.turn)
     }
 
     @Test
@@ -126,7 +126,7 @@ class VideoShapeTest {
         val shape = shapeOf(webm(tracks = ebml(TRACKS, ebml(TRACK_ENTRY, ebml(VIDEO, pixelSize(640, 360))))))
 
         assertEquals(16f / 9f, shape.frameAspect, ASPECT_TOLERANCE)
-        assertEquals(0, shape.quarterTurns)
+        assertEquals(Turn.None, shape.turn)
     }
 
     @Test

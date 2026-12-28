@@ -195,6 +195,8 @@ shell hosts the one lightbox, so media opens over the whole window from the chat
 is fit to the window over a 92 % scrim, with the name and size, Open, Save a copy, and close on Esc or a scrim click.
 A long name is cut short, so the buttons stay on a phone's screen. There is still no next or previous.
 
+- An image or GIF zooms, and turns by 90 degrees with the buttons beside the close button, or `R` and Shift+`R`. The turn is
+  only for looking: the file, and a copy saved from here, stay as they were.
 - A GIF plays looping, as it does inline.
 - A video starts at the inline player's position (`startAt`, on the 0 to 1000 scale) once its media is open. It has the
   control bar of §3.4 without the full-view button. A playback error here is not reported; Open still works.

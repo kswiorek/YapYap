@@ -10,19 +10,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -37,9 +43,11 @@ import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.BackPressHandler
+import org.yapyap.gui.components.PictureButton
+import org.yapyap.gui.components.TurnButtons
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.pictureDisc
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.files.FileActions
 import org.yapyap.gui.files.formatBytes
@@ -71,7 +79,8 @@ val LocalOpenLightbox = staticCompositionLocalOf<(LightboxMedia) -> Unit> { erro
 /**
  * W22: the media fit to the window over a 92 % black scrim; Esc, the close button or a click
  * outside the media closes it. A video plays here with its controls. An image or GIF zooms: pinch, double tap,
- * the scroll wheel or `+`, `-` and `0`, and pans by dragging once zoomed.
+ * the scroll wheel or `+`, `-` and `0`, and pans by dragging once zoomed. It also turns by 90 degrees: two buttons, or `R` and
+ * Shift+`R`.
  */
 @Composable
 fun Lightbox(
@@ -83,7 +92,8 @@ fun Lightbox(
     val colors = yapColors
     val focus = remember { FocusRequester() }
     val zoomable = media.kind != MediaKind.Video
-    val zoom = remember(media) { ZoomState() }
+    var turn by remember(media) { mutableStateOf(Turn.None) }
+    val zoom = remember(media, turn) { ZoomState() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackPressHandler(onBack = onClose)
     Box(
@@ -96,6 +106,10 @@ fun Lightbox(
                     return@onPreviewKeyEvent true
                 }
                 if (!zoomable) return@onPreviewKeyEvent false
+                if (event.key == Key.R && !event.isCtrlPressed && !event.isMetaPressed) {
+                    if (event.type == KeyEventType.KeyDown) turn = turn.next(clockwise = !event.isShiftPressed)
+                    return@onPreviewKeyEvent true
+                }
                 val step = when (event.key) {
                     Key.Equals, Key.Plus, Key.NumPadAdd -> KEY_ZOOM_STEP
                     Key.Minus, Key.NumPadSubtract -> 1 / KEY_ZOOM_STEP
@@ -129,7 +143,7 @@ fun Lightbox(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                LightboxContent(media, if (zoomable) Modifier.zoomed(zoom) else Modifier.swallowTaps())
+                LightboxContent(media, if (zoomable) Modifier.zoomed(zoom).turned(turn) else Modifier.swallowTaps())
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -160,15 +174,12 @@ fun Lightbox(
                 )
             }
         }
-        // A dark disc, so the close button shows over a white image zoomed in beneath it.
-        Box(Modifier.align(Alignment.TopEnd).padding(16.dp).background(colors.scrim, CircleShape)) {
-            YapIconButton(
-                FontAwesomeIcons.Solid.Times,
-                stringResource(Res.string.desc_close_lightbox),
-                onClose,
-                size = 20.dp,
-                tint = colors.textStrong,
-            )
+        Row(
+            Modifier.align(Alignment.TopEnd).padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (zoomable) TurnButtons({ turn = turn.next(it) }, Modifier.pictureDisc(), 20.dp, Color.White)
+            PictureButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_lightbox), onClose, 20.dp)
         }
     }
 }

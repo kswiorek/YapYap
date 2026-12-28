@@ -399,7 +399,15 @@ private fun WindowContent(
     val uiPrefs by session.prefsController.prefs.collectAsState()
     val dark = resolveDarkTheme(uiPrefs.appearance.theme)
     YapTheme(uiPrefs.appearance) {
-        val streamWindows = remember { JvmStreamWindows() }
+        val streamWindows = remember(window) {
+            JvmStreamWindows(
+                window,
+                savedScreen = { session.prefsController.prefs.value.desktop.streamScreen },
+                onScreen = { screen ->
+                    session.prefsController.update { it.copy(desktop = it.desktop.copy(streamScreen = screen)) }
+                },
+            )
+        }
         val pushToTalkHook = remember { desktopPushToTalkHook() }
         CompositionLocalProvider(
             LocalStreamWindows provides streamWindows,
