@@ -117,6 +117,12 @@ time:
 - Without relays nobody who is on can introduce the two sides, so Alice's desktops don't learn of Bob's new ones. They do
   once his first desktop is back: Alice's first within seconds, her second a minute later (2026-12-24).
 
+### The self room (`SelfRoomTests`)
+
+Alice archives a room, mutes another and writes a note to herself while her second desktop is off. It has all of it once it
+is back, and so has a third desktop, which the second adds while the first is off. Bringing the room back on
+the third brings it back on the second. About 3 minutes.
+
 ### Sleeping and waking up (`WakeTests`)
 
 Alice's computer sleeps for 45 seconds with the app open. Her network works again as she wakes up, 25 or 75 seconds later;
