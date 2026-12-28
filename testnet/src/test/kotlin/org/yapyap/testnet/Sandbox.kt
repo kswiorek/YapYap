@@ -158,6 +158,13 @@ internal class Sandbox(label: String) : AutoCloseable {
         podman("network", "connect", home?.network ?: id, device.container)
     }
 
+    /** From its next start on [device] doesn't publish its address: nobody can open a link to it, only it to others. */
+    fun hideAddress(device: SimulatedDevice) {
+        val settings = File(shared, "${device.name}.torrc")
+        settings.writeText("PublishHidServDescriptors 0\n")
+        settings.setReadable(true, false)
+    }
+
     private val homes = CopyOnWriteArrayList<Home>()
     private val servers = CopyOnWriteArrayList<String>()
 

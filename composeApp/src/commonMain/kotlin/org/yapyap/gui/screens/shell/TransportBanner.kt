@@ -112,7 +112,8 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
             )
         }
 
-        LocalTransportStatus.WarmingUp -> Triple(
+        // With a link open messages flow; who invites somebody is told about the address there (PendingInviteOverlay).
+        is LocalTransportStatus.WarmingUp -> if (status.linked) return else Triple(
             stringResource(Res.string.transport_warming),
             stringResource(Res.string.transport_warming_hint),
             false,

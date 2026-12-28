@@ -92,7 +92,9 @@ kept open in the background, and sends only use connections that are already ope
   self-probe that gets its answer, or a stream a peer opens to us while the probe runs. The probe shares this Tor's
   client state and can hang for its full `probeTimeout` (2 min) while peers get through; "Warming up" would stay on
   screen that long. A peer's stream took the same way in, so it proves as much. Streams from before a restart or network
-  change don't count.
+  change don't count. Links we open prove nothing about our address, and after a start they are nearly always the only
+  ones: contacts who are linked have no reason to dial. So `LocalTransportStatus.WarmingUp` says whether any link is
+  open, and the app shows its notice only without one; inviting somebody still waits for PUBLISHED.
 - Network changes reach Tor from a process-wide `NetworkMonitor`. Both platforms run `PollingNetworkMonitor`: it
   reads the usable networks' keys every 2 s (an interface and its IPv4 address or IPv6 /64), settles a change over
   two polls, and reports a wake-up when its sleep clock jumps by more than 30 s. The desktop's `JvmNetworkMonitor`

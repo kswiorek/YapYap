@@ -41,9 +41,28 @@ class LocalTransportStatusTest {
 
     @Test
     fun ready_followsPublishState() {
-        assertEquals(LocalTransportStatus.WarmingUp, localTransportStatus(TorHealth.Ready, TorPublishState.PUBLISHING))
+        assertEquals(
+            LocalTransportStatus.WarmingUp(linked = false),
+            localTransportStatus(TorHealth.Ready, TorPublishState.PUBLISHING),
+        )
         assertEquals(LocalTransportStatus.Online, localTransportStatus(TorHealth.Ready, TorPublishState.PUBLISHED))
         assertEquals(LocalTransportStatus.Degraded, localTransportStatus(TorHealth.Ready, TorPublishState.DEGRADED))
+    }
+
+    @Test
+    fun link_showsOnlyWhileTheAddressIsNotProven() {
+        assertEquals(
+            LocalTransportStatus.WarmingUp(linked = true),
+            localTransportStatus(TorHealth.Ready, TorPublishState.PUBLISHING, linked = true),
+        )
+        assertEquals(
+            LocalTransportStatus.Degraded,
+            localTransportStatus(TorHealth.Ready, TorPublishState.DEGRADED, linked = true),
+        )
+        assertEquals(
+            LocalTransportStatus.Reconnecting,
+            localTransportStatus(TorHealth.NetworkDown, TorPublishState.PUBLISHING, linked = true),
+        )
     }
 
     @Test

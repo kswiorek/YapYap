@@ -81,6 +81,7 @@ internal class PresenceService(
                 ctx.torTransport.health,
                 ctx.torTransport.publishState,
                 ctx.torTransport.recovery,
+                ctx.peerLinks.linked,
                 ::localTransportStatus,
             ).collect { localTransportStatusFlow.value = it }
         },

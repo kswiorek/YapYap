@@ -47,8 +47,10 @@ public sealed interface LocalTransportStatus {
      * Tor is connected, but our address isn't proven dialable yet: a fresh
      * descriptor (after every start or network change) takes a while to
      * propagate. Outbound bootstrap dials ride the slow retry path meanwhile.
+     * With [linked], a link to some peer is open, whoever opened it: messages flow both ways over it,
+     * and only somebody without a link to us (a newcomer we invited, say) still waits for our address.
      */
-    public data object WarmingUp : LocalTransportStatus
+    public data class WarmingUp(val linked: Boolean) : LocalTransportStatus
 
     /** Connected and our address is dialable. */
     public data object Online : LocalTransportStatus
@@ -63,7 +65,7 @@ public sealed interface LocalTransportStatus {
     public fun problemOrNull(): TransportProblem? = when (this) {
         is Connecting -> problem
         is Recovering -> problem
-        NoNetwork, Reconnecting, WarmingUp, Online, Degraded -> null
+        NoNetwork, Reconnecting, is WarmingUp, Online, Degraded -> null
     }
 }
 
@@ -100,11 +102,13 @@ public enum class RecoveryAction {
  * Folds Tor daemon health, onion publish state and the current recovery step into one
  * [LocalTransportStatus]. Precedence: no network, then an active recovery (until Tor is up and
  * published again), then Tor's own connection state, and only once Tor is ready the publish state.
+ * [linked]: a link to some peer is open.
  */
 internal fun localTransportStatus(
     health: TorHealth,
     publish: TorPublishState,
     recovery: TorRecoveryStep? = null,
+    linked: Boolean = false,
 ): LocalTransportStatus {
     if (recovery != null && health != TorHealth.NoNetwork &&
         !(health == TorHealth.Ready && publish == TorPublishState.PUBLISHED)
@@ -130,7 +134,7 @@ internal fun localTransportStatus(
 
         TorHealth.NetworkDown -> LocalTransportStatus.Reconnecting
         TorHealth.Ready -> when (publish) {
-            TorPublishState.PUBLISHING -> LocalTransportStatus.WarmingUp
+            TorPublishState.PUBLISHING -> LocalTransportStatus.WarmingUp(linked)
             TorPublishState.PUBLISHED -> LocalTransportStatus.Online
             TorPublishState.DEGRADED -> LocalTransportStatus.Degraded
         }

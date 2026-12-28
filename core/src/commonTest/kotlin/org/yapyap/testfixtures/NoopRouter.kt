@@ -80,7 +80,7 @@ internal open class NoopBootstrapCarrier : BootstrapCarrier {
 internal open class NoopPresence : Presence {
     override val onlineAccounts: Flow<Set<AccountId>> = emptyFlow()
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
-        MutableStateFlow(LocalTransportStatus.WarmingUp)
+        MutableStateFlow(LocalTransportStatus.WarmingUp(linked = false))
     override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNKNOWN)
     override val activity: StateFlow<NodeActivity> = MutableStateFlow(NodeActivity())
     override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()

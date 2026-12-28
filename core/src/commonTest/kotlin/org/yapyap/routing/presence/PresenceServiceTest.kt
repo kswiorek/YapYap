@@ -2,9 +2,11 @@ package org.yapyap.routing.presence
 
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.testfixtures.TestStores
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -43,5 +45,18 @@ class PresenceServiceTest {
 
         h.registry.markOffline(desktop)
         assertEquals(emptySet(), service.onlineAccounts.first())
+    }
+
+    @Test
+    fun transportStatus_beforeTheAddressIsProven_saysWhetherAPeerIsLinked() = runTest {
+        val h = harness()
+        val service = h.presence()
+        service.runIn(backgroundScope)
+        runCurrent()
+        assertEquals(LocalTransportStatus.WarmingUp(linked = false), service.localTransportStatus.value)
+
+        h.openLink(desktop)
+        runCurrent()
+        assertEquals(LocalTransportStatus.WarmingUp(linked = true), service.localTransportStatus.value)
     }
 }
