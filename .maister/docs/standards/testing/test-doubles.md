@@ -9,7 +9,7 @@ Test doubles are hand-written classes implementing the interface under test, nam
 in-memory stand-ins), `Noop*` (accept-and-ignore), `Recording*` (capture calls for assertion), `Tracking*`, `Printing*`,
 Map/Memory-backed stores. No mockito/mockk anywhere. Shared doubles live in the `org.yapyap.testfixtures` package
 (`FakeClock`, `NoopRouter`, `Repositories`, `KeyStoreTestDoubles`); area-specific fixtures sit next to the collaborators
-they fake (`RecordingTransportFakes` in transport.tor and transport.webrtc, `RouterTestFixtures`, `SyncTestFixtures`).
+they fake (`RecordingTransportFakes` in transport.tor and transport.webrtc, `RouterHarness`, `SyncTestFixtures`).
 
 Sources: code · confidence 88.
 Evidence:
