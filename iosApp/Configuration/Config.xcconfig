@@ -3,7 +3,10 @@ TEAM_ID=
 #include? "Local.xcconfig"
 
 PRODUCT_NAME=YapYap
-PRODUCT_BUNDLE_IDENTIFIER=org.yapyap.YapYap$(TEAM_ID)
+APP_BUNDLE_ID=org.yapyap.YapYap$(TEAM_ID)
+PRODUCT_BUNDLE_IDENTIFIER=$(APP_BUNDLE_ID)
+// What the app and its broadcast extension, which reads the screen for a call, meet in.
+APP_GROUP=group.$(APP_BUNDLE_ID)
 
 // The "Set Version" build phase writes both from appVersion in gradle.properties.
 CURRENT_PROJECT_VERSION=1

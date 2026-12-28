@@ -31,10 +31,18 @@ internal interface MediaNative : AutoCloseable {
     fun screens(): List<MediaDevice>
 
     /**
+     * Lets the user agree to share [device] where the platform does not say that they dismissed its picker (iOS), so
+     * that waiting for them would hold up the media queue: called before [openVideo], off the queue, and returns once
+     * [device] can be opened. Throws [ScreenPickCancelledException] when nobody answered, or a newer pick replaced this
+     * one. Elsewhere it does nothing.
+     */
+    suspend fun awaitPick(device: MediaDeviceId) = Unit
+
+    /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
      * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), and
-     * encoded for it (motion for a camera, detail for a screen): a camera in its [cameraMode] for [format], a screen at
-     * most [format]'s size and frame rate.
+     * encoded for it (motion for a camera, detail for a screen): a camera in its [cameraMode] for [format], or
+     * scaled to it where the platform does that, a screen at most [format]'s size and frame rate.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
      * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
      * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when

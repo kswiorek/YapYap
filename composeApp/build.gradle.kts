@@ -458,6 +458,8 @@ compose.desktop {
                         <string>YapYap uses the camera for video calls.</string>
                         <key>NSScreenCaptureUsageDescription</key>
                         <string>YapYap uses screen recording to share your screen or a window in calls.</string>
+                        <key>NSAudioCaptureUsageDescription</key>
+                        <string>YapYap records other apps' sound to send it with a screen you share.</string>
                         <key>NSLocalNetworkUsageDescription</key>
                         <string>YapYap connects to peers on your local network for WebRTC calls and file transfers.</string>
                     """.trimIndent()

@@ -85,6 +85,13 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
+    /** Set by a test to make [awaitPick] answer as a picker nobody answered does. */
+    var pickUnanswered: Boolean = false
+
+    override suspend fun awaitPick(device: MediaDeviceId) {
+        if (pickUnanswered) throw ScreenPickCancelledException()
+    }
+
     /** Ends the last video source opened, as the system does by itself. */
     var endVideo: () -> Unit = {}
         private set
