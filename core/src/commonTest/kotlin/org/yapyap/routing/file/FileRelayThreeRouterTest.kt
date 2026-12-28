@@ -10,6 +10,7 @@ import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.protocol.MIN_FILE_CHUNK_SIZE_BYTES
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.TransferId
+import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileHeader
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.router.RouterConfig
@@ -59,7 +60,7 @@ class FileRelayThreeRouterTest {
         // Mid-forward, after this many chunks, Bob goes away.
         val bobLeft = CompletableDeferred<Unit>()
         mesh.onDelivered = { to, envelope ->
-            val header = envelope.takeIf { it.packetType == PacketType.FILE }?.let { FileHeader.decode(it.routingHeader) }
+            val header = fileHeader(envelope)
             if (to === bob && header is FileHeader.Chunk) {
                 chunksToBob.update { it + (header.transferId to (it[header.transferId] ?: 0) + 1) }
                 if (chunksToBob.value.values.sum() >= CHUNKS_BEFORE_BOB_LEAVES && bobLeft.complete(Unit)) mesh.cut(bob)
@@ -122,13 +123,20 @@ class FileRelayThreeRouterTest {
             forwards.any { (chunksToBob.value[it] ?: 0) > (chunksBeforeReturn[it] ?: 0) },
             "the same forwards go on after Bob is back",
         )
-        // The seal-level COMPLETE reaches the origin once: once Bob has nothing left to send it, no other can come.
+        // The seal-level COMPLETE reaches the origin once: with none left in Bob's outbox, no other can come. An ACK of
+        // the direct transfer lost while he was away may be there still, for its retry a minute later.
         completes.first { it.isNotEmpty() }
-        awaitThat { bob.stores.outbox.listAllForTarget(alice.deviceId).isEmpty() }
+        awaitThat {
+            bob.stores.outbox.listAllForTarget(alice.deviceId)
+                .none { fileHeader(it.envelope) is FileHeader.Complete }
+        }
         assertEquals(1, completes.value.size, "exactly one COMPLETE for the seal")
         // The sender's seal resolved DELIVERED on the target's confirmation.
         awaitThat { alice.stores.fileSeals.byFile(fileId).any { it.status == FileSealStatus.DELIVERED } }
     }
+
+    private fun fileHeader(envelope: BinaryEnvelope): FileHeader? =
+        envelope.takeIf { it.packetType == PacketType.FILE }?.let { FileHeader.decode(it.routingHeader) }
 
     private fun relay(name: String) = FileNodeSpec(
         name,
