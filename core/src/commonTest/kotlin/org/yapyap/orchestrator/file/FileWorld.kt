@@ -2,6 +2,8 @@
 
 package org.yapyap.orchestrator.file
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,6 +29,7 @@ import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.message.FakeInboundMessagePipeline
@@ -48,12 +51,16 @@ import kotlin.time.TimeSource
  * database, shared with the rooms and messages of [chat]. The file services are built over them when a test asks,
  * each with the real parts unless it names another. Close it from an `@AfterTest`.
  */
-internal class FileWorld : AutoCloseable {
+internal class FileWorld(
+    /** Shared by the worlds of a test with several devices. */
+    val clock: FakeClock = FakeClock(epochSeconds(10_000L)),
+    /** Where the stores run; code under test that works on several threads needs a dispatcher of one thread. */
+    dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+) : AutoCloseable {
     private val tempDirs = TempDirs()
-    val clock = FakeClock(epochSeconds(10_000L))
     val crypto = DefaultCryptoProvider()
     val files = HookedFileAccess()
-    val stores = TestStores(clock)
+    val stores = TestStores(clock, dispatcher)
     val chat = ChatWorld(stores = stores)
     val config = MutableStateFlow(OrchestratorConfig())
     val work: Path = tempDirs.create("yapyap-files")
@@ -120,13 +127,14 @@ internal class FileWorld : AutoCloseable {
         mediaChanges: Flow<Unit> = emptyFlow(),
         mediaMaxBytes: Long = Long.MAX_VALUE,
         timeSource: TimeSource = TestTimeSource(),
+        fileCarrier: FileCarrier = carrier,
     ) = DefaultFilePullCoordinator(
         pending = stores.pendingFilePulls,
         receives = stores.fileReceives,
         descriptors = stores.fileDescriptors,
         control = engine,
         fileStore = store,
-        fileCarrier = carrier,
+        fileCarrier = fileCarrier,
         pipeline = pipeline,
         receiveEvents = events,
         config = config,
@@ -139,12 +147,16 @@ internal class FileWorld : AutoCloseable {
         timeSource = timeSource,
     )
 
-    fun requestSource(engine: ReceiveEngine, messages: MessageRepository = stores.messages) = DefaultFileRequestSource(
+    fun requestSource(
+        engine: ReceiveEngine,
+        messages: MessageRepository = stores.messages,
+        account: AccountId = chat.me,
+    ) = DefaultFileRequestSource(
         messages = messages,
         visibility = DefaultRoomVisibility(messages, stores.rooms),
         receives = stores.fileReceives,
         descriptors = stores.fileDescriptors,
-        localIdentity = FakeLocalIdentity(chat.me),
+        localIdentity = FakeLocalIdentity(account),
         coverage = engine,
         media = stores.metadata,
         rooms = stores.rooms,

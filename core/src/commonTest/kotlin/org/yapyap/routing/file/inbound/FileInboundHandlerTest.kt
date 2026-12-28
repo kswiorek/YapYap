@@ -1,5 +1,17 @@
 package org.yapyap.routing.file.inbound
 
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -21,13 +33,15 @@ import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.TransferShape
-import org.yapyap.routing.file.FileInboundHarness
+import org.yapyap.routing.file.FileParts
 import org.yapyap.routing.file.ScriptedFilePorts
-import org.yapyap.routing.file.ScriptedPlaintext
-import org.yapyap.routing.file.fileInboundHarness
+import org.yapyap.routing.file.inboundLocalId
+import org.yapyap.routing.file.inboundParts
+import org.yapyap.routing.file.inboundRemoteId
 import org.yapyap.routing.file.port.FileIngestResult
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
+import org.yapyap.routing.router.FakeFilePlaintextSource
 import org.yapyap.routing.router.FakeFileProtection
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
@@ -37,18 +51,6 @@ import org.yapyap.routing.store.FileSealStatus
 import org.yapyap.routing.store.FileTransferStatus
 import org.yapyap.routing.store.OutgoingSeal
 import org.yapyap.routing.store.OutgoingTransfer
-import kotlin.test.Test
-import kotlin.test.assertContentEquals
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * FILE inbound dispatch (docs/modules/envelope-redesign.md §5): OFFER admission, CHUNK checks and their
@@ -63,12 +65,12 @@ class FileInboundHandlerTest {
 
     private fun harness(
         ports: ScriptedFilePorts = ScriptedFilePorts(),
-        plaintext: ScriptedPlaintext? = null,
+        plaintext: FakeFilePlaintextSource? = null,
         fileProtection: FileProtection = FakeFileProtection(),
-    ) = fileInboundHarness(
+    ) = inboundParts(
         ports = ports,
         fileProtection = fileProtection,
-        plaintext = plaintext ?: ScriptedPlaintext(describeImpl = { id ->
+        plaintext = plaintext ?: FakeFilePlaintextSource(describeImpl = { id ->
             if (id == fileId) {
                 org.yapyap.protocol.envelopes.FileManifest(
                     fileId = fileId,
@@ -98,10 +100,10 @@ class FileInboundHandlerTest {
     )
 
     private fun envelope(
-        h: FileInboundHarness,
+        h: FileParts,
         header: FileHeader? = null,
         content: ByteArray = byteArrayOf(),
-        source: PeerId = h.remoteId,
+        source: PeerId = inboundRemoteId,
         rawHeader: ByteArray? = null,
     ): BinaryEnvelope = BinaryEnvelope(
         packetId = Uuid.random(),
@@ -110,49 +112,49 @@ class FileInboundHandlerTest {
         createdAt = h.clock.now(),
         expiresAt = h.clock.now() + 2.days,
         source = source,
-        target = h.localId,
+        target = inboundLocalId,
         routingHeader = rawHeader ?: header!!.encode(),
         content = content,
         signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
     )
 
     private suspend fun offerEnvelope(
-        h: FileInboundHarness,
+        h: FileParts,
         transferId: TransferId = TransferId(Uuid.random()),
         shape: TransferShape = TransferShape(chunkSize, 0, fileTotal),
         sealKey: SealKey = SealKey(ByteArray(32) { it.toByte() }),
         totalBytes: Long = fileTotal,
-        source: PeerId = h.remoteId,
+        source: PeerId = inboundRemoteId,
     ): BinaryEnvelope {
-        val sealBytes = h.fileProtection.seal(seal(totalBytes, sealKey), h.localId)
+        val sealBytes = h.fileProtection.seal(seal(totalBytes, sealKey), inboundLocalId)
         return envelope(
             h,
-            FileHeader.Offer(transferId, origin = h.remoteId, finalTarget = h.localId, shape = shape),
+            FileHeader.Offer(transferId, origin = inboundRemoteId, finalTarget = inboundLocalId, shape = shape),
             sealBytes,
             source = source,
         )
     }
 
     private suspend fun chunkEnvelope(
-        h: FileInboundHarness,
+        h: FileParts,
         transferId: TransferId,
         index: Int,
         shape: TransferShape = TransferShape(chunkSize, 0, fileTotal),
         sealKey: SealKey = SealKey(ByteArray(32) { it.toByte() }),
         plaintext: ByteArray = ByteArray(shape.chunkLength(index)) { (it % 251).toByte() },
-        source: PeerId = h.remoteId,
+        source: PeerId = inboundRemoteId,
     ): BinaryEnvelope {
         val sealId =
-            h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes = shape.byteTo, key = sealKey), h.localId))
+            h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes = shape.byteTo, key = sealKey), inboundLocalId))
         val ciphertext = h.fileProtection.encryptChunk(sealId, sealKey, shape.chunkOffset(index), plaintext)
         return envelope(h, FileHeader.Chunk(transferId, index), ciphertext, source = source)
     }
 
     private suspend fun sealIdOf(
-        h: FileInboundHarness,
+        h: FileParts,
         totalBytes: Long = fileTotal,
         key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
-    ) = h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes, key), h.localId))
+    ) = h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes, key), inboundLocalId))
 
     @Test
     fun offer_accepted_createsRowAndAcks() = runTest {
@@ -161,7 +163,7 @@ class FileInboundHandlerTest {
         val result = h.handler.handle(offerEnvelope(h, transferId))
         assertIs<InboundHandleResult.Success>(result)
         val row = assertNotNull(h.incomingStore.findTransfer(transferId), "incoming-transfer row must exist")
-        assertEquals(h.remoteId, row.sender)
+        assertEquals(inboundRemoteId, row.sender)
         assertEquals(chunkSize, row.shape.chunkSizeBytes)
         val offer = h.ports.offers.single()
         assertEquals(fileId, offer.fileId)
@@ -202,16 +204,6 @@ class FileInboundHandlerTest {
     }
 
     @Test
-    fun chunk_beforeOffer_isNeverAcked() = runTest {
-        val h = harness()
-        val transferId = TransferId(Uuid.random())
-        val result = h.handler.handle(chunkEnvelope(h, transferId, 0))
-        val rejected = assertIs<InboundHandleResult.Rejected>(result)
-        assertEquals(PacketNackReason.DECLINED, rejected.reason)
-        assertTrue(h.ports.ingests.isEmpty(), "unknown transferId: never stored, never ACKed")
-    }
-
-    @Test
     fun chunk_unknownTransferId_isDeclined() = runTest {
         val h = harness()
         h.handler.handle(offerEnvelope(h, TransferId(Uuid.random())))
@@ -244,7 +236,7 @@ class FileInboundHandlerTest {
         assertEquals(0L, offset)
         assertContentEquals(plaintext, bytes)
         val ackReply = success.sideEffects.filterIsInstance<InboundSideEffect.EnqueueDirect>().single()
-        assertEquals(h.remoteId, ackReply.envelope.target)
+        assertEquals(inboundRemoteId, ackReply.envelope.target)
         val ack = assertIs<FileHeader.Ack>(FileHeader.decode(ackReply.envelope.routingHeader))
         assertEquals(transferId, ack.transferId)
         assertEquals(1, ack.highestContiguousIndex, "440 KiB of 220 KiB chunks covers indices 0..1")
@@ -270,7 +262,7 @@ class FileInboundHandlerTest {
         // transfer's shape and is DECLINED before any decrypt is burned.
         val shape = TransferShape(chunkSize, 0, fileTotal)
         val plaintext = ByteArray(shape.chunkLength(0)) { 3 }
-        val sealId = h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes = shape.byteTo), h.localId))
+        val sealId = h.hopProtection.contentId(h.fileProtection.seal(seal(totalBytes = shape.byteTo), inboundLocalId))
         val key = SealKey(ByteArray(32) { it.toByte() })
         val ciphertext = h.fileProtection.encryptChunk(sealId, key, shape.chunkOffset(0), plaintext)
         val env = envelope(h, FileHeader.Chunk(transferId, 7), ciphertext)
@@ -435,8 +427,8 @@ class FileInboundHandlerTest {
         val wire = ByteWriter(64).apply {
             writeByte(FileEnvelopeKind.OFFER.wireValue)
             writeUuid(Uuid.random())
-            writePeerId(h.remoteId)
-            writePeerId(h.localId)
+            writePeerId(inboundRemoteId)
+            writePeerId(inboundLocalId)
             writeInt(0)
             writeLong(0L)
             writeLong(fileTotal)
@@ -462,13 +454,13 @@ class FileInboundHandlerTest {
         val h = harness()
         val transferId = TransferId(Uuid.random())
         val key = SealKey(ByteArray(32) { it.toByte() })
-        val sealBytes = h.fileProtection.seal(seal(totalBytes = 4L * 1024, key = key), h.remoteId)
+        val sealBytes = h.fileProtection.seal(seal(totalBytes = 4L * 1024, key = key), inboundRemoteId)
         val sealId = h.hopProtection.contentId(sealBytes)
         h.sealStore.insert(
             OutgoingSeal(
                 sealId = sealId,
                 fileId = fileId,
-                targetDevice = h.remoteId,
+                targetDevice = inboundRemoteId,
                 kind = FileSealKind.PUSH,
                 sealBytes = sealBytes,
                 key = key,
@@ -484,7 +476,7 @@ class FileInboundHandlerTest {
                 transferId = transferId,
                 sealId = sealId,
                 sourceTransferId = null,
-                peer = h.remoteId,
+                peer = inboundRemoteId,
                 shape = shape,
                 nextChunkIndex = 0,
                 contiguousAcked = -1,
@@ -514,13 +506,13 @@ class FileInboundHandlerTest {
     fun complete_notifiesSealOrigin() = runTest {
         val h = harness()
         val key = SealKey(ByteArray(32) { it.toByte() })
-        val sealBytes = h.fileProtection.seal(seal(totalBytes = fileTotal, key = key), h.remoteId)
+        val sealBytes = h.fileProtection.seal(seal(totalBytes = fileTotal, key = key), inboundRemoteId)
         val sealId = h.hopProtection.contentId(sealBytes)
         h.sealStore.insert(
             OutgoingSeal(
                 sealId = sealId,
                 fileId = fileId,
-                targetDevice = h.remoteId,
+                targetDevice = inboundRemoteId,
                 kind = FileSealKind.PUSH,
                 sealBytes = sealBytes,
                 key = key,
@@ -556,17 +548,18 @@ class FileInboundHandlerTest {
     fun request_notHeld_isDeclined() = runTest {
         val h = harness(
             ports = ScriptedFilePorts(),
-            plaintext = ScriptedPlaintext(describeImpl = { null }),
+            plaintext = FakeFilePlaintextSource(describeImpl = { null }),
         )
         val requestSeal = FileHeader.Request
         val content = h.fileProtection.sealRequest(
             org.yapyap.protocol.envelopes.FileRequest(fileId, 0L, emptyList()),
-            h.localId,
+            inboundLocalId,
         )
         val result = h.handler.handle(envelope(h, requestSeal, content))
         val rejected = assertIs<InboundHandleResult.Rejected>(result)
         assertEquals(PacketNackReason.DECLINED, rejected.reason)
         assertTrue(h.sealStore.byFile(fileId).isEmpty(), "nothing held: no serve seal")
+        assertTrue(h.outbox.enqueued.isEmpty(), "nothing held: nothing sent")
     }
 
     @Test
@@ -575,7 +568,7 @@ class FileInboundHandlerTest {
         val transferId = TransferId(Uuid.random())
         val offer = offerEnvelope(h, transferId)
         // Opened, and the device stopped before its row was written.
-        h.fileProtection.openSeal(offer.content, h.remoteId)
+        h.fileProtection.openSeal(offer.content, inboundRemoteId)
 
         val rejected = assertIs<InboundHandleResult.Rejected>(h.handler.handle(offer))
         assertEquals(PacketNackReason.PERMANENT_PROTECTION_FAILED, rejected.reason)

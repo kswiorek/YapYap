@@ -1,6 +1,15 @@
 package org.yapyap.routing.file.transfer
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -12,41 +21,32 @@ import org.yapyap.protocol.envelopes.FileHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.file.fixtureAccount
 import org.yapyap.routing.file.fixtureFileId
-import org.yapyap.routing.file.onOutcome
 import org.yapyap.routing.file.peerA
 import org.yapyap.routing.file.peerB
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileFailureReason
 import org.yapyap.routing.file.relay1
 import org.yapyap.routing.file.relay2
-import org.yapyap.routing.file.sealTransferHarness
+import org.yapyap.routing.file.senderParts
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.store.FileTransferStatus
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.testfixtures.epochSeconds
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /** The transfer engine over a seal registry: offers, windows, outcomes and completion. */
 class TransferEngineTest {
 
     @Test
     fun offerAck_startsWindow_countingQueuedRows() = runTest {
-        val h = sealTransferHarness(totalBytes = 1024L * 1024, chunkSize = 220 * 1024)
+        val h = senderParts(totalBytes = 1024L * 1024, chunkSize = 220 * 1024)
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         h.awaitOffers(2)
         val transfer = h.transfersFor(peerA).single()
 
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().size < 5) delay(10.milliseconds) }
 
         val row = h.transferStore.find(transfer.transferId)!!
@@ -59,18 +59,18 @@ class TransferEngineTest {
     @Test
     fun coverageAck_movesResume_notWindow() = runTest {
         // More chunks than the window (16), so a coverage-driven window would show.
-        val h = sealTransferHarness(totalBytes = 32L * 220 * 1024)
+        val h = senderParts(totalBytes = 32L * 220 * 1024)
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().size < 16) delay(10.milliseconds) }
 
         // ACK one chunk's outbox row (transport ACK), then the coverage ACK.
         val chunkPackets = h.transferStore.chunks(transfer.transferId)
         val firstPacket = chunkPackets.getValue(0)
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Acked(
                 OutboxTag.FileTransfer(transfer.transferId),
                 peerA,
@@ -96,65 +96,53 @@ class TransferEngineTest {
 
     @Test
     fun restart_rebuildsQueued_withoutNewSeals() = runTest {
-        val h = sealTransferHarness(totalBytes = 3L * 1024 * 1024, chunkSize = 100 * 1024)
+        val h = senderParts(totalBytes = 3L * 1024 * 1024, chunkSize = 100 * 1024)
 
-        h.engine.runIn(backgroundScope)
+        val first = h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerB).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerB))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerB))
         withTimeout(5.seconds) { while (h.chunkIndices().size < 16) delay(10.milliseconds) }
         val sealsBefore = h.sealStore.byFile(fixtureFileId).size
 
-        // Restart: new engine over copies of the same rows. The outbox is a table, so its
-        // rows survive the restart; the engine rebuilds `queued` from them plus the chunk
-        // mappings and never re-seals (only the registry makes seals, and it isn't rerun).
-        val h2 = sealTransferHarness(totalBytes = 3L * 1024 * 1024, chunkSize = 100 * 1024)
-        for (seal in h.sealStore.byFile(fixtureFileId)) h2.sealStore.insert(seal)
-        for (row in h.allTransfers()) h2.transferStore.insert(row)
-        for ((index, packetId) in h.transferStore.chunks(transfer.transferId)) {
-            h2.transferStore.recordChunk(transfer.transferId, index, packetId)
-        }
-        for ((env, tag) in h.sent()) {
-            val header = FileHeader.decode(env.routingHeader)
-            val retry = if (header is FileHeader.Chunk) {
-                org.yapyap.routing.store.RetryClass.FLAT
-            } else {
-                org.yapyap.routing.store.RetryClass.STANDARD
-            }
-            h2.outbox.enqueue(env, h2.clock.now(), tag = tag, retryClass = retry)
-        }
-        val replayedChunks = h2.chunkIndices().size
+        // Restart: the first engine stops and a new one starts over the same rows, the outbox's among them. It rebuilds
+        // `queued` from them plus the chunk mappings and never re-seals (only the registry makes seals, and it isn't
+        // rerun).
+        first.cancelAndJoin()
+        val h2 = senderParts(totalBytes = 3L * 1024 * 1024, chunkSize = 100 * 1024, stores = h.stores)
+        val rows = h.chunkIndices()
         h2.engine.runIn(backgroundScope)
         // A full rebuilt window sends nothing new and makes no seals.
         delay(300.milliseconds)
-        assertEquals(replayedChunks, h2.chunkIndices().size, "a full rebuilt window sends nothing new")
+        assertEquals(emptyList(), h2.chunkIndices(), "a full rebuilt window sends nothing new")
+        assertEquals(rows, h.chunkIndices(), "the queued rows stay")
         assertEquals(sealsBefore, h2.sealStore.byFile(fixtureFileId).size, "no new seals on restart")
 
         // Draining two rows refills the window forward: exactly the next indices go out,
         // never anything below the resume point.
         val queuedPackets = h2.transferStore.chunks(transfer.transferId)
         val ackTag = OutboxTag.FileTransfer(transfer.transferId)
-        h2.engine.onOutcome(OutboxOutcome.Acked(ackTag, peerB, queuedPackets.getValue(0)))
-        h2.engine.onOutcome(OutboxOutcome.Acked(ackTag, peerB, queuedPackets.getValue(1)))
+        h2.onOutcome(OutboxOutcome.Acked(ackTag, peerB, queuedPackets.getValue(0)))
+        h2.onOutcome(OutboxOutcome.Acked(ackTag, peerB, queuedPackets.getValue(1)))
         withTimeout(5.seconds) {
-            while (h2.chunkIndices().size < replayedChunks + 2) delay(10.milliseconds)
+            while (h2.chunkIndices().size < 2) delay(10.milliseconds)
         }
-        val fresh = h2.chunkIndices().drop(replayedChunks)
+        val fresh = h2.chunkIndices()
         assertEquals(listOf(16, 17), fresh.sorted(), "the window refills forward after restart")
     }
 
     @Test
     fun targetDeclined_onOffer_isTerminalForThatDevice() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
         val seen = mutableListOf<FileEvent>()
         h.engine.runIn(backgroundScope)
         backgroundScope.launch(Dispatchers.Unconfined) { h.seals.runIn(backgroundScope) }
-        backgroundScope.launch(Dispatchers.Unconfined) { h.fileEvents.collect { seen += it } }
+        backgroundScope.launch(Dispatchers.Unconfined) { h.events.collect { seen += it } }
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
 
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.FileTransfer(transfer.transferId),
                 peerA,
@@ -172,7 +160,7 @@ class TransferEngineTest {
 
         // The sibling refusing too ends the account send: exactly one Failed.
         val sibling = h.transfersFor(peerB).single()
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.FileTransfer(sibling.transferId),
                 peerB,
@@ -190,19 +178,19 @@ class TransferEngineTest {
 
     @Test
     fun declinedChunk_endsTransferQuietly() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().isEmpty()) delay(10.milliseconds) }
         val chunkPacket = h.sent().map { it.first }.first { env ->
             val header = FileHeader.decode(env.routingHeader)
             header is FileHeader.Chunk && header.transferId == transfer.transferId
         }.packetId
 
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.FileTransfer(transfer.transferId),
                 peerA,
@@ -220,12 +208,12 @@ class TransferEngineTest {
 
     @Test
     fun otherTerminalNack_endsTransfer() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.FileTransfer(transfer.transferId),
                 peerA,
@@ -242,15 +230,15 @@ class TransferEngineTest {
         val relays = object : RelaySelectionPolicy {
             override suspend fun selectRelays(targetDevice: PeerId) = listOf(relay1, relay2)
         }
-        val h = sealTransferHarness(relaySelection = relays)
+        val h = senderParts(relaySelection = relays)
 
         val seen = mutableListOf<FileEvent>()
         h.engine.runIn(backgroundScope)
         h.seals.runIn(backgroundScope)
-        backgroundScope.launch(Dispatchers.Unconfined) { h.fileEvents.collect { seen += it } }
+        backgroundScope.launch(Dispatchers.Unconfined) { h.events.collect { seen += it } }
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().isEmpty()) delay(10.milliseconds) }
         // No link to the target: the tick reports the direct transfer gone and one deposit
         // round carries the same seal to both relays.
@@ -277,33 +265,11 @@ class TransferEngineTest {
     }
 
     @Test
-    fun completeFromARelay_isIgnored() = runTest {
-        val relays = object : RelaySelectionPolicy {
-            override suspend fun selectRelays(targetDevice: PeerId) = listOf(relay1)
-        }
-        val h = sealTransferHarness(relaySelection = relays)
-
-        val seen = mutableListOf<FileEvent>()
-        backgroundScope.launch(Dispatchers.Unconfined) { h.fileEvents.collect { seen += it } }
-        // Running the engine makes the liveness check below meaningful: a wrongly accepted
-        // COMPLETE would cancel the transfer through the session, not just leave the row alone.
-        h.engine.runIn(backgroundScope)
-        h.seals.push(fixtureFileId, fixtureAccount)
-        val transfer = h.transfersFor(peerA).single()
-        val sealId = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
-        // Only the seal's target device authors COMPLETE: a relay cannot claim delivery.
-        h.seals.onComplete(sealId, relay1)
-        delay(200.milliseconds)
-        assertEquals(true, h.transferStore.find(transfer.transferId)?.status?.isLive)
-        assertTrue(seen.none { it is FileEvent.OutgoingComplete })
-    }
-
-    @Test
     fun cancelledByPeer_endsTransfer() = runTest {
         val relays = object : RelaySelectionPolicy {
             override suspend fun selectRelays(targetDevice: PeerId) = listOf(relay1)
         }
-        val h = sealTransferHarness(relaySelection = relays)
+        val h = senderParts(relaySelection = relays)
 
         h.engine.runIn(backgroundScope)
         h.seals.runIn(backgroundScope)
@@ -321,7 +287,7 @@ class TransferEngineTest {
 
     @Test
     fun cancelledFromWrongSource_isIgnored() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
@@ -336,12 +302,12 @@ class TransferEngineTest {
 
     @Test
     fun fiftyConcurrentCoverageAcks_neverDuplicateChunk() = runTest {
-        val h = sealTransferHarness(totalBytes = 10L * 1024 * 1024, chunkSize = 220 * 1024)
+        val h = senderParts(totalBytes = 10L * 1024 * 1024, chunkSize = 220 * 1024)
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().size < 16) delay(10.milliseconds) }
 
         repeat(50) { i ->
@@ -355,7 +321,7 @@ class TransferEngineTest {
 
     @Test
     fun expiredTransfer_isTerminal() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
@@ -364,7 +330,7 @@ class TransferEngineTest {
         // expire the row itself (correct behavior — an unoffered transfer never starts).
         val offer = h.offerPacketOf(transfer.transferId)
         h.clock.advanceTo(epochSeconds(10_000L) + 3.days)
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Expired(OutboxTag.FileTransfer(transfer.transferId), peerA, offer),
         )
         h.awaitStatus(transfer.transferId, FileTransferStatus.EXPIRED)
@@ -373,7 +339,7 @@ class TransferEngineTest {
 
     @Test
     fun busyMailbox_stillTicks_soExpiryEndsTheTransfer() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
@@ -392,20 +358,27 @@ class TransferEngineTest {
 
     @Test
     fun complete_fromWrongSource_isIgnored() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
+        val seen = mutableListOf<FileEvent>()
+        backgroundScope.launch(Dispatchers.Unconfined) { h.events.collect { seen += it } }
+        // Running, so that a COMPLETE taken by mistake would end the transfer too.
+        h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
+        val transfer = h.transfersFor(peerA).single()
         val sealId = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
 
-        // A COMPLETE from anyone but the seal's target device is ignored.
+        // A COMPLETE from anyone but the seal's target device, such as a relay, is ignored.
         h.seals.onComplete(sealId, relay1)
         delay(200.milliseconds)
 
         assertEquals(true, h.sealStore.find(sealId)?.status?.isLive)
+        assertEquals(true, h.transferStore.find(transfer.transferId)?.status?.isLive)
+        assertTrue(seen.none { it is FileEvent.OutgoingComplete })
     }
 
     @Test
     fun expiredOffer_reArmsWhileLive() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
         h.engine.runIn(backgroundScope)
         h.seals.push(fixtureFileId, fixtureAccount)
         val transfer = h.transfersFor(peerA).single()
@@ -413,7 +386,7 @@ class TransferEngineTest {
 
         // The offer's outbox row expired before its TTL: the engine re-arms the same
         // transfer from its own state, never as a fresh transfer.
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Expired(OutboxTag.FileTransfer(transfer.transferId), peerA, oldOffer),
         )
         withTimeout(5.seconds) {
@@ -427,12 +400,12 @@ class TransferEngineTest {
 
     @Test
     fun complete_emittedOncePerAccount() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
         // Unconfined subscription: the collector subscribes synchronously at launch, before
         // the synchronous seals.onComplete calls below emit. A test-scheduler collector would
         // only start on the first yield, racing the buffered events.
         val seen = mutableListOf<FileEvent>()
-        backgroundScope.launch(Dispatchers.Unconfined) { h.fileEvents.collect { seen += it } }
+        backgroundScope.launch(Dispatchers.Unconfined) { h.events.collect { seen += it } }
         h.seals.push(fixtureFileId, fixtureAccount)
         val sealA = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
         val sealB = h.sealStore.byFileAndTarget(fixtureFileId, peerB).single().sealId
@@ -446,9 +419,9 @@ class TransferEngineTest {
 
     @Test
     fun resendAfterComplete_makesFreshSeal_completionStaysSingle() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
         val seen = mutableListOf<FileEvent>()
-        backgroundScope.launch(Dispatchers.Unconfined) { h.fileEvents.collect { seen += it } }
+        backgroundScope.launch(Dispatchers.Unconfined) { h.events.collect { seen += it } }
         h.seals.push(fixtureFileId, fixtureAccount)
         val first = h.transfersFor(peerA).single()
         val firstSeal = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
@@ -467,9 +440,9 @@ class TransferEngineTest {
 
     @Test
     fun unknownTransfer_outcomeIgnored() = runTest {
-        val h = sealTransferHarness()
+        val h = senderParts()
 
-        h.engine.onOutcome(
+        h.onOutcome(
             OutboxOutcome.Acked(OutboxTag.FileTransfer(TransferId(Uuid.random())), peerA, Uuid.random()),
         )
         h.engine.onAck(TransferId(Uuid.random()), peerA, 0)

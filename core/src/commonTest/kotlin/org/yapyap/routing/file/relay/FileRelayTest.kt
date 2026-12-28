@@ -1,14 +1,19 @@
 package org.yapyap.routing.file.relay
 
-import kotlinx.coroutines.Dispatchers
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -23,49 +28,14 @@ import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.TransferShape
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.file.FilePackets
-import org.yapyap.routing.file.ScriptedFilePorts
-import org.yapyap.routing.file.ScriptedPlaintext
-import org.yapyap.routing.file.inbound.FileInboundHandler
-import org.yapyap.routing.file.inbound.FileServeHandler
-import org.yapyap.routing.file.inbound.TargetSide
-import org.yapyap.routing.file.large.LargeFileService
-import org.yapyap.routing.file.onOutcome
-import org.yapyap.routing.file.seal.SealRegistry
-import org.yapyap.routing.file.transfer.TransferEngine
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.policy.NoRelaySelection
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
+import org.yapyap.routing.file.FileParts
+import org.yapyap.routing.file.partIdentities
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.outboxProcessorUnderTest
-import org.yapyap.routing.router.passthroughProtections
-import org.yapyap.routing.router.testRoutingContext
-import org.yapyap.routing.store.DefaultFileIncomingStore
-import org.yapyap.routing.store.DefaultFilePullAttemptStore
-import org.yapyap.routing.store.DefaultFileSealStore
-import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * The relay door and the forward driver (envelope-redesign §5.4).
@@ -85,29 +55,27 @@ class FileRelayTest {
     private val strangerId = PeerId("relayteststrangerdddddddddddddddddddddddddddddddddddddddddd")
 
     private inner class Harness(
-        val handler: FileInboundHandler,
-        val incoming: DefaultFileIncomingStore,
-        val transfers: DefaultFileTransferStore,
-        val forwards: RelayForwards,
-        val engine: TransferEngine,
-        val outbox: TrackingPacketOutbox,
-        val ctx: RoutingContext,
-        val clock: FakeClock,
+        val parts: FileParts,
         val authorId: PeerId = this@FileRelayTest.authorId,
         val relayId: PeerId = this@FileRelayTest.relayId,
         val targetId: PeerId = this@FileRelayTest.targetId,
     ) {
-        val sent: List<Pair<BinaryEnvelope, OutboxTag?>>
-            get() = outbox.enqueued
-                .filter { outbox.contains(it.packetId) }
-                .map { env -> env to outbox.tagOf(env.packetId) }
+        val handler get() = parts.handler
+        val incoming get() = parts.incomingStore
+        val transfers get() = parts.transferStore
+        val forwards get() = parts.forwards
+        val engine get() = parts.engine
+        val ctx get() = parts.ctx
+        val clock get() = parts.clock
+
+        suspend fun sent(): List<Pair<BinaryEnvelope, OutboxTag?>> = parts.sent()
 
         suspend fun awaitForwardGone(hopId: TransferId) {
             withTimeout(5_000.milliseconds) { while (incoming.relayHop(hopId) != null) delay(10.milliseconds) }
         }
 
         suspend fun awaitSentSize(size: Int) {
-            withTimeout(5_000.milliseconds) { while (sent.size < size) delay(10.milliseconds) }
+            withTimeout(5.seconds) { while (sent().size < size) delay(10.milliseconds) }
         }
 
         suspend fun depositOffer(
@@ -179,76 +147,20 @@ class FileRelayTest {
         pledgeBytes: Long = 100L * 1024 * 1024,
         bannedAccounts: Set<AccountId> = emptySet(),
     ): Harness {
-        val clock = FakeClock(now)
-        val config = RouterConfig(relayStoragePledgeBytes = pledgeBytes)
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = relayId,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
+        val identity = partIdentities(
+            relayId,
+            mapOf(AccountId("author-acct") to listOf(authorId), AccountId("target-acct") to listOf(targetId)),
+            dial = false,
+        )
+        identity.accountStatuses += bannedAccounts.associateWith { IdentityStatus.BANNED }
+        return Harness(
+            FileParts(
+                identity = identity,
+                clock = FakeClock(now),
+                config = RouterConfig(relayStoragePledgeBytes = pledgeBytes),
+                chunkSize = chunkSize,
             ),
-            peersByAccount = mapOf(
-                AccountId("author-acct") to listOf(authorId),
-                AccountId("target-acct") to listOf(targetId),
-            ),
-            accountStatuses = bannedAccounts.associateWith { IdentityStatus.BANNED }.toMutableMap(),
         )
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        val ctx = testRoutingContext(
-            identity = identity,
-            tor = tor,
-            webRtc = webRtc,
-            clock = clock,
-            routerConfig = config,
-            protections = passthroughProtections(),
-            fileChunkSize = chunkSize,
-        )
-        val db = openMemoryDatabase().database
-        val transfers = DefaultFileTransferStore(db, Dispatchers.Unconfined)
-        val seals = DefaultFileSealStore(db, Dispatchers.Unconfined)
-        val incoming = DefaultFileIncomingStore(db, Dispatchers.Unconfined)
-        val attempts = DefaultFilePullAttemptStore(db, Dispatchers.Unconfined)
-        val outbox = TrackingPacketOutbox()
-        val processor = outboxProcessorUnderTest(
-            tor = tor, webRtc = webRtc, identity = identity, outbox = outbox, clock = clock, routerConfig = config,
-        )
-        val plaintext = ScriptedPlaintext()
-        val ports = ScriptedFilePorts()
-        val events = MutableSharedFlow<org.yapyap.routing.file.port.FileEvent>(extraBufferCapacity = 64)
-        val packets = FilePackets(ctx)
-        val engine = TransferEngine(ctx, packets, transfers, seals, incoming, plaintext, processor, outbox)
-        val forwards = RelayForwards(ctx, incoming, transfers, engine)
-        val door = RelayDoor(ctx, packets, incoming, forwards)
-        // Target side for offers addressed to us (not exercised: our offers are for others).
-        // Build a minimal target with a dummy request processor that never runs.
-        val fetchService = LargeFileService(
-            devices = ctx.devices,
-            transport = ctx.webRtcTransport,
-            plaintext = plaintext,
-            ingest = ports,
-            requests = ports,
-            routerConfig = MutableStateFlow(config),
-            fileLimits = ctx.fileLimits,
-            events = events,
-            userTraffic = ctx.userTraffic,
-            clock = clock,
-        )
-        val idleKeeper = LinkKeeper(
-            name = "idle", sessions = ctx.torPeers, targets = { emptyList() },
-            ready = flowOf(false), config = MutableStateFlow(config.torLinkKeeperConfig), clock = clock,
-        )
-        val requestProcessor = org.yapyap.routing.file.FilePullProcessor(
-            ctx = ctx, packets = packets, pullAttempts = attempts, requests = ports, outboxProcessor = processor,
-            peerPolicy = org.yapyap.routing.policy.DefaultSyncPeerPolicy(ctx),
-            maxIdlePoll = MutableStateFlow(1.seconds), events = events,
-            linkKeeper = idleKeeper, webRtcLinks = idleKeeper, largeFiles = fetchService,
-        )
-        val target = TargetSide(ctx, packets, incoming, ports, ports, requestProcessor, processor)
-        val sealRegistry = SealRegistry(ctx, seals, transfers, engine, plaintext, NoRelaySelection, events)
-        val serve = FileServeHandler(ctx, ports, sealRegistry)
-        val handler = FileInboundHandler(ctx, incoming, target, door, engine, sealRegistry, serve)
-        return Harness(handler, incoming, transfers, forwards, engine, outbox, ctx, clock)
     }
 
     private fun seal(
@@ -333,7 +245,7 @@ class FileRelayTest {
         assertIs<InboundHandleResult.Success>(h.handler.handle(h.depositChunk(transferId, 0)))
         assertEquals(false, h.incoming.relayHop(transferId)?.isWhole)
         delay(300.milliseconds)
-        assertTrue(h.sent.isEmpty(), "an incomplete transfer is never pushed or offered")
+        assertTrue(h.sent().isEmpty(), "an incomplete transfer is never pushed or offered")
     }
 
     @Test
@@ -353,13 +265,13 @@ class FileRelayTest {
         // The stored seal is replayed in the forward's OFFER content.
         val forward = h.transfers.bySourceTransfer(transferId).single()
         assertEquals(h.targetId, forward.peer)
-        val marker = h.sent.single()
+        val marker = h.sent().single()
         val offerHeader = FileHeader.decode(marker.first.routingHeader) as FileHeader.Offer
         assertEquals(forward.transferId, offerHeader.transferId)
         assertEquals(h.targetId, offerHeader.finalTarget)
 
         // Marker ACKed → every stored chunk streams from the store.
-        h.engine.onOutcome(
+        h.parts.onOutcome(
             OutboxOutcome.Acked(
                 OutboxTag.FileTransfer(forward.transferId),
                 h.targetId,
@@ -367,8 +279,8 @@ class FileRelayTest {
             )
         )
         h.awaitSentSize(1 + 3)
-        assertEquals(1 + 3, h.sent.size, "marker plus one row per stored chunk")
-        val forwardedChunks = h.sent.drop(1)
+        assertEquals(1 + 3, h.sent().size, "marker plus one row per stored chunk")
+        val forwardedChunks = h.sent().drop(1)
         val forwardedBlobs = forwardedChunks.map { it.first.content }
         assertEquals(chunkBlobs.size, forwardedBlobs.size)
         assertTrue(
@@ -377,7 +289,7 @@ class FileRelayTest {
         )
         // Per-chunk target ACKs drain the rows; the transfer is forgotten when drained.
         for ((env, _) in forwardedChunks) {
-            h.engine.onOutcome(
+            h.parts.onOutcome(
                 OutboxOutcome.Acked(
                     OutboxTag.FileTransfer(forward.transferId),
                     h.targetId,
@@ -397,11 +309,11 @@ class FileRelayTest {
         val transferId = h.depositWhole()
         h.awaitSentSize(1)
         val forward = h.transfers.bySourceTransfer(transferId).single()
-        h.engine.onOutcome(
+        h.parts.onOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.FileTransfer(forward.transferId),
                 h.targetId,
-                h.sent.single().first.packetId,
+                h.sent().single().first.packetId,
                 PacketNackReason.DECLINED
             )
         )

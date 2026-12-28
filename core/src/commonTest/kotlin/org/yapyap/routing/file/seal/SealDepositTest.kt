@@ -1,38 +1,38 @@
 package org.yapyap.routing.file.seal
 
+import kotlin.test.assertNotNull
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TransferId
-import org.yapyap.routing.file.SealTransferHarness
+import org.yapyap.routing.file.FileParts
 import org.yapyap.routing.file.fixtureAccount
 import org.yapyap.routing.file.fixtureFileId
-import org.yapyap.routing.file.onOutcome
 import org.yapyap.routing.file.peerA
 import org.yapyap.routing.file.peerB
 import org.yapyap.routing.file.relay1
 import org.yapyap.routing.file.relay2
-import org.yapyap.routing.file.sealTransferHarness
+import org.yapyap.routing.file.senderParts
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.router.RouterConfig
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import org.yapyap.routing.store.FileSealStatus
 
 class SealDepositTest {
 
     private fun depositHarness(
         relays: List<PeerId> = listOf(relay1, relay2),
-    ): SealTransferHarness = sealTransferHarness(
+    ): FileParts = senderParts(
         relaySelection = object : RelaySelectionPolicy {
             override suspend fun selectRelays(targetDevice: PeerId) = relays
         },
-        routerConfig = RouterConfig(
+        config = RouterConfig(
             relayBackupAfter = 200.milliseconds,
             chunkAckTimeout = 500.milliseconds,
             // The session tick runs at a third of the sweep interval; keep it inside the tests' waits.
@@ -40,53 +40,41 @@ class SealDepositTest {
         ),
     )
 
-    private suspend fun SealTransferHarness.drivePushToOffered() = apply {
+    private suspend fun FileParts.drivePushToOffered() = apply {
         seals.push(fixtureFileId, fixtureAccount)
         awaitOffers(2)
     }
 
-    private suspend fun SealTransferHarness.depositsFor(device: PeerId = peerA): List<org.yapyap.routing.store.OutgoingTransfer> {
+    private suspend fun FileParts.depositsFor(device: PeerId = peerA): List<org.yapyap.routing.store.OutgoingTransfer> {
         val sealIds = sealStore.byFileAndTarget(fixtureFileId, device).map { it.sealId }.toSet()
         return allTransfers().filter { it.sealId in sealIds && (it.peer == relay1 || it.peer == relay2) }
     }
 
     @Test
     fun depositRound_isAtMostOnce_acrossTicksAndRestart() = runTest {
-        val h = depositHarness()
-        h.engine.runIn(backgroundScope)
-        h.seals.runIn(backgroundScope)
-        h.drivePushToOffered()
-        // No link to the target: the tick's gone signal fires one deposit round.
-        withTimeout(10.seconds) {
-            while (h.depositsFor().size < 2) delay(50.milliseconds)
+        val cases = mapOf<String, suspend (FileParts) -> Unit>(
+            "no link to the target" to { h -> h.drivePushToOffered() },
+            "the link goes down while chunks are queued" to { h ->
+                h.streamOverALink()
+                h.webRtc.simulateEnvelopeChannelClosed(peerA)
+            },
+        )
+        for ((case, loseTheTarget) in cases) {
+            val h = depositHarness()
+            h.engine.runIn(backgroundScope)
+            h.seals.runIn(backgroundScope)
+
+            loseTheTarget(h)
+
+            withTimeout(10.seconds) { while (h.depositsFor().size < 2) delay(50.milliseconds) }
+            assertEquals(2, h.depositsFor().size, "$case: one round per seal")
+            // More ticks: the claim survives, so no second round.
+            delay(2.seconds)
+            assertEquals(2, h.depositsFor().size, "$case: ticks never open a second round")
+            // The seal's deposit round is claimed durably: a second claim fails.
+            val sealId = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
+            assertEquals(false, h.sealStore.claimDeposit(sealId, h.clock.now()), "$case: restart never re-deposits")
         }
-        assertEquals(2, h.depositsFor().size, "one round per seal")
-
-        // Ten more seconds of ticks: the claim survives, so no second round.
-        delay(2.seconds)
-        assertEquals(2, h.depositsFor().size, "ticks never open a second round")
-
-        // The seal's deposit round is claimed durably: a second claim fails.
-        val sealId = h.sealStore.byFileAndTarget(fixtureFileId, peerA).single().sealId
-        assertEquals(false, h.sealStore.claimDeposit(sealId, h.clock.now()), "restart never re-deposits")
-    }
-
-    @Test
-    fun linkDownWhileChunksQueued_tickDepositsOnce() = runTest {
-        val h = depositHarness()
-        h.engine.runIn(backgroundScope)
-        h.seals.runIn(backgroundScope)
-        h.drivePushToOffered()
-        val transfer = h.transfersFor(peerA).single()
-        // ACK the offer so chunks flow, then let the no-link tick deposit.
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
-        withTimeout(5.seconds) { while (h.chunkIndices().isEmpty()) delay(20.milliseconds) }
-        withTimeout(10.seconds) {
-            while (h.depositsFor().size < 2) delay(50.milliseconds)
-        }
-        assertEquals(2, h.depositsFor().size)
-        delay(2.seconds)
-        assertEquals(2, h.depositsFor().size, "ticks never open a second round")
     }
 
     @Test
@@ -108,8 +96,8 @@ class SealDepositTest {
 
     @Test
     fun noRelaySelected_noDeposit() = runTest {
-        val h = sealTransferHarness(
-            routerConfig = RouterConfig(
+        val h = senderParts(
+            config = RouterConfig(
                 relayBackupAfter = 200.milliseconds,
                 chunkAckTimeout = 500.milliseconds,
                 fileSweepInterval = 600.milliseconds,
@@ -133,7 +121,7 @@ class SealDepositTest {
         h.seals.runIn(backgroundScope)
         h.drivePushToOffered()
         val transfer = h.transfersFor(peerA).single()
-        h.engine.onOutcome(h.ackOffer(transfer.transferId, peerA))
+        h.onOutcome(h.ackOffer(transfer.transferId, peerA))
         withTimeout(5.seconds) { while (h.chunkIndices().isEmpty()) delay(20.milliseconds) }
         // Cover the whole file: the direct transfer finishes, the seal delivers, no deposit.
         val count = h.transferStore.find(transfer.transferId)?.shape?.chunkCount ?: 5
@@ -145,24 +133,12 @@ class SealDepositTest {
         assertTrue(h.depositsFor().isEmpty(), "a finished direct transfer needs no insurance")
     }
 
-    @Test
-    fun noLinkAtClaim_deposits() = runTest {
-        val h = depositHarness()
-        h.engine.runIn(backgroundScope)
-        h.seals.runIn(backgroundScope)
-        h.drivePushToOffered()
-        // WebRTC link absent and Tor link absent: linksOf(peerA) is empty in the harness,
-        // so the tick path deposits without waiting for the timeout.
-        withTimeout(10.seconds) { while (h.depositsFor().isEmpty()) delay(50.milliseconds) }
-        assertEquals(2, h.depositsFor().size, "a missing link deposits at once")
-    }
-
     /** A push to [peerA] over an open link, its OFFER accepted and its first chunks on the way. */
-    private suspend fun SealTransferHarness.streamOverALink(): TransferId {
+    private suspend fun FileParts.streamOverALink(): TransferId {
         webRtc.simulateEnvelopeChannelOpen(peerA)
         drivePushToOffered()
         val transferId = transfersFor(peerA).single().transferId
-        engine.onOutcome(ackOffer(transferId, peerA))
+        onOutcome(ackOffer(transferId, peerA))
         withTimeout(5.seconds) { while (chunkIndices().isEmpty()) delay(20.milliseconds) }
         return transferId
     }
@@ -216,12 +192,12 @@ class SealDepositTest {
         withTimeout(10.seconds) { while (h.depositsFor().size < 2) delay(50.milliseconds) }
         for (deposit in h.depositsFor()) {
             assertEquals(2L * h.chunkSize, deposit.shape.byteFrom, "the confirmed chunks are not sent again")
-            assertEquals(h.totalBytes, deposit.shape.byteTo)
+            assertEquals(assertNotNull(h.plaintext.describe(fixtureFileId)).totalBytes, deposit.shape.byteTo)
         }
 
         // One relay holds all of the remainder: the relays deliver now, so the direct push stops.
         val deposit = h.depositsFor().first()
-        h.engine.onOutcome(h.ackOffer(deposit.transferId, deposit.peer))
+        h.onOutcome(h.ackOffer(deposit.transferId, deposit.peer))
         h.engine.onAck(deposit.transferId, deposit.peer, highestContiguousIndex = deposit.shape.chunkCount - 1)
         h.awaitSeal(sealId, FileSealStatus.HANDED_OFF)
         withTimeout(5.seconds) { while (h.transfersFor(peerA).isNotEmpty()) delay(20.milliseconds) }
@@ -230,6 +206,6 @@ class SealDepositTest {
         h.awaitSeal(sealId, FileSealStatus.DELIVERED)
     }
 
-    private suspend fun SealTransferHarness.awaitSeal(sealId: ContentId, status: FileSealStatus) =
+    private suspend fun FileParts.awaitSeal(sealId: ContentId, status: FileSealStatus) =
         withTimeout(10.seconds) { while (sealStore.find(sealId)?.status != status) delay(20.milliseconds) }
 }

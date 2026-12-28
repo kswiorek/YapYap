@@ -40,8 +40,9 @@ internal class KernelHarness(
     config: RouterConfig = RouterConfig(),
     protections: EnvelopeProtections = passthroughProtections(),
     relaySelection: RelaySelectionPolicy = NoRelaySelection,
+    fileChunkSize: Int = TEST_CHUNK_BYTES,
 ) {
-    val ctx = testRoutingContext(identity, tor, webRtc, clock, config, protections)
+    val ctx = testRoutingContext(identity, tor, webRtc, clock, config, protections, fileChunkSize)
     val outbox = RecordingPacketOutbox(stores.outbox)
     val dedup = RecordingPacketDeduplicator(stores.deduplicator)
 
