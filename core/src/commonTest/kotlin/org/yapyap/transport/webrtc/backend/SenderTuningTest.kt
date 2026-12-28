@@ -13,6 +13,7 @@ class SenderTuningTest {
         codecs = listOf("video/H264"),
         maxBitrateBps = maxBitrateBps,
         maxFrameRate = 30,
+        maxSize = null,
         keep = SenderDegradation.RESOLUTION,
         budgetBps = budgetBps,
     )

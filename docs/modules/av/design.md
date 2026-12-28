@@ -520,10 +520,40 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   | Source | Codec preference   | Content hint | Degradation     | Max bitrate                                                                   |
   |--------|--------------------|--------------|-----------------|-------------------------------------------------------------------------------|
   | Camera | the GPU's, else VP8, then the rest | `motion`     | keep frame rate | 0.6 Mbps at 360p, 1.5 Mbps at 720p                                            |
-  | Screen | the GPU's, else VP9, then the rest | `detail`     | keep resolution | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
+  | Screen | the GPU's, else VP9, then the rest | its content's | its content's   | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
 
   The rest of the codecs stay in the list, so two sides that share no preferred codec still agree on one. The
   frame-rate cap is the format's. The settings may override the codecs (§12.4.11).
+- **What a share shows** (`VideoContent`), chosen in the share picker: `DETAIL` (the default; text, a visual novel) is
+  hinted `detail` and keeps resolution, `MOTION` (a film, a game) is hinted `motion` and keeps frame rate. Android's
+  tracks take no hint: its source is a screencast for `DETAIL` only. A camera is always `MOTION`.
+- **A limit per viewer** (`StreamLimit`): the sharing user holds what one account is sent of the screen to a size, a frame
+  rate and a bitrate, e.g. for a metered connection. It is set where the encoding happens, so it needs nothing on the wire
+  or from the viewer's app, and it applies to a running share at once.
+  - **Each limit has a video source of its own**, fed the capture's frames (`MediaNative.limitedTrack`). A sender's own
+    limits are not enough: libwebrtc hands them to the source, which turns down to the most limited of its senders, so
+    everybody would get the limited picture. `CallMedia.limited` opens these sources on the media queue and closes the ones
+    no viewer needs; the call routes limited viewers to theirs, and the router sees only another source.
+  - The desktop's sender shrinks the frames (`scaleResolutionDownTo`), Android's source does (`adaptOutputFormat`).
+  - All sources of one role share the upload budget; a limited viewer takes the lower of its limit and its share.
+  - **The bitrate is what saves data.** GPU encoders spend most of what they are allowed whatever the size. Measured on the
+    desktop, in one process (a synthetic 1080p visual novel, `DETAIL`, megabytes an hour on the viewer's line, both ways,
+    with IP and UDP headers):
+
+    | Sent                          | AV1, NVENC | VP9, software | Moving all the time (AV1 / VP9) |
+    |-------------------------------|------------|---------------|---------------------------------|
+    | 1080p, 30 fps, no limit       | 1570       | 150           | 1580 / 1720                     |
+    | 720p, 5 fps, no bitrate limit | 670        | not measured  | not measured                    |
+    | 1080p, 30 fps, 200 kbit/s     | 52         | not measured  | 102 / 101                       |
+    | 720p, 10 fps, 200 kbit/s      | 54         | 70            | 90 / 100                        |
+    | 720p, 5 fps, 100 kbit/s       | 47         | 51            | 49 / 52                         |
+    | 360p, 5 fps, 100 kbit/s       | 47         | 48            | not measured                    |
+
+    So the settings label a bitrate with the most it came to (100 kbit/s: about 50 MB an hour). A low bitrate at the full
+    size and frame rate is blocky after a scene change, and a software encoder drops to a few frames a second; a smaller
+    size and 5 to 10 fps keep it sharp at the same cost.
+  - **A `DETAIL` share costs at least about 47 MB an hour**: libwebrtc pads screen content to 100 kbit/s
+    (`screencastMinBitrate`), and Ktor's engine does not let us set that. So the settings offer no lower limit.
 - **Upload budget**: an optional cap on what one source sends in total, split evenly over the connections it goes
   to and applied again when a watcher comes or goes. Without one, each viewer gets the full bitrate.
 - **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook
@@ -581,7 +611,8 @@ state, ids instead of objects.
 | Push-to-talk                                                                         | `setTransmitting`                                                                                                 |
 | Voice activity with automatic or manual sensitivity                                  | `setInput(…, gate)`; `AudioLevels.selfSpeaking`; `MicTest.speaking`                                               |
 | Stream volume                                                                        | `setStreamVolume`                                                                                                 |
-| Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` on `media.open`                                                                                     |
+| Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` and `VideoContent` on `media.open`                                                                  |
+| Less of our stream for one viewer (not Discord's)                                    | `setStreamLimit`                                                                                                  |
 | Focus a stream or camera, whole window, pop out to its own window                    | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
 | Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
@@ -618,6 +649,9 @@ public interface CallService {
 
     /** The volume of [account]'s screen share sound, 0 to 2; held like [setUserVolume]. */
     public suspend fun setStreamVolume(account: AccountId, volume: Double)
+
+    /** The most [account] is sent of our screen share (§9), null for all of it; at once, held like [setUserVolume]. */
+    public suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?)
 
     /**
      * The microphone, its processing for the next join (reopening the microphone when in a call), and when it
@@ -679,7 +713,7 @@ public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
     public val stalled: StateFlow<Boolean>                    // a native call stopped returning (§8.1): restart
     public suspend fun listScreens(): List<MediaDevice>       // screens and windows, listed on each call
-    public suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult      // camera, screen, window
+    public suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult  // camera, screen, window
     public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?  // previews (§8.5)
     public fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? // renderers
     public fun close(id: LocalSourceId)
@@ -767,14 +801,16 @@ public interface MicTest : AutoCloseable {
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
     window closes when the stream ends or the call is left. Mobile has no windows of its own and no pop-out; the small
     window over the rest of the app is on every platform, and Android's own takes over off screen.
-11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the
-    next share's default), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's,
-    §9) and the upload budget. They reach `media` through `Media.setVideoSettings` and apply to the next attached track.
+11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format and content
+    (the next share's default), each viewer's limit (`setStreamLimit`, saved per account like the volumes and applied at
+    once), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's, §9) and the upload
+    budget. These two reach `media` through `Media.setVideoSettings` and apply to the next attached track.
 
 ### 12.5 Left out
 
 Server mute, move and disconnect (needs wire and RBAC), voice channel user limits, stage channels, soundboard and
-similar extras, changing a share's quality while it is live.
+similar extras, changing a share's quality for everyone while it is live, a viewer asking for less by themselves (it needs a
+field in presence).
 
 ## 13. Open
 

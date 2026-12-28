@@ -42,6 +42,7 @@ import compose.icons.fontawesomeicons.solid.MicrophoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
 import compose.icons.fontawesomeicons.solid.Stop
 import compose.icons.fontawesomeicons.solid.SyncAlt
+import compose.icons.fontawesomeicons.solid.TachometerAlt
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.stringResource
@@ -66,6 +67,7 @@ import org.yapyap.routing.router.PeerConnectionState
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_camera_switch
 import yapyap.composeapp.generated.resources.call_deafened
+import yapyap.composeapp.generated.resources.call_limit_open
 import yapyap.composeapp.generated.resources.call_mute_for_me
 import yapyap.composeapp.generated.resources.call_muted
 import yapyap.composeapp.generated.resources.call_muted_for_me
@@ -107,12 +109,18 @@ class CallPeople(
     val onToggleMuted: (AccountId) -> Unit,
     val onVolume: (AccountId, Double) -> Unit,
     val onStreamVolume: (AccountId, Double) -> Unit,
+    /** The accounts sent less of this user's screen share. */
+    val limited: Set<AccountId>,
+    /** Opens the limits of what an account is sent of this user's screen share ([ViewerLimitDialog]); null without sharing. */
+    val onLimit: ((AccountId) -> Unit)?,
 )
 
 /** Screen sharing for the call view: sharing ours and watching others' (watching a screen is explicit, §12.4.4). */
 class CallScreens(
     /** Opens the share dialog ([ScreenPickerDialog]). */
     val share: () -> Unit,
+    /** Opens the limits of what an account is sent of ours ([ViewerLimitDialog]). */
+    val limit: (AccountId) -> Unit,
     val stop: () -> Unit,
     val watch: (AccountId) -> Unit,
     val stopWatching: (AccountId) -> Unit,
@@ -391,7 +399,7 @@ private fun ConnectionBadge(connection: PeerConnectionState?) {
 private fun Modifier.connectionAlpha(connection: PeerConnectionState?): Modifier =
     alpha(if (connection == PeerConnectionState.CONNECTED || connection == null) 1f else 0.45f)
 
-/** [content] with the menu for another person's sound: a popup at a right-click, a sheet on a long press. */
+/** [content] with the menu for another person's sound and what they are sent of our screen: a popup at a right-click, a sheet on a long press. */
 @Composable
 private fun PersonMenu(
     account: AccountId,
@@ -401,12 +409,19 @@ private fun PersonMenu(
     content: @Composable () -> Unit,
 ) {
     val muted = account in people.mutedForMe
-    val items = listOf(
+    val items = listOfNotNull(
         ContextMenuItem(
             if (muted) FontAwesomeIcons.Solid.VolumeUp else FontAwesomeIcons.Solid.VolumeMute,
             stringResource(if (muted) Res.string.call_unmute_for_me else Res.string.call_mute_for_me),
             onClick = { people.onToggleMuted(account) },
         ),
+        people.onLimit?.let { open ->
+            ContextMenuItem(
+                FontAwesomeIcons.Solid.TachometerAlt,
+                stringResource(Res.string.call_limit_open),
+                onClick = { open(account) },
+            )
+        },
     )
     val volume = stringResource(Res.string.call_user_volume).uppercase()
     val streamVolume = stringResource(Res.string.call_stream_volume).uppercase()

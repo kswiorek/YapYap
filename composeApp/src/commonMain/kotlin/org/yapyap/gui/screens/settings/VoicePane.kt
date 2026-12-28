@@ -60,6 +60,7 @@ import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.StreamFrameRateChips
+import org.yapyap.gui.components.StreamPriorityChips
 import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -381,6 +382,11 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                     StreamFrameRateChips(
                         voice.streamFrameRate,
                         onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    StreamPriorityChips(
+                        voice.streamPriority,
+                        onSelect = { priority -> updateVoice(session) { it.copy(streamPriority = priority) } },
                     )
                 }
             }

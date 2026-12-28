@@ -420,6 +420,7 @@ private fun ShellContent(
     val callScreens = remember(calls) {
         CallScreens(
             share = { dialog = ShellDialog.ShareScreen },
+            limit = { dialog = ShellDialog.LimitStream(it) },
             stop = calls::stopSharing,
             watch = calls::watchStream,
             stopWatching = calls::stopWatchingStream,

@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime.call
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.StreamLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
@@ -96,6 +97,12 @@ public interface CallService {
 
     /** Plays [account]'s screen share sound at [volume], 0 to 2 with 1 as received; held like [setUserVolume]. */
     public suspend fun setStreamVolume(account: AccountId, volume: Double)
+
+    /**
+     * Holds what [account] is sent of our screen share to [limit] (null: everything the share has), whatever the others
+     * get. Applies at once, also to a share they watch now. Held while the node runs; the GUI saves it (§12.4.6).
+     */
+    public suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?)
 
     /**
      * The microphone: [device] (a [org.yapyap.media.MediaDeviceKind.MIC] from `Media.devices`, null for the

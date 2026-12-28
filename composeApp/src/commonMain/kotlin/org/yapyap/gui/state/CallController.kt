@@ -19,6 +19,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.prefs.ViewerLimit
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
@@ -126,6 +127,15 @@ class CallController(
             prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
         )
 
+    /** The most each account is sent of this user's screen share; an account missing here gets all of it. */
+    val streamLimits: StateFlow<Map<AccountId, ViewerLimit>> = prefs.prefs
+        .map { p -> p.voice.streamLimits.mapKeys { AccountId(it.key) } }
+        .stateIn(
+            scope,
+            SharingStarted.Eagerly,
+            prefs.prefs.value.voice.streamLimits.mapKeys { AccountId(it.key) },
+        )
+
     private val cameras = CameraOpener(media, askCamera, onError)
     private val cameraMutable = MutableStateFlow<OpenedCamera?>(null)
 
@@ -192,8 +202,11 @@ class CallController(
                 applied = muted
             }
         }
-        launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
-        launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
+        launch { applyEach(userVolumes, unset = 1.0) { account, volume -> calls.setUserVolume(account, volume) } }
+        launch { applyEach(streamVolumes, unset = 1.0, calls::setStreamVolume) }
+        launch {
+            applyEach(streamLimits, ViewerLimit.NONE) { account, limit -> calls.setStreamLimit(account, limit.streamLimit()) }
+        }
         launch {
             voice.map { it.voiceGate() == VoiceGate.PushToTalk }.distinctUntilChanged().collect { on ->
                 pushToTalkMutable.value = on
@@ -238,17 +251,18 @@ class CallController(
         }
     }
 
-    /** Hands the core every volume that changed in [volumes], 1 for one no longer saved; runs until cancelled. */
-    private suspend fun applyVolumes(
-        volumes: StateFlow<Map<AccountId, Double>>,
-        apply: suspend (AccountId, Double) -> Unit,
+    /** Hands the core every account's value that changed in [values], [unset] for one no longer saved; runs until cancelled. */
+    private suspend fun <T> applyEach(
+        values: StateFlow<Map<AccountId, T>>,
+        unset: T,
+        apply: suspend (AccountId, T) -> Unit,
     ) {
-        var applied = emptyMap<AccountId, Double>()
-        volumes.collect { current ->
+        var applied = emptyMap<AccountId, T>()
+        values.collect { current ->
             guarded {
                 (current.keys + applied.keys).forEach { account ->
-                    val volume = current[account] ?: 1.0
-                    if (volume != (applied[account] ?: 1.0)) apply(account, volume)
+                    val value = current[account] ?: unset
+                    if (value != (applied[account] ?: unset)) apply(account, value)
                 }
             }
             applied = current
@@ -276,6 +290,15 @@ class CallController(
     fun setStreamVolume(account: AccountId, volume: Double) {
         prefs.update { p ->
             p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume)))
+        }
+    }
+
+    /** Holds what [account] is sent of this user's screen share to [limit], whatever others get; saved, and applied at once. */
+    fun setStreamLimit(account: AccountId, limit: ViewerLimit) {
+        prefs.update { p ->
+            val limits = p.voice.streamLimits
+            val next = if (limit == ViewerLimit.NONE) limits - account.id else limits + (account.id to limit)
+            p.copy(voice = p.voice.copy(streamLimits = next))
         }
     }
 
@@ -399,12 +422,16 @@ class CallController(
         if (quality != null) {
             prefs.update { p ->
                 p.copy(
-                    voice = p.voice.copy(streamResolution = quality.resolution, streamFrameRate = quality.frameRate),
+                    voice = p.voice.copy(
+                        streamResolution = quality.resolution,
+                        streamFrameRate = quality.frameRate,
+                        streamPriority = quality.priority,
+                    ),
                 )
             }
         }
-        val format = quality?.format() ?: prefs.prefs.value.voice.streamQuality().format()
-        when (val opened = media.open(device, format)) {
+        val chosen = quality ?: savedStreamQuality()
+        when (val opened = media.open(device, chosen.format(), chosen.priority.content)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is Outcome.Refused) {
                 media.close(opened.source)
             } else {

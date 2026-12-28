@@ -15,6 +15,7 @@ import android.view.Display
 import android.view.Surface
 import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.media.AndroidVideoTrack
+import io.ktor.client.webrtc.media.getNative
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.Camera2Enumerator
@@ -27,6 +28,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.ThreadUtils
 import org.webrtc.VideoCapturer
 import org.webrtc.VideoFrame as NativeFrame
+import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoSource.AspectRatio
 import org.webrtc.YuvHelper
@@ -84,20 +86,30 @@ internal class AndroidVideoCapture(
     fun screens(): List<MediaDevice> =
         listOf(MediaDevice(SCREEN, MediaDeviceKind.SCREEN, label = "", systemPicker = true))
 
-    suspend fun open(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack = when {
-        device == SCREEN -> openScreen(format, ended)
-        device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, ended)
+    suspend fun open(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack = when {
+        device == SCREEN -> openScreen(format, content, ended)
+        device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, content, ended)
         else -> throw MediaDeviceGoneException(device)
     }
 
-    private suspend fun openCamera(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): AndroidVideoTrack {
+    private suspend fun openCamera(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        content: VideoContent,
+        ended: () -> Unit,
+    ): AndroidVideoTrack {
         check(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             "No permission to use the camera"
         }
         val name = device.value.removePrefix(CAMERA_PREFIX)
         if (name !in cameras.deviceNames) throw MediaDeviceGoneException(device)
         val events = CameraEvents(ended)
-        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA)
+        val capture = Capture(cameras.createCapturer(name, events), SourceKind.CAMERA, content)
         try {
             // A phone lists ranges of frame rates; libwebrtc finds the one nearest to the rate asked for.
             val supported = cameras.getSupportedFormats(name).orEmpty()
@@ -112,11 +124,15 @@ internal class AndroidVideoCapture(
         }
     }
 
-    private suspend fun openScreen(format: VideoFormat, ended: () -> Unit): AndroidVideoTrack {
+    private suspend fun openScreen(
+        format: VideoFormat,
+        content: VideoContent,
+        ended: () -> Unit,
+    ): AndroidVideoTrack {
         // Bounded as every platform's picker is: the media queue waits for the answer.
         val grant = withTimeoutOrNull(pickerTimeout) { screenAccess.ask() } ?: throw ScreenPickCancelledException()
         try {
-            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN)
+            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN, content)
             try {
                 capture.capturer.startCapture(0, 0, format.frameRate)
                 // The system records at whatever rate it draws.
@@ -135,13 +151,31 @@ internal class AndroidVideoCapture(
         }
     }
 
+    /** [track]'s frames in a source of their own, shrunk and thinned out to [limit] there. */
+    fun limited(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: StreamLimit): AndroidVideoTrack {
+        val from = track.getNative()
+        val source = factory.createVideoSource(content == VideoContent.DETAIL)
+        val pixels = limit.maxSize?.let { it.width * it.height }
+        source.adaptOutputFormat(AspectRatio.UNDEFINED, pixels, AspectRatio.UNDEFINED, pixels, limit.maxFrameRate)
+        source.capturerObserver.onCapturerStarted(true)
+        val frames = VideoSink(source.capturerObserver::onFrameCaptured)
+        from.addSink(frames)
+        return AndroidVideoTrack(factory.createVideoTrack(track.id, source)) {
+            from.removeSink(frames)
+            source.dispose()
+        }
+    }
+
     /** [capturer] feeding a video source of [role]. */
     private inner class Capture(
         val capturer: VideoCapturer,
         private val role: SourceKind,
+        content: VideoContent,
     ) {
         private val textures = SurfaceTextureHelper.create("capture-${role.trackId}", egl.eglBaseContext)
-        val source: VideoSource = factory.createVideoSource(role == SourceKind.SCREEN)
+
+        // Android's tracks take no content hint: a source is a screencast, encoded for detail, or it is not.
+        val source: VideoSource = factory.createVideoSource(content == VideoContent.DETAIL)
 
         init {
             capturer.initialize(textures, context, source.capturerObserver)

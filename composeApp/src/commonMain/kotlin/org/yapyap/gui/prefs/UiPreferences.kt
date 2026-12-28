@@ -14,7 +14,9 @@ import org.yapyap.gui.state.CallLayout
 import org.yapyap.gui.state.SmallCallSpot
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
+import org.yapyap.media.StreamLimit
 import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
@@ -389,6 +391,10 @@ data class VoicePrefs(
     val streamResolution: StreamResolution = StreamResolution.P1080,
     /** The default frame rate of a screen share, used unless the share dialog picks another. */
     val streamFrameRate: StreamFrameRate = StreamFrameRate.FPS_30,
+    /** What a screen share keeps when it can't have both, used unless the share dialog picks the other. */
+    val streamPriority: StreamPriority = StreamPriority.DETAIL,
+    /** `AccountId.id` → the most that account is sent of this user's screen share; missing is all of it. */
+    val streamLimits: Map<String, ViewerLimit> = emptyMap(),
     /** The codec preferred for camera video; AUTO is the GPU's (docs/modules/av/design.md §12.4.11). */
     val cameraCodec: CodecChoice = CodecChoice.AUTO,
     /** The codec preferred for screen shares; AUTO is the GPU's. */
@@ -397,7 +403,7 @@ data class VoicePrefs(
     val uploadBudgetMbps: Int? = null,
 ) {
     /** The saved default screen share quality. */
-    fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate)
+    fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate, streamPriority)
 
     /** The video the core is handed: the preferred codecs and the upload cap. */
     fun videoSettings(): VideoSettings = VideoSettings(
@@ -460,10 +466,93 @@ enum class StreamFrameRate(val fps: Int) {
     FPS_60(60),
 }
 
-/** A screen share's size and frame rate, as the share dialog picks them. */
-data class StreamQuality(val resolution: StreamResolution, val frameRate: StreamFrameRate) {
+/** What a screen share keeps when the connection or the computer can't carry both, saved by name. */
+@Serializable
+enum class StreamPriority(val content: VideoContent) {
+    /** A sharp picture, at fewer frames: text, a visual novel. */
+    @SerialName("detail")
+    DETAIL(VideoContent.DETAIL),
+
+    /** Smooth movement, less sharp: a film, a fast game. */
+    @SerialName("motion")
+    MOTION(VideoContent.MOTION),
+}
+
+/** A screen share's size, frame rate and priority, as the share dialog picks them. */
+data class StreamQuality(
+    val resolution: StreamResolution,
+    val frameRate: StreamFrameRate,
+    val priority: StreamPriority,
+) {
     /** The capture format the core opens the screen at. */
     fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps)
+}
+
+/** The largest picture one viewer is sent, saved by name. */
+@Serializable
+enum class ViewerSize(val size: VideoSize) {
+    @SerialName("360p")
+    P360(VideoSize(640, 360)),
+
+    @SerialName("480p")
+    P480(VideoSize(854, 480)),
+
+    @SerialName("720p")
+    P720(VideoSize(1280, 720)),
+
+    @SerialName("1080p")
+    P1080(VideoSize(1920, 1080)),
+}
+
+/** The most frames a second one viewer is sent, saved by name. */
+@Serializable
+enum class ViewerFrameRate(val fps: Int) {
+    @SerialName("5")
+    FPS_5(5),
+
+    @SerialName("10")
+    FPS_10(10),
+
+    @SerialName("15")
+    FPS_15(15),
+
+    @SerialName("30")
+    FPS_30(30),
+}
+
+/**
+ * The most data the picture takes one viewer, saved by name. [megabytesPerHour] is what [bitrate] comes to on their line at
+ * the most, as measured (docs/modules/av/design.md §9); less than the lowest saves nothing, as libwebrtc pads a share to it.
+ */
+@Serializable
+enum class ViewerData(val bitrate: Bitrate, val megabytesPerHour: Int) {
+    @SerialName("100k")
+    KBPS_100(Bitrate(100_000), 50),
+
+    @SerialName("200k")
+    KBPS_200(Bitrate(200_000), 100),
+
+    @SerialName("400k")
+    KBPS_400(Bitrate(400_000), 200),
+
+    @SerialName("800k")
+    KBPS_800(Bitrate(800_000), 400),
+}
+
+/** The most one viewer is sent of this user's screen share; null is as shared. */
+@Serializable
+data class ViewerLimit(
+    val size: ViewerSize? = null,
+    val frameRate: ViewerFrameRate? = null,
+    val data: ViewerData? = null,
+) {
+    /** The limit the core is handed; null for none at all. */
+    fun streamLimit(): StreamLimit? =
+        if (this == NONE) null else StreamLimit(size?.size, frameRate?.fps, data?.bitrate)
+
+    companion object {
+        val NONE = ViewerLimit()
+    }
 }
 
 /** A codec the settings prefer, saved by name; [AUTO] leaves the choice to the GPU (null). */

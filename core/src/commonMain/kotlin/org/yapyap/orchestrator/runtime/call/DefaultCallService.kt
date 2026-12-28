@@ -23,6 +23,7 @@ import org.yapyap.logging.guarded
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.StreamLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
@@ -160,6 +161,9 @@ internal class DefaultCallService(
     // Playback volume per account (device null) and per device, and per account's screen share sound.
     private val userVolume = mutableMapOf<Pair<AccountId, PeerId?>, Double>()
     private val streamVolume = mutableMapOf<AccountId, Double>()
+
+    // What each account is sent of our screen share at the most.
+    private val streamLimits = mutableMapOf<AccountId, StreamLimit>()
 
     // Whether each received audio stream was last switched on, so only changes reach [media].
     private val streamsEnabled = mutableMapOf<RemoteStreamId, Boolean>()
@@ -496,6 +500,11 @@ internal class DefaultCallService(
     override suspend fun setStreamVolume(account: AccountId, volume: Double) {
         require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
         mutex.withLock { streamVolume[account] = volume }
+        recompute()
+    }
+
+    override suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?) {
+        mutex.withLock { if (limit == null) streamLimits -= account else streamLimits[account] = limit }
         recompute()
     }
 
@@ -863,15 +872,25 @@ internal class DefaultCallService(
 
     /**
      * Where our sources go (§7.3): the microphone to every other device in our call, a published camera or screen
-     * only to the devices whose presence watches it from our account.
+     * only to the devices whose presence watches it from our account. Viewers held to a limit get the screen as a source of
+     * its own (§9), which carries the limit past the router.
      */
     private fun routesLocked(own: OwnCall, local: AccountId): Map<LocalSourceId, Set<CallHandle>> {
         val inCall = remotes[own.roomId].orEmpty()
         val routes = mutableMapOf<LocalSourceId, Set<CallHandle>>()
         mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
         for ((kind, source) in published) {
-            val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }.keys
-            if (targets.isNotEmpty()) routes[source] = targets
+            val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }
+            val byLimit = targets.entries.groupBy(
+                { if (kind == SourceKind.SCREEN) streamLimits[it.value.account] else null },
+                { it.key },
+            )
+            val limited = if (kind == SourceKind.SCREEN) media.limited(source, byLimit.keys.filterNotNull().toSet()) else emptyMap()
+            for ((limit, handles) in byLimit) {
+                // A limited source still opening is routed by the next tick, rather than the whole share meanwhile.
+                val sent = if (limit == null) source else limited[limit] ?: continue
+                routes[sent] = handles.toSet()
+            }
         }
         return routes
     }

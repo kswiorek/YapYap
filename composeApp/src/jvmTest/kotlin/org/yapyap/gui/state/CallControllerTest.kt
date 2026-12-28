@@ -12,9 +12,14 @@ import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamFrameRate
+import org.yapyap.gui.prefs.StreamPriority
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.prefs.ViewerData
+import org.yapyap.gui.prefs.ViewerFrameRate
+import org.yapyap.gui.prefs.ViewerLimit
+import org.yapyap.gui.prefs.ViewerSize
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
@@ -31,7 +36,9 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
+import org.yapyap.media.StreamLimit
 import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSettings
@@ -145,6 +152,13 @@ class CallControllerTest {
         override suspend fun setStreamVolume(account: AccountId, volume: Double) {
             streamVolume += account to volume
         }
+
+        /** Every stream limit handed to the core, in order. */
+        val streamLimits = mutableListOf<Pair<AccountId, StreamLimit?>>()
+
+        override suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?) {
+            streamLimits += account to limit
+        }
     }
 
     private class RecordingMedia : Media {
@@ -184,9 +198,13 @@ class CallControllerTest {
 
         override suspend fun listAudioApps(): List<AudioApp> = emptyList()
 
-        override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+        /** What every device was opened for, in order. */
+        val openedContents = mutableListOf<VideoContent>()
+
+        override suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult {
             openedDevices += device
             openedFormats += format
+            openedContents += content
             return screenResult
         }
 
@@ -666,6 +684,38 @@ class CallControllerTest {
     }
 
     @Test
+    fun setStreamLimit_setThenLifted_savedAndHandedToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+        val limit = ViewerLimit(ViewerSize.P480, ViewerFrameRate.FPS_5, ViewerData.KBPS_100)
+
+        controller.setStreamLimit(alice, limit)
+        runCurrent()
+        assertEquals(mapOf(alice.id to limit), prefs.prefs.value.voice.streamLimits)
+        controller.setStreamLimit(alice, ViewerLimit.NONE)
+        runCurrent()
+
+        assertEquals(emptyMap(), prefs.prefs.value.voice.streamLimits)
+        assertEquals(
+            listOf(alice to StreamLimit(VideoSize(854, 480), 5, Bitrate(100_000)), alice to null),
+            service.streamLimits,
+        )
+    }
+
+    @Test
+    fun start_savedStreamLimit_handedToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamLimits = mapOf(alice.id to ViewerLimit(frameRate = ViewerFrameRate.FPS_10))) }
+
+        startController(newController(service, RecordingMedia(), prefs))
+
+        assertEquals(listOf<Pair<AccountId, StreamLimit?>>(alice to StreamLimit(maxFrameRate = 10)), service.streamLimits)
+    }
+
+    @Test
     fun setUserVolume_aboveTwo_coercedToTwo() = runTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
@@ -961,6 +1011,7 @@ class CallControllerTest {
         runCurrent()
 
         assertEquals(listOf(VideoFormat(VideoSize(1280, 720), 15)), media.openedFormats)
+        assertEquals(listOf(VideoContent.DETAIL), media.openedContents)
     }
 
     @Test
@@ -970,13 +1021,15 @@ class CallControllerTest {
         val media = RecordingMedia()
         media.screenResult = OpenResult.Cancelled
         val prefs = newPrefs()
-        val quality = StreamQuality(StreamResolution.SOURCE, StreamFrameRate.FPS_60)
+        val quality = StreamQuality(StreamResolution.SOURCE, StreamFrameRate.FPS_60, StreamPriority.MOTION)
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), quality = quality)
         runCurrent()
 
         assertEquals(listOf(VideoFormat(null, 60)), media.openedFormats)
         assertEquals(StreamResolution.SOURCE, prefs.prefs.value.voice.streamResolution)
         assertEquals(StreamFrameRate.FPS_60, prefs.prefs.value.voice.streamFrameRate)
+        assertEquals(listOf(VideoContent.MOTION), media.openedContents)
+        assertEquals(StreamPriority.MOTION, prefs.prefs.value.voice.streamPriority)
     }
 
     @Test

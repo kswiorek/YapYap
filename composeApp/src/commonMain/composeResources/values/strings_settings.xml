@@ -110,5 +110,5 @@
     <string name="settings_voice_upload_none">No limit</string>
     <string name="settings_voice_upload_mbps">%1$d Mbps</string>
     <string name="settings_voice_stream_quality">Default stream quality</string>
-    <string name="settings_voice_stream_quality_desc">Used for screen shares unless the share dialog picks another.</string>
+    <string name="settings_voice_stream_quality_desc">Used for screen shares unless the share dialog picks another. Detail keeps text and pictures sharp, Motion keeps movement smooth.</string>
 </resources>

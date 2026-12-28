@@ -135,6 +135,9 @@ internal class DefaultMedia(
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
     private val micTests = mutableSetOf<DefaultMicTest>()
     private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
+
+    // The sources that are another one held to a limit, also in [locals] once open; they end with it.
+    private val limitedSources = mutableMapOf<LocalSourceId, LimitedSource>()
     private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
     private var videoSettings = VideoSettings()
     private val ended = MutableSharedFlow<LocalSourceId>()
@@ -152,11 +155,11 @@ internal class DefaultMedia(
         return id
     }
 
-    /** Takes a video [track] in as a local source, remembering its role and [format] for [encoding]. */
-    private fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat): LocalSourceId {
+    /** Takes a video [track] in as a local source, remembering its role, [format] and [content] for [encoding]. */
+    fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat, content: VideoContent): LocalSourceId {
         val id = addLocal(track)
         val role = SourceKind.ofTrackId(track.id) ?: return id
-        synchronized(lock) { videoSources[id] = VideoSource(role, format) }
+        synchronized(lock) { videoSources[id] = VideoSource(role, format, content) }
         return id
     }
 
@@ -184,7 +187,7 @@ internal class DefaultMedia(
         return id
     }
 
-    override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+    override suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult {
         val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
         // A screen may wait for the platform's picker first.
         val limit = config.pickerTimeout + config.nativeCallStall
@@ -204,7 +207,9 @@ internal class DefaultMedia(
                     OpenResult.Failed
                 }
             }) {
-                val source = openEnding({ track -> addVideo(track, format) }) { ended -> native.openVideo(device, format, ended) }
+                val source = openEnding({ track -> addVideo(track, format, content) }) { ended ->
+                    native.openVideo(device, format, content, ended)
+                }
                 OpenResult.Opened(source)
             }
         }
@@ -329,6 +334,8 @@ internal class DefaultMedia(
     private fun dropLocal(source: LocalSourceId): Boolean = synchronized(lock) {
         val track = locals.remove(source) ?: return false
         videoSources.remove(source)
+        // Before the source: their tracks take its frames.
+        limitedSources.filterValues { it.source == source }.keys.forEach(::dropLimited)
         removeRenderers(track)
         later { track.close() }
         true
@@ -340,10 +347,56 @@ internal class DefaultMedia(
         synchronized(lock) { videoSettings = settings }
     }
 
+    override fun limited(source: LocalSourceId, limits: Set<StreamLimit>): Map<StreamLimit, LocalSourceId> =
+        synchronized(lock) {
+            val known = limitedSources.filterValues { it.source == source }
+            known.filterValues { it.limit !in limits }.keys.forEach(::dropLimited)
+            val track = locals[source] as? WebRtcMedia.VideoTrack ?: return emptyMap()
+            val content = videoSources[source]?.content ?: return emptyMap()
+            for (limit in limits - known.values.map { it.limit }.toSet()) {
+                val id = LocalSourceId(Uuid.random())
+                limitedSources[id] = LimitedSource(source, limit)
+                later { openLimited(id, track, content, limit) }
+            }
+            known.filterKeys { it in locals && it in limitedSources }.entries.associate { (id, limited) -> limited.limit to id }
+        }
+
+    /** Opens the track of the limited source [id], unless it was dropped while it waited; on the media queue. */
+    private fun openLimited(id: LocalSourceId, track: WebRtcMedia.VideoTrack, content: VideoContent, limit: StreamLimit) {
+        if (synchronized(lock) { id !in limitedSources }) return
+        val opened = failingAs({ e ->
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "A limited video source could not be opened",
+                fields = mapOf("source" to id.value, "error" to e.toString()),
+            )
+            null
+        }) { native.limitedTrack(track, content, limit) }
+        val wanted = synchronized(lock) {
+            if (opened == null) limitedSources.remove(id)
+            (opened != null && id in limitedSources).also { if (it) locals[id] = checkNotNull(opened) }
+        }
+        if (!wanted) opened?.close()
+    }
+
+    /** Ends the limited source [id], under [lock]; one still opening closes itself. */
+    private fun dropLimited(id: LocalSourceId) {
+        limitedSources.remove(id)
+        locals.remove(id)?.let { track -> later { track.close() } }
+    }
+
     override fun encoding(source: LocalSourceId): SenderEncoding? {
-        val (video, settings) = synchronized(lock) { videoSources[source] to videoSettings }
+        val limited: LimitedSource?
+        val video: VideoSource?
+        val settings: VideoSettings
+        synchronized(lock) {
+            limited = limitedSources[source]
+            video = videoSources[limited?.source ?: source]
+            settings = videoSettings
+        }
         video ?: return null
-        return senderEncoding(video.role, video.format, settings, hardware)
+        return senderEncoding(video.role, video.format, video.content, settings, hardware, limited?.limit)
     }
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
@@ -540,7 +593,9 @@ internal class DefaultMedia(
         }
         val open = synchronized(lock) {
             videoSources.clear()
-            locals.values.toList().also { locals.clear() }
+            limitedSources.clear()
+            // The newest first: a limited source closes before the one whose frames it takes.
+            locals.values.reversed().also { locals.clear() }
         }
         open.forEach { it.close() }
         native.close()
@@ -579,8 +634,11 @@ private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)
 /** The queue's running call: [seq] tells two calls with the same [limit] apart. */
 private data class RunningCall(val seq: Long, val limit: Duration)
 
-/** A local video source's role and the format it is captured at. */
-private class VideoSource(val role: SourceKind, val format: VideoFormat)
+/** A local video source's role, the format it is captured at and what it shows. */
+private class VideoSource(val role: SourceKind, val format: VideoFormat, val content: VideoContent)
+
+/** [source] as viewers held to [limit] are sent it. */
+private data class LimitedSource(val source: LocalSourceId, val limit: StreamLimit)
 
 /**
  * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain

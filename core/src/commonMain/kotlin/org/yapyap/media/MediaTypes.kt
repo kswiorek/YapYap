@@ -85,6 +85,18 @@ public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int) {
     }
 }
 
+/**
+ * What a video shows, so what its encoder keeps when the connection or the CPU cannot hold everything
+ * (docs/modules/av/design.md §9).
+ */
+public enum class VideoContent {
+    /** Text and still pictures: every frame stays sharp, and fewer of them are sent. */
+    DETAIL,
+
+    /** Movement: it stays smooth, and the frames get smaller. */
+    MOTION,
+}
+
 /** A video codec a sender may prefer (docs/modules/av/design.md §9). */
 public enum class VideoCodec(public val mimeType: String) {
     VP8("video/VP8"),
@@ -111,6 +123,23 @@ public data class VideoSettings(
     val screenCodec: VideoCodec? = null,
     val uploadBudget: Bitrate? = null,
 )
+
+/**
+ * The most of our screen share one viewer is sent (docs/modules/av/design.md §9), e.g. someone on a metered connection:
+ * frames of at most [maxSize], at most [maxFrameRate] of them a second, in at most [maxBitrate]. Null leaves that to the
+ * share. Nobody else's picture changes.
+ */
+public data class StreamLimit(
+    val maxSize: VideoSize? = null,
+    val maxFrameRate: Int? = null,
+    val maxBitrate: Bitrate? = null,
+) {
+    init {
+        require(maxFrameRate == null || maxFrameRate in 1..VideoFormat.MAX_FRAME_RATE) {
+            "Frame rate is 1 to ${VideoFormat.MAX_FRAME_RATE}: $maxFrameRate"
+        }
+    }
+}
 
 /** What [Media.open] gave. */
 public sealed interface OpenResult {

@@ -14,10 +14,12 @@ import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
 import dev.onvoid.webrtc.media.audio.VoiceActivityListener
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
+import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
+import dev.onvoid.webrtc.media.video.VideoFrameAccess
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.codec.HardwareVideoEncoderFactory
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
@@ -174,12 +176,14 @@ internal class JvmMediaNative(
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
+        content: VideoContent,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
+            val hint = contentHint(content)
             when (device.value.substringBefore(':')) {
-                "camera" -> openCamera(device, format, ended)
-                "screen", "window" -> openScreen(device, format, ended)
+                "camera" -> openCamera(device, format, hint, ended)
+                "screen", "window" -> openScreen(device, format, hint, ended)
                 else -> throw MediaDeviceGoneException(device)
             }
         }
@@ -189,7 +193,17 @@ internal class JvmMediaNative(
             VideoCodec.entries.firstOrNull { it.name.equals(info.name, ignoreCase = true) }
         }.toSet()
 
-    private fun openCamera(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
+    private fun contentHint(content: VideoContent): VideoContentHint = when (content) {
+        VideoContent.DETAIL -> VideoContentHint.DETAIL
+        VideoContent.MOTION -> VideoContentHint.MOTION
+    }
+
+    private fun openCamera(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        hint: VideoContentHint,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
         val camera = MediaDevices.getVideoCaptureDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
             ?: throw MediaDeviceGoneException(device)
         val source = VideoDeviceSource()
@@ -198,7 +212,7 @@ internal class JvmMediaNative(
             source.setVideoCaptureCapability(capability(camera, format))
             source.start()
             val track = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
-                .apply { setContentHint(VideoContentHint.MOTION) }
+                .apply { setContentHint(hint) }
             // The source of a camera pulled out goes on without frames and says nothing; the device list tells.
             val unplugged = object : DeviceChangeListener {
                 override fun deviceConnected(device: Device) = Unit
@@ -223,7 +237,12 @@ internal class JvmMediaNative(
      * A screen or window still listed; on Wayland, starting it opens the portal dialog. The Wayland placeholder gets
      * a new id with every listing, so a picked placeholder opens as the one listed now.
      */
-    private fun openScreen(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
+    private fun openScreen(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        hint: VideoContentHint,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
         val kind = if (device.value.startsWith("window:")) MediaDeviceKind.WINDOW else MediaDeviceKind.SCREEN
         val current = screens().filter { it.kind == kind }
         val listed = current.firstOrNull { it.id == device }
@@ -240,7 +259,7 @@ internal class JvmMediaNative(
                 format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
                 val track = factory.createVideoTrack(SourceKind.SCREEN.trackId, source)
-                    .apply { setContentHint(VideoContentHint.DETAIL) }
+                    .apply { setContentHint(hint) }
                 JvmVideoTrack(track, onDispose = {
                     release(track)
                     source.stop()
@@ -343,6 +362,30 @@ internal class JvmMediaNative(
         return JvmAudioTrack(track, onDispose = {
             running.close()
             release(track)
+            source.dispose()
+        })
+    }
+
+    override fun limitedTrack(
+        track: WebRtcMedia.VideoTrack,
+        content: VideoContent,
+        limit: StreamLimit,
+    ): WebRtcMedia.VideoTrack {
+        val from = track.getNative()
+        // The sender's own limits turn it down (tuneSender).
+        val source = CustomVideoSource()
+        val limited = factory.createVideoTrack(track.id, source).apply { setContentHint(contentHint(content)) }
+        val frames = VideoTrackSink { frame ->
+            try {
+                source.pushFrame(frame)
+            } finally {
+                frame.release()
+            }
+        }
+        from.addSink(frames, VideoFrameAccess.SHARED)
+        return JvmVideoTrack(limited, onDispose = {
+            from.removeSink(frames)
+            release(limited)
             source.dispose()
         })
     }

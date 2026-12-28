@@ -221,6 +221,7 @@ preferences.
 | Camera                 | picker: the connected cameras                             | first camera    |
 | Camera quality         | chips: 360p / 720p                                        | 720p            |
 | Test video             | Test video / Stop: a mirrored preview                     | off             |
+| Default stream quality | chips: size, frame rate, Detail / Motion (advanced)       | 1080p, 30 fps, Detail |
 
 A saved device that is not connected shows as "Not connected" and stays saved; the core plays and records on the
 system default meanwhile. Push-to-talk needs a key and, in a call, hears it wherever focus is: on Wayland through

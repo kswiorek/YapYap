@@ -36,6 +36,7 @@ import org.yapyap.media.DefaultMedia
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.StreamLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -745,6 +746,9 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     override fun isOpen(source: LocalSourceId): Boolean = delegate.isOpen(source)
 
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
+
+    override fun limited(source: LocalSourceId, limits: Set<StreamLimit>): Map<StreamLimit, LocalSourceId> =
+        delegate.limited(source, limits)
 
     override val endedSources: Flow<LocalSourceId> get() = delegate.endedSources
 

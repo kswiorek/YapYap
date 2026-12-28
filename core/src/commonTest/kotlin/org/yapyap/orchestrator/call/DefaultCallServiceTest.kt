@@ -14,6 +14,8 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.StreamLimit
+import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -1824,6 +1826,105 @@ class DefaultCallServiceTest {
         assertEquals(setOf(handleA), h.carrier.lastRoutes[camera])
         assertEquals(setOf(handleA, handleB), h.carrier.lastRoutes[mic])
     }
+
+    @Test
+    fun setStreamLimit_oneViewer_onlyTheirScreenIsLimited() = runTest {
+        val rooms = standardRooms()
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        val h = harness(rooms)
+        val limited = LocalSourceId(Uuid.random())
+        h.media.limitedIds[limit] = limited
+        h.service.join(textRoom)
+        watchedBy(h, peer, handleA, device = 1)
+        watchedBy(h, other, handleB, device = 2)
+        val screen = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+
+        h.service.setStreamLimit(peer, limit)
+
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[limited])
+        assertEquals(setOf(handleB), h.carrier.lastRoutes[screen])
+    }
+
+    @Test
+    fun setStreamLimit_beforeTheShare_appliesOnceItStarts() = runTest {
+        val h = harness(standardRooms())
+        val limited = LocalSourceId(Uuid.random())
+        h.media.limitedIds[limit] = limited
+        h.service.setStreamLimit(peer, limit)
+        h.service.join(textRoom)
+        watchedBy(h, peer, handleA, device = 1)
+        val screen = h.openSource()
+
+        h.service.publish(SourceKind.SCREEN, screen)
+
+        assertFalse(screen in h.carrier.lastRoutes)
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[limited])
+    }
+
+    @Test
+    fun setStreamLimit_stillOpening_sendsNothingUntilItIs() = runTest {
+        val h = harness(standardRooms())
+        h.service.setStreamLimit(peer, limit)
+        h.service.join(textRoom)
+        watchedBy(h, peer, handleA, device = 1)
+        val screen = h.openSource()
+
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.settle()
+
+        assertEquals(setOf(limit), h.media.limitsAsked[screen])
+        assertFalse(screen in h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun setStreamLimit_null_sendsTheWholeShareAgain() = runTest {
+        val h = harness(standardRooms())
+        val limited = LocalSourceId(Uuid.random())
+        h.media.limitedIds[limit] = limited
+        h.service.join(textRoom)
+        watchedBy(h, peer, handleA, device = 1)
+        val screen = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.service.setStreamLimit(peer, limit)
+
+        h.service.setStreamLimit(peer, null)
+
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[screen])
+        assertFalse(limited in h.carrier.lastRoutes)
+        assertEquals(emptySet(), h.media.limitsAsked[screen])
+    }
+
+    @Test
+    fun setStreamLimit_cameraAndSoundOfTheViewer_areNotLimited() = runTest {
+        val h = harness(standardRooms())
+        h.service.setStreamLimit(peer, limit)
+        h.service.join(textRoom)
+        watchedBy(h, peer, handleA, device = 1)
+        val camera = h.openSource()
+        val sound = h.openSource()
+        h.service.publish(SourceKind.CAMERA, camera)
+        h.service.publish(SourceKind.SCREEN, h.openSource())
+
+        h.service.publish(SourceKind.SCREEN_AUDIO, sound)
+
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[camera])
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[sound])
+    }
+
+    private val limit = StreamLimit(VideoSize(854, 480), maxFrameRate = 5)
+
+    /** [account] is in the call on [device], watching our camera and screen. */
+    private suspend fun watchedBy(h: Harness, account: AccountId, handle: CallHandle, device: Int) = h.inbound(
+        presence(
+            account,
+            handle,
+            textRoom,
+            h.clock.now(),
+            device = device,
+            watching = listOf(CallWatch(local, setOf(WatchedSource.CAMERA, WatchedSource.SCREEN))),
+        ),
+    )
 
     @Test
     fun publish_camera_noWatchers_isNotRouted() = runTest {

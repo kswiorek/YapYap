@@ -29,11 +29,11 @@ public interface Media {
 
     /**
      * Opens [device], a [MediaDeviceKind.CAMERA] from [devices] or a screen or window from [listScreens], captured at
-     * [format] (for a screen, the largest frame size and the frame rate). The source is the caller's
-     * until it hands it to a call (`CallService.publish`), which then closes it; a preview-only source the caller
-     * closes itself ([close]).
+     * [format] (for a screen, the largest frame size and the frame rate) and encoded for its [content]. The source is
+     * the caller's until it hands it to a call (`CallService.publish`), which then closes it; a preview-only source the
+     * caller closes itself ([close]).
      */
-    public suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult
+    public suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult
 
     /** The codecs this device's GPU encodes; empty where every video is encoded in software. */
     public fun hardwareVideoCodecs(): Set<VideoCodec>

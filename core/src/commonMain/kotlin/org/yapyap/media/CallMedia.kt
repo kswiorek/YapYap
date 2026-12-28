@@ -22,6 +22,13 @@ internal interface CallMedia {
     /** Closes [source]; senders still holding it go silent. */
     fun closeSource(source: LocalSourceId)
 
+    /**
+     * The ids [source], a video source, goes by for viewers held to a limit, by limit: the same picture encoded within it,
+     * whatever other viewers get (docs/modules/av/design.md §9). An id stays while its limit is among [limits] and the
+     * source is open; the rest end. One still opening is missing, as is one that failed: ask again.
+     */
+    fun limited(source: LocalSourceId, limits: Set<StreamLimit>): Map<StreamLimit, LocalSourceId>
+
     /** The sources the system ended by itself, closed here already: whoever sends one stops saying so. */
     val endedSources: Flow<LocalSourceId>
 

@@ -85,6 +85,8 @@ class GuiApiBoundaryTest {
         "org.yapyap.media.VoiceGate",
         "org.yapyap.media.VideoSize",
         "org.yapyap.media.VideoFormat",
+        "org.yapyap.media.VideoContent",
+        "org.yapyap.media.StreamLimit",
         "org.yapyap.media.VideoCodec",
         "org.yapyap.media.Bitrate",
         "org.yapyap.media.VideoSettings",

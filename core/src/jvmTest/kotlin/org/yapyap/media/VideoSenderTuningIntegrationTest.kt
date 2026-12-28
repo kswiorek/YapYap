@@ -85,6 +85,7 @@ class VideoSenderTuningIntegrationTest {
                 codecs = listOf("video/VP8"),
                 maxBitrateBps = 400_000,
                 maxFrameRate = 15,
+                maxSize = null,
                 keep = SenderDegradation.RESOLUTION,
                 budgetBps = null,
             )
@@ -126,6 +127,7 @@ class VideoSenderTuningIntegrationTest {
                 codecs = listOf("video/VP8"),
                 maxBitrateBps = 2_000_000,
                 maxFrameRate = 15,
+                maxSize = null,
                 keep = SenderDegradation.RESOLUTION,
                 budgetBps = 1_000_000,
             )
@@ -159,6 +161,68 @@ class VideoSenderTuningIntegrationTest {
         }
     }
 
+    @Test
+    fun attachTrack_limitedViewer_shrinksOnlyTheirPicture() = runBlocking<Unit> {
+        withTimeout(180.seconds) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val alice = VideoPeer(alicePeer, scope, encoding = null)
+            val bob = VideoPeer(bobPeer, scope, encoding = null)
+            val carol = VideoPeer(carolPeer, scope, encoding = null)
+            val mesh = VideoMesh(scope, listOf(alice, bob, carol))
+            val screen = SyntheticCamera(alice.native.factory, SourceKind.SCREEN)
+            alice.media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.VP8))
+            try {
+                mesh.start()
+                mesh.connect(alice, bob)
+                mesh.connect(alice, carol)
+                val format = VideoFormat(VideoSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
+                val source = alice.media.addVideo(screen.track, format, VideoContent.DETAIL)
+                val limit = StreamLimit(VideoSize(FRAME_WIDTH / 2, FRAME_HEIGHT / 2), maxFrameRate = 5, Bitrate(100_000))
+                val limited = alice.limited(source, limit)
+                alice.backend.attachTrack(bobPeer, source)
+                alice.backend.attachTrack(carolPeer, limited)
+                assertEquals(100_000, maxBitrateOf(alice.backend, carolPeer), "carol's max bitrate")
+                repeat(2) { withTimeout(60.seconds) { mesh.remoteEvents.receive() } }
+                screen.startPushing(scope)
+
+                awaitSent(alice, carolPeer, FRAME_WIDTH / 2, fps = 1.0..7.0)
+                awaitSent(alice, bobPeer, FRAME_WIDTH, fps = 15.0..35.0)
+
+                // As the call does when the limit is lifted mid-share.
+                alice.media.limited(source, emptySet())
+                alice.backend.detachTrack(carolPeer, limited)
+                alice.backend.attachTrack(carolPeer, source)
+                awaitSent(alice, carolPeer, FRAME_WIDTH, fps = 15.0..35.0)
+
+                // And back again: the source of its own comes and goes while frames flow.
+                val again = alice.limited(source, limit)
+                alice.backend.detachTrack(carolPeer, source)
+                alice.backend.attachTrack(carolPeer, again)
+                awaitSent(alice, carolPeer, FRAME_WIDTH / 2, fps = 1.0..7.0)
+                awaitSent(alice, bobPeer, FRAME_WIDTH, fps = 15.0..35.0)
+            } finally {
+                withContext(NonCancellable) {
+                    screen.stopPushing()
+                    mesh.close()
+                    screen.dispose()
+                    scope.cancel()
+                }
+            }
+        }
+    }
+
+    /** Waits until the video [from] sends to [to] is [width] wide at a frame rate in [fps]. */
+    private suspend fun awaitSent(from: VideoPeer, to: PeerId, width: Int, fps: ClosedFloatingPointRange<Double>) {
+        var last = ""
+        awaitUntil({ "$width px at $fps fps to $to, last $last" }) {
+            val sent = peerConnectionTo(from.backend, to).getStatistics()
+                .firstOrNull { it.type == "outbound-rtp" }?.props.orEmpty()
+            last = "${sent["frameWidth"]} px at ${sent["framesPerSecond"]} fps"
+            (sent["frameWidth"] as? Number)?.toInt() == width &&
+                    (sent["framesPerSecond"] as? Number)?.toDouble()?.let { it in fps } == true
+        }
+    }
+
     /**
      * Connects alice to bob with a video source pinned to [preferred], attaches it, and checks the codec the offer
      * names first and the codec the sender's outbound stats report, both as [expected].
@@ -169,6 +233,7 @@ class VideoSenderTuningIntegrationTest {
             codecs = listOf(preferred),
             maxBitrateBps = 1_500_000,
             maxFrameRate = 15,
+            maxSize = null,
             keep = SenderDegradation.FRAME_RATE,
             budgetBps = null,
         )
@@ -217,10 +282,10 @@ private val carolPeer = PeerId("c".repeat(64))
 private const val FRAME_WIDTH = 320
 private const val FRAME_HEIGHT = 180
 
-/** The media service with the encoding of every video source pinned to [encoding] (null: none), for the test. */
+/** The media service with the encoding of every video source pinned to [encoding], for the test. */
 private class PinnedEncodingTracks(
     private val media: DefaultMedia,
-    private val encoding: SenderEncoding?,
+    private val encoding: SenderEncoding,
 ) : MediaTracks by media {
     override fun encoding(source: LocalSourceId): SenderEncoding? = encoding
 }
@@ -234,10 +299,16 @@ private class VideoPeer(val id: PeerId, scope: CoroutineScope, encoding: SenderE
         config,
         native.engine,
         networkMonitor = null,
-        mediaTracks = PinnedEncodingTracks(media, encoding),
+        mediaTracks = if (encoding == null) media else PinnedEncodingTracks(media, encoding),
         iceServerSource = NoOfferedIceServers,
     )
     val transport = DefaultWebRtcTransport(backend)
+
+    /** [source] held to [limit], once it is open. */
+    suspend fun limited(source: LocalSourceId, limit: StreamLimit): LocalSourceId {
+        awaitUntil("the limited source") { limit in media.limited(source, setOf(limit)) }
+        return media.limited(source, setOf(limit)).getValue(limit)
+    }
 }
 
 /**
@@ -281,9 +352,9 @@ private class VideoMesh(private val scope: CoroutineScope, private val peers: Li
  * A synthetic camera: a custom video source with moving frames pushed while [startPushing] runs. Pushing starts only
  * once the receiver has the stream, as the audio test does: pushing before the track carries crashed the JVM.
  */
-private class SyntheticCamera(factory: PeerConnectionFactory) {
+private class SyntheticCamera(factory: PeerConnectionFactory, role: SourceKind = SourceKind.CAMERA) {
     private val source = CustomVideoSource()
-    private val nativeTrack = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
+    private val nativeTrack = factory.createVideoTrack(role.trackId, source)
     val track = JvmVideoTrack(nativeTrack, onDispose = {})
     private var pusher: Job? = null
 
@@ -374,10 +445,13 @@ private suspend fun outboundVideoCodec(connection: WebRtcPeerConnection): String
 }
 
 /** Polls [check] every 100 ms; fails with [what] when it is still false after [timeout]. */
-private suspend fun awaitUntil(what: String, timeout: Duration = 60.seconds, check: suspend () -> Boolean) {
+private suspend fun awaitUntil(what: String, timeout: Duration = 60.seconds, check: suspend () -> Boolean) =
+    awaitUntil({ what }, timeout, check)
+
+private suspend fun awaitUntil(what: () -> String, timeout: Duration = 60.seconds, check: suspend () -> Boolean) {
     val settled = withTimeoutOrNull(timeout) {
         while (!check()) delay(100.milliseconds)
         true
     }
-    assertTrue(settled == true, "timed out waiting for: $what")
+    assertTrue(settled == true, "timed out waiting for: ${what()}")
 }

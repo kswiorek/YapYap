@@ -41,18 +41,21 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.EyeSlash
+import compose.icons.fontawesomeicons.solid.TachometerAlt
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapFilledIconButton
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_limit_open
 import yapyap.composeapp.generated.resources.call_mute_for_me
 import yapyap.composeapp.generated.resources.call_share_stop_watching
 import yapyap.composeapp.generated.resources.call_tray_close
@@ -77,7 +80,8 @@ class StreamActions(
 )
 
 /**
- * The settings of a call, pulled up from above its buttons: the large screen ([stream]), and each other person's volume.
+ * The settings of a call, pulled up from above its buttons: the large screen ([stream]), and each other person's volume and
+ * what they are sent of our screen.
  * Its handle is dragged or clicked; [open] is the parent's to keep.
  */
 @Composable
@@ -185,6 +189,15 @@ private fun PersonVolume(account: AccountId, name: String, people: CallPeople, m
             stringResource(if (muted) Res.string.call_unmute_for_me else Res.string.call_mute_for_me),
             { people.onToggleMuted(account) },
         )
+        people.onLimit?.let { open ->
+            Spacer(Modifier.width(8.dp))
+            YapFilledIconButton(
+                FontAwesomeIcons.Solid.TachometerAlt,
+                stringResource(Res.string.call_limit_open),
+                { open(account) },
+                variant = if (account in people.limited) YapButtonVariant.Primary else YapButtonVariant.Secondary,
+            )
+        }
     }
 }
 
