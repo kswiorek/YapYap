@@ -105,8 +105,8 @@ fun ChatView(
     title: String,
     /** The title is the members' names of an unnamed group room ([RoomTitle]). */
     memberTitled: Boolean,
-    /** The other account of a DM; null in every other room. */
-    directAccount: AccountId?,
+    /** Whose picture leads the title; null in a group ([ChatHeader]). */
+    person: HeaderPerson?,
     localId: AccountId?,
     names: Map<AccountId, String>,
     /** The name colours the roles of a space give their holders; empty outside a space. */
@@ -119,7 +119,8 @@ fun ChatView(
     activePanel: SidePanelKind?,
     onOpenThreads: () -> Unit,
     onOpenPinned: () -> Unit,
-    onOpenMembers: () -> Unit,
+    /** Null in the account's own room, which has no other member. */
+    onOpenMembers: (() -> Unit)?,
     onOpenSearch: () -> Unit,
     /** Leaves the room; null where it cannot be left (a room of a space). */
     onLeave: (() -> Unit)?,
@@ -332,9 +333,7 @@ fun ChatView(
                     ChatHeader(
                         title,
                         memberTitled,
-                        directAccount?.let { id ->
-                            HeaderPerson(id, availability[id]?.let { it == AvailabilityLabel.ONLINE })
-                        },
+                        person,
                         activePanel,
                         onOpenThreads,
                         onOpenPinned,

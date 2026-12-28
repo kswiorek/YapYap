@@ -111,4 +111,11 @@
     <string name="settings_voice_upload_mbps">%1$d Mbps</string>
     <string name="settings_voice_stream_quality">Default stream quality</string>
     <string name="settings_voice_stream_quality_desc">Used for screen shares unless the share dialog picks another.</string>
+    <string name="settings_request_cooldown">Declined friend requests</string>
+    <string name="settings_request_cooldown_desc">How long someone you declined waits before you see another request from them. The same on all your devices.</string>
+    <string name="settings_request_cooldown_none">No wait</string>
+    <plurals name="settings_request_cooldown_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
 </resources>

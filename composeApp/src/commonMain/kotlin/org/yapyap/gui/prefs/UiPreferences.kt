@@ -3,7 +3,6 @@ package org.yapyap.gui.prefs
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant

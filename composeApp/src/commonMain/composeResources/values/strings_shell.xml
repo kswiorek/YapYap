@@ -136,5 +136,23 @@
     <string name="nav_chats">Chats</string>
     <string name="nav_you">You</string>
     <string name="room_self_title">Notes to self</string>
+    <string name="room_self_hint">Only yours, on all your devices</string>
+    <string name="roomlist_archived">Archived</string>
+    <string name="roomlist_archived_empty">Nothing is archived.</string>
+    <string name="roomlist_archived_hint">Rooms you put away. They stay here and stay silent, whatever happens in them.</string>
+    <string name="room_menu_pin">Pin to the top</string>
+    <string name="room_menu_unpin">Unpin</string>
+    <string name="room_menu_mute">Mute</string>
+    <string name="room_menu_unmute">Unmute</string>
+    <string name="room_menu_archive">Archive</string>
+    <string name="room_menu_unarchive">Unarchive</string>
+    <string name="room_menu_leave">Leave</string>
+    <string name="room_archive_title">Archive this room?</string>
+    <string name="room_archive_body">It moves to Archived and stays silent on all your devices. The others in the room don't notice, and you can bring it back any time.</string>
+    <string name="room_archive_also_leave">Also leave the room</string>
+    <string name="room_leave_also_archive">Also archive the room</string>
+    <string name="room_leave_also_archive_desc">What you have of it stays readable in Archived.</string>
+    <string name="room_muted">Muted</string>
+    <string name="room_pinned">Pinned</string>
     <string name="account_settings_failed">Couldn't save that. Try again.</string>
 </resources>

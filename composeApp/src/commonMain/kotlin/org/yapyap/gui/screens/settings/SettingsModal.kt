@@ -199,7 +199,7 @@ private fun SettingsPane(
 ) {
     NavPane(modifier) {
         when (section) {
-            Section.Account -> AccountPane(runtime)
+            Section.Account -> AccountPane(session, runtime)
             Section.Devices -> DevicesPane(session, runtime)
             Section.Appearance -> AppearancePane(session)
             Section.Chat -> ChatPane(session)

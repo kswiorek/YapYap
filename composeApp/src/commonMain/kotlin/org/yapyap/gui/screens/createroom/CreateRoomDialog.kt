@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.StickyNote
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountMultiPicker
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
@@ -45,6 +46,7 @@ import yapyap.composeapp.generated.resources.create_name_hint
 import yapyap.composeapp.generated.resources.create_no_match
 import yapyap.composeapp.generated.resources.create_search_hint
 import yapyap.composeapp.generated.resources.create_title
+import yapyap.composeapp.generated.resources.room_self_title
 
 /**
  * Picks members for a new group room. While [creating] is set the confirm button and Enter are disabled,
@@ -60,6 +62,8 @@ fun CreateRoomDialog(
     creating: Boolean,
     existing: (Set<AccountId>) -> RoomId?,
     onShowExisting: (RoomId) -> Unit,
+    /** Opens the account's own room, which is no room to create; null while there is none. */
+    onOpenNotes: (() -> Unit)?,
     onDismiss: () -> Unit,
     onCreate: (name: String, members: Set<AccountId>) -> Unit,
 ) {
@@ -79,6 +83,15 @@ fun CreateRoomDialog(
         },
         onDismiss = onDismiss,
     ) {
+        onOpenNotes?.let {
+            YapButton(
+                stringResource(Res.string.room_self_title),
+                onClick = it,
+                variant = YapButtonVariant.Secondary,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                icon = FontAwesomeIcons.Solid.StickyNote,
+            )
+        }
         YapTextField(name, { name = it }, placeholder = stringResource(Res.string.create_name_hint))
         Spacer(Modifier.height(8.dp))
         AccountMultiPicker(
