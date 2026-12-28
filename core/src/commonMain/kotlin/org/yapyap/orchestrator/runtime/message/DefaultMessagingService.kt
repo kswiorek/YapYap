@@ -85,8 +85,8 @@ internal class DefaultMessagingService(
     private val readTracker: ReadTracker,
 ) : MessagingService {
 
-    private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
-    override val incomingMessageEvents = incomingMessageEventFlow.asSharedFlow()
+    private val messageEventFlow = MutableSharedFlow<MessageEvent>(replay = 0, extraBufferCapacity = 64)
+    override val messageEvents = messageEventFlow.asSharedFlow()
     private val pinsChangedFlow = MutableSharedFlow<RoomId>(replay = 0, extraBufferCapacity = 64)
     override val pinsChanged = pinsChangedFlow.asSharedFlow()
 
@@ -156,7 +156,7 @@ internal class DefaultMessagingService(
         readTracker.start(scope)
         subscriptionJob = scope.launch {
             pipeline.ingestResults.collect { result ->
-                // A REJECTED message is never shown: skip both the window insert and any notification.
+                // A REJECTED message is never shown: skip both the window insert and the event.
                 if (result.verificationState == VerificationState.REJECTED) return@collect
                 // Call nodes go to the main chat's call log, which places them in its items too.
                 if (result.payload is DagPayload.Call) {
@@ -172,10 +172,10 @@ internal class DefaultMessagingService(
                 // (control-plane events) stop here.
                 val item = MessageDisplayItem.of(result.payload) ?: return@collect
                 // Removal-boundary display policy (docs/modules/room events.md §3), enforced
-                // in SQL: hidden rows never reach the window or the notification event.
+                // in SQL: hidden rows never reach the window or the message event.
                 if (!messageRepository.isRenderable(result.payload.roomId, result.payload.messageId)) return@collect
                 notifyWindowsNewItem(result, item)
-                emitIncomingEventIfNeeded(result.payload, item)
+                emitMessageEvent(result.payload, item)
             }
         }
         verificationStateSubscriptionJob = scope.launch {
@@ -548,6 +548,7 @@ internal class DefaultMessagingService(
 
         val item = checkNotNull(MessageDisplayItem.of(payload)) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
+        emitMessageEvent(payload, item)
 
         val reports = pushToMembers(roomId, payload, wakeOthers = true)
         if (reports.isEmpty()) {
@@ -840,21 +841,9 @@ internal class DefaultMessagingService(
         if (threadRoot != null) windows.forEach { it.refreshThread(threadRoot) }
     }
 
-    /**
-     * Renderability was already decided by the caller via the renderable check
-     * in the ingest collector; only the notification policy applies here: no self-notify.
-     * The emitted item is policy-vetted and unformatted.
-     */
-    private suspend fun emitIncomingEventIfNeeded(payload: DagPayload, item: MessageDisplayItem) {
-        val localAccountId = localIdentity.getLocalAccountId()
-        if (payload.senderAccountId == localAccountId) return
-        incomingMessageEventFlow.emit(
-            IncomingMessageEvent(
-                roomId = payload.roomId,
-                senderAccountId = payload.senderAccountId,
-                item = item,
-            )
-        )
+    /** The caller has decided that [item] may be shown; the item goes out unformatted. */
+    private suspend fun emitMessageEvent(payload: DagPayload, item: MessageDisplayItem) {
+        messageEventFlow.emit(MessageEvent(payload.roomId, payload.senderAccountId, item))
     }
 
     override suspend fun roomPreview(roomId: RoomId, scanLimit: Int): RoomPreview? {

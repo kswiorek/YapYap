@@ -3,8 +3,8 @@ package org.yapyap.orchestrator.message
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.yapyap.orchestrator.dag.MessageDraft
-import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessageEvent
 import org.yapyap.persistence.FixtureDevicePeerId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
@@ -113,10 +113,10 @@ class DefaultMessagingServiceCallsTest {
     }
 
     @Test
-    fun callNodes_neverRaiseIncomingEvents_orBecomePreviews() = messagingTest {
+    fun callNodes_neverRaiseMessageEvents_orBecomePreviews() = messagingTest {
         val text = seedText(remoteAccount, "latest text", tick = 5L)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         receive(call(CallChange.JOINED, tick = 10L, prev = listOf(text.messageId)))
@@ -132,8 +132,8 @@ class DefaultMessagingServiceCallsTest {
     @Test
     fun roomPreview_callOnlyRoom_isNull() = messagingTest {
         val joined = seedCall(CallChange.JOINED, tick = 10L)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         receive(call(CallChange.LEFT, tick = 25L, prev = listOf(joined.messageId)))

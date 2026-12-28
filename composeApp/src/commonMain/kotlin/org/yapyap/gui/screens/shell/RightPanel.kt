@@ -34,8 +34,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PanelRow
 import org.yapyap.gui.components.PanelRowDensity
-import org.yapyap.gui.components.StatusDot
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.state.isGroupRoom
@@ -235,13 +234,13 @@ fun MemberRow(
         PanelRow(
             onClick,
             leading = {
-                Box {
-                    YapAvatar(id, name, size = 32.dp)
-                    StatusDot(
-                        view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
-                        Modifier.align(Alignment.BottomEnd).size(10.dp),
-                    )
-                }
+                StatusAvatar(
+                    id,
+                    name,
+                    view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
+                    size = 32.dp,
+                    dotSize = 10.dp,
+                )
             },
             density = PanelRowDensity.Compact,
             trailing = { role?.let { RoleChip(it) } },

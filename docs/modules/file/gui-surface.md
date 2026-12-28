@@ -61,7 +61,7 @@ public data class MessageAttachment(
 ```
 
 The display item stays immutable DAG content. Local state is keyed by `fileId` and read separately (3.2), so a
-download's progress never rebuilds the room window. `RoomPreview` and `IncomingMessageEvent` carry the
+download's progress never rebuilds the room window. `RoomPreview` and `MessageEvent` carry the
 attachments through the same item.
 
 ### 3.2 One state per file
@@ -114,7 +114,7 @@ A deleted file shows a plain Download button, the same as one never downloaded (
 public val fileChanges: Flow<FileId>
 ```
 
-It carries only the id, the `incomingMessageEvents` → `roomPreview` precedent. It fires on every write that
+It carries only the id, the `messageEvents` → `roomPreview` precedent. It fires on every write that
 moves a state: the receive engine's progress, ready and failure; the pull coordinator's pull-row writes; and
 the file store's descriptor writes (import, delete, deleted marker, source lost). The core does not throttle
 it; the GUI conflates per visible file.

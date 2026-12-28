@@ -4,9 +4,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.VerificationState
-import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessageEvent
+import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.persistence.FixtureDevicePeerId
 import org.yapyap.protocol.MessageId
@@ -120,18 +121,16 @@ class DefaultMessagingServiceWindowTest {
     }
 
     @Test
-    fun incomingMessage_emitsSignal_onlyFromOthers() = messagingTest {
+    fun newMessage_ofAnyAccount_emitsEvent() = messagingTest {
         val msg1Uuid = MessageId(Uuid.random())
         val msg2Uuid = MessageId(Uuid.random())
 
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         // Structural genesis rule: only RoomCreated may have empty prevIds.
         val base = dagEngine.append(roomId, MessageDraft.Text("base"))
-        // From remote → emits a content-free signal (no preview: the GUI re-pulls
-        // roomPreview, so hidden messages never leak through notification).
         val remoteIncoming = incomingText("hi from remote", listOf(base.messageId), id = msg1Uuid)
         receive(remoteIncoming)
         advanceUntilIdle()
@@ -143,13 +142,30 @@ class DefaultMessagingServiceWindowTest {
         assertEquals("hi from remote", assertIs<MessageDisplayItem.Text>(item).text)
         assertEquals(msg1Uuid, item.messageId)
 
-        // From self → no event.
+        // From another device of ours: an event too, the room's preview changes with it.
         received.clear()
         val selfIncoming = incomingText("from me", listOf(msg1Uuid), sender = localAccount, id = msg2Uuid)
         receive(selfIncoming)
         advanceUntilIdle()
-        assertTrue(received.isEmpty())
+        assertEquals(listOf(msg2Uuid), received.map { it.item.messageId })
 
+        collectorJob.cancel()
+    }
+
+    @Test
+    fun sendMessage_text_emitsEventWithThePreviewReady() = messagingTest {
+        dagEngine.append(roomId, MessageDraft.Text("base"))
+        passTime(1L.seconds)
+        val previews = mutableListOf<MessageDisplayItem?>()
+        val collectorJob = backgroundScope.launch {
+            service.messageEvents.collect { previews += service.roomPreview(it.roomId)?.item }
+        }
+        advanceUntilIdle()
+
+        assertIs<SendMessageResult.Sent>(service.sendMessage(roomId, Message("mine")))
+        advanceUntilIdle()
+
+        assertEquals("mine", assertIs<MessageDisplayItem.Text>(previews.single()).text)
         collectorJob.cancel()
     }
 
@@ -160,8 +176,8 @@ class DefaultMessagingServiceWindowTest {
         // suppress the notification — the event carries content, so the
         // filter (not contentlessness) is the enforcement.
 
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val base = dagEngine.append(roomId, MessageDraft.Text("base"))
@@ -181,8 +197,8 @@ class DefaultMessagingServiceWindowTest {
     @Test
     fun globalEvent_doesNotUpdateWindow_andDoesNotEmitEvent() = messagingTest {
         val window = service.openRoom(roomId, initialPageSize = 100)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val globalEvent = DagPayload.GlobalEvent(
@@ -209,8 +225,8 @@ class DefaultMessagingServiceWindowTest {
     @Test
     fun roomEvent_doesNotUpdateWindow_andDoesNotEmitEvent() = messagingTest {
         val window = service.openRoom(roomId, initialPageSize = 100)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val base = dagEngine.append(roomId, MessageDraft.Text("base"))

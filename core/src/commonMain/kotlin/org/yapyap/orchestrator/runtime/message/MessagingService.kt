@@ -16,7 +16,8 @@ public interface MessagingService {
     /** Max length in characters of [Message.threadName]; a longer one is refused as [SendRefusal.TooLarge]. */
     public val maxThreadNameChars: Int
 
-    public val incomingMessageEvents: Flow<IncomingMessageEvent>
+    /** Every message that lands in a room, the local account's own too (sent here or on another of its devices). */
+    public val messageEvents: Flow<MessageEvent>
 
     /** Rooms whose [pinned] list may have changed: a pin or unpin there was judged by the room fold. */
     public val pinsChanged: Flow<RoomId>
@@ -101,7 +102,7 @@ public interface MessagingService {
         anchor: MessageId? = null,
     ): RoomMessageWindow
 
-    /** The threads of [roomId], latest activity first (the GUI re-reads on [incomingMessageEvents]). */
+    /** The threads of [roomId], latest activity first (the GUI re-reads on [messageEvents]). */
     public suspend fun threads(roomId: RoomId): List<ThreadSummary>
 
     /**
@@ -127,9 +128,7 @@ public interface MessagingService {
      * displayable message whose author passes the render policy. Null when no
      * visible message exists (empty room, pre-fold room, deferred authors,
      * all-hidden). The returned item is unformatted — the GUI decides how to
-     * render it. The GUI re-pulls this on [incomingMessageEvents]; the event
-     * itself carries no content, so hidden messages never leak through the
-     * preview path.
+     * render it. The GUI re-pulls this on [messageEvents].
      */
     public suspend fun roomPreview(roomId: RoomId, scanLimit: Int = 100): RoomPreview?
 
