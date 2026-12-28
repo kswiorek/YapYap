@@ -13,14 +13,17 @@ import org.yapyap.protocol.envelopes.SourceKind
  */
 internal fun withSilentMicrophoneSkipped(sdp: String, sender: String?): String {
     if (sender == null) return sdp
-    return sdp.split(SECTION_START).joinToString("") { section ->
-        val mid = MID.find(section)?.groupValues?.get(1)
-        val microphone = mid != null && msidTrackId(sender, mid) == SourceKind.MIC.trackId
-        val opus = if (microphone) OPUS_PAYLOAD.find(section)?.groupValues?.get(1) else null
-        if (opus == null) section else section.replace(Regex("(?m)^a=fmtp:$opus (?!.*usedtx=)[^\r\n]*")) { "${it.value};usedtx=1" }
+    val microphones = mediaSections(sender).filter { it.trackId == SourceKind.MIC.trackId }.mapNotNull { it.mid }
+    val sections = mediaSections(sdp)
+    val head = sdp.dropLast(sections.sumOf { it.text.length })
+    return head + sections.joinToString("") { section ->
+        val opus = if (section.mid in microphones) OPUS_PAYLOAD.find(section.text)?.groupValues?.get(1) else null
+        if (opus == null) {
+            section.text
+        } else {
+            section.text.replace(Regex("(?m)^a=fmtp:$opus (?!.*usedtx=)[^\r\n]*")) { "${it.value};usedtx=1" }
+        }
     }
 }
 
-private val SECTION_START = Regex("(?m)^(?=m=)")
-private val MID = Regex("(?m)^a=mid:([^\\s]+)")
 private val OPUS_PAYLOAD = Regex("(?m)^a=rtpmap:(\\d+) opus/", RegexOption.IGNORE_CASE)

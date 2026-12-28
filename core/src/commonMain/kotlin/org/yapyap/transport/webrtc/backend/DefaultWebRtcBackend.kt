@@ -197,10 +197,7 @@ internal class DefaultWebRtcBackend(
             }
         }
         startedScope.launch {
-            mediaTracks.encodingChanges.collect {
-                val videos = sentVideos()
-                shareBudget(videos, senders = videos.size, lifted = true)
-            }
+            mediaTracks.uploadBudget.collect { shareBudget() }
         }
         // One drainer per queue: handlers only trySend, never launch.
         startedScope.launch {
@@ -482,7 +479,7 @@ internal class DefaultWebRtcBackend(
         val encoding = mediaTracks.encoding(source)
         val role = mediaTracks.local(source)?.id
         // Read before the session's lock: other sessions' locks are taken one at a time, never under this one.
-        val others = if (encoding == null) emptyList() else sentVideos().filter { it.session !== session || it.role != role }
+        val others = if (encoding == null) 0 else sentVideos().count { it.session !== session || it.role != role }
         session.signalMutex.withLock {
             check(!session.disposed.value) { "WebRTC session to $target closed" }
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
@@ -503,12 +500,12 @@ internal class DefaultWebRtcBackend(
                     session,
                     sender,
                     encoding,
-                    bitrateShare(encoding, others.size + 1, config.value.minBudgetShareBps),
+                    budgetShare(encoding, senders = others + 1),
                     preferCodecs = existing == null,
                 )
             }
         }
-        shareBudget(others, senders = others.size + 1)
+        if (encoding != null && mediaTracks.uploadBudget.value != null) shareBudget()
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
@@ -536,15 +533,16 @@ internal class DefaultWebRtcBackend(
             val id = session.sending.remove(source) ?: return
             session.senders[id]?.replaceTrack(null)
         }
-        // By the encodings of what is still sent: a source closed before its senders let go has none any more.
-        val left = sentVideos()
-        shareBudget(left, senders = left.size)
+        if (mediaTracks.uploadBudget.value != null) shareBudget()
     }
 
     /** A video [session] sends now, by its [role]: its source goes by another id to a viewer who takes less (§9). */
     private class SentVideo(val session: Session, val role: String)
 
-    /** Every video being sent, each session read under its own lock, never two at once. */
+    /**
+     * Every video being sent, each session read under its own lock, never two at once; by its encoding, as a source closed
+     * before its senders let go has none any more.
+     */
     private suspend fun sentVideos(): List<SentVideo> = sessions.value.values.flatMap { session ->
         session.signalMutex.withLock {
             if (session.disposed.value) return@withLock emptyList()
@@ -552,23 +550,24 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    /**
-     * Re-tunes [videos] to their share of the upload budget between [senders] (docs/modules/av/design.md §9), one session's
-     * lock at a time; without a budget they keep the bitrate they have, unless one was just [lifted].
-     */
-    private suspend fun shareBudget(videos: List<SentVideo>, senders: Int, lifted: Boolean = false) {
+    /** Tunes every video being sent to its share of the upload budget, one session's lock at a time. */
+    private suspend fun shareBudget() {
+        val videos = sentVideos()
         for (video in videos) {
             val session = video.session
             session.signalMutex.withLock {
                 if (session.disposed.value) return@withLock
                 val source = session.sending.entries.firstOrNull { it.value == video.role }?.key ?: return@withLock
                 val sender = session.senders[video.role] ?: return@withLock
-                val encoding = mediaTracks.encoding(source)?.takeIf { lifted || it.budgetBps != null } ?: return@withLock
-                val bitrate = bitrateShare(encoding, senders, config.value.minBudgetShareBps)
-                tuneSenderSafely(session, sender, encoding, bitrate, preferCodecs = false)
+                val encoding = mediaTracks.encoding(source) ?: return@withLock
+                tuneSenderSafely(session, sender, encoding, budgetShare(encoding, videos.size), preferCodecs = false)
             }
         }
     }
+
+    /** The bitrate [encoding] is sent at now, as one of [senders] videos (docs/modules/av/design.md §9). */
+    private fun budgetShare(encoding: SenderEncoding, senders: Int): Int =
+        bitrateShare(encoding, mediaTracks.uploadBudget.value, senders, config.value.minBudgetShareBps)
 
     /** Applies [encoding] to [sender]; a failure is logged, never thrown, so the attach or re-split still lands. */
     private fun tuneSenderSafely(
@@ -1395,13 +1394,14 @@ internal class DefaultWebRtcBackend(
         }
     }
 
+    /** Queues our [description], which asks the peer not to send its microphone's silence. */
+    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) =
+        emitSignal(session, kind, withSilentMicrophoneSkipped(description.sdp, session.remoteSdp).encodeToByteArray())
+
     /**
      * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
      * judging at emit time whether [session]'s own envelope channel may carry it.
      */
-    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) =
-        emitSignal(session, kind, withSilentMicrophoneSkipped(description.sdp, session.remoteSdp).encodeToByteArray())
-
     private fun emitSignal(session: Session, kind: WebRtcSignalKind, payload: ByteArray) {
         val signal = WebRtcSignal(
             kind = kind,
@@ -1710,25 +1710,6 @@ internal fun answerMatchesOffer(offerSdp: String?, answerSdp: String): Boolean {
     return offer.size == answer.size && offer.zip(answer).all { (offered, answered) ->
         offered.kind == answered.kind && (answered.mid == null || offered.mid == answered.mid)
     }
-}
-
-private data class MediaSection(val kind: String, val mid: String?)
-
-private fun mediaSections(sdp: String): List<MediaSection> {
-    val sections = mutableListOf<MediaSection>()
-    var kind: String? = null
-    var mid: String? = null
-    for (line in sdp.lineSequence()) {
-        if (line.startsWith("m=")) {
-            kind?.let { sections += MediaSection(it, mid) }
-            kind = line.removePrefix("m=").substringBefore(' ').trim()
-            mid = null
-        } else if (kind != null && line.startsWith("a=mid:")) {
-            mid = line.removePrefix("a=mid:").trim()
-        }
-    }
-    kind?.let { sections += MediaSection(it, mid) }
-    return sections
 }
 
 /**

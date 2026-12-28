@@ -51,6 +51,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class CallControllerTest {
+    private val shareQuality = VoicePrefs().streamQuality()
 
     private fun callTest(test: suspend CallFixture.() -> Unit) = runTest { CallFixture(this).test() }
 
@@ -642,7 +643,7 @@ class CallControllerTest {
         media.soundResult = OpenResult.Opened(sound)
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), shareQuality)
         runCurrent()
 
         assertEquals(listOf<DesktopAudio>(DesktopAudio.AllButOurs), media.desktopTargets)
@@ -663,7 +664,7 @@ class CallControllerTest {
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
         val controller = newController(service, media, prefs, desktopAudio = false)
-        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1")) }
+        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1"), shareQuality) }
 
         assertTrue(media.desktopTargets.isEmpty())
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
@@ -685,14 +686,15 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_noQualityGiven_opensSavedStreamFormat() = callTest {
+    fun shareScreen_savedQuality_opensTheSavedStreamFormat() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
         media.screenResult = OpenResult.Cancelled
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamResolution = StreamResolution.P720, streamFrameRate = StreamFrameRate.FPS_15) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        val controller = newController(service, media, prefs)
+        controller.shareScreen(MediaDeviceId("screen-1"), controller.savedStreamQuality())
         runCurrent()
 
         assertEquals(listOf(VideoFormat(VideoSize(1280, 720), 15)), media.openedFormats)
@@ -707,7 +709,7 @@ class CallControllerTest {
         media.screenResult = OpenResult.Cancelled
         val prefs = newPrefs()
         val quality = StreamQuality(StreamResolution.SOURCE, StreamFrameRate.FPS_60, StreamPriority.MOTION)
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), quality = quality)
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), quality)
         runCurrent()
 
         assertEquals(listOf(VideoFormat(null, 60)), media.openedFormats)
@@ -724,7 +726,7 @@ class CallControllerTest {
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
         val controller = newController(service, media, prefs)
-        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1")) }
+        assertEndsAtOnce { controller.shareScreen(MediaDeviceId("screen-1"), shareQuality) }
 
         assertTrue(service.publishes.isEmpty())
         assertEquals(emptyList(), media.desktopTargets)
@@ -740,7 +742,7 @@ class CallControllerTest {
         media.screenResult = OpenResult.Opened(screen)
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.OFF) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), shareQuality, AudioAppId("app-1"))
         runCurrent()
 
         assertEquals(emptyList(), media.desktopTargets)
@@ -758,7 +760,7 @@ class CallControllerTest {
         media.soundResult = OpenResult.Opened(sound)
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ONE_APP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), shareQuality, AudioAppId("app-1"))
         runCurrent()
 
         assertEquals(listOf<DesktopAudio>(DesktopAudio.App(AudioAppId("app-1"))), media.desktopTargets)
@@ -776,7 +778,7 @@ class CallControllerTest {
         media.screenResult = OpenResult.Opened(LocalSourceId(Uuid.random()))
         val prefs = newPrefs()
         updateVoice(prefs) { copy(streamAudio = StreamAudio.ONE_APP) }
-        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), null)
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), shareQuality, null)
         runCurrent()
 
         assertEquals(emptyList(), media.desktopTargets)

@@ -22,6 +22,12 @@ internal data class CallFlags(
     val camera: Boolean = false,
     val streaming: Boolean = false,
 ) {
+    /** Whether the participant sends [source]. */
+    fun sends(source: WatchedSource): Boolean = when (source) {
+        WatchedSource.CAMERA -> camera
+        WatchedSource.SCREEN -> streaming
+    }
+
     fun toWire(): Byte {
         var value = 0
         if (muted) value = value or 0x01

@@ -45,7 +45,6 @@ internal actual fun tuneSender(
     parameters.encodings.filterIsInstance<RTCRtpEncodingParameters>().firstOrNull()?.let {
         it.setMaxBitrateBps(NSNumber.numberWithInt(maxBitrateBps))
         it.setMaxFramerate(NSNumber.numberWithInt(encoding.maxFrameRate))
-        // [SenderEncoding.maxSize] is the source's here: a limited one shrinks its frames itself (IosMediaNative).
     }
     native.setParameters(parameters)
     if (preferCodecs) orderCodecs(engine, connection.getNative(), native, encoding.codecs)

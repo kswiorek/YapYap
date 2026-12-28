@@ -62,9 +62,7 @@ class VideoSenderTuningIntegrationTest {
             codecs = listOf("video/VP8"),
             maxBitrateBps = 400_000,
             maxFrameRate = 15,
-            maxSize = null,
             keep = SenderDegradation.RESOLUTION,
-            budgetBps = null,
         )
         val alice = videoPeer(alicePeer, encoding)
         val bob = videoPeer(bobPeer)
@@ -89,9 +87,7 @@ class VideoSenderTuningIntegrationTest {
             codecs = listOf("video/VP8"),
             maxBitrateBps = 2_000_000,
             maxFrameRate = 15,
-            maxSize = null,
             keep = SenderDegradation.RESOLUTION,
-            budgetBps = 1_000_000,
         )
         val alice = videoPeer(alicePeer, encoding)
         val bob = videoPeer(bobPeer)
@@ -100,6 +96,7 @@ class VideoSenderTuningIntegrationTest {
         connect(alice, bob)
         connect(alice, carol)
         val source = alice.media.addLocal(camera.track)
+        alice.media.setVideoSettings(VideoSettings(uploadBudget = Bitrate(1_000_000)))
 
         alice.backend.attachTrack(bob.id, source)
         assertEquals(1_000_000, maxBitrateOf(alice.backend, bob.id), "one connection takes the whole budget")
@@ -239,9 +236,7 @@ class VideoSenderTuningIntegrationTest {
             codecs = listOf(preferred),
             maxBitrateBps = 1_500_000,
             maxFrameRate = 15,
-            maxSize = null,
             keep = SenderDegradation.FRAME_RATE,
-            budgetBps = null,
         )
         val alice = videoPeer(alicePeer, encoding)
         val bob = videoPeer(bobPeer)

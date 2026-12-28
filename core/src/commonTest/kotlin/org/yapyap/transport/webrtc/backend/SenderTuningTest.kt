@@ -6,36 +6,34 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SenderTuningTest {
-    private fun share(encoding: SenderEncoding, senders: Int) = bitrateShare(encoding, senders, minShareBps = 30_000)
+    private fun share(budgetBps: Int?, senders: Int) = bitrateShare(encoding, budgetBps, senders, minShareBps = 30_000)
 
-    private fun encoding(maxBitrateBps: Int = 2_500_000, budgetBps: Int? = null) = SenderEncoding(
+    private val encoding = SenderEncoding(
         codecs = listOf("video/H264"),
-        maxBitrateBps = maxBitrateBps,
+        maxBitrateBps = 2_500_000,
         maxFrameRate = 30,
-        maxSize = null,
         keep = SenderDegradation.RESOLUTION,
-        budgetBps = budgetBps,
     )
 
     @Test
     fun bitrateShare_withoutBudget_returnsEncodingMax() =
-        assertEquals(2_500_000, share(encoding(), senders = 4))
+        assertEquals(2_500_000, share(budgetBps = null, senders = 4))
 
     @Test
     fun bitrateShare_noSenders_returnsEncodingMax() =
-        assertEquals(2_500_000, share(encoding(budgetBps = 6_000_000), senders = 0))
+        assertEquals(2_500_000, share(budgetBps = 6_000_000, senders = 0))
 
     @Test
     fun bitrateShare_budgetSplitBelowMax_returnsShare() =
-        assertEquals(2_000_000, share(encoding(budgetBps = 6_000_000), senders = 3))
+        assertEquals(2_000_000, share(budgetBps = 6_000_000, senders = 3))
 
     @Test
     fun bitrateShare_budgetShareAboveMax_returnsMax() =
-        assertEquals(2_500_000, share(encoding(budgetBps = 9_000_000), senders = 2))
+        assertEquals(2_500_000, share(budgetBps = 9_000_000, senders = 2))
 
     @Test
     fun bitrateShare_crowdedBudget_returnsFloor() =
-        assertEquals(30_000, share(encoding(budgetBps = 1_000_000), senders = 40))
+        assertEquals(30_000, share(budgetBps = 1_000_000, senders = 40))
 
     @Test
     fun preferredCodecOrder_preferredMimes_putsThemFirstInPreferenceOrder() {

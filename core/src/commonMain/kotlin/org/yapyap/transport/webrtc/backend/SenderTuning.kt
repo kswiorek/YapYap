@@ -7,17 +7,17 @@ import org.yapyap.transport.webrtc.types.SenderEncoding
 
 /**
  * The max bitrate of one sender of [encoding] when [senders] of them send video, over every connection: the encoding's
- * own, or its share of the upload budget, never above the encoding's own and never below [minShareBps] for the share.
+ * own, or its share of the upload budget [budgetBps], if any, never above the encoding's own and never below [minShareBps]
+ * for the share.
  */
-internal fun bitrateShare(encoding: SenderEncoding, senders: Int, minShareBps: Int): Int {
-    val budget = encoding.budgetBps ?: return encoding.maxBitrateBps
-    if (senders <= 0) return encoding.maxBitrateBps
-    return minOf(encoding.maxBitrateBps, maxOf(budget / senders, minShareBps))
+internal fun bitrateShare(encoding: SenderEncoding, budgetBps: Int?, senders: Int, minShareBps: Int): Int {
+    if (budgetBps == null || senders <= 0) return encoding.maxBitrateBps
+    return minOf(encoding.maxBitrateBps, maxOf(budgetBps / senders, minShareBps))
 }
 
 /**
  * Applies [encoding] to [sender] of [connection] (docs/modules/av/design.md §9): the first encoding's max bitrate
- * [maxBitrateBps], frame rate and frame size, and the degradation preference. With [preferCodecs], also the codec preferences
+ * [maxBitrateBps] and frame rate, and the degradation preference. With [preferCodecs], also the codec preferences
  * of its transceiver; call that only right after the track is added, before negotiation. Failures throw; the
  * caller logs them.
  */

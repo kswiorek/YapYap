@@ -20,21 +20,4 @@ internal fun senderTrackId(remoteSdp: String?, connection: WebRtcPeerConnection,
 internal expect fun receiverMid(connection: WebRtcPeerConnection, trackId: String): String?
 
 /** The track id in the `a=msid:<stream> <track>` line of [sdp]'s media section [mid]; null without one. */
-internal fun msidTrackId(sdp: String, mid: String): String? {
-    var sectionMid: String? = null
-    var sectionTrack: String? = null
-    for (line in sdp.lineSequence().map { it.trimEnd('\r') }) {
-        when {
-            line.startsWith("m=") -> {
-                if (sectionMid == mid && sectionTrack != null) return sectionTrack
-                sectionMid = null
-                sectionTrack = null
-            }
-
-            line.startsWith("a=mid:") -> sectionMid = line.removePrefix("a=mid:").trim()
-            line.startsWith("a=msid:") ->
-                sectionTrack = line.removePrefix("a=msid:").trim().split(' ').getOrNull(1)?.takeIf { it.isNotEmpty() }
-        }
-    }
-    return sectionTrack.takeIf { sectionMid == mid }
-}
+internal fun msidTrackId(sdp: String, mid: String): String? = mediaSections(sdp).firstOrNull { it.mid == mid }?.trackId

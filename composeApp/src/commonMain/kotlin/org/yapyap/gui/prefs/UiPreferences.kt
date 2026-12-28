@@ -431,7 +431,10 @@ data class VoicePrefs(
     val cameraCodec: CodecChoice = CodecChoice.AUTO,
     /** The codec preferred for screen shares; AUTO is the GPU's. */
     val screenCodec: CodecChoice = CodecChoice.AUTO,
-    /** The most video this device sends, and the most it receives, in megabits a second, one of [DATA_LIMITS]; null is no limit. */
+    /**
+     * The most video this device sends, and the most it receives, in megabits a second, one of [DATA_LIMITS]; null is no
+     * limit. Saved under the name of the upload limit it grew out of, so that a limit set back then still holds.
+     */
     @SerialName("uploadBudgetMbps")
     val dataLimitMbps: Double? = null,
 ) {
@@ -442,10 +445,7 @@ data class VoicePrefs(
     fun receiveLimit(): VideoLimit = VideoLimit(streamResolution.size, streamFrameRate.fps, dataLimit())
 
     /** What the camera is opened at: [cameraQuality], within [streamResolution] and [streamFrameRate]. */
-    fun cameraFormat(): VideoFormat = VideoFormat(
-        listOfNotNull(cameraQuality.format.maxSize, streamResolution.size).minByOrNull { it.height },
-        listOfNotNull(cameraQuality.format.frameRate, streamFrameRate.fps).minOrNull(),
-    )
+    fun cameraFormat(): VideoFormat = cameraQuality.format.within(receiveLimit())
 
     private fun dataLimit(): Bitrate? = dataLimitMbps?.let { Bitrate((it * BITS_PER_MEGABIT).roundToLong().coerceAtLeast(1)) }
 

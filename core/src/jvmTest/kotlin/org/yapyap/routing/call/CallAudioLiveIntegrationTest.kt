@@ -14,7 +14,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -35,7 +34,6 @@ import org.yapyap.media.SyntheticMic
 import org.yapyap.media.awaitUntil
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
-import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
@@ -746,34 +744,11 @@ private class Node(
  * Passes every call to [delegate] and records the microphones it opened, so the test can find each one's track
  * by id.
  */
-private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
+private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia by delegate {
     val openedMics = mutableListOf<LocalSourceId>()
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? =
         delegate.openMic(options)?.also { openedMics += it }
-
-    override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) =
-        delegate.setSourceEnabled(source, enabled)
-
-    override fun isOpen(source: LocalSourceId): Boolean = delegate.isOpen(source)
-
-    override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
-
-    override val limitedOpened get() = delegate.limitedOpened
-
-    override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
-        delegate.limited(source, limits)
-
-    override val endedSources: Flow<LocalSourceId> get() = delegate.endedSources
-
-    override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)
-
-    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) = delegate.setStreamVolume(stream, volume)
-
-    override fun setCaptureDevice(device: MediaDeviceId?) = delegate.setCaptureDevice(device)
-
-    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> =
-        delegate.speech(gate, levels)
 }
 
 /**

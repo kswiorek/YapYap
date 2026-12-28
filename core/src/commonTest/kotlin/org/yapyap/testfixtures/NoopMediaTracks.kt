@@ -1,8 +1,8 @@
 package org.yapyap.testfixtures
 
 import io.ktor.client.webrtc.WebRtcMedia
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.port.IceServerSource
@@ -18,7 +18,7 @@ internal object NoopMediaTracks : MediaTracks {
 
     override fun encoding(source: LocalSourceId): SenderEncoding? = null
 
-    override val encodingChanges: Flow<Unit> = emptyFlow()
+    override val uploadBudget: StateFlow<Int?> = MutableStateFlow(null)
 
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId = RemoteStreamId(Uuid.random())
 

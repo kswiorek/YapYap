@@ -136,11 +136,15 @@ internal class RecordingCallMedia : CallMedia {
     /** A test emits when a limit's source is there, having put it in [limitedIds]. */
     override val limitedOpened = MutableSharedFlow<Unit>()
 
+    /** Sources that are sound, which no limit takes anything from. */
+    val soundSources = mutableSetOf<LocalSourceId>()
+
     /** What [limited] was last asked for, by source. */
     val limitsAsked = mutableMapOf<LocalSourceId, Set<VideoLimit>>()
 
     override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> {
         limitsAsked[source] = limits
+        if (source in soundSources) return limits.associateWith { source }
         return (limitedIds + (VideoLimit.NONE to source)).filterKeys { it in limits }
     }
 

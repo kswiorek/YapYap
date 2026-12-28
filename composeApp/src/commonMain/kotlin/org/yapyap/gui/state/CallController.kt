@@ -407,24 +407,17 @@ class CallController(
     fun hardwareEncoding(): Boolean = media.hardwareVideoCodecs().isNotEmpty()
 
     /**
-     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
-     * saved one when null). Of a quality given only the priority is saved: its size and frame rate are this share's, since
-     * the saved ones also say what this device receives. Then the saved
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality]. Only
+     * its priority is saved: its size and frame rate are this share's, since the saved ones also say what this device
+     * receives. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
      * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (a phone, an older macOS) the
      * share goes out silent; other capture failures keep the screen shared and toast.
      */
-    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {
+    fun shareScreen(device: MediaDeviceId, quality: StreamQuality, audioApp: AudioAppId? = null) = act {
         if (current.value == null) return@act
-        if (quality != null) {
-            prefs.update { p ->
-                p.copy(
-                    voice = p.voice.copy(streamPriority = quality.priority),
-                )
-            }
-        }
-        val chosen = quality ?: savedStreamQuality()
-        when (val opened = media.open(device, chosen.format(), chosen.priority.content)) {
+        prefs.update { p -> p.copy(voice = p.voice.copy(streamPriority = quality.priority)) }
+        when (val opened = media.open(device, quality.format(), quality.priority.content)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is Outcome.Refused) {
                 media.close(opened.source)
             } else {

@@ -248,23 +248,11 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
         }
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp)) {
-                BasicText(
-                    stringResource(Res.string.call_share_resolution).uppercase(),
-                    style = yapType.headingXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
+                QualityHeading(stringResource(Res.string.call_share_resolution))
                 StreamResolutionChips(quality.resolution, onSelect = { onChange(quality.copy(resolution = it)) })
-                BasicText(
-                    stringResource(Res.string.call_share_frame_rate).uppercase(),
-                    style = yapType.headingXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
-                )
+                QualityHeading(stringResource(Res.string.call_share_frame_rate), Modifier.padding(top = 10.dp))
                 StreamFrameRateChips(quality.frameRate, onSelect = { onChange(quality.copy(frameRate = it)) })
-                BasicText(
-                    stringResource(Res.string.call_share_priority).uppercase(),
-                    style = yapType.headingXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
-                )
+                QualityHeading(stringResource(Res.string.call_share_priority), Modifier.padding(top = 10.dp))
                 StreamPriorityChips(quality.priority, onSelect = { onChange(quality.copy(priority = it)) })
                 BasicText(
                     stringResource(Res.string.call_share_priority_desc),
@@ -281,6 +269,15 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
             }
         }
     }
+}
+
+@Composable
+private fun QualityHeading(text: String, modifier: Modifier = Modifier) {
+    BasicText(
+        text.uppercase(),
+        style = yapType.headingXs.copy(color = yapColors.textMuted),
+        modifier = modifier.padding(bottom = 6.dp),
+    )
 }
 
 @Composable

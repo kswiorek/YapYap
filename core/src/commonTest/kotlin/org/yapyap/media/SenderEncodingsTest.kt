@@ -1,7 +1,6 @@
 package org.yapyap.media
 
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.transport.webrtc.types.FrameSize
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -186,10 +185,9 @@ class SenderEncodingsTest {
     }
 
     @Test
-    fun senderEncoding_limit_lowersSizeFrameRateAndBitrate() {
+    fun senderEncoding_limit_lowersFrameRateAndBitrate() {
         val encoding = limitedShare(VideoLimit(VideoSize(1280, 720), maxFrameRate = 10, maxBitrate = Bitrate(200_000)))
 
-        assertEquals(FrameSize(1280, 720), encoding.maxSize)
         assertEquals(10, encoding.maxFrameRate)
         assertEquals(200_000, encoding.maxBitrateBps)
     }
@@ -211,25 +209,6 @@ class SenderEncodingsTest {
 
     private fun limitedShare(limit: VideoLimit) =
         senderEncoding(SourceKind.SCREEN, p1080, VideoContent.DETAIL, VideoSettings(), emptySet(), limit)
-
-    @Test
-    fun senderEncoding_uploadBudget_isTheBudgetInBitsPerSecond() {
-        val settings = VideoSettings(uploadBudget = Bitrate(3_000_000L))
-
-        assertEquals(3_000_000, senderEncoding(SourceKind.CAMERA, p720, VideoContent.MOTION, settings, emptySet()).budgetBps)
-    }
-
-    @Test
-    fun senderEncoding_hugeUploadBudget_capsAtIntMax() {
-        val settings = VideoSettings(uploadBudget = Bitrate(Long.MAX_VALUE))
-
-        assertEquals(Int.MAX_VALUE, senderEncoding(SourceKind.CAMERA, p720, VideoContent.MOTION, settings, emptySet()).budgetBps)
-    }
-
-    @Test
-    fun senderEncoding_noUploadBudget_isNull() {
-        assertNull(senderEncoding(SourceKind.CAMERA, p720, VideoContent.MOTION, VideoSettings(), emptySet()).budgetBps)
-    }
 
     @Test
     fun senderEncoding_micRole_throws() {

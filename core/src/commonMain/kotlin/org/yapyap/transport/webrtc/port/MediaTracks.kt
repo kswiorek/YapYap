@@ -1,7 +1,7 @@
 package org.yapyap.transport.webrtc.port
 
 import io.ktor.client.webrtc.WebRtcMedia
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.types.SenderEncoding
@@ -17,8 +17,11 @@ internal interface MediaTracks {
     /** How [source] is sent when it is video; null for audio, or once the source is closed. */
     fun encoding(source: LocalSourceId): SenderEncoding?
 
-    /** The upload budget in [encoding] changed: the video being sent follows. */
-    val encodingChanges: Flow<Unit>
+    /**
+     * The most bits a second all video is sent in together, split evenly between every video each connection is sent;
+     * null: no cap. The video being sent follows a change.
+     */
+    val uploadBudget: StateFlow<Int?>
 
     /** Takes in a track a peer started sending us; the returned id names it from here on. */
     fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId

@@ -46,6 +46,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
+import dev.onvoid.webrtc.media.video.VideoFrame as NativeFrame
 
 /**
  * The desktop media stack: Ktor's JVM engine on a webrtc-java [factory] this object owns, built around
@@ -401,12 +402,11 @@ internal class JvmMediaNative(
         limit: VideoLimit,
     ): WebRtcMedia.VideoTrack {
         val from = track.getNative()
-        // The sender's own limits turn it down (tuneSender).
         val source = CustomVideoSource()
         val limited = factory.createVideoTrack(track.id, source).apply { setContentHint(contentHint(content)) }
         val frames = VideoTrackSink { frame ->
             try {
-                source.pushFrame(frame)
+                pushWithin(limit.maxSize, frame, source)
             } finally {
                 frame.release()
             }
@@ -417,6 +417,22 @@ internal class JvmMediaNative(
             release(limited)
             source.dispose()
         })
+    }
+
+    /** Pushes [frame] to [source], shrunk to fit [most]. */
+    private fun pushWithin(most: VideoSize?, frame: NativeFrame, source: CustomVideoSource) {
+        val size = VideoSize(frame.buffer.width, frame.buffer.height)
+        val sent = if (most == null) size else fitted(size, most)
+        if (sent == size) {
+            source.pushFrame(frame)
+            return
+        }
+        val shrunk = frame.buffer.cropAndScale(0, 0, size.width, size.height, sent.width, sent.height)
+        try {
+            source.pushFrame(NativeFrame(shrunk, frame.rotation, frame.timestampNs))
+        } finally {
+            shrunk.release()
+        }
     }
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {

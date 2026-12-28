@@ -15,7 +15,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.transport.webrtc.types.FrameSize
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -829,7 +828,6 @@ class DefaultMediaTest {
         assertEquals(listOf("video/AV1"), encoding.codecs)
         assertEquals(1_500_000, encoding.maxBitrateBps)
         assertEquals(30, encoding.maxFrameRate)
-        assertNull(encoding.budgetBps)
     }
 
     @Test
@@ -864,14 +862,13 @@ class DefaultMediaTest {
         runCurrent()
 
         val limited = media.limited(source, setOf(limit)).getValue(limit)
-        assertSame(native.limitedOpens.single().second, media.local(limited))
+        val (asked, track) = native.limitedOpens.single()
+        assertEquals(limit, asked)
+        assertSame(track, media.local(limited))
         val encoding = assertNotNull(media.encoding(limited))
-        assertEquals(FrameSize(854, 480), encoding.maxSize)
         assertEquals(5, encoding.maxFrameRate)
         assertEquals(150_000, encoding.maxBitrateBps)
-        val full = assertNotNull(media.encoding(source))
-        assertNull(full.maxSize)
-        assertEquals(30, full.maxFrameRate)
+        assertEquals(30, assertNotNull(media.encoding(source)).maxFrameRate)
     }
 
     @Test
@@ -907,19 +904,28 @@ class DefaultMediaTest {
     }
 
     @Test
-    fun setVideoSettings_otherUploadBudget_saysTheEncodingsChanged() = runTest {
+    fun setVideoSettings_uploadBudget_isTheTransportsUntilLifted() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        var changes = 0
-        backgroundScope.launch { media.encodingChanges.collect { changes++ } }
-        runCurrent()
+        assertNull(media.uploadBudget.value)
 
-        media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.AV1))
-        runCurrent()
-        assertEquals(0, changes)
-        media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.AV1, uploadBudget = Bitrate(100_000)))
-        runCurrent()
+        media.setVideoSettings(VideoSettings(uploadBudget = Bitrate(100_000)))
+        assertEquals(100_000, media.uploadBudget.value)
+        media.setVideoSettings(VideoSettings(uploadBudget = Bitrate(Long.MAX_VALUE)))
+        assertEquals(Int.MAX_VALUE, media.uploadBudget.value)
+        media.setVideoSettings(VideoSettings())
+        assertNull(media.uploadBudget.value)
+    }
 
-        assertEquals(1, changes)
+    @Test
+    fun limited_sound_isTheSourceItselfWhileOpen() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+        val sound = media.addLocal(FakeTrack("screen-audio"))
+        val limits = setOf(VideoLimit.NONE, VideoLimit(maxFrameRate = 5))
+
+        assertEquals(limits.associateWith { sound }, media.limited(sound, limits))
+        media.close(sound)
+
+        assertEquals(emptyMap(), media.limited(sound, limits))
     }
 
     @Test

@@ -141,10 +141,10 @@ internal class DefaultMedia(
     private val limitedSources = mutableMapOf<LocalSourceId, LimitedSource>()
     private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
     private var videoSettings = VideoSettings()
-    private val limitedOpenedFlow = signalFlow()
+    private val limitedOpenedFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val limitedOpened: Flow<Unit> = limitedOpenedFlow.asSharedFlow()
-    private val encodingChangesFlow = signalFlow()
-    override val encodingChanges: Flow<Unit> = encodingChangesFlow.asSharedFlow()
+    private val uploadBudgetFlow = MutableStateFlow<Int?>(null)
+    override val uploadBudget: StateFlow<Int?> = uploadBudgetFlow.asStateFlow()
     private val ended = MutableSharedFlow<LocalSourceId>()
     override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
@@ -357,16 +357,17 @@ internal class DefaultMedia(
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
 
     override fun setVideoSettings(settings: VideoSettings) {
-        val rebudgeted = synchronized(lock) {
-            (settings.uploadBudget != videoSettings.uploadBudget).also { videoSettings = settings }
+        synchronized(lock) {
+            videoSettings = settings
+            uploadBudgetFlow.value = settings.uploadBudget?.toIntBps()
         }
-        if (rebudgeted) encodingChangesFlow.tryEmit(Unit)
     }
 
     override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
         synchronized(lock) {
-            val track = locals[source] as? WebRtcMedia.VideoTrack ?: return emptyMap()
-            val video = videoSources[source] ?: return emptyMap()
+            val track = locals[source] ?: return emptyMap()
+            val video = videoSources[source]
+            if (video == null || track !is WebRtcMedia.VideoTrack) return limits.associateWith { source }
             val effective = limits.associateWith { effectiveLimit(video.role, video.format, it) }
             val needed = effective.values.toSet() - VideoLimit.NONE
             val known = limitedSources.filterValues { it.source == source }
@@ -647,9 +648,6 @@ internal fun loudnessSpeech(
         emit(lastLoud?.let { it.elapsedNow() <= hangover } ?: false)
     }
 }.distinctUntilChanged()
-
-/** Says that something changed, to whoever reads the new state; one not collected yet stands for all of them. */
-private fun signalFlow() = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
 /** A native call queued with how long it may run before media counts as stalled. */
 private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)

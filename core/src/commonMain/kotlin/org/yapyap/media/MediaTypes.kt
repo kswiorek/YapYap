@@ -78,6 +78,15 @@ public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int?) {
         require(frameRate == null || frameRate in 1..MAX_FRAME_RATE) { "Frame rate is 1 to $MAX_FRAME_RATE: $frameRate" }
     }
 
+    /** The most frames a second there may be. */
+    internal val highestFrameRate: Int get() = frameRate ?: MAX_FRAME_RATE
+
+    /** This format with the size and frame rate [limit] leaves of it. */
+    public fun within(limit: VideoLimit): VideoFormat = VideoFormat(
+        listOfNotNull(maxSize, limit.maxSize).minByOrNull { it.height },
+        listOfNotNull(frameRate, limit.maxFrameRate).minOrNull(),
+    )
+
     public companion object {
         public const val MAX_FRAME_RATE: Int = 240
         public val CAMERA_360P: VideoFormat = VideoFormat(VideoSize(640, 360), 30)
@@ -111,6 +120,9 @@ public value class Bitrate(public val bitsPerSecond: Long) {
     init {
         require(bitsPerSecond > 0) { "A bitrate is positive: $bitsPerSecond" }
     }
+
+    /** The bits a second as libwebrtc and the wire take them; more than fit are as many as fit. */
+    internal fun toIntBps(): Int = bitsPerSecond.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 /**

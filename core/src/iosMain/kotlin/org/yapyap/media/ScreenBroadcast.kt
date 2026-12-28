@@ -165,7 +165,7 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
         val request = intArrayOf(
             size?.let { maxOf(it.width, it.height) } ?: 0,
             size?.let { minOf(it.width, it.height) } ?: 0,
-            format.frameRate ?: VideoFormat.MAX_FRAME_RATE,
+            format.highestFrameRate,
         )
         noSignalOnWrite(connected)
         val sent = request.usePinned { write(connected, it.addressOf(0), REQUEST_BYTES.convert()) }

@@ -115,11 +115,10 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         format: VideoFormat,
         content: VideoContent,
     ): WebRtcMedia.VideoTrack {
-        val size = format.maxSize ?: VideoSize(1280, 720)
-        val frameRate = cameraFrameRate(format)
+        val mode = wantedCameraMode(format)
         val source = videoSource(content)
-        source.adaptOutputFormatToWidth(size.width, size.height, frameRate)
-        val stop = startCamera(device, size, frameRate, source)
+        source.adaptOutputFormatToWidth(mode.width, mode.height, mode.frameRate)
+        val stop = startCamera(device, VideoSize(mode.width, mode.height), mode.frameRate, source)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.CAMERA.trackId), onDispose = stop)
     }
 

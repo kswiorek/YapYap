@@ -30,11 +30,14 @@ plugins {
 // Set by settings.gradle.kts: the Android target needs the SDK.
 val enableAndroid = gradle.extra["enableAndroid"] as Boolean
 
+val isLinuxHost = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
+val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
+
 // TODO [Finishing Touches]: JVM module access for the JBR Wayland fractional-scaling workaround in
 //  composeApp/src/jvmMain/kotlin/org/yapyap/main.kt (JBR-9704/JBR-10596). It lets the startup recheck
 //  re-apply the entered output's GraphicsConfiguration. Check whether the JBR version in use still has
 //  the bug; if it is fixed, remove this flag block, the hot-run wiring below, and the main.kt workaround.
-val waylandScaleSyncJvmArgs = if (System.getProperty("os.name").startsWith("Linux")) {
+val waylandScaleSyncJvmArgs = if (isLinuxHost) {
     listOf(
         "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
         "--add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED",
@@ -44,7 +47,7 @@ val waylandScaleSyncJvmArgs = if (System.getProperty("os.name").startsWith("Linu
 }
 
 // A stream's window goes fullscreen the Mac's own way through com.apple.eawt (WindowFullScreen.kt).
-val macFullScreenJvmArgs = if (System.getProperty("os.name").startsWith("Mac")) {
+val macFullScreenJvmArgs = if (isMacOsHost) {
     listOf("--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED")
 } else {
     emptyList()
@@ -385,7 +388,6 @@ fun windowsPackageVersion(): String {
     return "$major.$minor.$number"
 }
 
-val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
 val isArm64Host = System.getProperty("os.arch").orEmpty().lowercase().let { "aarch64" in it || "arm64" in it }
 
 // jpackage on macOS requires a CFBundleVersion whose MAJOR is greater than zero; pre-1.0 versions map 0.x.y to 1.x.y.
@@ -501,11 +503,12 @@ compose.desktop {
 // jpackage's Linux launcher hands itself its start data, mostly the class path, through a pipe and reads it only once.
 // A user with very many pipes open gets small ones (8 KB, fs.pipe-user-pages-soft): the data then arrives cut off and the
 // launcher crashes before Java starts. So the class path is one jar that names all the others, in their order.
-if (System.getProperty("os.name").orEmpty().lowercase().contains("linux")) {
+if (isLinuxHost) {
     tasks.matching { it.name == "createReleaseDistributable" }.configureEach {
-        val appDir = layout.buildDirectory.dir("compose/binaries/main-release/app/YapYap/lib/app")
+        val appName = compose.desktop.application.nativeDistributions.packageName!!
+        val appDir = layout.buildDirectory.dir("compose/binaries/main-release/app/$appName/lib/app")
         doLast {
-            val config = appDir.get().asFile.resolve("YapYap.cfg")
+            val config = appDir.get().asFile.resolve("$appName.cfg")
             val entry = "app.classpath=\$APPDIR/"
             val (jars, settings) = config.readLines().partition { it.startsWith(entry) }
             check(jars.isNotEmpty() && settings.none { it.startsWith("app.classpath") }) { "Unexpected class path in $config" }

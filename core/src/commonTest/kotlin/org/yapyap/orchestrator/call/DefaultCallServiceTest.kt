@@ -1801,7 +1801,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
         h.service.publish(SourceKind.SCREEN, h.openSource())
-        val sound = h.openSource()
+        val sound = h.openSource().also { h.media.soundSources += it }
 
         h.service.publish(SourceKind.SCREEN_AUDIO, sound)
 

@@ -29,7 +29,6 @@ internal actual fun tuneSender(
     parameters.encodings.firstOrNull()?.let {
         it.maxBitrateBps = maxBitrateBps
         it.maxFramerate = encoding.maxFrameRate
-        // [SenderEncoding.maxSize] is the source's here: a limited one shrinks its frames itself (AndroidVideo).
     }
     native.parameters = parameters
     if (preferCodecs) orderCodecs(engine, connection.getNative(), native, encoding.codecs)

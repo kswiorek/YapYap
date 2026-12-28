@@ -552,7 +552,8 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
     everybody would get the limited picture. `CallMedia.limited` opens these sources on the media queue, says when one is
     there (`limitedOpened`) and closes the ones no viewer needs; the call routes viewers to theirs, and the router sees only
     another source.
-  - The desktop's sender shrinks the frames (`scaleResolutionDownTo`), Android's and iOS's sources do (`adaptOutputFormat`).
+  - The source shrinks its frames itself: with libwebrtc's `adaptOutputFormat` on Android and iOS, with `cropAndScale` on the
+    desktop, whose library has no such call.
   - **The bitrate is what saves data.** GPU encoders spend most of what they are allowed whatever the size. Measured on the
     desktop, in one process (a synthetic 1080p visual novel, `DETAIL`, megabytes an hour on the viewer's line, both ways,
     with IP and UDP headers):
@@ -580,7 +581,7 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   to half a second.
 - **Upload budget** (`VideoSettings.uploadBudget`): an optional cap on all the video this device sends, split evenly between
   every camera and screen on every connection. The transport applies it again when a watcher comes or goes and when it
-  changes (`MediaTracks.encodingChanges`). Without one, each viewer gets the full bitrate. A share is never less than
+  changes (`MediaTracks.uploadBudget`). Without one, each viewer gets the full bitrate. A share is never less than
   `minBudgetShareBps` (30 kbit/s, libwebrtc's own least), so in a crowded call a very low limit is passed.
 - **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook
   (`VideoEncoderFactory`); the Tablet project's capture (kmsgrab, x11grab, NvFBC, screen listing via

@@ -117,16 +117,7 @@ internal class DefaultCallService(
         val watching: List<CallWatch>,
         val receiving: VideoLimit,
         val expiresAt: Instant,
-    ) {
-        /** How many videos this device sends whoever is [watching]. */
-        fun videosTo(watching: List<CallWatch>): Int =
-            watching.firstOrNull { it.account == account }?.sources.orEmpty().count { source ->
-                when (source) {
-                    WatchedSource.CAMERA -> flags.camera
-                    WatchedSource.SCREEN -> flags.streaming
-                }
-            }
-    }
+    )
 
     /** Why this device must leave its call; [superviseLeaves] re-checks it when the request runs. */
     private sealed interface LeaveIntent {
@@ -699,13 +690,15 @@ internal class DefaultCallService(
 
     /** What the others are asked for while we watch [watching]: [receiveLimit], its bitrate split between their videos. */
     private fun receivingLocked(roomId: RoomId, watching: List<CallWatch>): CallVideoLimit {
-        val videos = remotes[roomId].orEmpty().values.sumOf { it.videosTo(watching) }.coerceAtLeast(1)
+        val videos = remotes[roomId].orEmpty().values.sumOf { remote ->
+            WatchedSource.entries.count { remote.flags.sends(it) && isWatching(watching, remote.account, it) }
+        }.coerceAtLeast(1)
         return CallVideoLimit(
             maxWidth = receiveLimit.maxSize?.width,
             maxHeight = receiveLimit.maxSize?.height,
             maxFrameRate = receiveLimit.maxFrameRate,
             maxBitrateBps = receiveLimit.maxBitrate?.let {
-                (it.bitsPerSecond / videos).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+                Bitrate((it.bitsPerSecond / videos).coerceAtLeast(1)).toIntBps()
             },
         )
     }
@@ -951,10 +944,6 @@ internal class DefaultCallService(
         mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
         for ((kind, source) in published) {
             val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }
-            if (kind == SourceKind.SCREEN_AUDIO) {
-                if (targets.isNotEmpty()) routes[source] = targets.keys.toSet()
-                continue
-            }
             val limited = media.limited(source, targets.values.map { it.receiving }.toSet())
             for ((handle, remote) in targets) {
                 // One still opening is routed once it is there ([CallMedia.limitedOpened]), not the whole video meanwhile.

@@ -5,13 +5,6 @@ import org.yapyap.protocol.RemoteStreamId
 
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
 
-/** A frame size in pixels, given lying down; it bounds a frame standing up just the same. */
-internal data class FrameSize(val width: Int, val height: Int) {
-    init {
-        require(width > 0 && height > 0) { "A frame size is positive: ${width}x$height" }
-    }
-}
-
 /**
  * How a local video track is sent (docs/modules/av/design.md §9), set by the media service per source and applied by the
  * backend to every sender of it.
@@ -21,16 +14,11 @@ internal data class SenderEncoding(
     val codecs: List<String>,
     val maxBitrateBps: Int,
     val maxFrameRate: Int,
-    /** The largest frames to send; null: as the source has them. */
-    val maxSize: FrameSize?,
     /** What the encoder keeps when the network or the CPU cannot hold both. */
     val keep: SenderDegradation,
-    /** The most all video is sent in together, split evenly between every video each connection is sent; null: no cap. */
-    val budgetBps: Int?,
 ) {
     init {
         require(maxBitrateBps > 0 && maxFrameRate > 0) { "Bitrate and frame rate are positive" }
-        require(budgetBps == null || budgetBps > 0) { "A budget is positive" }
     }
 }
 

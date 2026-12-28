@@ -23,9 +23,9 @@ internal interface CallMedia {
     fun closeSource(source: LocalSourceId)
 
     /**
-     * The ids [source], a video source, goes by for viewers who take no more than a limit, by limit: the same picture
+     * The ids [source] goes by for viewers who take no more video than a limit, by limit: the same picture
      * encoded within it, whatever other viewers get (docs/modules/av/design.md §9). A limit that takes nothing from the
-     * source gives [source] itself, and limits that come to the same share one id. An id stays while a limit among [limits]
+     * source, as none does from sound, gives [source] itself, and limits that come to the same share one id. An id stays while a limit among [limits]
      * needs it and the source is open; the rest end. One still opening is missing until [limitedOpened], as is one that
      * failed: ask again.
      */

@@ -109,9 +109,7 @@ class IosVideoTest {
             codecs = listOf("video/VP9"),
             maxBitrateBps = 900_000,
             maxFrameRate = 24,
-            maxSize = null,
             keep = SenderDegradation.RESOLUTION,
-            budgetBps = null,
         )
         tuneSender(native.engine, alice, sender, encoding, maxBitrateBps = 700_000, preferCodecs = true)
 

@@ -1,7 +1,6 @@
 package org.yapyap.transport.webrtc.backend
 
 import dev.onvoid.webrtc.RTCDegradationPreference
-import dev.onvoid.webrtc.RTCResolutionRestriction
 import dev.onvoid.webrtc.RTCRtpSender
 import dev.onvoid.webrtc.media.MediaType
 import io.ktor.client.webrtc.JvmWebRtcEngine
@@ -29,7 +28,6 @@ internal actual fun tuneSender(
     parameters.encodings.firstOrNull()?.let {
         it.maxBitrate = maxBitrateBps
         it.maxFramerate = encoding.maxFrameRate.toDouble()
-        it.scaleResolutionDownTo = encoding.maxSize?.let { size -> RTCResolutionRestriction(size.width, size.height) }
     }
     native.parameters = parameters
     if (preferCodecs) orderCodecs(engine, connection, native, encoding.codecs)

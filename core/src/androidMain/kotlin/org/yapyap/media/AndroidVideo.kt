@@ -111,7 +111,7 @@ internal class AndroidVideoCapture(
         try {
             // A phone lists ranges of frame rates; libwebrtc finds the one nearest to the rate asked for.
             val supported = cameras.getSupportedFormats(name).orEmpty()
-                .map { CameraMode(it.width, it.height, cameraFrameRate(format)) }
+                .map { CameraMode(it.width, it.height, wantedCameraMode(format).frameRate) }
             val mode = cameraMode(supported, format)
             capture.capturer.startCapture(mode.width, mode.height, mode.frameRate)
             events.started.await()
@@ -132,7 +132,7 @@ internal class AndroidVideoCapture(
         try {
             val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN, content)
             try {
-                capture.capturer.startCapture(0, 0, format.frameRate ?: VideoFormat.MAX_FRAME_RATE)
+                capture.capturer.startCapture(0, 0, format.highestFrameRate)
                 // The system records at whatever rate it draws.
                 capture.source.adaptOutputFormat(AspectRatio.UNDEFINED, null, AspectRatio.UNDEFINED, null, format.frameRate)
                 return capture.track {
@@ -149,10 +149,13 @@ internal class AndroidVideoCapture(
         }
     }
 
+    // Android's tracks take no content hint: a source is a screencast, encoded for detail, or it is not.
+    private fun videoSource(content: VideoContent): VideoSource = factory.createVideoSource(content == VideoContent.DETAIL)
+
     /** [track]'s frames in a source of their own, shrunk and thinned out to [limit] there. */
     fun limited(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit): AndroidVideoTrack {
         val from = track.getNative()
-        val source = factory.createVideoSource(content == VideoContent.DETAIL)
+        val source = videoSource(content)
         val pixels = limit.maxSize?.let { it.width * it.height }
         source.adaptOutputFormat(AspectRatio.UNDEFINED, pixels, AspectRatio.UNDEFINED, pixels, limit.maxFrameRate)
         source.capturerObserver.onCapturerStarted(true)
@@ -172,8 +175,7 @@ internal class AndroidVideoCapture(
     ) {
         private val textures = SurfaceTextureHelper.create("capture-${role.trackId}", egl.eglBaseContext)
 
-        // Android's tracks take no content hint: a source is a screencast, encoded for detail, or it is not.
-        val source: VideoSource = factory.createVideoSource(content == VideoContent.DETAIL)
+        val source: VideoSource = videoSource(content)
 
         init {
             capturer.initialize(textures, context, source.capturerObserver)
