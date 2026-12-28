@@ -472,7 +472,8 @@ The GUI asks `Media.showVideo(id, frames)` for a `LocalSourceId` (a preview) or 
 the renderer on the native track, on the media queue, in order with the track's other native calls, and removes it
 itself first when the source closes or the stream ends, so no native object reaches composition. A frame is valid
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
-drawn, into a buffer it keeps, and skips the rest, but for one a second while nobody draws it (a minimized window), as a
+drawn, into a buffer it keeps and one native picture, which it frees when the next replaces it (the garbage collector
+would leave gigabytes of them), and skips the rest, but for one a second while nobody draws it (a minimized window), as a
 screen that stands still sends no newer one to come back to (§9). Received tracks stay their connection's:
 webrtc-java hands them out without a reference of ours, so the core never disposes one (that would free the
 connection's), and closing the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written
