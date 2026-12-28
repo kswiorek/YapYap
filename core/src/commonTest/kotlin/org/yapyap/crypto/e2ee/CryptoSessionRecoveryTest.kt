@@ -6,7 +6,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import org.yapyap.crypto.e2ee.session.CryptoWireLimits
 import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
 import org.yapyap.crypto.e2ee.session.SessionRole
@@ -26,7 +25,6 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 /** Whatever happened to the sessions of a pair, both devices must be able to open each other's messages again. */
-@OptIn(ExperimentalCoroutinesApi::class)
 class CryptoSessionRecoveryTest {
 
     private val clock = FakeClock(epochSeconds(1_000_000L))

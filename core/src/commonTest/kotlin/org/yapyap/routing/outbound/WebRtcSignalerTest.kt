@@ -3,7 +3,6 @@ package org.yapyap.routing.outbound
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -26,7 +25,6 @@ import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class WebRtcSignalerTest {
 
     private val localPeer =

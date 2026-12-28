@@ -3,7 +3,6 @@ package org.yapyap.gui.session
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -11,7 +10,6 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.NotificationPrefs
 import org.yapyap.gui.screens.settings.FakePushService
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class InputMonitorTest {
     private val monitor = FakeInputMonitor()
     private val prefs = MutableStateFlow(NotificationPrefs())

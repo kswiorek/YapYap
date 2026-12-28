@@ -1,6 +1,5 @@
 package org.yapyap.wiring
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,7 +19,6 @@ private const val RELEASE_URL = "https://example.org/releases/v0.4.0"
 private const val ASSET_URL = "https://example.org/YapYap-0.4.0.msi"
 private val DIGEST = "ab".repeat(32)
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ReleaseFeedLoaderTest {
     private class FakeTorAccess(online: Boolean = true) : TorAccess {
         override val online = MutableStateFlow(online)

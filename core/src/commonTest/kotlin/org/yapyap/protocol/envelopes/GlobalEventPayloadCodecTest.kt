@@ -215,7 +215,6 @@ class GlobalEventPayloadCodecTest {
         is GlobalEventPayload.SetDeviceServices -> unknownExtensions
         is GlobalEventPayload.SetNetworkPolicySource -> unknownExtensions
         is GlobalEventPayload.UpdateAccountMetadata -> unknownExtensions
-        is GlobalEventPayload.SetDeviceServices -> unknownExtensions
         is GlobalEventPayload.SetPushTarget -> unknownExtensions
         is GlobalEventPayload.Unknown -> error("not a known kind")
     }

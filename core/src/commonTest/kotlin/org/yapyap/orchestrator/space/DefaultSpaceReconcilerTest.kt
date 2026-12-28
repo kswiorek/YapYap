@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.space
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -621,7 +620,6 @@ class DefaultSpaceReconcilerTest {
         assertEquals(0, backgroundScope.coroutineContext[Job]!!.children.count { it.isActive })
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun start_spaceChangedOnTheFlow_runsAPassForThatSpace() = runTest {
         val h = harness(OWNER)

@@ -6,7 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -26,7 +25,6 @@ import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class InboundEnvelopeProcessorTest {
 
     private val localDevice = PeerId("later-local-device")

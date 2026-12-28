@@ -1,10 +1,7 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
-
 package org.yapyap.gui.state
 
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import org.yapyap.orchestrator.runtime.message.ThreadSummary

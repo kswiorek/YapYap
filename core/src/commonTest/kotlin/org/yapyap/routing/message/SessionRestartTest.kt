@@ -7,7 +7,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,7 +28,6 @@ import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.TestStores
 
 /** The peer has to hear from us before it can use the session we started anew with it. */
-@OptIn(ExperimentalCoroutinesApi::class)
 class SessionRestartTest {
     private val localDevice = PeerId("restart-local-device")
     private val remoteDevice = PeerId("restart-remote-device")

@@ -37,7 +37,6 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class BootstrapInboundHandlerTest {
 
     private val crypto: CryptoProvider = DefaultCryptoProvider()
@@ -134,7 +133,6 @@ class BootstrapInboundHandlerTest {
             bootstrapPackets = packets,
         )
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun kotlinx.coroutines.test.TestScope.subscribe(
         packets: MutableSharedFlow<BootstrapPacketEvent>,
     ): MutableList<BootstrapPacketEvent> {

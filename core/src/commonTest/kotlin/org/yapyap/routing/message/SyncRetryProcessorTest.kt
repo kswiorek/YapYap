@@ -11,7 +11,6 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -38,7 +37,6 @@ import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.session.SessionPhase
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class SyncRetryProcessorTest {
 
     private val localDevice = PeerId("retry-local-device")

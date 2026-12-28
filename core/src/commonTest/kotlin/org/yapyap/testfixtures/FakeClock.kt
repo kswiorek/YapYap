@@ -1,6 +1,5 @@
 package org.yapyap.testfixtures
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -31,7 +30,6 @@ class FakeClock(start: Instant = Instant.fromEpochSeconds(0)) : Clock {
 fun epochSeconds(seconds: Long): Instant = Instant.fromEpochSeconds(seconds)
 
 /** A clock that follows a `runTest` body's virtual time, so waiting and reading the clock can't disagree. */
-@OptIn(ExperimentalCoroutinesApi::class)
 fun TestScope.virtualClock(start: Instant = epochSeconds(0)): Clock = object : Clock {
     override fun now(): Instant = start + testScheduler.currentTime.milliseconds
 }

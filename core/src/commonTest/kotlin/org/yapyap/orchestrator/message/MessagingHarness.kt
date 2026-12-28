@@ -1,7 +1,6 @@
 package org.yapyap.orchestrator.message
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestResult
@@ -57,7 +56,6 @@ import kotlin.time.Duration
 import kotlin.uuid.Uuid
 
 /** Runs [body] against a started [MessagingHarness] whose room holds the local and the remote account. */
-@OptIn(ExperimentalCoroutinesApi::class)
 internal fun messagingTest(
     maxTextMessageBytes: Int = testMessageLimits().maxTextMessageBytes,
     maxContentBytes: Int = testMessageLimits().maxContentBytes,
@@ -73,7 +71,6 @@ internal fun messagingTest(
  * The messaging service over the app's real stores, DAG engine and inbound pipeline: the test plays the network through
  * [carrier] and seeds history with the `seed*` functions, which store nodes the way ingest would without notifying.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 internal class MessagingHarness(
     private val scope: TestScope,
     maxTextMessageBytes: Int,

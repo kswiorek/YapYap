@@ -2,7 +2,6 @@ package org.yapyap.orchestrator.runtime.space
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,7 +75,6 @@ import kotlin.uuid.Uuid
  * The space service against the real stores and a recording projector: refusals write nothing, and every action
  * writes the control room before any room event, the room events citing the control node.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultSpaceServiceTest {
 
     private val local = AccountId("space-local")

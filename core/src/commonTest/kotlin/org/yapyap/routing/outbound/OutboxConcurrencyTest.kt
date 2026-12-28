@@ -2,7 +2,6 @@ package org.yapyap.routing.outbound
 
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -29,7 +28,6 @@ import kotlin.time.Duration.Companion.seconds
  * hold Tor for minutes) must never delay anything queued behind it. Found in practice:
  * a sponsor's intro sat three minutes behind a send to an offline device.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OutboxConcurrencyTest {
 
     private val local = PeerId("concurrencylocalaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

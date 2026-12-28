@@ -1,7 +1,6 @@
 package org.yapyap.routing.outbound
 
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -37,7 +36,6 @@ import kotlin.uuid.Uuid
  * Relays back up a direct message only once the direct path looks doubtful — no link, no ACK
  * in time, or a retry — and at most once per message. While a link delivers, they carry nothing.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OutboxRelayBackupTest {
 
     private val local = PeerId("backuplocalaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

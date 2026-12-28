@@ -11,7 +11,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +38,6 @@ import org.yapyap.transport.webrtc.types.WebRtcSessionState
  * due loop, a running row is not processed again, and WAITING expiry hands the next
  * candidate the turn with the first tried last.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class CandidateCoreTest {
 
     private val localDevice = PeerId("candidate-local-device-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

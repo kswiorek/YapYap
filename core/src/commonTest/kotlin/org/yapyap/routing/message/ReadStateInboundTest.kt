@@ -7,7 +7,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
@@ -28,7 +27,6 @@ import org.yapyap.testfixtures.TestStores
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ReadStateInboundTest {
     private val localDevice = PeerId("read-local-device")
     private val ownLaptop = PeerId("read-own-laptop")

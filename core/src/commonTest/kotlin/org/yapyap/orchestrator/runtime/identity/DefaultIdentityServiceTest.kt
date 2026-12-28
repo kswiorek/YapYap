@@ -1,7 +1,6 @@
 package org.yapyap.orchestrator.runtime.identity
 
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -42,7 +41,6 @@ private class FakeRouter : NoopPresence() {
         accounts.associateWith { reach[it] ?: AccountReach(lastSeen = null) }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultIdentityServiceTest {
 
     private val memberAccount = AccountId("member-account")

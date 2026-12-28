@@ -6,7 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.hours
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,7 +35,6 @@ import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 
 /** Message content over real ratchets, reaching its target by more than one route (docs/modules/envelope-redesign.md §3.3). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class MessageInboundHandlerTest {
     private val clock = FakeClock(epochSeconds(10_000L))
     private val relay = PeerId("relay")

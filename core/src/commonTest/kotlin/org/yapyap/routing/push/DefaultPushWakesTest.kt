@@ -2,7 +2,6 @@ package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,7 +46,6 @@ import kotlin.uuid.Uuid
  * The sender's side of push over the real outbox and candidate loop: when a phone is woken, through which provider,
  * and until when (docs/modules/mobile/push-notifications.md §1.2 and §1.3). Time is the test scheduler's.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushWakesTest {
 
     private val stores = TestStores()

@@ -1,6 +1,5 @@
 package org.yapyap.wiring
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -27,7 +26,6 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class NetworkPolicyLoaderTest {
     private val dir = Path(SystemTemporaryDirectory, "yapyap-policy-${Uuid.random()}").also {
         SystemFileSystem.createDirectories(it)

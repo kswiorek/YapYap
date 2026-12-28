@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.setup
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
@@ -18,7 +17,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class SponsorControllerTest {
     private val newcomer = byteArrayOf(1, 2, 3)
     private val device = byteArrayOf(4, 5, 6)

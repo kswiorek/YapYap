@@ -1,5 +1,3 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-
 package org.yapyap.media
 
 import io.ktor.client.webrtc.WebRtcMedia

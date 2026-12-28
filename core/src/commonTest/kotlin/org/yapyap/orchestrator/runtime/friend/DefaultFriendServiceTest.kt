@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.runtime.friend
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -33,7 +32,6 @@ import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultFriendServiceTest {
 
     private val alice = AccountId("alice")

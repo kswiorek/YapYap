@@ -1,12 +1,9 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
-
 package org.yapyap.transport.webrtc.backend
 
 import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

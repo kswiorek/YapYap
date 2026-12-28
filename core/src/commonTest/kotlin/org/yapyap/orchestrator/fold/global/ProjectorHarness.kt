@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.fold.global
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -107,7 +106,6 @@ internal class CountingMetadata(private val real: MetadataRepository) : Metadata
  * Tests advance with `runCurrent()`, never `advanceUntilIdle()`: the projector's jobs live on `backgroundScope`,
  * which `advanceUntilIdle` does not drive.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 internal class ProjectorHarness private constructor(
     private val scope: TestScope,
     val crypto: CryptoProvider,

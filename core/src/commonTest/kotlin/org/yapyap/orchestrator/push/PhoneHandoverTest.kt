@@ -6,7 +6,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Instant
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -29,7 +28,6 @@ import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.readTracker
 
 /** When a desktop gets the user's phones woken (docs/modules/mobile/push-notifications.md §5.3, walkthroughs 3–5 and 9). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class PhoneHandoverTest {
     private val world = ChatWorld()
     private val room = world.room

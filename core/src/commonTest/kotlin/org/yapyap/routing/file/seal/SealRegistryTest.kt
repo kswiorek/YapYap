@@ -10,7 +10,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -36,7 +35,6 @@ import org.yapyap.routing.store.FileSealKind
 import org.yapyap.routing.store.FileTransferStatus
 import org.yapyap.routing.store.OutboxTag
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class SealRegistryTest {
 
     @Test

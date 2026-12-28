@@ -8,7 +8,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,7 +35,6 @@ import org.yapyap.testfixtures.epochSeconds
  * Routing side of file requests: one candidate at a time, ACK → WAITING, DECLINED moves on,
  * WAITING timeout moves on without declining, unknown outcomes are ignored.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class FilePullProcessorTest {
 
     private val localDevice = PeerId("filereq-local-device")

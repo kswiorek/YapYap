@@ -5,7 +5,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -18,7 +17,6 @@ import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ProfileCacheTest {
     private val alice = AccountId("alice")
     private val avatarFile = FileId("a".repeat(64))

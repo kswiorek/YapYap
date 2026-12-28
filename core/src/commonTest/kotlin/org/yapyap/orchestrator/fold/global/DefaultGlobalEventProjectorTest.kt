@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.fold.global
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -45,7 +44,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultGlobalEventProjectorTest {
 
     private val harnesses = mutableListOf<ProjectorHarness>()

@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -13,7 +12,6 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class PinnedControllerTest {
     private val room = RoomId(Uuid.random())
     private val messaging = FakeMessagingService()

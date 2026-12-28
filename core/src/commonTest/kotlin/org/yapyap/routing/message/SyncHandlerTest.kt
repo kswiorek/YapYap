@@ -7,7 +7,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -27,7 +26,6 @@ import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class SyncHandlerTest {
 
     private val localDevice = PeerId("handler-local-device")

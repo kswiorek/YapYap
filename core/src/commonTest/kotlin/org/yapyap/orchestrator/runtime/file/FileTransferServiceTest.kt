@@ -1,5 +1,3 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-
 package org.yapyap.orchestrator.runtime.file
 
 import kotlinx.coroutines.CoroutineStart

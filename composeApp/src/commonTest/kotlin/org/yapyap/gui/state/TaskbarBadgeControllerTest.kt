@@ -3,7 +3,6 @@ package org.yapyap.gui.state
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -13,7 +12,6 @@ import org.yapyap.gui.session.TaskbarBadgeState
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class TaskbarBadgeControllerTest {
     private class RecordingTaskbarBadge : TaskbarBadge {
         val shown = mutableListOf<TaskbarBadgeState>()

@@ -1,6 +1,5 @@
 package org.yapyap
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -20,7 +19,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class AndroidPushManagerTest {
     private val store = MemoryPushRegistrationStore()
     private val prefs = MutableStateFlow(PushPrefs())

@@ -8,7 +8,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -53,7 +52,6 @@ import org.yapyap.transport.webrtc.types.WebRtcFileFrame
  * Focused unit tests for [LargeFileService]: serve gating, block-list checks,
  * session-drop cleanup, slow-disk backpressure, and frame purity.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class LargeFileServiceTest {
 
     private val aliceDevice = PeerId("fetch-alice-device-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

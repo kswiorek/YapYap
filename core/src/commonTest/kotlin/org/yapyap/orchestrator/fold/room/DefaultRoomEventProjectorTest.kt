@@ -1,7 +1,6 @@
 package org.yapyap.orchestrator.fold.room
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -287,7 +286,6 @@ private class Harness(val stores: TestStores) {
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultRoomEventProjectorTest {
 
     private val stores = TestStores()

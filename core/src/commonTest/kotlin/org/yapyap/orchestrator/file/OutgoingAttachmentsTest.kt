@@ -2,7 +2,6 @@ package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -90,7 +89,6 @@ private class WatchedFileStore(
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class OutgoingAttachmentsTest {
     private val world = FileWorld()
     private val files = world.files

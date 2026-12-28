@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.call
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -36,7 +35,6 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /** A started [DefaultCallService] on recording doubles, with its clock following the test's virtual time. */
-@OptIn(ExperimentalCoroutinesApi::class)
 internal class CallHarness(
     private val scope: TestScope,
     local: AccountId,

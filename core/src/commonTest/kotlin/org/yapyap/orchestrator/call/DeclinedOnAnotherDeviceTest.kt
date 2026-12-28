@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.call
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -26,7 +25,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /** A phone whose user declines a call on their PC, from the PC's packet to the ringing (walkthrough 8 of the push design). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DeclinedOnAnotherDeviceTest {
     private val caller = AccountId("caller")
     private val account = AccountId("push-local-account")

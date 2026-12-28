@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.sync
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -92,7 +91,6 @@ private class PushHarness(local: AccountId, pushMax: Int, roomType: RoomType) : 
     fun pushedToJoiner(ids: List<MessageId>) = ids.map { PushJoiner to it }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultRoomHistoryPushTest {
     private val harnesses = mutableListOf<PushHarness>()
 

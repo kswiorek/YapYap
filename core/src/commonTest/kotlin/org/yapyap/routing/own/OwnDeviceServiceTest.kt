@@ -1,6 +1,5 @@
 package org.yapyap.routing.own
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -29,7 +28,6 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /** What the account's devices tell each other over their links (docs/modules/mobile/push-notifications.md §5.2). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OwnDeviceServiceTest {
     private val room = RoomId(Uuid.random())
     private val stores = TestStores()

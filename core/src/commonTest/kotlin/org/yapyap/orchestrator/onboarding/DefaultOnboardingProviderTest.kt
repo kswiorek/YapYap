@@ -36,7 +36,6 @@ private class FakeOnboardingRouter(
     }
 }
 
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DefaultOnboardingProviderTest {
 
     private val start = epochSeconds(10_000L)

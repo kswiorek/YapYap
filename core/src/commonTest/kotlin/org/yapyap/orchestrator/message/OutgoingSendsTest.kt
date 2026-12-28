@@ -2,7 +2,6 @@ package org.yapyap.orchestrator.message
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.runtime.message.OutgoingFile
@@ -20,7 +19,6 @@ import kotlin.uuid.Uuid
  * The registry behind `MessagingService.outgoingSends`: report lifetime and the gate that drops a
  * send arriving after `clear()` (the messaging service calls it from `stop()`).
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OutgoingSendsTest {
     private fun report() = OutgoingSend(
         sendId = Uuid.random(),

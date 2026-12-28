@@ -140,6 +140,8 @@ kotlin {
 
     sourceSets.all {
         languageSettings.optIn("kotlin.uuid.ExperimentalUuidApi")
+        // Virtual time: runCurrent, advanceTimeBy, UnconfinedTestDispatcher.
+        if (name.endsWith("Test")) languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi")
     }
 
     sourceSets {

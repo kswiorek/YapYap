@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -15,7 +14,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.minutes
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class UpdateControllerTest {
     private val update = AvailableUpdate("0.4.0", "https://example.org/v0.4.0", ReleaseAsset("https://example.org/a", "ab"))
 
