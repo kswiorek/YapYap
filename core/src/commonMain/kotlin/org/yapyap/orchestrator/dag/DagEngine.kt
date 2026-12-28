@@ -49,6 +49,14 @@ internal interface DagEngine {
     suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent?
 
     /**
+     * The same for the local account's self room (docs/greenfield/self-room.md §2): mints its genesis unless this device
+     * holds a `VERIFIED` one, which returns null.
+     *
+     * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
+     */
+    suspend fun ensureSelfGenesis(): DagPayload.RoomEvent?
+
+    /**
      * Appends this account's `MemberJoin` to [roomId] with [parents] as its `prevIds`, which this device
      * need not hold: a joiner holds nothing of the room it joins. The node is stored exactly as an ingested
      * one would be (provisional `UNKNOWN` room row, orphan flag and a causal hold per missing parent), so

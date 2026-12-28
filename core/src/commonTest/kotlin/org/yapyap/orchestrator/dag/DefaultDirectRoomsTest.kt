@@ -73,6 +73,16 @@ class DefaultDirectRoomsTest {
     }
 
     @Test
+    fun selfOwnerOf_everyKnownAccount_isFound() = runTest {
+        accountIds += listOf(alice, bob)
+
+        assertEquals(alice, directRooms.selfOwnerOf(directRooms.selfRoom()))
+        assertEquals(bob, directRooms.selfOwnerOf(RoomIds.selfRoomId(crypto, bob)))
+        assertNull(directRooms.selfOwnerOf(RoomIds.selfRoomId(crypto, carol)))
+        assertNull(directRooms.selfOwnerOf(RoomIds.directRoomId(crypto, alice, bob)))
+    }
+
+    @Test
     fun roomWith_otherAccount_isThePairsRoom() = runTest {
         assertEquals(RoomIds.directRoomId(crypto, alice, bob), directRooms.roomWith(bob))
     }

@@ -58,6 +58,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MediaEntry
@@ -127,6 +128,9 @@ internal sealed interface RoomStateChange {
 
     /** A `DIRECT` room's relation changed against the last commit (docs/modules/friends/friends.md §4.2). */
     data class RelationChanged(override val roomId: RoomId) : RoomStateChange
+
+    /** The settings in the local account's self room were committed anew or changed (docs/greenfield/self-room.md §3). */
+    data class AccountSettingsChanged(override val roomId: RoomId) : RoomStateChange
 }
 
 /**
@@ -247,20 +251,26 @@ internal interface RoomEventProjector {
     suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId
 
     /**
-     * Writes the local account's [value] in the DM [roomId] (docs/modules/friends/friends.md §4.2), after [ensureDirectRoom].
+     * Writes the local account's [value] in the DM [roomId] (docs/modules/friends/friends.md §4.2), after [ensureDerivedRoom].
      * The broadcast reads the folded `ACTIVE` members, so a block reaches only the author's own devices: the blocked
      * account never learns of it.
      */
     suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId
 
+    /** Writes [settings] into the local account's self room, after [ensureDerivedRoom]. */
+    suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean): MessageId
+
     /**
-     * Readies the DM [roomId] for a write by the local account (docs/modules/friends/friends.md §3.3): when this device holds
-     * no `DIRECT` genesis for it, mints one, folds it and sends it to both accounts, so the write that follows lands
-     * on a folded room and reaches the other account. Nothing for a room that is not a DM of the local account.
+     * Readies the DM or self room [roomId] for a write by the local account (docs/modules/friends/friends.md §3.3): when
+     * this device holds no genesis for it, mints one, folds it and sends it to its members, so the write that follows
+     * lands on a folded room and reaches them. Nothing for a room whose id does not come from the local account.
      * Throws `DagException.LocalDeviceUnconfirmed` while this device is provisional.
      */
-    suspend fun ensureDirectRoom(roomId: RoomId)
+    suspend fun ensureDerivedRoom(roomId: RoomId)
 }
+
+/** What a room's genesis says of its `rooms` row. */
+private data class RoomOrigin(val name: String, val type: RoomType, val spaceId: SpaceId?)
 
 internal class DefaultRoomEventProjector(
     private val pipeline: InboundMessagePipeline,
@@ -537,15 +547,24 @@ internal class DefaultRoomEventProjector(
         publishNode(roomId, MessageDraft.Pin(target, op), "Pin", mapOf("target" to target, "op" to op))
 
     override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId {
-        ensureDirectRoom(roomId)
+        ensureDerivedRoom(roomId)
         return publishEvent(roomId, RoomEventPayload.RelationSet(value), mapOf("value" to value))
     }
 
-    override suspend fun ensureDirectRoom(roomId: RoomId) {
-        val pair = directRooms.pairOf(roomId) ?: return
+    override suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean): MessageId {
+        val roomId = directRooms.selfRoom()
+        ensureDerivedRoom(roomId)
+        return publishEvent(roomId, RoomEventPayload.AccountSettingsSet(settings, initial), mapOf("initial" to initial))
+    }
+
+    override suspend fun ensureDerivedRoom(roomId: RoomId) {
         val local = localIdentity.getLocalAccountId()
-        if (local !in pair) return
-        val genesis = dagEngine.ensureDirectGenesis(pair.other(local)) ?: return
+        val pair = directRooms.pairOf(roomId)
+        val genesis = when {
+            pair != null && local in pair -> dagEngine.ensureDirectGenesis(pair.other(local))
+            roomId == directRooms.selfRoom() -> dagEngine.ensureSelfGenesis()
+            else -> null
+        } ?: return
         foldAndCommit(roomId, "publish")
         broadcast(roomId, listOf(genesis))
     }
@@ -632,9 +651,12 @@ internal class DefaultRoomEventProjector(
             val nodes = HashMap<MessageId, RoomFoldNode>(byId.size)
             for ((id, row) in byId) nodes[id] = foldNodeOf(row)
             // The room type comes from the defining genesis; only a control room folds with a default role.
-            val created = nodes[genesis.nodeId]?.event as? RoomEventPayload.RoomCreated
-                ?: error("fold invariant violated: room $roomId without a defining RoomCreated")
-            val defaultRoleId = if (created.roomType == RoomType.SPACE_CONTROL) {
+            val created = when (val event = nodes[genesis.nodeId]?.event) {
+                is RoomEventPayload.RoomCreated -> RoomOrigin(event.roomName, event.roomType, event.spaceId)
+                is RoomEventPayload.SelfRoomCreated -> RoomOrigin("", RoomType.SELF, null)
+                else -> error("fold invariant violated: room $roomId without a defining genesis")
+            }
+            val defaultRoleId = if (created.type == RoomType.SPACE_CONTROL) {
                 SpaceIds.defaultRoleId(cryptoProvider, SpaceId(roomId))
             } else {
                 null
@@ -676,10 +698,10 @@ internal class DefaultRoomEventProjector(
     }
 
     /**
-     * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` node. Self-certifying
+     * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` or `SelfRoomCreated` node. Self-certifying
      * `roomId`s admit exactly one per room (the engine REJECTs forged shapes), so this
-     * is a lookup, not a competition — first in canonical order wins defensively. A DM may
-     * hold several (each account can mint one, docs/modules/friends/friends.md §3.3); they differ
+     * is a lookup, not a competition — first in canonical order wins defensively. A DM or self room
+     * may hold several (each device can mint one, docs/modules/friends/friends.md §3.3); they differ
      * in their author and id, which leave the members and the relation alike.
      */
     private fun resolveGenesis(order: List<MessageId>, byId: Map<MessageId, StoredMessage>): RoomGenesisInfo? {
@@ -689,7 +711,7 @@ internal class DefaultRoomEventProjector(
             val event = runCatching {
                 (row.payload as? DagPayload.RoomEvent)?.decodeEvent()
             }.getOrNull()
-            if (event is RoomEventPayload.RoomCreated) {
+            if (event is RoomEventPayload.RoomCreated || event is RoomEventPayload.SelfRoomCreated) {
                 return RoomGenesisInfo(id)
             }
         }
@@ -721,7 +743,7 @@ internal class DefaultRoomEventProjector(
         roomId: RoomId,
         result: RoomReplayResult,
         rows: Map<MessageId, StoredMessage>,
-        created: RoomEventPayload.RoomCreated,
+        created: RoomOrigin,
         trigger: String,
     ) {
         val output = result.output
@@ -735,11 +757,13 @@ internal class DefaultRoomEventProjector(
         for ((accountId, member) in committed) checkRemovalBoundary(roomId, accountId, member)
         val prev = mapMutex.withLock { lastCommits[roomId] }
         val pinVerdicts = changedPinVerdicts(rows, result.validPins)
+        // Another account can send this device a self room of its own, whose settings are nobody's here.
+        val accountSettings = output.accountSettings?.takeIf { roomId == directRooms.selfRoom() }
         foldStore.commit(
             RoomFoldCommit(
                 roomId = roomId,
-                name = created.roomName,
-                type = created.roomType,
+                name = created.name,
+                type = created.type,
                 spaceId = created.spaceId,
                 settings = output.settings,
                 members = committed.values.map {
@@ -755,6 +779,7 @@ internal class DefaultRoomEventProjector(
                 },
                 boundaries = output.boundaries,
                 relation = output.relation,
+                accountSettings = accountSettings,
                 space = output.space?.let { spaceCommit(roomId, it, prev?.space) },
                 pinVerdicts = pinVerdicts,
             ),
@@ -765,7 +790,7 @@ internal class DefaultRoomEventProjector(
             // Baseline: silent except the room itself (the GUI filters UNKNOWN rooms until the genesis commit
             // lands). A space or a room claiming one that lands after boot also announces its state: the link
             // rule's inputs just changed.
-            changes.add(RoomStateChange.RoomCommitted(roomId, created.roomName, created.roomType))
+            changes.add(RoomStateChange.RoomCommitted(roomId, created.name, created.type))
             if (trigger != BOOT_TRIGGER) {
                 if (output.space != null) changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
                 if (output.space != null || created.spaceId != null) changes.add(RoomStateChange.AccessChanged(roomId))
@@ -777,6 +802,9 @@ internal class DefaultRoomEventProjector(
                 changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
             }
             if (prev.relation != output.relation) changes.add(RoomStateChange.RelationChanged(roomId))
+        }
+        if (accountSettings != null && prev?.accountSettings != accountSettings) {
+            changes.add(RoomStateChange.AccountSettingsChanged(roomId))
         }
         if (pinVerdicts.isNotEmpty()) changes.add(RoomStateChange.AuthorizationChanged(roomId))
         mapMutex.withLock { lastCommits[roomId] = committedOutput }

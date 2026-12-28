@@ -68,6 +68,7 @@ internal sealed interface RoomEventPayload {
         init {
             require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
             require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
+            require(roomType != RoomType.SELF) { "a self room is created by SelfRoomCreated" }
             require(initialMemberIds.size <= MAX_ROOM_CREATED_MEMBERS) {
                 "a room starts with at most $MAX_ROOM_CREATED_MEMBERS members"
             }
@@ -895,6 +896,77 @@ internal sealed interface RoomEventPayload {
     }
 
     /**
+     * The genesis of its author's self room (docs/greenfield/self-room.md §2). The room id says whose room it is, so it
+     * carries nothing. An event of its own rather than a [RoomCreated], which an older version would reject for good.
+     */
+    data class SelfRoomCreated(
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.SELF_ROOM_CREATED
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(8)
+            writer.writeByte(kind.wireValue)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): SelfRoomCreated {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.SELF_ROOM_CREATED)
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SelfRoomCreated(extensions)
+            }
+        }
+    }
+
+    /**
+     * Sets private settings of the author's account (docs/greenfield/self-room.md §3). Only the fold of its self room
+     * reads it: the last write of a setting wins. An [initial] event takes over what a device had set on its own before,
+     * so each of its settings counts only where nothing set it before.
+     */
+    data class AccountSettingsSet(
+        val settings: List<AccountSetting>,
+        val initial: Boolean = false,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ACCOUNT_SETTINGS_SET
+
+        init {
+            require(settings.size in 1..MAX_SETTINGS) { "an event sets 1 to $MAX_SETTINGS settings" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            writer.writeByte(if (initial) 1 else 0)
+            writer.writeInt(settings.size)
+            settings.forEach { it.write(writer) }
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            /** Settings in one event; a device that sets more writes several. */
+            const val MAX_SETTINGS: Int = 256
+
+            fun decode(bytes: ByteArray): AccountSettingsSet {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ACCOUNT_SETTINGS_SET)
+                val initial = reader.readFlag()
+                val settings = List(reader.readCount(MAX_SETTINGS, AccountSetting.MIN_BYTES)) { AccountSetting.read(reader) }
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return AccountSettingsSet(settings, initial, extensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -939,6 +1011,8 @@ internal sealed interface RoomEventPayload {
                 RoomEventKind.ROLE_UNASSIGN -> RoleUnassign.decode(bytes)
                 RoomEventKind.ROLE_DELETED -> RoleDeleted.decode(bytes)
                 RoomEventKind.RELATION_SET -> RelationSet.decode(bytes)
+                RoomEventKind.SELF_ROOM_CREATED -> SelfRoomCreated.decode(bytes)
+                RoomEventKind.ACCOUNT_SETTINGS_SET -> AccountSettingsSet.decode(bytes)
             }
         }
     }
@@ -966,7 +1040,9 @@ internal enum class RoomEventKind(val wireValue: Byte) {
     ROLE_ASSIGN(19),
     ROLE_UNASSIGN(20),
     ROLE_DELETED(21),
-    RELATION_SET(22);
+    RELATION_SET(22),
+    SELF_ROOM_CREATED(23),
+    ACCOUNT_SETTINGS_SET(24);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

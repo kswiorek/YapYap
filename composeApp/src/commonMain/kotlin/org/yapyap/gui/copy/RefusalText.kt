@@ -69,6 +69,7 @@ import yapyap.composeapp.generated.resources.refusal_space_not_found
 import yapyap.composeapp.generated.resources.refusal_space_not_member
 import yapyap.composeapp.generated.resources.refusal_space_not_owner
 import yapyap.composeapp.generated.resources.refusal_space_offer_not_found
+import yapyap.composeapp.generated.resources.refusal_self_room
 import yapyap.composeapp.generated.resources.refusal_space_room
 import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
 import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
@@ -107,6 +108,7 @@ object RefusalText {
             RoomEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
             RoomEventRefusal.SpaceRoom -> Res.string.refusal_space_room
             RoomEventRefusal.DirectRoom -> Res.string.refusal_direct_room
+            RoomEventRefusal.SelfRoom -> Res.string.refusal_self_room
             RoomEventRefusal.NotReady -> Res.string.refusal_not_ready
         },
     )

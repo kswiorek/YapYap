@@ -171,7 +171,13 @@ public enum class RoomType(public val wireValue: Byte) {
      * The room folds normally; the GUI hides it behind an "update to open" entry and calls are refused there.
      * Never written: this device builds no room of this type.
      */
-    UNSUPPORTED(-2);
+    UNSUPPORTED(-2),
+
+    /**
+     * An account's room with itself (docs/greenfield/self-room.md §2): its id is derived from the account, and only that
+     * account's devices share it. Never on the wire: its genesis is an event of its own, which implies the type.
+     */
+    SELF(-3);
 
     internal companion object {
         /**

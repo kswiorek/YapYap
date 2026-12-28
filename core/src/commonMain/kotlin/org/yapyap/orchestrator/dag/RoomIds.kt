@@ -44,10 +44,12 @@ internal object RoomIds {
      * The one `DIRECT` room of the pair [a], [b] (docs/modules/friends/friends.md §3.1): symmetric, known to every device of
      * both accounts before anything is synced. Refuses a pair of one account.
      */
-    // TODO: [Self room] a DM of an account with itself (`directRoomId(a, a)`) becomes its account-private synced room
-    //  (docs/modules/friends/friends.md §10); the refusal moves to wherever a two-account pair is required.
     suspend fun directRoomId(crypto: CryptoProvider, a: AccountId, b: AccountId): RoomId =
         RoomId(crypto.hashedUuid(RoomEvent.directDerivationBytes(a, b)))
+
+    /** The room of [account] with itself (docs/greenfield/self-room.md §2), known to all its devices beforehand. */
+    suspend fun selfRoomId(crypto: CryptoProvider, account: AccountId): RoomId =
+        RoomId(crypto.hashedUuid(RoomEvent.selfDerivationBytes(account)))
 
     /**
      * Sole genesis append path. Derives the self-certifying id

@@ -31,6 +31,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -53,6 +54,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -126,6 +128,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -156,6 +159,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -176,6 +180,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -197,6 +202,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -217,6 +223,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeReadTips_countsEverythingHeldAsRead() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         revertReadTips()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('r', 'TEXT_CHANNEL', 'R')")
@@ -251,6 +258,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeOpenedContent_keepsThePacketsHandled() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertOpenedContent()
         exec("INSERT INTO dedup (packet_id, source_device_id, received_at) VALUES ('p', 'd', 1)")
         exec("PRAGMA user_version = 11")
@@ -265,6 +273,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeDueIndex_addsIt() {
         initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
         revertDueIndex()
         exec("PRAGMA user_version = 12")
 
@@ -272,6 +281,18 @@ class DatabaseInitializerTest {
 
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
         assertEquals(1L, count("SELECT count(*) FROM pragma_index_list('outbox') WHERE name = 'outbox_due_idx'"))
+    }
+
+    @Test
+    fun initialize_storeBeforeAccountSettings_addsTheTable() {
+        initializer.initialize(driver)
+        exec("DROP TABLE account_settings")
+        exec("PRAGMA user_version = 13")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertTrue(tableExists("account_settings"))
     }
 
     @Test

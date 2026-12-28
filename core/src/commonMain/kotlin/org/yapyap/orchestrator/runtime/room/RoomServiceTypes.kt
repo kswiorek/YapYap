@@ -17,10 +17,10 @@ import org.yapyap.protocol.SpaceId
  * Empty [name] means the room is unnamed — the GUI renders participant names
  * instead. A standalone room's name is its genesis declaration; a space room's is the name its control room set,
  * else the genesis one. The backend never invents one. A DM ([type] `DIRECT`) is always unnamed: the GUI shows
- * [directAccount].
+ * [directAccount]. So is the self room ([type] `SELF`), whose only member is the local account.
  *
  * The content flags are what the GUI places a room by (docs/modules/friends/friends.md §5): a `Text` or `Call` by the local
- * account ([ownContent]) or by another ([othersContent]), and for any room but a DM whether the local account created
+ * account ([ownContent]) or by another ([othersContent]), and for any room but a DM or the self room whether the local account created
  * it ([ownStart]). Reactions, pins and room events do not count.
  */
 public data class RoomDetails(
@@ -95,4 +95,7 @@ public sealed interface RoomEventRefusal {
 
     /** The room is a DM: its two members are fixed and it cannot be left (docs/modules/friends/friends.md §3.4). */
     public data object DirectRoom : RoomEventRefusal
+
+    /** The room is the account's own: it has no other member and cannot be left (docs/greenfield/self-room.md §2). */
+    public data object SelfRoom : RoomEventRefusal
 }

@@ -1,0 +1,15 @@
+-- The local account's private settings, as the fold of its self room last committed them (docs/greenfield/self-room.md §3).
+-- setting_key is the setting's key, value its wire form; only what is set has a row.
+CREATE TABLE account_settings (
+    setting_key TEXT NOT NULL PRIMARY KEY,
+    value BLOB NOT NULL
+);
+
+selectAll:
+SELECT value FROM account_settings;
+
+insert:
+INSERT INTO account_settings (setting_key, value) VALUES (?, ?);
+
+deleteAll:
+DELETE FROM account_settings;

@@ -57,12 +57,15 @@ import org.yapyap.orchestrator.runtime.push.DefaultPushService
 import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.DefaultRoomService
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.settings.AccountSettingsService
+import org.yapyap.orchestrator.runtime.settings.DefaultAccountSettingsService
 import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
 import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.orchestrator.space.DefaultSpaceReconciler
 import org.yapyap.orchestrator.space.SpaceJoins
 import org.yapyap.orchestrator.space.SpaceOfferInbox
 import org.yapyap.orchestrator.space.SpaceViewReader
+import org.yapyap.orchestrator.store.AccountSettingsReader
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
@@ -111,6 +114,9 @@ public interface OrchestratorRuntime {
     /** Friends, friend requests and blocks. */
     public val friends: FriendService
 
+    /** The account's private settings, the same on all its devices. */
+    public val accountSettings: AccountSettingsService
+
     /** Push wakes: the network's push gateways, where this device is woken, and what its own gateway forwarded. */
     public val push: PushService
 
@@ -157,6 +163,7 @@ internal class DefaultOrchestratorRuntime(
     roomEventProjector: RoomEventProjector,
     directRooms: DirectRooms,
     roomRepository: RoomRepository,
+    accountSettingsReader: AccountSettingsReader,
     spaceRepository: SpaceRepository,
     private val spaceOfferInbox: SpaceOfferInbox,
     localDeviceType: DeviceType,
@@ -253,7 +260,10 @@ internal class DefaultOrchestratorRuntime(
         spaceViews = spaceViews,
         metadata = metadata,
         directRooms = directRooms,
+        globalEvents = globalEventProjector,
     )
+
+    override val accountSettings = DefaultAccountSettingsService(accountSettingsReader, roomEventProjector)
 
     override val friends = DefaultFriendService(
         roomRepository = roomRepository,
@@ -366,6 +376,7 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.start(scope)
         spaces.start(scope)
         friends.start(scope)
+        accountSettings.start(scope)
         push.start(scope)
         hosting.start(scope)
     }
@@ -382,5 +393,6 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
         friends.stop()
+        accountSettings.stop()
     }
 }

@@ -290,34 +290,52 @@ internal class DefaultDagEngine(
     override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = mutex.withLock {
         requireLocalDeviceConfirmed()
         val local = localIdentity.getLocalAccountId()
-        val roomId = RoomIds.directRoomId(cryptoProvider, local, other)
-        if (messageRepository.hasVerifiedGenesis(roomId)) return@withLock null
-        val event = RoomEventPayload.RoomCreated(
-            initialMemberIds = listOf(local, other).sortedBy { it.id },
-            roomName = "",
-            roomType = RoomType.DIRECT,
-            spaceId = null,
-        )
+        mintDerivedGenesis(RoomIds.directRoomId(cryptoProvider, local, other), RoomType.DIRECT) {
+            RoomEventPayload.RoomCreated(
+                initialMemberIds = listOf(local, other).sortedBy { it.id },
+                roomName = "",
+                roomType = RoomType.DIRECT,
+                spaceId = null,
+            )
+        }
+    }
+
+    override suspend fun ensureSelfGenesis(): DagPayload.RoomEvent? = mutex.withLock {
+        requireLocalDeviceConfirmed()
+        val roomId = RoomIds.selfRoomId(cryptoProvider, localIdentity.getLocalAccountId())
+        mintDerivedGenesis(roomId, RoomType.SELF) { RoomEventPayload.SelfRoomCreated() }
+    }
+
+    /**
+     * Stores a genesis with [event] in [roomId], whose id comes from its members, unless a `VERIFIED` one is held (null).
+     * Caller holds [mutex].
+     */
+    private suspend fun mintDerivedGenesis(
+        roomId: RoomId,
+        type: RoomType,
+        event: () -> RoomEventPayload,
+    ): DagPayload.RoomEvent? {
+        if (messageRepository.hasVerifiedGenesis(roomId)) return null
         val unsigned = DagPayload.RoomEvent(
             messageId = MessageId(Uuid.random()),
             roomId = roomId,
-            senderAccountId = local,
+            senderAccountId = localIdentity.getLocalAccountId(),
             authorDeviceId = localIdentity.getLocalDeviceId(),
             prevIds = emptyList(),
             createdAt = clock.now(),
-            eventBytes = event.encode(),
+            eventBytes = event().encode(),
         )
         val payload = unsigned.withSignature(signatureProvider.sign(unsigned.encodeForAuthorSigning()))
         // A provisional UNKNOWN row (orphans held before any genesis) keeps its type until the fold commits.
-        roomRepository.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        roomRepository.ensureRoomExists(roomId, type, "")
         messageRepository.insert(payload, isOrphaned = false, ancestryComplete = true, VerificationState.VERIFIED)
         AppLog.debug(
             component = LogComponent.DAG,
             event = LogEvent.MESSAGE_APPENDED,
-            message = "Direct room genesis appended",
-            fields = mapOf("messageId" to payload.messageId, "roomId" to roomId),
+            message = "Derived room genesis appended",
+            fields = mapOf("messageId" to payload.messageId, "roomId" to roomId, "type" to type),
         )
-        payload
+        return payload
     }
 
     override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent {
@@ -492,7 +510,7 @@ internal class DefaultDagEngine(
      * Message-local structural rules (§3): a node in a `DIRECT` room by an account outside its pair is
      * `REJECTED` first (docs/modules/friends/friends.md §3.5); a node the room fold may read but this version cannot
      * is `UNSUPPORTED` (docs/modules/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
-     * newer kind cannot be judged either; only `RoomCreated` may claim genesis position, a known
+     * newer kind cannot be judged either; only `RoomCreated` and `SelfRoomCreated` may claim genesis position, a known
      * kind's bytes must decode, and its `roomId` must match the self-certifying derivation (the pair's, for a
      * `DIRECT` genesis). A non-genesis `RoomCreated` fails the genesis-hash derivation on its own; a `DIRECT` one is
      * refused by its shape check. Returns
@@ -503,6 +521,10 @@ internal class DefaultDagEngine(
         // (docs/modules/friends/friends.md §3.5), judged from the header and the pair directory alone.
         directRooms.pairOf(payload.roomId)?.let { pair ->
             if (payload.senderAccountId !in pair) return VerificationState.REJECTED
+        }
+        // So is a node in a self room by anyone but its account (docs/greenfield/self-room.md §2).
+        directRooms.selfOwnerOf(payload.roomId)?.let { owner ->
+            if (payload.senderAccountId != owner) return VerificationState.REJECTED
         }
         if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {
@@ -516,6 +538,11 @@ internal class DefaultDagEngine(
         if (event is RoomEventPayload.Unknown) return VerificationState.UNSUPPORTED
         if (event is RoomEventPayload.RelationSet && event.value == RelationValue.UNSUPPORTED) {
             return VerificationState.UNSUPPORTED
+        }
+        if (event is RoomEventPayload.SelfRoomCreated) {
+            val holds = payload.prevIds.isEmpty() &&
+                    RoomIds.selfRoomId(cryptoProvider, payload.senderAccountId) == payload.roomId
+            return if (holds) null else VerificationState.REJECTED
         }
         if (event !is RoomEventPayload.RoomCreated && payload.prevIds.isEmpty()) {
             return VerificationState.REJECTED

@@ -33,7 +33,7 @@ fun placementOf(details: RoomDetails, relations: Relations, localId: AccountId?)
     return when (details.type) {
         RoomType.DIRECT -> directPlacement(details, relations)
         RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL -> groupPlacement(details, relations, localId)
-        RoomType.GLOBAL_CONTROL, RoomType.SPACE_CONTROL, RoomType.UNKNOWN, RoomType.UNSUPPORTED -> RoomPlacement.MAIN
+        RoomType.SELF, RoomType.GLOBAL_CONTROL, RoomType.SPACE_CONTROL, RoomType.UNKNOWN, RoomType.UNSUPPORTED -> RoomPlacement.MAIN
     }
 }
 

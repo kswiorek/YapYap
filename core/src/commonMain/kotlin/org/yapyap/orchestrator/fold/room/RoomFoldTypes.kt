@@ -10,6 +10,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.time.Instant
@@ -109,6 +110,8 @@ internal data class RoomFoldOutput(
     val space: SpaceState?,
     /** Non-null only for `DIRECT` rooms: the pair's base relation (docs/modules/friends/friends.md §4.2). */
     val relation: PairRelation?,
+    /** Non-null only for `SELF` rooms: the account's settings that are set (docs/greenfield/self-room.md §3). */
+    val accountSettings: List<AccountSetting>?,
 )
 
 /**

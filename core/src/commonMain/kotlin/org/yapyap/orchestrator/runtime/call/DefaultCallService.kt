@@ -363,7 +363,7 @@ internal class DefaultCallService(
     override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
         // A call is the first write to a DM as much as a message is (docs/modules/friends/friends.md §3.3).
         try {
-            roomEvents.ensureDirectRoom(roomId)
+            roomEvents.ensureDerivedRoom(roomId)
         } catch (_: DagException) {
             return Outcome.Refused(JoinRefusal.NOT_READY)
         }
@@ -768,7 +768,8 @@ internal class DefaultCallService(
             is RoomStateChange.MemberRoleChanged,
             is RoomStateChange.AuthorizationChanged,
             is RoomStateChange.SpaceChanged,
-            is RoomStateChange.RelationChanged -> Unit
+            is RoomStateChange.RelationChanged,
+            is RoomStateChange.AccountSettingsChanged -> Unit
         }
     }
 

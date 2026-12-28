@@ -15,6 +15,7 @@ import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.DirectRooms
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
@@ -59,6 +60,7 @@ internal class DefaultRoomService(
     private val spaceViews: SpaceViewReader,
     private val metadata: MetadataReader,
     private val directRooms: DirectRooms,
+    private val globalEvents: GlobalEventProjector,
 ) : RoomService {
 
     private val _rooms = MutableStateFlow<List<RoomDetails>>(emptyList())
@@ -72,6 +74,12 @@ internal class DefaultRoomService(
             refreshRooms()
             // Control-room commits (SpaceChanged: name, archive, link, membership) arrive here as well as room commits.
             launch { projector.stateChanges.collect { refreshRooms() } }
+            // The self room is listed once the global chain confirms this device.
+            launch {
+                globalEvents.stateChanges.collect {
+                    if (_rooms.value.none { it.type == RoomType.SELF }) refreshRooms()
+                }
+            }
             // An UNSUPPORTED node is never folded, so the projector says nothing when one arrives or is
             // judged again: the newer-content flag follows the verdicts directly.
             launch {
@@ -138,7 +146,7 @@ internal class DefaultRoomService(
         val records = roomRepository.allChatRooms()
         val memberRows = roomRepository.memberStatusesOfRooms(records.map { it.roomId })
         val flags = messageRepository.contentFlags(local)
-        _rooms.value = records.mapNotNull { record ->
+        val stored = records.mapNotNull { record ->
             val control = record.spaceId?.let { controls[it] }
             val members = memberRows[record.roomId].orEmpty()
             val policy = spaceViews.policyOf(record, control, members)
@@ -153,11 +161,14 @@ internal class DefaultRoomService(
                 null
             }
         }
+        val listsSelf = stored.any { it.type == RoomType.SELF } ||
+                identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())
+        _rooms.value = if (listsSelf) stored else stored + unwrittenSelfRoom(local)
     }
 
     override suspend fun room(roomId: RoomId): RoomDetails? {
         val local = localIdentity.getLocalAccountId()
-        val record = roomRepository.roomOf(roomId) ?: return unwrittenDirectRoom(roomId, local)
+        val record = roomRepository.roomOf(roomId) ?: return unwrittenRoom(roomId, local)
         val control = record.spaceId?.let { spaceViews.control(it) }
         val members = roomRepository.memberStatusesOfRoom(roomId)
         val policy = spaceViews.policyOf(record, control, members)
@@ -169,28 +180,37 @@ internal class DefaultRoomService(
     }
 
     /**
-     * The local account's DM [roomId] before anything of it is stored here (docs/modules/friends/friends.md §6.2): the pair
-     * `ACTIVE` with every bit, as its genesis will seat them. Null for any other unknown room.
+     * The local account's DM or self room [roomId] before anything of it is stored here (docs/modules/friends/friends.md
+     * §6.2): its members `ACTIVE` with every bit, as its genesis will seat them. Null for any other unknown room.
      */
-    private suspend fun unwrittenDirectRoom(roomId: RoomId, local: AccountId): RoomDetails? {
+    private suspend fun unwrittenRoom(roomId: RoomId, local: AccountId): RoomDetails? {
+        if (roomId == directRooms.selfRoom()) return unwrittenSelfRoom(local)
         val pair = directRooms.pairOf(roomId)?.takeIf { local in it } ?: return null
-        return RoomDetails(
-            roomId = roomId,
-            name = "",
-            type = RoomType.DIRECT,
-            spaceId = null,
-            archived = false,
-            members = listOf(pair.first, pair.second).map {
-                RoomMemberView(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-            },
-            accessBits = AccessBit.GRANTABLE,
-            hasNewerContent = false,
-            directAccount = pair.other(local),
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        )
+        return unwritten(roomId, RoomType.DIRECT, listOf(pair.first, pair.second), directAccount = pair.other(local))
     }
+
+    private suspend fun unwrittenSelfRoom(local: AccountId): RoomDetails =
+        unwritten(directRooms.selfRoom(), RoomType.SELF, listOf(local), directAccount = null)
+
+    private fun unwritten(
+        roomId: RoomId,
+        type: RoomType,
+        members: List<AccountId>,
+        directAccount: AccountId?,
+    ): RoomDetails = RoomDetails(
+        roomId = roomId,
+        name = "",
+        type = type,
+        spaceId = null,
+        archived = false,
+        members = members.map { RoomMemberView(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE) },
+        accessBits = AccessBit.GRANTABLE,
+        hasNewerContent = false,
+        directAccount = directAccount,
+        ownContent = false,
+        othersContent = false,
+        ownStart = false,
+    )
 
     override suspend fun directRoom(account: AccountId): RoomId? = directRooms.roomWith(account)
 
@@ -208,6 +228,8 @@ internal class DefaultRoomService(
         if (policy.isControlRoom) return null
         val roomId = record.roomId
         val own = memberRows.firstOrNull { it.accountId == local }
+        // Another account's self room, which it can send here, is none of the user's rooms.
+        if (record.type == RoomType.SELF && own == null) return null
         val space = control?.takeIf { policy.isLinked }
         val direct = record.type == RoomType.DIRECT
         return RoomDetails(
@@ -222,8 +244,8 @@ internal class DefaultRoomService(
             directAccount = if (direct) memberRows.firstOrNull { it.accountId != local }?.accountId else null,
             ownContent = flags.ownContent,
             othersContent = flags.othersContent,
-            // A DM's genesis is minted by whichever write comes first, so it says nothing about intent (§5.1).
-            ownStart = !direct && flags.ownStart,
+            // Their genesis is minted by whichever write comes first, so it says nothing about intent (§5.1).
+            ownStart = !direct && record.type != RoomType.SELF && flags.ownStart,
         )
     }
 
@@ -256,10 +278,11 @@ internal class DefaultRoomService(
     }
 
     /**
-     * Why [roomId] cannot have its membership changed here: unknown, a DM (its pair is fixed), or a room of a space
-     * (the space's to change).
+     * Why [roomId] cannot have its membership changed here: unknown, a DM or the self room (their members are fixed),
+     * or a room of a space (the space's to change).
      */
     private suspend fun refuseUnknownOrSpaceRoom(roomId: RoomId): Outcome<RoomEventRefusal>? {
+        if (roomId == directRooms.selfRoom()) return Outcome.Refused(RoomEventRefusal.SelfRoom)
         val record = roomRepository.roomOf(roomId)
             ?: return Outcome.Refused(
                 if (directRooms.pairOf(roomId) != null) RoomEventRefusal.DirectRoom else RoomEventRefusal.RoomNotFound,
