@@ -390,6 +390,12 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                     )
                 }
             }
+            val accounts by runtime.identity.accounts.collectAsState()
+            StreamLimitsSection(
+                accounts,
+                limits = voice.streamLimits,
+                onChange = { account, limit -> updateVoice(session) { it.withStreamLimit(account, limit) } },
+            )
         }
     }
 }

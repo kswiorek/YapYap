@@ -22,6 +22,7 @@ import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 
 /**
@@ -404,6 +405,10 @@ data class VoicePrefs(
 ) {
     /** The saved default screen share quality. */
     fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate, streamPriority)
+
+    /** These with [account] sent at most [limit] of this user's screen share; [ViewerLimit.NONE] lifts its limit. */
+    fun withStreamLimit(account: AccountId, limit: ViewerLimit): VoicePrefs =
+        copy(streamLimits = if (limit == ViewerLimit.NONE) streamLimits - account.id else streamLimits + (account.id to limit))
 
     /** The video the core is handed: the preferred codecs and the upload cap. */
     fun videoSettings(): VideoSettings = VideoSettings(

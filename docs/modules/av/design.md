@@ -554,6 +554,13 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
     size and 5 to 10 fps keep it sharp at the same cost.
   - **A `DETAIL` share costs at least about 47 MB an hour**: libwebrtc pads screen content to 100 kbit/s
     (`screencastMinBitrate`), and Ktor's engine does not let us set that. So the settings offer no lower limit.
+- **A silent microphone sends next to nothing.** Muted, or with its voice gate closed, a microphone sends silence, which Opus
+  still packs into 50 packets a second. `usedtx` (RFC 7587) makes it one every 400 ms: 2.7 MB an hour instead of 23.5 on
+  the listener's line, headers included; speech stays about 30. The transport adds it to the Opus parameters of the
+  descriptions it sends and of those it receives (`withSilentMicrophoneSkipped`), so one side that knows of it is enough for
+  both directions and nothing on YapYap's own wire changes. Only microphones get it, told from a share's sound by the track
+  id in the sender's description: Opus took the quiet end of piano notes (below about -55 dB) for silence too and cut up
+  to half a second.
 - **Upload budget**: an optional cap on what one source sends in total, split evenly over the connections it goes
   to and applied again when a watcher comes or goes. Without one, each viewer gets the full bitrate.
 - **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook

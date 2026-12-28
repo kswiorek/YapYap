@@ -25,7 +25,8 @@ phone held sideways the large video fills the screen and the controls fade until
 For someone on a metered or slow connection (`ViewerLimitDialog`, only with the `screenShare` capability): the most data the
 picture may take (50 to 400 MB an hour), its size (360p to 1080p) and its frame rate (5 to 30 fps), each "as shared" until
 picked. A choice applies at once, also to a running share, is saved for that account (`VoicePrefs.streamLimits`) and changes
-nobody else's picture ([`av/design.md`](../av/design.md) §9, with what each costs).
+nobody else's picture. Settings → Voice & Video lists the limited people and sets a limit without a call
+(`StreamLimitsSection`) ([`av/design.md`](../av/design.md) §9, with what each costs).
 
 ### Tiles
 

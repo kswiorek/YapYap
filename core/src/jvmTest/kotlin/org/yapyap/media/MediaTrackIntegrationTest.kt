@@ -44,6 +44,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -135,6 +137,47 @@ class MediaTrackIntegrationTest {
                     mic.stopPushing()
                     peers.close()
                     mic.dispose()
+                    scope.cancel()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun attachTrack_mutedMicrophonesBothWays_sendHardlyAnyPackets() = runBlocking<Unit> {
+        withTimeout(60.seconds) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val peers = TwoPeers(scope)
+            val mics = listOf(SyntheticMic(peers.alice.native.factory), SyntheticMic(peers.bob.native.factory))
+            // What each of them receives in [time].
+            suspend fun packetsIn(time: Duration): List<Long> {
+                suspend fun received() = listOf(peers.alice to bobPeer, peers.bob to alicePeer).map { (peer, other) ->
+                    checkNotNull(peer.backend.stats(other)).inbound.sumOf { it.packetsReceived }
+                }
+                val before = received()
+                delay(time)
+                return received().zip(before) { after, earlier -> after - earlier }
+            }
+            try {
+                peers.connect()
+                peers.alice.backend.attachTrack(bobPeer, peers.alice.media.addLocal(mics[0].track))
+                assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextEvent())
+                peers.bob.backend.attachTrack(alicePeer, peers.bob.media.addLocal(mics[1].track))
+                assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextAliceEvent())
+                mics.forEach { it.startPushing(scope) }
+                delay(2.seconds)
+                val heard = packetsIn(3.seconds)
+                mics.forEach { it.track.enable(false) }
+                delay(1.seconds)
+                val muted = packetsIn(3.seconds)
+
+                assertTrue(heard.all { it > 100 }, "A microphone that is heard sends 50 packets a second, not $heard in 3 s")
+                assertTrue(muted.all { it < 20 }, "A muted one sends one every 400 ms, not $muted in 3 s")
+            } finally {
+                withContext(NonCancellable) {
+                    mics.forEach { it.stopPushing() }
+                    peers.close()
+                    mics.forEach { it.dispose() }
                     scope.cancel()
                 }
             }

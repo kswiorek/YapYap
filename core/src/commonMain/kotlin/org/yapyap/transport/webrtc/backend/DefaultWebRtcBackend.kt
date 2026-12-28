@@ -618,7 +618,7 @@ internal class DefaultWebRtcBackend(
                     )
                     // Ours may have been lost on the way: the polite side settles the glare on it, and ignores a
                     // copy of one it has already applied as stale.
-                    pc.localDescription?.let { emitSignal(session, WebRtcSignalKind.OFFER, it.sdp.encodeToByteArray()) }
+                    pc.localDescription?.let { emitDescription(session, WebRtcSignalKind.OFFER, it) }
                     return@withLock true
                 }
                 AppLog.info(
@@ -648,7 +648,10 @@ internal class DefaultWebRtcBackend(
             // channel is not open yet is (still) connecting.
             if (!session.envelopeIsOpen()) emitSessionEvent(WebRtcSessionEvent.Connecting(remote))
 
-            val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, offerSdp)
+            val offer = WebRtc.SessionDescription(
+                WebRtc.SessionDescriptionType.OFFER,
+                withSilentMicrophoneSkipped(offerSdp, sender = pc.localDescription?.sdp),
+            )
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
                 session.remoteSdp = offerSdp
@@ -664,7 +667,7 @@ internal class DefaultWebRtcBackend(
                 return@withLock true
             }
 
-            emitSignal(session, WebRtcSignalKind.ANSWER, answer.sdp.encodeToByteArray())
+            emitDescription(session, WebRtcSignalKind.ANSWER, answer)
             // A rolled-back offer took what it negotiated with it (a track added meanwhile, say), and its
             // negotiation-needed was spent on it: offer again now that the session is stable.
             if (rolledBack) session.renegotiationPending.value = true
@@ -811,12 +814,11 @@ internal class DefaultWebRtcBackend(
                 )
                 return@withLock
             }
-            val answer =
-                WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, signal.payload.decodeToString())
+            val answerSdp = signal.payload.decodeToString()
             // A late answer to a local offer rolled back in glare names the same session: its m-lines are the
             // rolled-back offer's and applying it to the replacement offer fails the session.
             val localOffer = session.peerConnection.localDescription?.sdp
-            if (!answerMatchesOffer(localOffer, answer.sdp)) {
+            if (!answerMatchesOffer(localOffer, answerSdp)) {
                 AppLog.info(
                     component = LogComponent.WEBRTC_BACKEND,
                     event = LogEvent.SESSION_STATE_CHANGED,
@@ -826,8 +828,11 @@ internal class DefaultWebRtcBackend(
                 return@withLock
             }
             try {
-                session.remoteSdp = answer.sdp
-                session.peerConnection.setRemoteDescription(answer)
+                session.remoteSdp = answerSdp
+                val answer = withSilentMicrophoneSkipped(answerSdp, sender = localOffer)
+                session.peerConnection.setRemoteDescription(
+                    WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, answer),
+                )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 failSession(session, "Failed to set remote answer: ${e.message ?: e}")
@@ -971,7 +976,7 @@ internal class DefaultWebRtcBackend(
         }
         watchForAnswer(session)
 
-        emitSignal(session, WebRtcSignalKind.OFFER, offer.sdp.encodeToByteArray())
+        emitDescription(session, WebRtcSignalKind.OFFER, offer)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
@@ -1386,6 +1391,9 @@ internal class DefaultWebRtcBackend(
      * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
      * judging at emit time whether [session]'s own envelope channel may carry it.
      */
+    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) =
+        emitSignal(session, kind, withSilentMicrophoneSkipped(description.sdp, session.remoteSdp).encodeToByteArray())
+
     private fun emitSignal(session: Session, kind: WebRtcSignalKind, payload: ByteArray) {
         val signal = WebRtcSignal(
             kind = kind,

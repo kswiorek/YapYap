@@ -295,11 +295,7 @@ class CallController(
 
     /** Holds what [account] is sent of this user's screen share to [limit], whatever others get; saved, and applied at once. */
     fun setStreamLimit(account: AccountId, limit: ViewerLimit) {
-        prefs.update { p ->
-            val limits = p.voice.streamLimits
-            val next = if (limit == ViewerLimit.NONE) limits - account.id else limits + (account.id to limit)
-            p.copy(voice = p.voice.copy(streamLimits = next))
-        }
+        prefs.update { it.copy(voice = it.voice.withStreamLimit(account, limit)) }
     }
 
     /**
