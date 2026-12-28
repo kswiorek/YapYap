@@ -423,7 +423,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   notices on every platform, the Linux restart prompt.
   *As built:*
     - **The site:** `.github/workflows/pages.yml` builds it whole on master (`tools/pages/build-site.sh`) when
-      `network.toml` changes and after each release workflow. `release-feed.jq` publishes the newest release only once
+      `network.toml` changes and after each release workflow. Its deploy is a job of its own: "Re-run failed jobs"
+      deploys the site already uploaded, while re-running all of it uploads a second one, which is refused. `release-feed.jq` publishes the newest release only once
       every expected file is uploaded, so a release whose Windows build failed is offered to nobody until that is
       rerun. A tag with a suffix (`v1.2.3-beta4`) is never offered.
     - **Core:** `ReleaseFeedLoader` (wiring) reads `RELEASE_FEED_URL` through the policy's Tor fetcher (now
