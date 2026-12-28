@@ -24,7 +24,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.OwnDevices
-import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
@@ -63,7 +63,7 @@ internal class CallHarness(
         localCallState = LocalCallState(rooms, clock, this.config),
         roomRepository = rooms,
         roomChanges = roomChanges,
-        localIdentity = FakeLocalIdentity(local),
+        localIdentity = FakeIdentities(localAccountId = local),
         config = this.config,
         clock = clock,
         spaceViews = SpaceViewReader(rooms, spaces, DefaultCryptoProvider()),

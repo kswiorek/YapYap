@@ -135,7 +135,7 @@ internal fun seedAccess(db: YapYapDatabase, room: RoomId, account: AccountId, ma
  */
 internal class ChatWorld(
     private val roomId: RoomId = RoomId(Uuid.random()),
-    private val stores: TestStores = TestStores(),
+    val stores: TestStores = TestStores(),
 ) : AutoCloseable {
     val database = stores.database
     val driver = stores.connection.driver

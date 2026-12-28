@@ -7,7 +7,6 @@ import org.yapyap.testfixtures.FakeCoverage
 import org.yapyap.testfixtures.FakeDescriptors
 import org.yapyap.testfixtures.FakeReceives
 import org.yapyap.orchestrator.file.DefaultFileRequestSource
-import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
@@ -142,7 +141,7 @@ class RoomVisibilityTest {
             descriptors = descriptors,
             localIdentity = FakeIdentities(localAccountId = active),
             coverage = FakeCoverage(),
-            media = FakeMetadataRepository(),
+            media = world.stores.metadata,
             rooms = world.rooms,
         )
 

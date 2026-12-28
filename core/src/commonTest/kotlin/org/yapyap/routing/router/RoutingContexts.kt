@@ -70,6 +70,3 @@ internal fun <I> buildRoutingContext(
  */
 internal fun boundTorPeers(routes: DeviceRouteStore, tor: TorTransport, endpoints: Map<PeerId, TorEndpoint>): TorPeerSessions =
     TorPeerSessions(routes, tor).apply { endpoints.forEach { (peer, endpoint) -> bind(peer, endpoint) } }
-
-internal fun testTorPeers(identity: FakeIdentities, tor: TorTransport): TorPeerSessions =
-    boundTorPeers(identity, tor, identity.knownTorEndpoints)

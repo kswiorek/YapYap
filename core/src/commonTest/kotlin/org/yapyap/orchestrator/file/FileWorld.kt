@@ -34,7 +34,7 @@ import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.TestFileIds
@@ -140,7 +140,7 @@ internal class FileWorld(
         config = config,
         media = media,
         rooms = stores.rooms,
-        localIdentity = FakeLocalIdentity(chat.me),
+        localIdentity = FakeIdentities(localAccountId = chat.me),
         mediaChanges = mediaChanges,
         mediaMaxBytes = MutableStateFlow(mediaMaxBytes),
         clock = clock,
@@ -156,7 +156,7 @@ internal class FileWorld(
         visibility = DefaultRoomVisibility(messages, stores.rooms),
         receives = stores.fileReceives,
         descriptors = stores.fileDescriptors,
-        localIdentity = FakeLocalIdentity(account),
+        localIdentity = FakeIdentities(localAccountId = account),
         coverage = engine,
         media = stores.metadata,
         rooms = stores.rooms,

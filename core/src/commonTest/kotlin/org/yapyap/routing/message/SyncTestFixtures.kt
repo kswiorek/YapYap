@@ -4,9 +4,7 @@ package org.yapyap.routing.message
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.yapyap.orchestrator.dag.IngestResult
@@ -18,37 +16,11 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
-import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.SyncPayload
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.link.StaleLookups
 import org.yapyap.routing.message.port.SyncPayloadProvider
-import org.yapyap.routing.outbound.EnvelopeDispatcher
-import org.yapyap.routing.outbound.OutboxProcessor
-import org.yapyap.routing.outbound.SystemSender
-import org.yapyap.routing.policy.LinkPreferencePolicy
-import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.SyncPeerPolicy
-import org.yapyap.routing.presence.FakePeerAvailabilityStore
-import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.DeviceRole
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
-import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.testRoutingContext
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.RecordingPushWakes
-import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import kotlin.time.Duration.Companion.seconds
 
 /** [InboundMessagePipeline] whose [ingestResults] can be driven manually. */
 internal class FakeInboundMessagePipeline : InboundMessagePipeline {
@@ -170,103 +142,4 @@ internal class FixedSyncPeerPolicy(
 ) : SyncPeerPolicy {
     override fun pickNextDevice(candidates: List<PeerId>, declined: Set<PeerId>, unanswered: Set<PeerId>): PeerId? =
         nextDevice
-}
-
-/** Minimal [DeviceIdentity] — signing/encryption keys are not validated here. */
-internal fun testDeviceIdentity(deviceId: PeerId): DeviceIdentity =
-    DeviceIdentity(
-        deviceId = deviceId,
-        signingKey = SigningPublicKey(byteArrayOf(1)),
-        encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-    )
-
-/** Wires a real router-internal send path against recording transports + in-memory outbox. */
-internal class SyncRoutingStack(
-    val tor: RecordingTorTransport,
-    val webRtc: RecordingWebRtcTransport,
-    val identity: FakeIdentityResolverForRouter,
-    val ctx: RoutingContext,
-    val outbox: TrackingPacketOutbox,
-    val outboxProcessor: OutboxProcessor,
-    val outboundMessenger: OutboundMessenger,
-    val systemSender: SystemSender,
-    val torLinkKeeper: LinkKeeper,
-    val webRtcLinkKeeper: LinkKeeper,
-    val pushWakes: RecordingPushWakes,
-)
-
-internal fun buildSyncRoutingStack(
-    localDevice: DeviceIdentity,
-    peersByAccount: Map<AccountId, List<PeerId>> = emptyMap(),
-    torByPeer: MutableMap<PeerId, TorEndpoint> = mutableMapOf(),
-    clock: FakeClock = FakeClock(epochSeconds(10_000L)),
-    relayDevices: Set<PeerId> = emptySet(),
-): SyncRoutingStack {
-    val tor = RecordingTorTransport()
-    val webRtc = RecordingWebRtcTransport()
-    val identity = FakeIdentityResolverForRouter(localDevice, peersByAccount, torByPeer, relayDevices = relayDevices)
-    val routerConfig = RouterConfig()
-    val ctx = testRoutingContext(
-        identity = identity,
-        tor = tor,
-        webRtc = webRtc,
-        clock = clock,
-        routerConfig = routerConfig,
-        protections = PassthroughFakeEnvelopeProtectionService(),
-    )
-
-    val dispatcher = EnvelopeDispatcher(ctx)
-    val policy = LinkPreferencePolicy(MutableStateFlow(routerConfig))
-    val outbox = TrackingPacketOutbox()
-    val availabilityRegistry =
-        PeerAvailabilityRegistry(clock, MutableStateFlow(routerConfig), FakePeerAvailabilityStore())
-    val torLinkKeeper = LinkKeeper(
-        name = "Tor-test",
-        sessions = ctx.torPeers,
-        targets = { emptyList() },
-        ready = flowOf(false),
-        config = MutableStateFlow(routerConfig.torLinkKeeperConfig),
-        clock = clock,
-    )
-    val webRtcLinkKeeper = LinkKeeper(
-        name = "WebRTC-test",
-        sessions = webRtc,
-        targets = { emptyList() },
-        ready = flowOf(false),
-        config = MutableStateFlow(routerConfig.webrtcLinkKeeperConfig),
-        clock = clock,
-    )
-    val outboxProcessor = OutboxProcessor(
-        ctx,
-        dispatcher,
-        policy,
-        outbox,
-        maxIdlePoll = MutableStateFlow(60.seconds),
-        peerAvailabilityRegistry = availabilityRegistry,
-        linkKeeper = torLinkKeeper,
-        staleLookups = StaleLookups(ctx, availabilityRegistry),
-        relaySelection = NoRelaySelection,
-    )
-    val pushWakes = RecordingPushWakes()
-    val outboundMessenger = OutboundMessenger(
-        ctx,
-        outboxProcessor = outboxProcessor,
-        webRtcLinks = webRtcLinkKeeper,
-        pushWakes = pushWakes,
-    )
-    val dedup = InMemoryPacketDeduplicator()
-    val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
-    return SyncRoutingStack(
-        tor = tor,
-        webRtc = webRtc,
-        identity = identity,
-        ctx = ctx,
-        outbox = outbox,
-        outboxProcessor = outboxProcessor,
-        outboundMessenger = outboundMessenger,
-        systemSender = systemSender,
-        torLinkKeeper = torLinkKeeper,
-        webRtcLinkKeeper = webRtcLinkKeeper,
-        pushWakes = pushWakes,
-    )
 }

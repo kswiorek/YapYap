@@ -10,16 +10,14 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.routing.outbound.EnvelopeDispatcher
-import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.own.OwnDeviceService
-import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.push.OWN_DESKTOP_DEVICE
 import org.yapyap.routing.push.PushTestWorld
 import org.yapyap.routing.router.CallHandle
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.virtualClock
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,19 +31,17 @@ class DeclinedOnAnotherDeviceTest {
     private val caller = AccountId("caller")
     private val account = AccountId("push-local-account")
     private val room = RoomId(Uuid.random())
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
+
     /** The phone with its link to the PC up, both its own-device service and its calls started. */
     private inner class Phone(scope: TestScope) {
         val clock = scope.virtualClock()
         val world = PushTestWorld(time = clock).also { it.identity.deviceTypes[OWN_DESKTOP_DEVICE] = DeviceType.DESKTOP }
-        val ownDevices = OwnDeviceService(
-            world.ctx,
-            SystemSender(
-                world.ctx,
-                LinkPreferencePolicy(world.ctx.routerConfig),
-                EnvelopeDispatcher(world.ctx),
-                InMemoryPacketDeduplicator(),
-            ),
-        ).also {
+        private val kernel = world.kernel(stores)
+        val ownDevices = OwnDeviceService(kernel.ctx, kernel.systemSender).also {
             world.openLink(OWN_DESKTOP_DEVICE)
             it.runIn(scope.backgroundScope)
         }

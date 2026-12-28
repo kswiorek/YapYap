@@ -1,16 +1,5 @@
 package org.yapyap.routing.router
 
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +35,6 @@ import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoOfferedIceServers
@@ -64,6 +52,17 @@ import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Two [org.yapyap.routing.router.DefaultRouter] instances over real [DefaultTorTransport]/[KmpTorBackend] and real WebRTC stacks.
@@ -274,7 +273,7 @@ class DefaultRouterLiveIntegrationTest {
             localCallState = aliceLocalCall,
             roomRepository = aliceRooms,
             roomChanges = MutableSharedFlow<RoomStateChange>(),
-            localIdentity = FakeLocalIdentity(aliceAccount),
+            localIdentity = FakeIdentities(localAccountId = aliceAccount),
             config = aliceConfig,
             clock = clock,
             spaceViews = SpaceViewReader(aliceRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
@@ -288,7 +287,7 @@ class DefaultRouterLiveIntegrationTest {
             localCallState = bobLocalCall,
             roomRepository = bobRooms,
             roomChanges = MutableSharedFlow<RoomStateChange>(),
-            localIdentity = FakeLocalIdentity(bobAccount),
+            localIdentity = FakeIdentities(localAccountId = bobAccount),
             config = bobConfig,
             clock = clock,
             spaceViews = SpaceViewReader(bobRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
