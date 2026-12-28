@@ -1,8 +1,9 @@
 package org.yapyap.routing.router
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.file.port.FileIngestPort
@@ -18,28 +19,31 @@ import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
 import org.yapyap.routing.store.PeerAvailabilityStore
 import org.yapyap.routing.store.SyncAttemptStore
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.RecordingFcmClient
 import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.virtualClock
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
 
-/**
- * A whole [DefaultRouter] over recording transports and the real stores. The router works on real threads, so pass
- * [stores] built with a dispatcher of one thread ([routerStores]) and wait for signals, not for time.
- */
+/** What a [RouterHarness] runs on: its database, and a clock that goes with the time its coroutines wait in. */
+internal class RouterEnvironment(
+    val stores: TestStores,
+    val clock: Clock,
+    val coroutineContext: CoroutineContext,
+)
+
+/** A whole [DefaultRouter] over recording transports and the real stores. */
 internal class RouterHarness(
     val identity: FakeIdentities,
-    stores: TestStores,
+    env: RouterEnvironment,
     val tor: RecordingTorTransport = RecordingTorTransport(),
     val webRtc: RecordingWebRtcTransport = RecordingWebRtcTransport(),
-    val clock: Clock = FakeClock(epochSeconds(10_000)),
     config: RouterConfig = RouterConfig(),
     protections: EnvelopeProtections = passthroughProtections(),
     syncPayloads: SyncPayloadProvider = FakeSyncPayloadProvider(),
@@ -48,11 +52,12 @@ internal class RouterHarness(
     fileChunkSize: Int = TEST_CHUNK_BYTES,
     devices: DeviceDirectory = identity,
 ) {
+    private val stores = env.stores
     val outbox = RecordingPacketOutbox(stores.outbox)
     val dedup = RecordingPacketDeduplicator(stores.deduplicator)
     val availability = FakePeerAvailabilityStore()
     val router = assembleRouter(
-        ctx = testRoutingContext(identity, tor, webRtc, clock, config, protections, fileChunkSize, devices),
+        ctx = testRoutingContext(identity, tor, webRtc, env.clock, config, protections, fileChunkSize, devices),
         routes = identity,
         dedup = dedup,
         outbox = outbox,
@@ -66,6 +71,7 @@ internal class RouterHarness(
         transfers = stores.fileTransfers,
         incoming = stores.fileIncoming,
         pullAttempts = stores.filePullAttempts,
+        coroutineContext = env.coroutineContext,
     )
 
     /** Runs [block] with the router started, and stops it whatever happens. */
@@ -79,12 +85,14 @@ internal class RouterHarness(
     }
 }
 
-/** A test of whole routers: they work on real threads, so every wait is for a signal, all under one generous limit. */
-internal fun routerTest(block: suspend CoroutineScope.(TestStores) -> Unit) {
-    runBlocking {
-        routerStores().use { stores -> withTimeout(30.seconds) { block(stores) } }
-    }
+/** A test of a whole router in virtual time, which starts at 10,000 seconds. */
+internal fun routerTest(block: suspend TestScope.(RouterEnvironment) -> Unit) = runTest {
+    TestStores().use { block(virtualEnvironment(it)) }
 }
+
+/** An environment in the test's virtual time and on its one thread. */
+internal fun TestScope.virtualEnvironment(stores: TestStores) =
+    RouterEnvironment(stores, virtualClock(epochSeconds(10_000)), StandardTestDispatcher(testScheduler))
 
 /** The one place a test's [DefaultRouter] is put together. */
 internal fun assembleRouter(
@@ -103,6 +111,7 @@ internal fun assembleRouter(
     incoming: FileIncomingStore,
     pullAttempts: FilePullAttemptStore,
     callPresence: CallPresenceSnapshotProvider = NoopCallPresence(),
+    coroutineContext: CoroutineContext = Dispatchers.Default,
 ): DefaultRouter = DefaultRouter(
     ctx = ctx,
     routes = routes,
@@ -125,4 +134,5 @@ internal fun assembleRouter(
     fcm = RecordingFcmClient(),
     webPush = RecordingWebPushClient(),
     pushGatewayCredentials = FakePushGatewayCredentials(),
+    coroutineContext = coroutineContext,
 )

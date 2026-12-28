@@ -18,9 +18,7 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.epochSeconds
 
 class BootstrapSenderTest {
 
@@ -48,8 +46,7 @@ class BootstrapSenderTest {
         )
 
     @Test
-    fun sendBootstrapIntro_protectsAndEnqueuesBootstrapEnvelope() = routerTest { stores ->
-        val clock = FakeClock(epochSeconds(10_000L))
+    fun sendBootstrapIntro_protectsAndEnqueuesBootstrapEnvelope() = routerTest { env ->
         val crypto = DefaultCryptoProvider()
         val secret = ByteArray(32) { 7 }
         val protections = passthroughProtections(
@@ -58,8 +55,7 @@ class BootstrapSenderTest {
         )
         val h = RouterHarness(
             FakeIdentities(localDevice),
-            stores,
-            clock = clock,
+            env,
             config = RouterConfig(bootstrapIntroLifetime = 2.hours),
             protections = protections,
         )
@@ -69,17 +65,17 @@ class BootstrapSenderTest {
         h.router.bootstrap.sendBootstrap(payload, target = newcomerDevice, sharedSecret = secret)
 
         assertEquals(1, h.outbox.enqueued.size)
-        val env = h.outbox.enqueued.single()
-        assertEquals(PacketType.BOOTSTRAP, env.packetType)
-        assertTrue(env.dispositionRequested, "intro must request an ACK so the sponsor's outbox clears")
-        assertEquals(localDevice, env.source)
-        assertEquals(newcomerDevice, env.target)
-        assertEquals(clock.now() + 2.hours, env.expiresAt, "intro must carry the short bootstrap lifetime")
+        val envelope = h.outbox.enqueued.single()
+        assertEquals(PacketType.BOOTSTRAP, envelope.packetType)
+        assertTrue(envelope.dispositionRequested, "intro must request an ACK so the sponsor's outbox clears")
+        assertEquals(localDevice, envelope.source)
+        assertEquals(newcomerDevice, envelope.target)
+        assertEquals(env.clock.now() + 2.hours, envelope.expiresAt, "intro must carry the short bootstrap lifetime")
 
         // The intro is AEAD-sealed with the sender's secret: the sponsor recovers it with the same secret.
-        val header = BootstrapHeader.decode(env.routingHeader)
+        val header = BootstrapHeader.decode(envelope.routingHeader)
         assertEquals(BootstrapSecurityScheme.SECRET_AEAD, header.scheme)
-        val opened = protections.bootstrap.open(header, env.content, env.source, env.target) as Intro
+        val opened = protections.bootstrap.open(header, envelope.content, envelope.source, envelope.target) as Intro
         assertEquals(newcomerDevice, opened.device.deviceId)
         h.router.stop()
     }

@@ -1,7 +1,6 @@
 package org.yapyap.routing.link
 
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.test.runCurrent
 import org.yapyap.protection.sampleTextPayload
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PacketType
@@ -11,11 +10,10 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.RouterEnvironment
 import org.yapyap.routing.router.RouterHarness
 import org.yapyap.routing.router.routerTest
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.RecordingTorTransport
@@ -24,17 +22,9 @@ import org.yapyap.transport.tor.TorLinkId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
-import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
-/**
- * How the router uses links: adopting inbound Tor streams, replying on them, waiting for them. The whole router runs on
- * its own scope on `Dispatchers.Default` (DefaultRouter), so these tests wait for signals instead of virtual time.
- */
+/** How the router uses links: adopting inbound Tor streams, replying on them, waiting for them. */
 class RouterLinksTest {
 
     private val localPeer = PeerId("linkslocalaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -44,20 +34,18 @@ class RouterLinksTest {
     private val now = 10_000L
 
     private fun harness(
-        stores: TestStores,
+        env: RouterEnvironment,
         peers: Map<PeerId, TorEndpoint> = mapOf(remotePeer to remoteTor),
         relays: Set<PeerId> = emptySet(),
-        config: RouterConfig = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
-        clock: Clock = FakeClock(epochSeconds(now)),
+        config: RouterConfig = RouterConfig(),
     ) = RouterHarness(
         identity = FakeIdentities(
             localDeviceId = localPeer,
             devices = mapOf(account to peers.keys.toList()),
             torEndpoints = peers,
         ).also { it.relayDevices += relays },
-        stores = stores,
+        env = env,
         tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
-        clock = clock,
         config = config,
     )
 
@@ -92,8 +80,8 @@ class RouterLinksTest {
     )
 
     @Test
-    fun authenticatedPingOnAStream_adoptsItAsThePeersLink() = routerTest { stores ->
-        val h = harness(stores)
+    fun authenticatedPingOnAStream_adoptsItAsThePeersLink() = routerTest { env ->
+        val h = harness(env)
         h.running {
             h.tor.tryEmitIncoming(inboundSystem(ping(), link = TorLinkId(7)))
             h.tor.awaitAdoptions()
@@ -108,21 +96,8 @@ class RouterLinksTest {
      */
     private fun refreshesAfterFailedOpen(lookupMayBeStale: Boolean, online: Boolean): Int {
         var refreshes = -1
-        routerTest { stores ->
-            val started = TimeSource.Monotonic.markNow()
-            val h = harness(
-                stores,
-                config = RouterConfig(
-                    retryLoopMaxIdlePoll = 1.seconds,
-                    torLinkRetryDelay = 20.milliseconds,
-                    onionRefreshRetryDelay = 20.milliseconds,
-                    linkKeeperRecheckInterval = 100.milliseconds,
-                ),
-                // Runs with real time, so the keeper's backoff ends.
-                clock = object : Clock {
-                    override fun now(): Instant = epochSeconds(now) + started.elapsedNow()
-                },
-            )
+        routerTest { env ->
+            val h = harness(env)
             h.tor.unlinkedEndpoints += remoteTor
             h.running {
                 if (online) {
@@ -130,13 +105,11 @@ class RouterLinksTest {
                     h.tor.awaitAdoptions()
                 }
                 h.tor.awaitOpenSessions(remoteTor)
-                // An open counts as failed only once it was seen under way, and session states are conflated with no
-                // signal for having been seen: the failure is played until the keeper opens again.
-                do {
-                    h.tor.setSessionState(remoteTor, SessionPhase.NEGOTIATING)
-                    delay(100.milliseconds)
-                    h.tor.setSessionState(remoteTor, SessionPhase.FAILED, "dial failed", lookupMayBeStale = lookupMayBeStale)
-                } while (withTimeoutOrNull(1.seconds) { h.tor.awaitOpenSessions(remoteTor, 2) } == null)
+                // An open counts as failed only once it was seen under way.
+                h.tor.setSessionState(remoteTor, SessionPhase.NEGOTIATING)
+                runCurrent()
+                h.tor.setSessionState(remoteTor, SessionPhase.FAILED, "dial failed", lookupMayBeStale = lookupMayBeStale)
+                h.tor.awaitOpenSessions(remoteTor, 2)
                 refreshes = h.tor.refreshOnionLookupsCalls
             }
         }
@@ -155,8 +128,8 @@ class RouterLinksTest {
     }
 
     @Test
-    fun otherAuthenticatedTraffic_doesNotAdoptTheStream() = routerTest { stores ->
-        val h = harness(stores)
+    fun otherAuthenticatedTraffic_doesNotAdoptTheStream() = routerTest { env ->
+        val h = harness(env)
         h.running {
             h.tor.tryEmitIncoming(
                 inboundSystem(SystemPayload.PacketAck(Uuid.random(), PacketType.MESSAGE), link = TorLinkId(7)),
@@ -170,8 +143,8 @@ class RouterLinksTest {
     }
 
     @Test
-    fun dispositions_goBackOnTheStreamThePacketArrivedOn() = routerTest { stores ->
-        val h = harness(stores)
+    fun dispositions_goBackOnTheStreamThePacketArrivedOn() = routerTest { env ->
+        val h = harness(env)
         h.running {
             // Expired on arrival: answered with a NACK, which must ride the arrival stream.
             h.tor.tryEmitIncoming(
@@ -187,8 +160,8 @@ class RouterLinksTest {
     }
 
     @Test
-    fun messageToAnUnlinkedPeer_waitsForTheLink_thenGoesAtOnce() = routerTest { stores ->
-        val h = harness(stores)
+    fun messageToAnUnlinkedPeer_waitsForTheLink_thenGoesAtOnce() = routerTest { env ->
+        val h = harness(env)
         h.tor.unlinkedEndpoints += remoteTor
         h.running {
             h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
@@ -203,8 +176,8 @@ class RouterLinksTest {
     }
 
     @Test
-    fun unconfirmedMessage_linkReplacedWhileStillOpen_goesAgainAtOnce() = routerTest { stores ->
-        val h = harness(stores)
+    fun unconfirmedMessage_linkReplacedWhileStillOpen_goesAgainAtOnce() = routerTest { env ->
+        val h = harness(env)
         h.tor.setSessionState(remoteTor, SessionPhase.CONNECTED, connection = 1)
         h.running {
             h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
@@ -217,7 +190,7 @@ class RouterLinksTest {
     }
 
     @Test
-    fun torLinkKeeper_morePeersThanSlots_dialsThePeerSeenLastFirst() = routerTest { stores ->
+    fun torLinkKeeper_morePeersThanSlots_dialsThePeerSeenLastFirst() = routerTest { env ->
         val neverSeen = PeerId("linksneverrrccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
         val seenLongAgo = PeerId("linkslongagodddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
         val peers = mapOf(
@@ -226,7 +199,7 @@ class RouterLinksTest {
             remotePeer to remoteTor,
         )
         // One slot, and the recording transport never finishes an open: only the first dial is seen.
-        val h = harness(stores, peers, config = RouterConfig(torLinkMaxConcurrentOpens = 1))
+        val h = harness(env, peers, config = RouterConfig(torLinkMaxConcurrentOpens = 1))
         h.tor.unlinkedEndpoints += peers.values
         h.availability.updateReliability(seenLongAgo, 1.0, epochSeconds(now - 5_000))
         h.availability.updateReliability(remotePeer, 0.1, epochSeconds(now - 1_000))
@@ -237,21 +210,17 @@ class RouterLinksTest {
     }
 
     @Test
-    fun webRtcLinkKeeper_freshPeers_opensSessionsToUsersButNeverToRelays() = routerTest { stores ->
+    fun webRtcLinkKeeper_freshPeers_opensSessionsToUsersButNeverToRelays() = routerTest { env ->
         val relayPeer = PeerId("linksrelaycccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
         val relayTor = TorEndpoint("relay.onion", 80)
         val laterPeer = PeerId("linkslaterdddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
         val laterTor = TorEndpoint("later.onion", 80)
         val h = harness(
-            stores,
+            env,
             peers = mapOf(relayPeer to relayTor, remotePeer to remoteTor, laterPeer to laterTor),
             relays = setOf(relayPeer),
             // Room for all three opens at once: the recording transport never finishes one.
-            config = RouterConfig(
-                retryLoopMaxIdlePoll = 1.seconds,
-                linkKeeperRecheckInterval = 100.milliseconds,
-                webrtcLinkMaxConcurrentOpens = 3,
-            ),
+            config = RouterConfig(webrtcLinkMaxConcurrentOpens = 3),
         )
         h.running {
             // Just pinged: surely online and fresh, the keeper's own test for an expensive open.

@@ -7,18 +7,17 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.RouterEnvironment
 import org.yapyap.routing.router.RouterHarness
 import org.yapyap.routing.router.dispositionOf
 import org.yapyap.routing.router.routerTest
 import org.yapyap.routing.router.testEnvelope
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.time.Duration.Companion.seconds
 
 class DefaultRouterOutboxTest {
 
@@ -28,20 +27,19 @@ class DefaultRouterOutboxTest {
     private val account = AccountId("outbox-account")
     private val now = epochSeconds(10_000)
 
-    private fun harness(stores: TestStores) = RouterHarness(
+    private fun harness(env: RouterEnvironment) = RouterHarness(
         FakeIdentities(
             localDeviceId = localPeer,
             devices = mapOf(account to listOf(remotePeer)),
             torEndpoints = mapOf(remotePeer to remoteTor),
         ),
-        stores,
+        env,
         tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
-        config = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
     )
 
     @Test
-    fun sendMessage_enqueuesDueNowAndLoopDispatches() = routerTest { stores ->
-        val h = harness(stores)
+    fun sendMessage_enqueuesDueNowAndLoopDispatches() = routerTest { env ->
+        val h = harness(env)
         h.running {
             h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
             // Single dispatch path: the row is due immediately and the loop dispatches it.
@@ -56,17 +54,17 @@ class DefaultRouterOutboxTest {
     }
 
     @Test
-    fun inboundPacketAck_removesFromOutbox() = routerTest { stores ->
-        assertDispositionRemovesTheRow(stores, nack = null)
+    fun inboundPacketAck_removesFromOutbox() = routerTest { env ->
+        assertDispositionRemovesTheRow(env, nack = null)
     }
 
     @Test
-    fun inboundExpiredNack_removesFromOutbox() = routerTest { stores ->
-        assertDispositionRemovesTheRow(stores, nack = PacketNackReason.EXPIRED)
+    fun inboundExpiredNack_removesFromOutbox() = routerTest { env ->
+        assertDispositionRemovesTheRow(env, nack = PacketNackReason.EXPIRED)
     }
 
-    private suspend fun assertDispositionRemovesTheRow(stores: TestStores, nack: PacketNackReason?) {
-        val h = harness(stores)
+    private suspend fun assertDispositionRemovesTheRow(env: RouterEnvironment, nack: PacketNackReason?) {
+        val h = harness(env)
         h.running {
             h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
             val sent = h.outbox.enqueued.single()
@@ -80,8 +78,8 @@ class DefaultRouterOutboxTest {
     }
 
     @Test
-    fun dueOutboxEntries_areRedispatchedOnRouterStart() = routerTest { stores ->
-        val h = harness(stores)
+    fun dueOutboxEntries_areRedispatchedOnRouterStart() = routerTest { env ->
+        val h = harness(env)
         val envelopes = List(2) { testEnvelope(localPeer, remotePeer) }
         envelopes.forEach { h.outbox.enqueue(it, nextRetryAt = now) }
 

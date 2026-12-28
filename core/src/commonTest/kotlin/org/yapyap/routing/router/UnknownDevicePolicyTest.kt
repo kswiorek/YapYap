@@ -13,7 +13,6 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
@@ -42,13 +41,13 @@ class UnknownDevicePolicyTest {
     private val senderTor = TorEndpoint("sender.onion", 80)
 
     private fun harness(
-        stores: TestStores,
+        env: RouterEnvironment,
         peers: List<PeerId> = listOf(knownPeer),
         torEndpoints: Map<PeerId, TorEndpoint> = emptyMap(),
         config: RouterConfig = RouterConfig(),
     ) = RouterHarness(
         FakeIdentities(localPeer, devices = mapOf(account to peers), torEndpoints = torEndpoints),
-        stores,
+        env,
         tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
         config = config,
     )
@@ -98,16 +97,16 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun messageFromUnknownDevice_droppedSilently_noDisposition_noDedup() = routerTest { stores ->
-        val h = harness(stores)
+    fun messageFromUnknownDevice_droppedSilently_noDisposition_noDedup() = routerTest { env ->
+        val h = harness(env)
         h.running {
             h.assertDroppedSilently(message(source = unknownPeer))
         }
     }
 
     @Test
-    fun reachability_markedForKnownDevice_notForUnknownDevice() = routerTest { stores ->
-        val h = harness(stores)
+    fun reachability_markedForKnownDevice_notForUnknownDevice() = routerTest { env ->
+        val h = harness(env)
         h.running {
             // The known device's message doubles as the control: the wiring records reachability for its traffic.
             h.assertDroppedSilently(message(source = unknownPeer))
@@ -118,8 +117,8 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun bootstrapFromUnknownDevice_reachesHandler_decodeFailedNack() = routerTest { stores ->
-        val h = harness(stores)
+    fun bootstrapFromUnknownDevice_reachesHandler_decodeFailedNack() = routerTest { env ->
+        val h = harness(env)
         h.running {
             val incoming = bootstrap(unknownPeer)
             h.tor.tryEmitIncoming(incoming)
@@ -133,8 +132,8 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun bootstrapFromBannedDevice_droppedSilently_bannedWinsOverCarveOut() = routerTest { stores ->
-        val h = harness(stores)
+    fun bootstrapFromBannedDevice_droppedSilently_bannedWinsOverCarveOut() = routerTest { env ->
+        val h = harness(env)
         h.identity.deviceStatuses[bannedPeer] = IdentityStatus.BANNED
         h.running {
             h.assertDroppedSilently(bootstrap(bannedPeer))
@@ -142,9 +141,9 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun rotationHealsMapping_onAuthenticatedInboundFromNewOnion() = routerTest { stores ->
+    fun rotationHealsMapping_onAuthenticatedInboundFromNewOnion() = routerTest { env ->
         val newTor = TorEndpoint("peer-new.onion", 80)
-        val h = harness(stores, torEndpoints = mapOf(knownPeer to TorEndpoint("peer-old.onion", 80)))
+        val h = harness(env, torEndpoints = mapOf(knownPeer to TorEndpoint("peer-old.onion", 80)))
         h.running {
             // Known peer rotated its onion: the first authenticated packet from the new
             // onion heals the stored mapping (and the ACK still goes to the proven onion).
@@ -158,8 +157,8 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun spoofedClaim_rejectedPacket_doesNotOverwriteMapping() = routerTest { stores ->
-        val h = harness(stores, torEndpoints = mapOf(knownPeer to TorEndpoint("peer-real.onion", 80)))
+    fun spoofedClaim_rejectedPacket_doesNotOverwriteMapping() = routerTest { env ->
+        val h = harness(env, torEndpoints = mapOf(knownPeer to TorEndpoint("peer-real.onion", 80)))
         h.running {
             // Attacker claims a known peer's device id from their own onion. The packet
             // fails authentication (DECODE_FAILED) and is NACKed — but the mapping must
@@ -178,9 +177,9 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun relayTransit_verifiedSuccess_healsMapping() = routerTest { stores ->
+    fun relayTransit_verifiedSuccess_healsMapping() = routerTest { env ->
         val h = harness(
-            stores,
+            env,
             peers = listOf(knownPeer, knownPeer2),
             torEndpoints = mapOf(
                 knownPeer to TorEndpoint("sender-real.onion", 80),
@@ -206,9 +205,9 @@ class UnknownDevicePolicyTest {
     }
 
     @Test
-    fun relayTransit_largerThanMessagePledge_declinedAndNotStored() = routerTest { stores ->
+    fun relayTransit_largerThanMessagePledge_declinedAndNotStored() = routerTest { env ->
         val h = harness(
-            stores,
+            env,
             peers = listOf(knownPeer, knownPeer2),
             torEndpoints = mapOf(knownPeer to senderTor, knownPeer2 to TorEndpoint("peer2.onion", 80)),
             // A 16-byte pledge, half of it for messages: no relay copy fits.
@@ -222,7 +221,7 @@ class UnknownDevicePolicyTest {
             h.tor.tryEmitIncoming(incoming)
             val nack = h.tor.awaitSends { it.packetType == PacketType.SYSTEM }.single().second
 
-            assertEquals(0L, stores.outbox.relayCacheBytes())
+            assertEquals(0L, env.stores.outbox.relayCacheBytes())
             assertSystemNack(nack, incoming.envelope.packetId, PacketNackReason.DECLINED)
         }
     }
