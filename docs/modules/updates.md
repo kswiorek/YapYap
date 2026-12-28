@@ -321,6 +321,10 @@ follow from the invariants.
   per-user install, so no admin prompt. Changing the install scope needs one manual reinstall by existing users.
 - On an update the GUI downloads the MSI, checks its SHA-256 against `release.json`, runs `msiexec /i <msi> /passive`
   detached, and exits. The installer is unsigned, so SmartScreen warns on each update.
+- The installer ends without starting the app, so it puts an icon on the desktop and a "YapYap" folder in the Start menu
+  (jpackage names that folder after the vendor, "Unknown" until one was set). Opening the installer of the installed
+  version again shows Windows' "Change, repair, or remove" screen: the app is installed. The `.exe` only unpacks and runs
+  an MSI of the same product, so after the `.msi` it is refused as already installed.
 
 ### 4.4 Relays: packages and a timer
 

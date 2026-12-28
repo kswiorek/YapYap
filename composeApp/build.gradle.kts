@@ -431,6 +431,8 @@ compose.desktop {
             }
             packageName = "YapYap"
             packageVersion = appReleaseNumbers
+            // The publisher Windows shows for the installed app; "Unknown" without it.
+            vendor = "YapYap"
             // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
             // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
             // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
@@ -486,7 +488,10 @@ compose.desktop {
                 upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
                 // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
                 perUserInstall = true
+                // The installer ends without starting the app, so the icon on the desktop is what shows it is installed.
+                shortcut = true
                 menu = true
+                menuGroup = "YapYap"
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))
