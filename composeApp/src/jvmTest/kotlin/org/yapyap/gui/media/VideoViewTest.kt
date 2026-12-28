@@ -10,8 +10,11 @@ import org.yapyap.protocol.LocalSourceId
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlin.uuid.Uuid
 
 class VideoViewTest {
@@ -108,6 +111,25 @@ class VideoViewTest {
             white,
         )
         assertEquals(mapOf(Turn.None to 2f, Turn.Quarter to 0.5f, Turn.Half to 2f, Turn.ThreeQuarters to 0.5f), shapes)
+    }
+
+    @Test
+    fun offer_notDrawnForAWhile_stillTakesTheNewest() {
+        val time = TestTimeSource()
+        val picture = VideoPicture(time)
+        fun taken(shade: Int): Boolean {
+            val before = picture.latest.value
+            picture.offer(Shade(shade))
+            return picture.latest.value !== before
+        }
+
+        assertTrue(taken(1))
+        assertFalse(taken(2))
+        time += 1.seconds
+        assertTrue(taken(3))
+        assertFalse(taken(4))
+        picture.drawn()
+        assertTrue(taken(5))
     }
 
     @Test

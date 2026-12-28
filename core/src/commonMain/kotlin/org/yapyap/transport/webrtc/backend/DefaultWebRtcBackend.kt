@@ -512,6 +512,7 @@ internal class DefaultWebRtcBackend(
                 )
             }
         }
+        mediaTracks.attached(source)
         shareBudget(others, senders = others.size + 1)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
@@ -1195,14 +1196,14 @@ internal class DefaultWebRtcBackend(
         when (event) {
             is TrackEvent.Add -> {
                 session.endRemoteStream(trackId)
-                val stream = mediaTracks.remoteAdded(event.track)
+                // The role travels as the sender's track id, which our own track may not carry (§13.1).
+                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
+                val stream = mediaTracks.remoteAdded(event.track, senderTrack)
                 session.remoteStreams.update { it + (trackId to stream) }
                 val kind = when (event.track.kind) {
                     WebRtcMedia.TrackType.AUDIO -> WebRtcMediaKind.AUDIO
                     WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
                 }
-                // The role travels as the sender's track id, which our own track may not carry (§13.1).
-                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, senderTrack))
                 AppLog.debug(
                     component = LogComponent.WEBRTC_BACKEND,

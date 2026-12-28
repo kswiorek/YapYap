@@ -28,6 +28,8 @@ import kotlin.concurrent.Volatile
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** A camera or screen to show: one of our sources, or a stream we receive. */
 sealed interface Video {
@@ -44,6 +46,9 @@ sealed interface Video {
             media.showVideo(stream, frames)
     }
 }
+
+/** How often a view that is not drawn takes a frame. */
+private val UNDRAWN_REFRESH = 1.seconds
 
 /** Starts a video's frames going to a callback, until the subscription closes: `Media.showVideo`. */
 typealias ShowVideo = (Video, (VideoFrame) -> Unit) -> VideoSubscription?
@@ -106,20 +111,24 @@ fun VideoView(
 
 /**
  * The frame a view shows. Frames arrive on one of the media stack's threads; one is converted only once the last one was
- * drawn, so a view that falls behind skips frames instead of converting them.
+ * drawn, so a view that falls behind skips frames instead of converting them. A view nobody draws (its window is
+ * minimized) still takes one every [UNDRAWN_REFRESH]: a screen that stands still stops sending, and the view would
+ * come back with an old picture and nothing to replace it.
  */
-private class VideoPicture {
+internal class VideoPicture(private val timeSource: TimeSource = TimeSource.Monotonic) {
     private val pixels = videoPixels()
     private val latestMutable = MutableStateFlow<ImageBitmap?>(null)
 
     @Volatile
     private var undrawn = false
+    private var taken = timeSource.markNow()
 
     val latest: StateFlow<ImageBitmap?> = latestMutable.asStateFlow()
     val filter: ColorFilter? = pixels.filter
 
     fun offer(frame: VideoFrame) {
-        if (undrawn) return
+        if (undrawn && taken.elapsedNow() < UNDRAWN_REFRESH) return
+        taken = timeSource.markNow()
         val image = pixels.picture(frame.width, frame.height, frame::writeBgra)
         undrawn = true
         latestMutable.value = image

@@ -218,10 +218,12 @@ internal class AndroidMediaNative(
 
     override fun screens(): List<MediaDevice> = video.screens()
 
+    /** [still] is unused: the display a phone's screen is recorded from draws only what changes. */
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack = video.open(device, format, content, ended)
 

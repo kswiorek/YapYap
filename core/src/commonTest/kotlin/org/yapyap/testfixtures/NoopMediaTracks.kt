@@ -25,7 +25,9 @@ internal object NoopMediaTracks : MediaTracks {
 
     override val voiceLimit: StateFlow<VoiceLimit?> = MutableStateFlow(null)
 
-    override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId = RemoteStreamId(Uuid.random())
+    override fun attached(source: LocalSourceId) = Unit
+
+    override fun remoteAdded(track: WebRtcMedia.Track, senderTrack: String): RemoteStreamId = RemoteStreamId(Uuid.random())
 
     override fun remoteEnded(stream: RemoteStreamId) = Unit
 }

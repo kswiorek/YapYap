@@ -329,8 +329,8 @@ class DefaultMediaTest {
         val audio = FakeTrack("remote-audio")
         val video = FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO)
 
-        media.remoteAdded(audio)
-        media.remoteAdded(video)
+        media.remoteAdded(audio, audio.id)
+        media.remoteAdded(video, video.id)
         runCurrent()
 
         assertFalse(audio.enabled)
@@ -342,7 +342,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("remote-audio")
-        val id = media.remoteAdded(track)
+        val id = media.remoteAdded(track, track.id)
 
         media.setStreamVolume(id, 0.5)
         runCurrent()
@@ -366,8 +366,8 @@ class DefaultMediaTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val first = FakeTrack("first")
         val second = FakeTrack("second")
-        val firstId = media.remoteAdded(first)
-        media.remoteAdded(second)
+        val firstId = media.remoteAdded(first, first.id)
+        media.remoteAdded(second, second.id)
 
         media.setStreamEnabled(firstId, true)
         runCurrent()
@@ -385,7 +385,7 @@ class DefaultMediaTest {
     fun setStreamEnabled_endedStream_isIgnored() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("remote-audio")
-        val id = media.remoteAdded(track)
+        val id = media.remoteAdded(track, track.id)
         runCurrent()
         media.remoteEnded(id)
 
@@ -400,7 +400,7 @@ class DefaultMediaTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("mic")
 
-        val stream = media.remoteAdded(track)
+        val stream = media.remoteAdded(track, track.id)
 
         assertSame(track, media.remoteTrack(stream))
     }
@@ -409,7 +409,7 @@ class DefaultMediaTest {
     fun remoteEnded_thenRemoteTrack_isNullAndTrackStaysOpen() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("mic")
-        val stream: RemoteStreamId = media.remoteAdded(track)
+        val stream: RemoteStreamId = media.remoteAdded(track, track.id)
 
         media.remoteEnded(stream)
 
@@ -484,7 +484,7 @@ class DefaultMediaTest {
     fun setPlayoutDevice_withRemoteAudio_switchesActive() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        media.remoteAdded(FakeTrack("remote-audio"))
+        media.remoteAdded(FakeTrack("remote-audio"), "remote-audio")
         val device = MediaDeviceId("speaker:test")
 
         media.setPlayoutDevice(device)
@@ -497,7 +497,7 @@ class DefaultMediaTest {
     fun setPlayoutDevice_withoutRemoteAudio_switchesInactive() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        media.remoteAdded(FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO))
+        media.remoteAdded(FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO), "remote-video")
         val device = MediaDeviceId("speaker:test")
 
         media.setPlayoutDevice(device)
@@ -688,7 +688,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("camera", WebRtcMedia.TrackType.VIDEO)
-        val stream = media.remoteAdded(track)
+        val stream = media.remoteAdded(track, track.id)
         assertNotNull(media.showVideo(stream) {})
         runCurrent()
         assertEquals(1, native.sinks[track]?.size)
@@ -699,6 +699,79 @@ class DefaultMediaTest {
         assertEquals(0, native.sinks[track]?.size)
         assertFalse(track.closed)
         assertNull(media.showVideo(stream) {})
+    }
+
+    @Test
+    fun showVideo_sharedScreenStandsStill_startsWithWhatItShows() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(), testScheduler.timeSource)
+        val received = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+        val stream = media.remoteAdded(received, "screen")
+        val screen = MediaDeviceId("screen:0")
+        val own = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat(null, 30), VideoContent.DETAIL)).source
+        runCurrent()
+        for (track in listOf(received, native.openedCameras.single())) {
+            native.sinks.getValue(track).single()(PlainFrame(1))
+            advanceTimeBy(1.seconds)
+            native.sinks.getValue(track).single()(PlainFrame(2))
+        }
+
+        val shown = mutableListOf<Byte>()
+        val renderer: (VideoFrame) -> Unit = { frame -> shown += ByteArray(16).also(frame::writeBgra).toSet().single() }
+        media.showVideo(stream, renderer)
+        media.showVideo(own, renderer)
+        runCurrent()
+
+        assertEquals(listOf<Byte>(2, 2), shown)
+    }
+
+    @Test
+    fun showVideo_receivedCamera_isNotCopied() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val camera = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+
+        media.remoteAdded(camera, "camera")
+        runCurrent()
+
+        assertNull(native.sinks[camera])
+    }
+
+    @Test
+    fun remoteEnded_sharedScreen_leavesNothingOnItsTrack() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val screen = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+        val stream = media.remoteAdded(screen, "screen")
+        media.showVideo(stream) {}
+        runCurrent()
+        assertEquals(2, native.sinks[screen]?.size)
+
+        media.remoteEnded(stream)
+        runCurrent()
+
+        assertEquals(0, native.sinks[screen]?.size)
+    }
+
+    @Test
+    fun attached_screenStandsStill_goesOutAgainForWhoeverHasNoneYet() = runTest {
+        val native = FakeMediaNative()
+        val config = MediaConfig(stillPictureWait = 30.seconds)
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, config, testScheduler.timeSource)
+        val screen = MediaDeviceId("screen:0")
+        val source = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat(null, 30), VideoContent.DETAIL)).source
+        val still = native.stillPictures.single()
+        val limit = VideoLimit(maxFrameRate = 5)
+        media.limited(source, setOf(limit))
+        runCurrent()
+        val limited = media.limited(source, setOf(limit)).getValue(limit)
+
+        for (sent in listOf(source, limited)) {
+            advanceTimeBy(30.seconds)
+            assertFalse(still.goesOut)
+            media.attached(sent)
+            assertTrue(still.goesOut)
+        }
     }
 
     @Test

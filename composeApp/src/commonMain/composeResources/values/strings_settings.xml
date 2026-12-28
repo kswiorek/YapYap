@@ -110,7 +110,7 @@
     <string name="settings_voice_quality_resolution_desc">The largest picture. You can pick another when you share your screen.</string>
     <string name="settings_voice_quality_frame_rate_desc">A few frames are enough for pictures that rarely move. You can pick another when you share your screen.</string>
     <string name="settings_voice_quality_data">Data</string>
-    <string name="settings_voice_quality_data_desc">The most all your video uses each way, split between the people you send it to and the videos you watch. Voices and stream sound come on top, and a shared screen needs at least about 50 MB/h per viewer. With a low limit, also pick a smaller picture and fewer frames, so it stays sharp.</string>
+    <string name="settings_voice_quality_data_desc">The most all your video uses each way, split between the people you send it to and the videos you watch. Voices and stream sound come on top, and a shared screen that changes needs at least about 50 MB/h per viewer; one that stands still pauses after half a minute. With a low limit, also pick a smaller picture and fewer frames, so it stays sharp.</string>
     <string name="settings_voice_quality_data_limit">%1$d MB/h (%2$s Mbps)</string>
     <string name="settings_voice_quality_data_none">No limit</string>
     <string name="settings_voice_quality_priority">Screen share priority</string>

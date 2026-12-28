@@ -466,9 +466,10 @@ The GUI asks `Media.showVideo(id, frames)` for a `LocalSourceId` (a preview) or 
 the renderer on the native track, on the media queue, in order with the track's other native calls, and removes it
 itself first when the source closes or the stream ends, so no native object reaches composition. A frame is valid
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
-drawn, into a buffer it keeps, and skips the rest. Received tracks stay their connection's: webrtc-java hands them
-out without a reference of ours, so the core never disposes one (that would free the connection's), and closing
-the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written
+drawn, into a buffer it keeps, and skips the rest, but for one a second while nobody draws it (a minimized window), as a
+screen that stands still sends no newer one to come back to (§9). Received tracks stay their connection's:
+webrtc-java hands them out without a reference of ours, so the core never disposes one (that would free the
+connection's), and closing the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written
 while the renderer may still read the other. iOS implements the callback when its media is built.
 
 ### 8.6 The flow
@@ -570,7 +571,25 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
     size and frame rate is blocky after a scene change, and a software encoder drops to a few frames a second; a smaller
     size and 5 to 10 fps keep it sharp at the same cost.
   - **A `DETAIL` share costs at least about 47 MB an hour**: libwebrtc pads screen content to 100 kbit/s
-    (`screencastMinBitrate`), and Ktor's engine does not let us set that. So the settings offer no lower limit.
+    (`screencastMinBitrate`), and Ktor's engine does not let us set that. So the settings offer no lower limit. Only one
+    that stands still costs less, as it pauses (below).
+- **A screen that stands still is not sent.** The encoder goes on with every frame it is given, and a `DETAIL` share is
+  padded besides, so a picture nobody touches cost 80 MB an hour (`MOTION`: 40). Without frames libwebrtc stops both, and it
+  costs about 1. So the capture holds back frames that show nothing new, once the picture has stood still for
+  `MediaConfig.stillPictureWait` (30 s; `StillPicture`).
+  - **Why so long.** A low bitrate takes up to 25 s to get a picture sharp, and it has to be sharp before it stops. A pause
+    also has a price: a receiver without frames asks for a key frame after 3 s, so the first change after a pause sends the
+    whole picture. For one changed line of a 1080p share that was 500 to 620 kB instead of about 180, sharp after 2 to 8 s
+    instead of 1 to 2 (at 200 kbit/s: 270 kB, and over 10 s), which is what about 30 s of a still picture cost.
+  - **Who holds it back.** The desktop's capturer hands over the same picture again and again, so its frames pass
+    `JvmMediaNative.heldBack`, which compares their checksums (`PictureChanges`). iOS sends only changes, and our reader's
+    repeats of the last frame stop with the wait. Android's screen is recorded from a display that draws only changes.
+    Anything that moves counts: a blinking cursor or a clock with seconds keeps a share going.
+  - **Somebody new needs the picture.** The transport says when a connection takes a source it has nothing of
+    (`MediaTracks.attached`), and the picture goes out again for the length of the wait.
+  - **A renderer that starts meanwhile** (a stream moved to its own window) gets no frame from the connection. So `media`
+    copies what a shared screen shows, ours or received, once a second (`KeptPicture`), and starts every renderer with it.
+  - A camera is never still: its noise changes every frame.
 - **A silent microphone sends next to nothing.** Muted, or with its voice gate closed, a microphone sends silence, which Opus
   still packs into 50 packets a second. `usedtx` (RFC 7587) makes it one every 400 ms: 2.7 MB an hour instead of 23.5 on
   the listener's line, headers included; speech stays about 30. The transport adds it to the Opus parameters of the

@@ -108,9 +108,10 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack =
-        if (device == SCREEN) openScreen(format, content, ended) else openCamera(device, format, content)
+        if (device == SCREEN) openScreen(format, content, still, ended) else openCamera(device, format, content)
 
     private suspend fun openCamera(
         device: MediaDeviceId,
@@ -125,9 +126,14 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.CAMERA.trackId), onDispose = stop)
     }
 
-    private fun openScreen(format: VideoFormat, content: VideoContent, ended: () -> Unit): WebRtcMedia.VideoTrack {
+    private fun openScreen(
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
         val source = videoSource(content)
-        val stop = broadcast.start(format, source, ended)
+        val stop = broadcast.start(format, source, still, ended)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.SCREEN.trackId), onDispose = stop)
     }
 

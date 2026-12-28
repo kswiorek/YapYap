@@ -31,6 +31,7 @@ import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.backend.withMicrophoneTuned
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.VoiceLimit
@@ -93,7 +94,7 @@ internal class DefaultMicTest private constructor(
             receiver.trackEvents.collect { event ->
                 if (event is TrackEvent.Add && event.track.kind == WebRtcMedia.TrackType.AUDIO) {
                     stream.value?.let(media::remoteEnded)
-                    stream.value = media.remoteAdded(event.track)
+                    stream.value = media.remoteAdded(event.track, SourceKind.MIC.trackId)
                 }
             }
         }

@@ -62,8 +62,9 @@ public interface Media {
     public suspend fun openDesktopAudio(target: DesktopAudio): OpenResult
 
     /**
-     * Sends [source]'s frames to [frames] (a preview of a camera or our screen), on the media stack's decode thread,
-     * until the subscription is closed or the source is. Null when [source] is closed or is not video. The native
+     * Sends [source]'s frames to [frames] (a preview of a camera or our screen), on the media stack's threads, one at a
+     * time, until the subscription is closed or the source is. A screen that stands still sends none, so its first is a
+     * copy of what it shows. Null when [source] is closed or is not video. The native
      * track never leaves the core: it adds and removes the renderer in order with the track's own native calls.
      */
     public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?

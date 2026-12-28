@@ -1,22 +1,13 @@
 package org.yapyap.media
 
-import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.RTCDegradationPreference
 import dev.onvoid.webrtc.RTCRtpSender
-import dev.onvoid.webrtc.media.video.CustomVideoSource
-import dev.onvoid.webrtc.media.video.NativeI420Buffer
-import dev.onvoid.webrtc.media.video.VideoFrame
 import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -34,7 +25,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -267,16 +257,7 @@ class VideoSenderTuningIntegrationTest {
     /** A peer whose video sources are all pinned to [encoding] (null: none). */
     private suspend fun MediaCall.videoPeer(id: PeerId, encoding: SenderEncoding? = null): MediaPeer =
         peer(id) { PinnedEncodingTracks(it, encoding) }
-
-    private fun MediaCall.camera(peer: MediaPeer, role: SourceKind = SourceKind.CAMERA): SyntheticCamera =
-        SyntheticCamera(peer.native.factory, role).also {
-            stopBeforePeersClose { it.stopPushing() }
-            closeAfterPeers { it.dispose() }
-        }
 }
-
-private const val FRAME_WIDTH = 320
-private const val FRAME_HEIGHT = 180
 
 /** The media service with the encoding of every video source pinned to [encoding] (null: none), for the test. */
 private class PinnedEncodingTracks(
@@ -284,53 +265,6 @@ private class PinnedEncodingTracks(
     private val encoding: SenderEncoding?,
 ) : MediaTracks by media {
     override fun encoding(source: LocalSourceId): SenderEncoding? = encoding
-}
-
-/**
- * A synthetic camera: a custom video source with moving frames pushed while [startPushing] runs. Pushing starts only
- * once the receiver has the stream, as the audio test does: pushing before the track carries crashed the JVM.
- */
-private class SyntheticCamera(factory: PeerConnectionFactory, role: SourceKind) {
-    private val source = CustomVideoSource()
-    private val nativeTrack = factory.createVideoTrack(role.trackId, source)
-    val track = JvmVideoTrack(nativeTrack, onDispose = {})
-    private var pusher: Job? = null
-
-    fun startPushing(scope: CoroutineScope, interval: Duration = 33.milliseconds) {
-        pusher = scope.launch {
-            var frameNumber = 0
-            while (isActive) {
-                val buffer = NativeI420Buffer.allocate(FRAME_WIDTH, FRAME_HEIGHT)
-                fillMovingGradient(buffer, frameNumber++)
-                val frame = VideoFrame(buffer, System.nanoTime())
-                source.pushFrame(frame)
-                frame.release()
-                delay(interval)
-            }
-        }
-    }
-
-    suspend fun stopPushing() {
-        pusher?.cancelAndJoin()
-        pusher = null
-    }
-
-    /** Disposes the source only, as the audio test does: disposing the track while a native sender may still hold it fails. */
-    fun dispose() = source.dispose()
-}
-
-/** Luma is a gradient shifted by [frame], chroma is neutral grey: content changes every frame. */
-private fun fillMovingGradient(buffer: NativeI420Buffer, frame: Int) {
-    val luma = buffer.dataY
-    for (row in 0 until buffer.height) {
-        for (column in 0 until buffer.width) {
-            luma.put(row * buffer.strideY + column, (row + column + frame).toByte())
-        }
-    }
-    val chromaU = buffer.dataU
-    for (i in 0 until chromaU.capacity()) chromaU.put(i, 128.toByte())
-    val chromaV = buffer.dataV
-    for (i in 0 until chromaV.capacity()) chromaV.put(i, 128.toByte())
 }
 
 /** The session [backend] holds toward [peer], read from its private session map. */
