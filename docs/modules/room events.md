@@ -591,10 +591,10 @@ rule that replaced items 2–3 above:
   the responder gate checks the *requester's* membership, not its own, so a
   removed member still serves.
 - **When a missing message is asked for.** A new row waits `syncGracePeriod` (60 s), since a push may still bring its
-  message. What an answer reveals doesn't wait: responders serve `syncMaxMessages` (20) at a time, newest first, so the
+  message. What an answer reveals doesn't wait: responders serve `syncMaxMessages` (50) at a time, newest first, so the
   parents a page leaves missing are the next page, which nobody pushes. Once the message that was asked for is here (it
   ends its page), the room's rows still in their grace are asked for at once (`MessageCarrier.hurrySyncs`). A newcomer's
-  first sync after the sponsor's intro skips the grace too. Before 2026-12-28 every page waited it out, and joining a
+  first sync after the sponsor's intro skips the grace too. Before 2026-12-28 every page, then of 20, waited it out, and joining a
   network with some 120 global events took over five minutes on a fast direct link.
 - **Layering principle (binding).** Every device-granular pending-sync
   lifecycle op lives at the point where the authenticated device id arrives,

@@ -41,7 +41,7 @@ internal data class OrchestratorConfig(
     /** Roster re-read cadence for the identity service (silent lastSeen aging emits nothing). */
     val identityRefreshInterval: Duration = 60.seconds,
     /** Max messages returned per sync response (responder-side page size). */
-    val syncMaxMessages: Int = 20,
+    val syncMaxMessages: Int = 50,
     /**
      * Max requester frontier IDs honored per sync response (responder-side bound).
      * Policy: truncate, never refuse (docs/modules/room events.md §6) — the bound is a

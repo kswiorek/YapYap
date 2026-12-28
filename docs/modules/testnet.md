@@ -98,7 +98,7 @@ meanwhile arrives, and Carol, who is away then, gets it after she is back.
 
 ### A long history (`LongHistoryTests`)
 
-Alice adds a second desktop to an account whose room has 130 messages, seven pages of a sync. It guards a fault that made
+Alice adds a second desktop to an account whose room has 130 messages, three pages of a sync. It guards a fault that made
 every page wait a minute (2026-12-28).
 
 ### Pushes and receiving (`PushTests`)
