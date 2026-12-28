@@ -17,8 +17,16 @@ in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `m
 | Bottom | Mute, camera, output (phone) or deafen (desktop), share, leave. A deafened phone shows it on the mute button |
 | Tray | For the large video: its volume and stop watching. For each person: their volume and mute for me. On a phone, deafen |
 
-Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes and mute. On a
-phone held sideways the large video fills the screen and the controls fade until a tap.
+Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes and mute.
+
+### The whole screen
+
+- **On a phone** the large video has a fullscreen button. The video then has the screen to itself: no system bars, the
+  controls fade until a tap, and the screen stays on. A wide video turns the app on its side, however the phone is held
+  and with its rotation locked. Back returns to the call. It ends with the video.
+- **A phone held sideways** shows the large video the same way without the button.
+- **Zoom:** a pinch or a double tap, then a drag, to read a shared screen. Up to 8 times.
+- **On the desktop** a popped-out screen zooms with the scroll wheel; a double-click there is its fullscreen.
 
 ### Tiles
 
@@ -103,7 +111,9 @@ Each question is answered once. The views below differ only in which pieces they
 | `CallTileView` | composable | How one tile looks, at any size |
 | `CallControls` | composable | The buttons in a row. `CallBar` uses the same single ones (`MuteControl` and the others) |
 | `CallTray` | composable | The settings of the large video and the people |
-| `BareVideo` | composable | A video whole on black: the popped-out window, and a phone on its side |
+| `BareVideo` | composable | A video whole on black: the small windows |
+| `ZoomableVideo` | composable | A `BareVideo` that zooms, on the lightbox's `ZoomState`: the popped-out window, and the whole screen |
+| `FullScreen` | platform interface | Hides the system's bars and turns the app on its side |
 | `ControlsOverVideo`, `rememberFadingControls` | composable | Controls over a video, and when touch shows them |
 | `smallVideo(...)` | pure function | The one video the small windows show, picked from the `CallTile`s |
 | `SmallCallSpot`, `smallCallSize` | plain numbers | Where the small window is, and how large |
@@ -114,20 +124,21 @@ Each question is answered once. The views below differ only in which pieces they
 | View | Tiles | Arranged by | Controls | Tray |
 |---|---|---|---|---|
 | Full, split, phone | all | `arrangeTiles` | all | yes |
-| Popped-out window | `BareVideo` | – | – | the video's part |
+| Popped-out window | `ZoomableVideo` | – | – | the video's part |
 | Small window | `BareVideo` | dragged | mute, leave, back to the call, close | – |
 | System's small window | `BareVideo` | the system | mute, leave | – |
 | Call bar | – | – | mute, deafen, camera, stop sharing | – |
 
-- **No platform code** but the system's small window. What a platform lacks is a missing capability: `windows` null
-  hides pop out, `outputControl` null shows deafen in the bar instead, and `LocalPictureInPicture` null leaves only the
-  small window inside the app. iOS gets the view and that window with its calls.
+- **No platform code** but the system's small window and the whole screen. What a platform lacks is a missing
+  capability: `windows` null hides pop out, `outputControl` null shows deafen in the bar instead,
+  `LocalPictureInPicture` null leaves only the small window inside the app, and `LocalFullScreen` null hides the
+  fullscreen button. iOS gets the view and both of those with its calls.
 - **The system's window** shows the app itself on Android (`ActivityPictureInPicture`), so while it is `active` the shell
   covers everything with the video. iOS draws frames into a window of the system's instead: `active` stays false there,
   and its implementation has to get the video, and keep it watched, off screen.
 - **State stays in `CallController`:** the large video (`focused`), the popped-out ones and the `talker`. The per-room
   choice, the border and the small window's place are saved in `UiPreferences`; whether the chat shows in place of the
-  call, the whole window, and that the small window was closed, are not.
+  call, the whole window or screen, and that the small window was closed, are not.
 - **In the code:** `ShellCalls` holds what every part of the shell shows of the calls; `CallPane` draws the open room's, and
   `SmallCall` the small window's.
 - **Watching cameras:** the shell tells `showCameras` from the placement (`WatchShownCameras`), not the view itself, so going between split,

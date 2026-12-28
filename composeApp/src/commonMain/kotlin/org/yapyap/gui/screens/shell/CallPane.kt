@@ -21,6 +21,7 @@ import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.PanelResizeHandle
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.media.LocalStreamWindows
+import org.yapyap.gui.platform.LocalFullScreen
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.state.CallLayout
 import org.yapyap.gui.state.CallPlacement
@@ -42,20 +43,27 @@ internal class CallPaneState {
 
     /** The call view covers the whole window. */
     var whole by mutableStateOf(false)
+
+    /** The large video has the phone's whole screen. */
+    var fullscreen by mutableStateOf(false)
 }
 
-/** The open room: its [chat], its [call], or both beside each other with a border to drag, in a pane of [width]. */
+/**
+ * The open room: its [chat], its [call], or both beside each other with a border to drag, in a pane of [width]. While the
+ * call has the window ([callWhole]) it is drawn over this, and its place here stays empty.
+ */
 @Composable
 internal fun RoomWithCall(
     placement: CallPlacement,
     width: Dp,
     state: CallPaneState,
+    callWhole: Boolean,
     call: @Composable () -> Unit,
     chat: @Composable () -> Unit,
 ) {
     when (placement) {
         CallPlacement.NONE, CallPlacement.BAR -> chat()
-        CallPlacement.FULL -> call()
+        CallPlacement.FULL -> if (!callWhole) call()
         CallPlacement.SPLIT -> {
             val controller = LocalUiPreferences.current
             val prefs by controller.prefs.collectAsState()
@@ -72,12 +80,15 @@ internal fun RoomWithCall(
                         dragged = null
                     },
                 )
-                Box(Modifier.width(callWidth).fillMaxHeight()) { call() }
+                Box(Modifier.width(callWidth).fillMaxHeight()) { if (!callWhole) call() }
             }
         }
     }
-    // Composed after the shell's: from a call that covers its chat, back goes to the chat first.
-    BackPressHandler(enabled = placement == CallPlacement.FULL && !splitFits(width.value)) { state.chatAsked = true }
+    // Composed after the shell's: from a call that covers its chat, back goes to the chat first. A call over the whole
+    // window has a handler of its own, which this one would beat when a turn of the phone composes it anew.
+    BackPressHandler(enabled = placement == CallPlacement.FULL && !callWhole && !splitFits(width.value)) {
+        state.chatAsked = true
+    }
 }
 
 /** [item]'s call in a pane of [width], or over the whole window. [onBack] returns to the room list from a stacked chat. */
@@ -132,6 +143,12 @@ internal fun CallPane(
             split = placement == CallPlacement.SPLIT,
             onToggleWhole = if (compact) null else ({ state.whole = !state.whole }),
             whole = state.whole,
+            onToggleFullscreen = if (LocalFullScreen.current != null) {
+                { state.fullscreen = !state.fullscreen }
+            } else {
+                null
+            },
+            fullscreen = state.fullscreen,
         ),
         modifier = modifier,
     )
