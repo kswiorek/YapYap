@@ -39,6 +39,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -145,6 +146,8 @@ internal class DefaultMedia(
     override val limitedOpened: Flow<Unit> = limitedOpenedFlow.asSharedFlow()
     private val encodingChangesFlow = signalFlow()
     override val encodingChanges: Flow<Unit> = encodingChangesFlow.asSharedFlow()
+    private val voiceLimitFlow = MutableStateFlow<VoiceLimit?>(null)
+    override val voiceLimit: StateFlow<VoiceLimit?> = voiceLimitFlow.asStateFlow()
     private val ended = MutableSharedFlow<LocalSourceId>()
     override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
@@ -361,6 +364,12 @@ internal class DefaultMedia(
             (settings.uploadBudget != videoSettings.uploadBudget).also { videoSettings = settings }
         }
         if (rebudgeted) encodingChangesFlow.tryEmit(Unit)
+    }
+
+    override fun setVoiceLimit(limit: Bitrate?) {
+        voiceLimitFlow.value = limit?.let {
+            VoiceLimit(bitsPerSecond(it).coerceIn(VoiceLimit.OPUS_BITRATES), config.limitedVoicePacket)
+        }
     }
 
     override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =

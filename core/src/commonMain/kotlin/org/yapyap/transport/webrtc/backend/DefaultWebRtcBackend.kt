@@ -202,6 +202,10 @@ internal class DefaultWebRtcBackend(
                 shareBudget(videos, senders = videos.size, lifted = true)
             }
         }
+        startedScope.launch {
+            // The current one is in every description from the start.
+            mediaTracks.voiceLimit.drop(1).collect { renegotiateVoices() }
+        }
         // One drainer per queue: handlers only trySend, never launch.
         startedScope.launch {
             for (signal in signalQueue) outgoingSignalFlow.emit(signal)
@@ -658,7 +662,7 @@ internal class DefaultWebRtcBackend(
 
             val offer = WebRtc.SessionDescription(
                 WebRtc.SessionDescriptionType.OFFER,
-                withSilentMicrophoneSkipped(offerSdp, sender = pc.localDescription?.sdp),
+                withMicrophoneTuned(offerSdp, sender = pc.localDescription?.sdp, mediaTracks.voiceLimit.value),
             )
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
@@ -837,7 +841,7 @@ internal class DefaultWebRtcBackend(
             }
             try {
                 session.remoteSdp = answerSdp
-                val answer = withSilentMicrophoneSkipped(answerSdp, sender = localOffer)
+                val answer = withMicrophoneTuned(answerSdp, sender = localOffer, mediaTracks.voiceLimit.value)
                 session.peerConnection.setRemoteDescription(
                     WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, answer),
                 )
@@ -991,6 +995,22 @@ internal class DefaultWebRtcBackend(
             message = "Emitted renegotiation offer",
             fields = mapOf("peer" to session.remotePeer),
         )
+    }
+
+    /**
+     * Offers again on every connection with a microphone on it: the descriptions say what voices are sent in
+     * ([withMicrophoneTuned]), so one exchange sets both directions.
+     */
+    private suspend fun renegotiateVoices() {
+        for (session in sessions.value.values) {
+            session.signalMutex.withLock {
+                if (session.disposed.value) return@withLock
+                val descriptions = listOfNotNull(session.peerConnection.localDescription?.sdp, session.remoteSdp)
+                if (descriptions.none(::sendsMicrophone)) return@withLock
+                session.renegotiationPending.value = true
+                maybeRenegotiateLocked(session)
+            }
+        }
     }
 
     /**
@@ -1399,8 +1419,10 @@ internal class DefaultWebRtcBackend(
      * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
      * judging at emit time whether [session]'s own envelope channel may carry it.
      */
-    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) =
-        emitSignal(session, kind, withSilentMicrophoneSkipped(description.sdp, session.remoteSdp).encodeToByteArray())
+    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) {
+        val tuned = withMicrophoneTuned(description.sdp, session.remoteSdp, mediaTracks.voiceLimit.value)
+        emitSignal(session, kind, tuned.encodeToByteArray())
+    }
 
     private fun emitSignal(session: Session, kind: WebRtcSignalKind, payload: ByteArray) {
         val signal = WebRtcSignal(

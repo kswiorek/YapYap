@@ -11,6 +11,7 @@ import org.yapyap.gui.prefs.StreamFrameRate
 import org.yapyap.gui.prefs.StreamPriority
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
+import org.yapyap.gui.prefs.VoiceData
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
@@ -682,6 +683,19 @@ class CallControllerTest {
             media.videoSettings,
         )
         assertTrue(errors.all.isEmpty())
+    }
+
+    @Test
+    fun start_savedVoiceData_handsTheLimitToMediaAndEachChangeOfIt() = callTest {
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        updateVoice(prefs) { copy(voiceData = VoiceData.LESS) }
+        startController(newController(RecordingCallService(), media, prefs))
+
+        updateVoice(prefs) { copy(voiceData = VoiceData.FULL) }
+        runCurrent()
+
+        assertEquals(listOf(Bitrate(16_000), null), media.voiceLimits)
     }
 
     @Test

@@ -17,6 +17,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.types.FrameSize
 import org.yapyap.transport.webrtc.types.SenderDegradation
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -698,6 +699,19 @@ class DefaultMediaTest {
         assertEquals(0, native.sinks[track]?.size)
         assertFalse(track.closed)
         assertNull(media.showVideo(stream) {})
+    }
+
+    @Test
+    fun setVoiceLimit_bitrate_isTheVoiceLimitWithinWhatOpusTakes() = runTest {
+        val config = MediaConfig(limitedVoicePacket = 40.milliseconds)
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext, config)
+
+        media.setVoiceLimit(Bitrate(16_000))
+        assertEquals(VoiceLimit(16_000, 40.milliseconds), media.voiceLimit.value)
+        media.setVoiceLimit(Bitrate(1))
+        assertEquals(6_000, media.voiceLimit.value?.maxBitrateBps)
+        media.setVoiceLimit(null)
+        assertNull(media.voiceLimit.value)
     }
 
     @Test

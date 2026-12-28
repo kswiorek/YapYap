@@ -224,6 +224,10 @@ class CallController(
             voice.map { it.videoSettings() }.distinctUntilChanged()
                 .collect { settings -> guarded { media.setVideoSettings(settings) } }
         }
+        launch {
+            voice.map { it.voiceData.limit }.distinctUntilChanged()
+                .collect { limit -> guarded { media.setVoiceLimit(limit) } }
+        }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
         launch { trackTalker() }

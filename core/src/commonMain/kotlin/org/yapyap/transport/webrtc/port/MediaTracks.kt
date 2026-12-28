@@ -2,9 +2,11 @@ package org.yapyap.transport.webrtc.port
 
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.types.SenderEncoding
+import org.yapyap.transport.webrtc.types.VoiceLimit
 
 /**
  * Where the WebRTC backend gets local tracks and leaves remote ones (docs/modules/av/design.md §8.1). The media service
@@ -19,6 +21,9 @@ internal interface MediaTracks {
 
     /** The upload budget in [encoding] changed: the video being sent follows. */
     val encodingChanges: Flow<Unit>
+
+    /** The most a microphone is sent in, ours to every peer and every peer's to us; null: as Opus likes. */
+    val voiceLimit: StateFlow<VoiceLimit?>
 
     /** Takes in a track a peer started sending us; the returned id names it from here on. */
     fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId

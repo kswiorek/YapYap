@@ -65,7 +65,7 @@ private fun within(format: VideoFormat, limit: VideoLimit): VideoFormat = VideoF
 private fun videoBitrate(role: SourceKind, format: VideoFormat): Int =
     if (role == SourceKind.CAMERA) cameraBitrate(format) else screenBitrate(format)
 
-private fun bitsPerSecond(rate: Bitrate): Int = rate.bitsPerSecond.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+internal fun bitsPerSecond(rate: Bitrate): Int = rate.bitsPerSecond.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
 private fun cameraBitrate(format: VideoFormat): Int =
     if ((format.maxSize?.height ?: Int.MAX_VALUE) <= 360) 600_000 else 1_500_000

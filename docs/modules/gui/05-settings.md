@@ -209,6 +209,7 @@ preferences.
 |------------------------|-----------------------------------------------------------|-----------------|
 | Input device           | picker: System default + the connected microphones        | System default  |
 | Output device          | picker: System default + the connected speakers           | System default  |
+| Voice data             | chips: Full (32 MB/h) / Less (15 MB/h) / Least (12 MB/h)  | Full            |
 | Echo cancellation      | switch                                                    | on              |
 | Noise suppression      | switch                                                    | on              |
 | Automatic gain control | switch                                                    | on              |
@@ -231,6 +232,9 @@ Resolution, frame rate and data are the section "Video quality and data": the us
 in both directions. Between two people the lower one counts ([`av/design.md`](../av/design.md) §9, with what each costs), so
 nobody sets anything for somebody else. Data is per direction, for all video together. The choices for one share are in the
 share dialog, which starts at these.
+
+Voice data is the same kind of setting for voices: the user's own limit for each voice they send and hear, the lower of two
+people's counting. It is above the camera's settings, so a platform without video has it too.
 
 A saved device that is not connected shows as "Not connected" and stays saved; the core plays and records on the
 system default meanwhile. Push-to-talk needs a key and, in a call, hears it wherever focus is: on Wayland through

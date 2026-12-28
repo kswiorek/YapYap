@@ -1,0 +1,53 @@
+package org.yapyap.transport.webrtc.backend
+
+import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.transport.webrtc.types.VoiceLimit
+
+/**
+ * [sdp] with Opus told how a microphone is sent (docs/modules/av/design.md §9): silence is skipped (`usedtx`, RFC 7587), so
+ * muted, or with its voice gate closed, it costs a packet every 400 ms instead of 50 a second, and the voice stays within
+ * [limit], if there is one (`maxaveragebitrate`, `ptime`). What [sdp] asks for already stays where it is less. A screen
+ * share's sound is left alone: Opus takes the quiet end of a note for silence too, and music needs the bitrate.
+ *
+ * In a description these are wishes for what its owner receives, so [sender] is the other side's description, which
+ * names the track sent in each section; null when there is none yet. Ours carries them to the peer, and the peer's gets
+ * them before we apply it, so they hold in both directions whichever side knows of them.
+ */
+internal fun withMicrophoneTuned(sdp: String, sender: String?, limit: VoiceLimit?): String {
+    if (sender == null) return sdp
+    return sdp.split(SECTION_START).joinToString("") { section ->
+        val mid = MID.find(section)?.groupValues?.get(1)
+        val microphone = mid != null && msidTrackId(sender, mid) == SourceKind.MIC.trackId
+        val opus = if (microphone) OPUS_PAYLOAD.find(section) else null
+        if (opus == null) section else tuned(section, opus.groupValues[1], limit)
+    }
+}
+
+/** Whether [sdp]'s owner sends a microphone. */
+internal fun sendsMicrophone(sdp: String): Boolean = sdp.split(SECTION_START).any { section ->
+    MID.find(section)?.let { msidTrackId(sdp, it.groupValues[1]) } == SourceKind.MIC.trackId
+}
+
+private fun tuned(section: String, opus: String, limit: VoiceLimit?): String {
+    val asked = section.replace(Regex("(?m)^(a=fmtp:$opus )([^\r\n]*)")) { line ->
+        val (name, parameters) = line.destructured
+        name + withVoiceParameters(parameters.split(';'), limit).joinToString(";")
+    }
+    if (limit == null) return asked
+    val packet = maxOf(PACKET_TIME.find(section)?.groupValues?.get(1)?.toLongOrNull() ?: 0, limit.packet.inWholeMilliseconds)
+    return asked.replace(PACKET_TIME, "").replace(Regex("(?m)^a=rtpmap:$opus [^\r\n]*\r?\n")) { "${it.value}a=ptime:$packet\r\n" }
+}
+
+private fun withVoiceParameters(parameters: List<String>, limit: VoiceLimit?): List<String> {
+    val silence = if (parameters.any { it.trim().startsWith("usedtx=") }) parameters else parameters + "usedtx=1"
+    if (limit == null) return silence
+    val (bitrates, rest) = silence.partition { it.trim().startsWith(MAX_BITRATE) }
+    val asked = bitrates.firstNotNullOfOrNull { it.trim().removePrefix(MAX_BITRATE).toIntOrNull() }
+    return rest + "$MAX_BITRATE${minOf(asked ?: Int.MAX_VALUE, limit.maxBitrateBps)}"
+}
+
+private const val MAX_BITRATE = "maxaveragebitrate="
+private val SECTION_START = Regex("(?m)^(?=m=)")
+private val MID = Regex("(?m)^a=mid:([^\\s]+)")
+private val OPUS_PAYLOAD = Regex("(?m)^a=rtpmap:(\\d+) opus/", RegexOption.IGNORE_CASE)
+private val PACKET_TIME = Regex("(?m)^a=ptime:(\\d+)[^\n]*\n")

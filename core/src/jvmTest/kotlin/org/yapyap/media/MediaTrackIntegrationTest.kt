@@ -93,19 +93,43 @@ class MediaTrackIntegrationTest {
         assertNotNull(bob.media.remoteTrack(added.stream))
     }
 
+    /** What [alice] and [bob] each receive in [time]. */
+    private suspend fun packetsIn(time: Duration, alice: MediaPeer, bob: MediaPeer): List<Long> {
+        suspend fun received() = listOf(alice to bob, bob to alice).map { (peer, other) ->
+            checkNotNull(peer.backend.stats(other.id)).inbound.sumOf { it.packetsReceived }
+        }
+        val before = received()
+        delay(time)
+        return received().zip(before) { after, earlier -> after - earlier }
+    }
+
+    @Test
+    fun setVoiceLimit_onOneSideMidCall_holdsBothVoicesUntilLifted() = mediaCallTest {
+        val (alice, bob) = peer(alicePeer) to peer(bobPeer)
+        val mics = listOf(mic(alice), mic(bob))
+        connect(alice, bob)
+        alice.backend.attachTrack(bob.id, alice.media.addLocal(mics[0].track))
+        assertIs<WebRtcRemoteStreamEvent.Added>(bob.events.receive())
+        bob.backend.attachTrack(alice.id, bob.media.addLocal(mics[1].track))
+        assertIs<WebRtcRemoteStreamEvent.Added>(alice.events.receive())
+        mics.forEach { it.startPushing(scope) }
+        suspend fun awaitPackets(what: String, inTwoSeconds: LongRange) = awaitUntil(what) {
+            packetsIn(2.seconds, alice, bob).all { it in inTwoSeconds }
+        }
+        awaitPackets("50 packets a second both ways", 80L..120L)
+
+        alice.media.setVoiceLimit(Bitrate(16_000))
+        awaitPackets("a packet every 60 ms both ways", 25L..42L)
+
+        alice.media.setVoiceLimit(null)
+        awaitPackets("50 packets a second both ways again", 80L..120L)
+        assertNull(withTimeoutOrNull(1.seconds) { bob.events.receive() }, "a stream ended or came anew")
+    }
+
     @Test
     fun attachTrack_mutedMicrophonesBothWays_sendHardlyAnyPackets() = mediaCallTest {
         val (alice, bob) = peer(alicePeer) to peer(bobPeer)
         val mics = listOf(mic(alice), mic(bob))
-        // What each of them receives in [time].
-        suspend fun packetsIn(time: Duration): List<Long> {
-            suspend fun received() = listOf(alice to bob, bob to alice).map { (peer, other) ->
-                checkNotNull(peer.backend.stats(other.id)).inbound.sumOf { it.packetsReceived }
-            }
-            val before = received()
-            delay(time)
-            return received().zip(before) { after, earlier -> after - earlier }
-        }
         connect(alice, bob)
         alice.backend.attachTrack(bob.id, alice.media.addLocal(mics[0].track))
         assertIs<WebRtcRemoteStreamEvent.Added>(bob.events.receive())
@@ -113,10 +137,10 @@ class MediaTrackIntegrationTest {
         assertIs<WebRtcRemoteStreamEvent.Added>(alice.events.receive())
         mics.forEach { it.startPushing(scope) }
         delay(2.seconds)
-        val heard = packetsIn(3.seconds)
+        val heard = packetsIn(3.seconds, alice, bob)
         mics.forEach { it.track.enable(false) }
         delay(1.seconds)
-        val muted = packetsIn(3.seconds)
+        val muted = packetsIn(3.seconds, alice, bob)
 
         assertTrue(heard.all { it > 100 }, "A microphone that is heard sends 50 packets a second, not $heard in 3 s")
         assertTrue(muted.all { it < 20 }, "A muted one sends one every 400 ms, not $muted in 3 s")

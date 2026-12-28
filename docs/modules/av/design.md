@@ -574,10 +574,27 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
 - **A silent microphone sends next to nothing.** Muted, or with its voice gate closed, a microphone sends silence, which Opus
   still packs into 50 packets a second. `usedtx` (RFC 7587) makes it one every 400 ms: 2.7 MB an hour instead of 23.5 on
   the listener's line, headers included; speech stays about 30. The transport adds it to the Opus parameters of the
-  descriptions it sends and of those it receives (`withSilentMicrophoneSkipped`), so one side that knows of it is enough for
+  descriptions it sends and of those it receives (`withMicrophoneTuned`), so one side that knows of it is enough for
   both directions and nothing on YapYap's own wire changes. Only microphones get it, told from a share's sound by the track
   id in the sender's description: Opus took the quiet end of piano notes (below about -55 dB) for silence too and cut up
   to half a second.
+- **A voice can use less** (`Media.setVoiceLimit`, `VoiceLimit`), the user's one setting for what they send and hear. It
+  travels as the silence does, as `maxaveragebitrate` and `ptime` in the same descriptions, each side keeping the lower of
+  what it wants and what it is asked for; a change offers again on every connection with a microphone. Half of what a voice
+  costs is headers, so a limited one also comes in packets of 60 ms (`MediaConfig.limitedVoicePacket`) instead of 20, which
+  delays it by 40 ms more. Measured with speech that never stops, on the listener's line both ways with headers; how
+  easy it is to understand is the STOI score of synthetic voices against the original (1 is the same; speech over 0.9 is
+  commonly taken as fully understood):
+
+  | Setting | Opus               | MB an hour | STOI  |
+  |---------|--------------------|------------|-------|
+  | Full    | 32 kbit/s, 20 ms   | 32         | 0.994 |
+  | Less    | 16 kbit/s, 60 ms   | 15         | 0.967 |
+  | Least   | 8 kbit/s, 60 ms    | 12         | 0.956 |
+  | (none)  | 6 kbit/s, 60 ms    | not measured | 0.909 |
+
+  Below 8 kbit/s it is mostly headers that are left, so there is no lower choice. A share's sound is not limited: it is
+  mostly music, which needs the bitrate.
 - **Upload budget** (`VideoSettings.uploadBudget`): an optional cap on all the video this device sends, split evenly between
   every camera and screen on every connection. The transport applies it again when a watcher comes or goes and when it
   changes (`MediaTracks.encodingChanges`). Without one, each viewer gets the full bitrate. A share is never less than
@@ -746,6 +763,7 @@ public interface Media {
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest?  // the chosen input; null: no microphone
     public fun setVideoSettings(settings: VideoSettings)                // codecs, upload budget (§12.4.11)
+    public fun setVoiceLimit(limit: Bitrate?)                           // each voice, both ways (§9); null: no limit
 }
 
 public interface MicTest : AutoCloseable {
@@ -815,7 +833,7 @@ public interface MicTest : AutoCloseable {
 9. **Mic test** is a local loopback call in `DefaultMedia`, common code on every platform: two throwaway peer
    connections on `MediaNative`'s engine, connected in-process with no ICE servers (like the reachability probe).
    The mic, opened with the chosen `AudioOptions`, goes into A; B receives it and the native audio module plays
-   it, so the user hears the same processed audio peers would. `level` comes from A's media-source `audioLevel`
+   it, so the user hears the same processed audio peers would, within the voice limit (§9), also when that changes. `level` comes from A's media-source `audioLevel`
    (~10× a second); playback off disables B's remote track. It tests the input chosen through
    `CallService.setInput` (the audio module has one input, §8.3), so `micTest` takes only the options. B's
    stream is registered like a call's, so a playout switch during the test restarts playout. Unchecked: libwebrtc
@@ -830,7 +848,8 @@ public interface MicTest : AutoCloseable {
 11. **Video settings** are the GUI's, applied by the core like the input settings. The size, frame rate and data limit are
     one set for both directions (§9): the GUI opens cameras and screens within the size and frame rate, hands the data limit
     over as the upload budget (`Media.setVideoSettings`, at once), and all three as what this device takes
-    (`CallService.setReceiveLimit`, at once). The share picker may pick another size and frame rate for one share; those are
+    (`CallService.setReceiveLimit`, at once). What a voice may use is a choice of its own (`Media.setVoiceLimit`, §9), also
+    for both directions. The share picker may pick another size and frame rate for one share; those are
     not saved, since they would change what is received too, while its priority (detail or motion) is. The advanced settings
     have the camera and screen codec preferences (Auto: the GPU's, §9), which apply to the next attached track.
 

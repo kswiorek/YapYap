@@ -80,6 +80,7 @@ import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.DATA_LIMITS
 import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.VoiceData
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
@@ -119,6 +120,11 @@ import yapyap.composeapp.generated.resources.settings_voice_camera_title
 import yapyap.composeapp.generated.resources.settings_voice_codec_auto
 import yapyap.composeapp.generated.resources.settings_voice_codec_desc
 import yapyap.composeapp.generated.resources.settings_voice_default
+import yapyap.composeapp.generated.resources.settings_voice_data
+import yapyap.composeapp.generated.resources.settings_voice_data_desc
+import yapyap.composeapp.generated.resources.settings_voice_data_full
+import yapyap.composeapp.generated.resources.settings_voice_data_least
+import yapyap.composeapp.generated.resources.settings_voice_data_less
 import yapyap.composeapp.generated.resources.settings_voice_detection
 import yapyap.composeapp.generated.resources.settings_voice_detection_both
 import yapyap.composeapp.generated.resources.settings_voice_detection_desc
@@ -210,6 +216,17 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         DevicePicker(MediaDeviceKind.SPEAKER, devices, voice.outputDevice) { id ->
             updateVoice(session) { it.copy(outputDevice = id) }
         }
+    }
+    StackedSettingsRow(stringResource(Res.string.settings_voice_data), stringResource(Res.string.settings_voice_data_desc)) {
+        YapChipChoice(
+            options = listOf(
+                Res.string.settings_voice_data_full to VoiceData.FULL,
+                Res.string.settings_voice_data_less to VoiceData.LESS,
+                Res.string.settings_voice_data_least to VoiceData.LEAST,
+            ).map { (label, data) -> stringResource(label, data.megabytesPerHour) to data },
+            selected = voice.voiceData,
+            onSelect = { data -> updateVoice(session) { it.copy(voiceData = data) } },
+        )
     }
     Spacer(Modifier.height(16.dp))
     MicTestSection(testWanted, test.takeIf { testWanted }) { testWanted = !testWanted }

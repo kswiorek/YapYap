@@ -79,6 +79,11 @@
     <string name="settings_voice_ptt_press">Press a key…</string>
     <string name="settings_voice_ptt_none">No key</string>
     <string name="settings_voice_ptt_accessibility">On macOS, push to talk also needs YapYap allowed in System Settings → Privacy and Security → Accessibility; restart YapYap if the key still does nothing.</string>
+    <string name="settings_voice_data">Voice data</string>
+    <string name="settings_voice_data_desc">What each voice uses while somebody speaks: yours for every person in the call, and everyone's you hear. Silence uses almost nothing. With less data voices sound a little duller and arrive slightly later. Between two people the lower setting counts.</string>
+    <string name="settings_voice_data_full">Full (%1$d MB/h)</string>
+    <string name="settings_voice_data_less">Less (%1$d MB/h)</string>
+    <string name="settings_voice_data_least">Least (%1$d MB/h)</string>
     <string name="settings_voice_mic_test">Mic test</string>
     <string name="settings_voice_mic_test_desc">Hear how you sound to others, with your processing settings.</string>
     <string name="settings_voice_mic_test_start">Let's check</string>

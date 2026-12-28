@@ -434,6 +434,8 @@ data class VoicePrefs(
     /** The most video this device sends, and the most it receives, in megabits a second, one of [DATA_LIMITS]; null is no limit. */
     @SerialName("uploadBudgetMbps")
     val dataLimitMbps: Double? = null,
+    /** What each voice may use, this device's and the ones it hears; between two people the lower one counts. */
+    val voiceData: VoiceData = VoiceData.FULL,
 ) {
     /** The screen share quality the share dialog starts at. */
     fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate, streamPriority)
@@ -536,6 +538,22 @@ val DATA_LIMITS = listOf(0.1, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 16.0)
 
 /** What a [mbps] limit comes to in megabytes an hour on the line at the most, rounded, as measured (docs/modules/av/design.md §9). */
 fun megabytesPerHour(mbps: Double): Int = (mbps * 500).roundToInt()
+
+/**
+ * What one voice may use while it speaks, saved by name: the [limit] on it and the [megabytesPerHour] that comes to on the
+ * line, as measured (docs/modules/av/design.md §9). Every one of them is easy to understand.
+ */
+@Serializable
+enum class VoiceData(val limit: Bitrate?, val megabytesPerHour: Int) {
+    @SerialName("full")
+    FULL(limit = null, megabytesPerHour = 32),
+
+    @SerialName("less")
+    LESS(Bitrate(16_000), megabytesPerHour = 15),
+
+    @SerialName("least")
+    LEAST(Bitrate(8_000), megabytesPerHour = 12),
+}
 
 /** What a screen share keeps when the connection or the computer can't carry both, saved by name. */
 @Serializable

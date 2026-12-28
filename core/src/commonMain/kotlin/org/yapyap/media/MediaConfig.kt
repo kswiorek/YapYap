@@ -37,6 +37,8 @@ internal data class MediaConfig(
     val wasapiBufferDuration: Duration = 200.milliseconds,
     /** How often a Core Audio tap looks for processes that started or ended, and for a new sample rate. */
     val tapRefresh: Duration = 1.seconds,
+    /** The sound in one packet of a voice held to a limit; each one longer delays the voice by as much. */
+    val limitedVoicePacket: Duration = 60.milliseconds,
 ) {
     init {
         require(micTestLevelInterval > Duration.ZERO) { "micTestLevelInterval must be > 0" }

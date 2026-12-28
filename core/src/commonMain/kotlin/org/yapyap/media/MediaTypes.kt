@@ -105,7 +105,7 @@ public enum class VideoCodec(public val mimeType: String) {
     AV1("video/AV1"),
 }
 
-/** A rate of bits a second, as an upload budget. */
+/** A rate of bits a second, as an upload budget or a voice's limit. */
 @JvmInline
 public value class Bitrate(public val bitsPerSecond: Long) {
     init {
