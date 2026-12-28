@@ -9,6 +9,8 @@ import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.io.IOException
 import kotlinx.io.files.FileNotFoundException
@@ -18,7 +20,6 @@ import org.yapyap.orchestrator.file.FileSource
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileSystemFreeSize
 import platform.Foundation.NSNumber
-import platform.posix.EEXIST
 import platform.posix.EINTR
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_CREAT
@@ -53,7 +54,7 @@ internal class IosFileAccess : FileAccess {
         SystemFileSystem.list(dir).filter { SystemFileSystem.metadataOrNull(it)?.isRegularFile == true }.map { it.name }
     }
 
-    override suspend fun createDirectories(path: Path): Unit = io { makeDirectories(path) }
+    override suspend fun createDirectories(path: Path): Unit = makeDirectories(path)
 
     override suspend fun fileSize(path: Path): Long? = io { SystemFileSystem.metadataOrNull(path)?.size }
 
@@ -62,16 +63,20 @@ internal class IosFileAccess : FileAccess {
         (attributes?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: 0
     }
 
-    override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle = io {
+    override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
         path.parent?.let { makeDirectories(it) }
-        val handle = DescriptorAppendHandle(openDescriptor(path, O_RDWR or O_CREAT))
-        try {
-            if (truncateToLength != null && handle.sizeNow() != truncateToLength) handle.truncateNow(truncateToLength)
-        } catch (e: IOException) {
-            handle.close()
-            throw e
+        return io {
+            val handle = DescriptorAppendHandle(openDescriptor(path, O_RDWR or O_CREAT))
+            try {
+                if (truncateToLength != null && handle.sizeNow() != truncateToLength) {
+                    handle.truncateNow(truncateToLength)
+                }
+            } catch (e: IOException) {
+                handle.close()
+                throw e
+            }
+            handle
         }
-        handle
     }
 
     override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle = io {
@@ -91,9 +96,9 @@ internal class IosFileAccess : FileAccess {
         is FileSource.ContentUri -> throw IOException("Content URIs are not supported on this platform")
     }
 
-    override suspend fun move(source: Path, target: Path): Unit = io {
+    override suspend fun move(source: Path, target: Path) {
         target.parent?.let { makeDirectories(it) }
-        SystemFileSystem.atomicMove(source, target)
+        io { SystemFileSystem.atomicMove(source, target) }
     }
 
     override suspend fun syncDirectory(path: Path): Unit = io {
@@ -115,18 +120,19 @@ internal class IosFileAccess : FileAccess {
 
 private fun isDirectory(path: Path): Boolean = SystemFileSystem.metadataOrNull(path)?.isDirectory == true
 
+private val directoryCreation = Mutex()
+
 /**
- * Creates [path] and its missing parents, for the app only. One that another caller makes meanwhile is fine, which
- * [SystemFileSystem]'s own function refuses: two files imported at once both make the store's directory.
+ * Creates [path] and its missing parents, for the app only. One caller at a time: while a directory is being made, the
+ * system can tell another thread that it exists and still not find it, and two files imported at once both make the
+ * store's directory.
  */
-private fun makeDirectories(path: Path) {
+private suspend fun makeDirectories(path: Path): Unit = directoryCreation.withLock { io { makeMissing(path) } }
+
+private fun makeMissing(path: Path) {
     if (isDirectory(path)) return
-    path.parent?.let { makeDirectories(it) }
-    if (mkdir(path.toString(), S_IRWXU.convert()) == 0) return
-    val error = errno
-    // While another thread is making the directory, the system can say that it exists and yet find no metadata of it.
-    val isThere = SystemFileSystem.metadataOrNull(path)?.isDirectory ?: (error == EEXIST)
-    if (!isThere) fail("create directory", error)
+    path.parent?.let { makeMissing(it) }
+    if (mkdir(path.toString(), S_IRWXU.convert()) != 0) fail("create directory")
 }
 
 private class DescriptorAppendHandle(private val descriptor: Int) : AppendHandle {
@@ -227,5 +233,5 @@ private fun sync(descriptor: Int) {
     if (fcntl(descriptor, F_FULLFSYNC) != 0 && fsync(descriptor) != 0) fail("fsync")
 }
 
-private fun fail(action: String, error: Int = errno): Nothing =
-    throw IOException("File $action failed: ${strerror(error)?.toKString()}")
+private fun fail(action: String): Nothing =
+    throw IOException("File $action failed: ${strerror(errno)?.toKString()}")

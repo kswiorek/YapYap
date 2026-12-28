@@ -59,6 +59,11 @@
 -keep interface * extends com.sun.jna.Callback { *; }
 -keep class * extends com.sun.jna.Structure { <fields>; }
 
+# The JetBrains Runtime implements the jbr-api interfaces itself and binds their methods by name, so ProGuard sees no
+# implementation and strips the methods and their calls. Without this the title bar cannot move the window
+# (WindowMove), and on Windows it cannot tell which spots are title bar (WindowDecorations.CustomTitleBar).
+-keep class com.jetbrains.** { *; }
+
 # JNativeHook resolves native callbacks by class and method name.
 -keep class com.github.kwhat.jnativehook.** { *; }
 
