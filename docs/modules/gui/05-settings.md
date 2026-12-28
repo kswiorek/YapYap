@@ -209,7 +209,7 @@ preferences.
 |------------------------|-----------------------------------------------------------|-----------------|
 | Input device           | picker: System default + the connected microphones        | System default  |
 | Output device          | picker: System default + the connected speakers           | System default  |
-| Voice data             | chips: Full (32 MB/h) / Less (15 MB/h) / Least (12 MB/h)  | Full            |
+| Voice data             | chips: 12 / 15 / 32 MB/h (8 / 16 / 32 kbps)               | 32 MB/h         |
 | Echo cancellation      | switch                                                    | on              |
 | Noise suppression      | switch                                                    | on              |
 | Automatic gain control | switch                                                    | on              |

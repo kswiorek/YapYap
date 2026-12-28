@@ -122,9 +122,7 @@ import yapyap.composeapp.generated.resources.settings_voice_codec_desc
 import yapyap.composeapp.generated.resources.settings_voice_default
 import yapyap.composeapp.generated.resources.settings_voice_data
 import yapyap.composeapp.generated.resources.settings_voice_data_desc
-import yapyap.composeapp.generated.resources.settings_voice_data_full
-import yapyap.composeapp.generated.resources.settings_voice_data_least
-import yapyap.composeapp.generated.resources.settings_voice_data_less
+import yapyap.composeapp.generated.resources.settings_voice_data_limit
 import yapyap.composeapp.generated.resources.settings_voice_detection
 import yapyap.composeapp.generated.resources.settings_voice_detection_both
 import yapyap.composeapp.generated.resources.settings_voice_detection_desc
@@ -219,11 +217,9 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     }
     StackedSettingsRow(stringResource(Res.string.settings_voice_data), stringResource(Res.string.settings_voice_data_desc)) {
         YapChipChoice(
-            options = listOf(
-                Res.string.settings_voice_data_full to VoiceData.FULL,
-                Res.string.settings_voice_data_less to VoiceData.LESS,
-                Res.string.settings_voice_data_least to VoiceData.LEAST,
-            ).map { (label, data) -> stringResource(label, data.megabytesPerHour) to data },
+            options = VoiceData.entries.map { data ->
+                stringResource(Res.string.settings_voice_data_limit, data.megabytesPerHour, data.kbps) to data
+            },
             selected = voice.voiceData,
             onSelect = { data -> updateVoice(session) { it.copy(voiceData = data) } },
         )

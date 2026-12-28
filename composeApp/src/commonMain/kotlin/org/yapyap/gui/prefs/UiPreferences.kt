@@ -537,19 +537,22 @@ val DATA_LIMITS = listOf(0.1, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 16.0)
 fun megabytesPerHour(mbps: Double): Int = (mbps * 500).roundToInt()
 
 /**
- * What one voice may use while it speaks, saved by name: the [limit] on it and the [megabytesPerHour] that comes to on the
+ * What one voice may use while it speaks, saved by name: Opus at [kbps], and the [megabytesPerHour] that comes to on the
  * line, as measured (docs/modules/av/design.md §9). Every one of them is easy to understand.
  */
 @Serializable
-enum class VoiceData(val limit: Bitrate?, val megabytesPerHour: Int) {
-    @SerialName("full")
-    FULL(limit = null, megabytesPerHour = 32),
+enum class VoiceData(val kbps: Int, val megabytesPerHour: Int) {
+    @SerialName("least")
+    LEAST(kbps = 8, megabytesPerHour = 12),
 
     @SerialName("less")
-    LESS(Bitrate(16_000), megabytesPerHour = 15),
+    LESS(kbps = 16, megabytesPerHour = 15),
 
-    @SerialName("least")
-    LEAST(Bitrate(8_000), megabytesPerHour = 12),
+    @SerialName("full")
+    FULL(kbps = 32, megabytesPerHour = 32);
+
+    /** What each voice is held to; null for [FULL], which Opus takes by itself. */
+    val limit: Bitrate? get() = if (this == FULL) null else Bitrate(kbps * 1_000L)
 }
 
 /** What a screen share keeps when the connection or the computer can't carry both, saved by name. */
