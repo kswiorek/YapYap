@@ -15,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class ConfigFilesJvmTest {
@@ -50,7 +51,11 @@ class ConfigFilesJvmTest {
 
     @Test
     fun changes_systemGivesNoEvents_looksAtTheFileInstead() = runBlocking {
-        val watcher = JvmConfigFileWatcher(Path(file.path), openWatchService = { throw IOException("too many watches") })
+        val watcher = JvmConfigFileWatcher(
+            Path(file.path),
+            openWatchService = { throw IOException("too many watches") },
+            pollInterval = 10.milliseconds,
+        )
         var emitted = 0
         withTimeout(30.seconds) {
             watcher.changes().onEach {

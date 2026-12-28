@@ -3,8 +3,7 @@ package org.yapyap.routing.router
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -19,7 +18,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
@@ -29,7 +27,7 @@ import kotlin.uuid.Uuid
 class DefaultRouterE2eeIntegrationTest {
 
     @Test
-    fun twoRouters_encryptedMessage_deliveredAndDecrypted() = runBlocking {
+    fun twoRouters_encryptedMessage_deliveredAndDecrypted() = runTest {
         // The recipient is up all along, and only starts once the message has already left the sender.
         for (recipientStartsLate in listOf(false, true)) {
             val case = "recipientStartsLate=$recipientStartsLate"
@@ -37,26 +35,24 @@ class DefaultRouterE2eeIntegrationTest {
             val (alice, bob) = routers.alice to routers.bob
             val outbound = sampleE2eeTextPayload()
             try {
-                withTimeout(30.seconds) {
-                    alice.router.start()
-                    if (!recipientStartsLate) bob.router.start()
-                    // Subscribed before anything arrives: the flow keeps nothing for latecomers.
-                    val inbound = async(start = CoroutineStart.UNDISPATCHED) { bob.router.messages.incomingMessages.first() }
+                alice.router.start()
+                if (!recipientStartsLate) bob.router.start()
+                // Subscribed before anything arrives: the flow keeps nothing for latecomers.
+                val inbound = async(start = CoroutineStart.UNDISPATCHED) { bob.router.messages.incomingMessages.first() }
 
-                    val result = alice.router.messages.sendMessage(bob.account, outbound, Audience.USERS)
-                    assertEquals(1, result.devicesTotal, case)
-                    assertEquals(1, result.devicesQueued, case)
-                    val sent = alice.tor.awaitSends(1).single().second
-                    assertEncryptedWireEnvelope(sent, outbound)
+                val result = alice.router.messages.sendMessage(bob.account, outbound, Audience.USERS)
+                assertEquals(1, result.devicesTotal, case)
+                assertEquals(1, result.devicesQueued, case)
+                val sent = alice.tor.awaitSends(1).single().second
+                assertEncryptedWireEnvelope(sent, outbound)
 
-                    if (recipientStartsLate) bob.router.start()
-                    bob.tor.tryEmitIncoming(TorIncomingEnvelope(alice.tor.advertisedEndpoint, sent))
+                if (recipientStartsLate) bob.router.start()
+                bob.tor.tryEmitIncoming(TorIncomingEnvelope(alice.tor.advertisedEndpoint, sent))
 
-                    val text = assertIs<DagPayload.Text>(inbound.await(), case)
-                    assertEquals(outbound.messageId, text.messageId, case)
-                    assertEquals(outbound.text, text.text, case)
-                    assertEquals(outbound.roomId, text.roomId, case)
-                }
+                val text = assertIs<DagPayload.Text>(inbound.await(), case)
+                assertEquals(outbound.messageId, text.messageId, case)
+                assertEquals(outbound.text, text.text, case)
+                assertEquals(outbound.roomId, text.roomId, case)
             } finally {
                 routers.close()
             }

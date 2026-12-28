@@ -13,9 +13,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.Intro
 import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import kotlin.test.Test
@@ -33,10 +31,10 @@ import kotlin.uuid.Uuid
 class BootstrapInboundIntegrationTest {
 
     @Test
-    fun introFromUnknownSponsor_isTolerated_emitsEvent() = routerTest { stores ->
+    fun introFromUnknownSponsor_isTolerated_emitsEvent() = routerTest { env ->
         val crypto = DefaultCryptoProvider()
         val secret = ByteArray(32) { 9 }
-        val clock = FakeClock(epochSeconds(10_000L))
+        val clock = env.clock
 
         val newcomer = buildTestPeerIdentity(crypto, "inbound-newcomer")
         val sponsor = buildTestPeerIdentity(crypto, "inbound-sponsor")
@@ -44,9 +42,8 @@ class BootstrapInboundIntegrationTest {
         val identity = FakeIdentities(localDeviceId = newcomer.device.deviceId, local = newcomer, crypto = crypto)
         val h = RouterHarness(
             identity,
-            stores,
+            env,
             tor = RecordingTorTransport(TorEndpoint("newcomer.onion", 80)),
-            clock = clock,
             protections = ratchetProtections(identity, clock, crypto, bootstrapKeys = { secret.copyOf() }),
         )
         h.running {

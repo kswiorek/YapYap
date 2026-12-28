@@ -69,6 +69,7 @@ import org.yapyap.transport.push.WebPushClient
 import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.backend.TorPublishState
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -116,9 +117,11 @@ internal class DefaultRouter(
     fcm: FcmClient,
     webPush: WebPushClient,
     pushGatewayCredentials: PushGatewayCredentialsProvider,
+    /** Where the router's own coroutines run. */
+    coroutineContext: CoroutineContext = Dispatchers.Default,
 ) : Router {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(coroutineContext + SupervisorJob())
     private val lifecycle = RouterLifecycle()
 
     private val retryLoopMaxIdlePollSeconds: StateFlow<Duration> = ctx.routerConfig

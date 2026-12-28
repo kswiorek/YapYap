@@ -2,7 +2,6 @@ package org.yapyap.routing.router
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
@@ -27,7 +26,6 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.Audience
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
@@ -62,7 +60,7 @@ class PerCarrierDeliveriesTest {
     private fun ackOf(sent: BinaryEnvelope) = dispositionOf(sent, from = remoteTor)
 
     @Test
-    fun messageAck_onlyOnMessages_bootstrapAck_onlyOnBootstrap() = routerTest { stores ->
+    fun messageAck_onlyOnMessages_bootstrapAck_onlyOnBootstrap() = routerTest { env ->
         val crypto = DefaultCryptoProvider()
         val bootstrapSecret = ByteArray(32) { 7 }
         val h = RouterHarness(
@@ -71,10 +69,8 @@ class PerCarrierDeliveriesTest {
                 devices = mapOf(remoteAccount to listOf(remote)),
                 torEndpoints = mapOf(remote to remoteTor),
             ),
-            stores,
+            env,
             tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
-            clock = FakeClock(epochSeconds(now)),
-            config = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
             protections = passthroughProtections(crypto = crypto, keySource = BootstrapKeySource { bootstrapSecret }),
         )
         h.running {

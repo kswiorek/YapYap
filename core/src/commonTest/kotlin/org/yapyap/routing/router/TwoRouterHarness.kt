@@ -2,6 +2,7 @@ package org.yapyap.routing.router
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
@@ -24,16 +25,14 @@ import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.TestStores
-import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import kotlin.time.Clock
 
-/** Stores for a [RouterHarness]: one thread of their own, as the router's threads share one database. */
+/** Stores for a router on real threads: one thread of their own, as the router's threads share one database. */
 internal fun routerStores(): TestStores = TestStores(dispatcher = Dispatchers.Default.limitedParallelism(1))
 
 /** The app's own envelope protections over real ratchets, for the device [identity] stands for. */
@@ -92,17 +91,14 @@ internal class TwoRouterHarness(
     }
 }
 
-internal suspend fun twoRouterHarness(
-    clock: Clock = FakeClock(epochSeconds(10_000)),
-    crypto: CryptoProvider = DefaultCryptoProvider(),
-): TwoRouterHarness {
+internal suspend fun TestScope.twoRouterHarness(crypto: CryptoProvider = DefaultCryptoProvider()): TwoRouterHarness {
     val alice = buildTestPeerIdentity(crypto, "two-router-alice")
     val bob = buildTestPeerIdentity(crypto, "two-router-bob")
     val aliceAccount = AccountId("alice-account")
     val bobAccount = AccountId("bob-account")
     val aliceTor = TorEndpoint("alice.onion", 80)
     val bobTor = TorEndpoint("bob.onion", 80)
-    val stores = listOf(routerStores(), routerStores())
+    val stores = listOf(TestStores(), TestStores())
 
     fun node(
         local: TestPeerIdentity,
@@ -122,12 +118,12 @@ internal suspend fun twoRouterHarness(
             torEndpoints = mapOf(remote.device.deviceId to remoteEndpoint),
             crypto = crypto,
         )
+        val env = virtualEnvironment(nodeStores)
         val harness = RouterHarness(
             identity = identity,
-            stores = nodeStores,
+            env = env,
             tor = RecordingTorTransport(endpoint),
-            clock = clock,
-            protections = ratchetProtections(identity, clock, crypto),
+            protections = ratchetProtections(identity, env.clock, crypto),
         )
         return RouterNode(account, local, harness)
     }

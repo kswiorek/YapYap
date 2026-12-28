@@ -40,7 +40,7 @@ Evidence:
 - 774 test functions use `= runTest {` and 170 use `= runBlocking {` across core commonTest/jvmTest; withTimeout/delay
   appear in integration-style tests only.
 - Deterministic time via testfixtures `FakeClock` + `epochSeconds` helper used across codec/dag/router tests.
-- Examples: routing/router/DefaultRouterContractTest.kt (`= runBlocking`), persistence/SingleConnectionJdbcDriverTest.kt
+- Examples: routing/router/DefaultRouterContractTest.kt (`= routerTest`, a whole router under `runTest`), persistence/SingleConnectionJdbcDriverTest.kt
   (`= runTest`), orchestrator/dag/DefaultDagEngineTest.kt (FakeClock).
 
 ```kotlin

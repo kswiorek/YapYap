@@ -26,6 +26,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.RouterEnvironment
 import org.yapyap.routing.router.RouterHarness
 import org.yapyap.routing.router.TEST_CHUNK_BYTES
 import org.yapyap.routing.router.ratchetProtections
@@ -231,9 +232,8 @@ internal class FileMesh private constructor(
                 val identity = fileIdentities(member, members - member, crypto)
                 val harness = RouterHarness(
                     identity = identity,
-                    stores = files.world.stores,
+                    env = RouterEnvironment(files.world.stores, clock, Dispatchers.Default),
                     tor = RecordingTorTransport(checkNotNull(member.endpoint)),
-                    clock = clock,
                     config = spec.routerConfig,
                     protections = ratchetProtections(identity, clock, crypto),
                     files = files.ports,

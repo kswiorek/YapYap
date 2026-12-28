@@ -11,14 +11,13 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.RouterEnvironment
 import org.yapyap.routing.router.RouterHarness
 import org.yapyap.routing.router.routerTest
 import org.yapyap.routing.router.systemEnvelope
 import org.yapyap.routing.router.testEnvelope
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
@@ -51,15 +50,14 @@ class UnknownSourceDispositionTest {
      * [disposition] makes of that packet's id.
      */
     private suspend fun deliver(
-        stores: TestStores,
+        env: RouterEnvironment,
         type: PacketType = PacketType.BOOTSTRAP,
         disposition: (Uuid) -> TorIncomingEnvelope,
     ): Pair<Uuid, Effect> {
         val h = RouterHarness(
             FakeIdentities(local),
-            stores,
+            env,
             tor = RecordingTorTransport(TorEndpoint("self.onion", 80)),
-            config = RouterConfig(retryLoopMaxIdlePoll = 1.seconds),
         )
 
         suspend fun queue(packetType: PacketType, target: PeerId): Uuid {
@@ -100,8 +98,8 @@ class UnknownSourceDispositionTest {
     private fun ack(packetId: Uuid, type: PacketType = PacketType.BOOTSTRAP) = SystemPayload.PacketAck(packetId, type)
 
     @Test
-    fun ackForOurBootstrap_fromItsUnknownTarget_isAccepted() = routerTest { stores ->
-        val (packetId, effect) = deliver(stores) { answer(ack(it)) }
+    fun ackForOurBootstrap_fromItsUnknownTarget_isAccepted() = routerTest { env ->
+        val (packetId, effect) = deliver(env) { answer(ack(it)) }
 
         assertEquals(listOf(packetId), effect.removed, "the request stops being re-sent")
         assertEquals(listOf(sponsor), effect.delivered, "the newcomer side learns it was delivered")
@@ -109,8 +107,8 @@ class UnknownSourceDispositionTest {
     }
 
     @Test
-    fun terminalNack_removesTheRequest_butIsNoDelivery() = routerTest { stores ->
-        val (packetId, effect) = deliver(stores) {
+    fun terminalNack_removesTheRequest_butIsNoDelivery() = routerTest { env ->
+        val (packetId, effect) = deliver(env) {
             answer(SystemPayload.PacketNack(it, PacketType.BOOTSTRAP, PacketNackReason.DECLINED, reasonText = null))
         }
 
@@ -119,30 +117,30 @@ class UnknownSourceDispositionTest {
     }
 
     @Test
-    fun ackFromAnyoneElse_isDropped() = routerTest { stores ->
-        val (_, effect) = deliver(stores) { answer(ack(it), from = stranger) }
+    fun ackFromAnyoneElse_isDropped() = routerTest { env ->
+        val (_, effect) = deliver(env) { answer(ack(it), from = stranger) }
 
         assertEquals(emptyList(), effect.removed)
         assertEquals(emptyList(), effect.delivered)
     }
 
     @Test
-    fun ackTargetedAtSomeoneElse_isDropped() = routerTest { stores ->
-        val (_, effect) = deliver(stores) { answer(ack(it), target = stranger) }
+    fun ackTargetedAtSomeoneElse_isDropped() = routerTest { env ->
+        val (_, effect) = deliver(env) { answer(ack(it), target = stranger) }
 
         assertEquals(emptyList(), effect.removed)
     }
 
     @Test
-    fun ackForANonBootstrapPacket_isDropped() = routerTest { stores ->
-        val (_, effect) = deliver(stores, type = PacketType.MESSAGE) { answer(ack(it, PacketType.MESSAGE)) }
+    fun ackForANonBootstrapPacket_isDropped() = routerTest { env ->
+        val (_, effect) = deliver(env, type = PacketType.MESSAGE) { answer(ack(it, PacketType.MESSAGE)) }
 
         assertEquals(emptyList(), effect.removed)
     }
 
     @Test
-    fun ackForAnUnknownPacketId_isDropped() = routerTest { stores ->
-        val (_, effect) = deliver(stores) { answer(ack(Uuid.random())) }
+    fun ackForAnUnknownPacketId_isDropped() = routerTest { env ->
+        val (_, effect) = deliver(env) { answer(ack(Uuid.random())) }
 
         assertEquals(emptyList(), effect.removed)
         assertEquals(emptyList(), effect.delivered)

@@ -27,9 +27,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
@@ -41,7 +39,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.uuid.Uuid
 
@@ -54,9 +51,9 @@ class DefaultRouterContractTest {
     private val remoteTor = TorEndpoint("remote.onion", 80)
 
     @Test
-    fun start_startsTransports_updatesTorEndpoint_stop_clearsRunning() = routerTest { stores ->
+    fun start_startsTransports_updatesTorEndpoint_stop_clearsRunning() = routerTest { env ->
         val identity = identity()
-        val h = RouterHarness(identity, stores, tor = RecordingTorTransport(TorEndpoint("self.onion", 4444)))
+        val h = RouterHarness(identity, env, tor = RecordingTorTransport(TorEndpoint("self.onion", 4444)))
 
         h.router.start()
 
@@ -72,19 +69,19 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun start_throwsWhenAlreadyStarted() = routerTest { stores ->
-        val h = RouterHarness(identity(), stores)
+    fun start_throwsWhenAlreadyStarted() = routerTest { env ->
+        val h = RouterHarness(identity(), env)
         h.running {
             assertFailsWith<IllegalStateException> { h.router.start() }
         }
     }
 
     @Test
-    fun sendMessage_withNoPeers_doesNotSendTor() = routerTest { stores ->
+    fun sendMessage_withNoPeers_doesNotSendTor() = routerTest { env ->
         val empty = AccountId("empty-account")
         val own = AccountId("own-account")
         // An account without devices, and the own account of a single-device user: quiet, never a failure.
-        val h = RouterHarness(identity(localAccount = own, devices = mapOf(empty to emptyList(), own to emptyList())), stores)
+        val h = RouterHarness(identity(localAccount = own, devices = mapOf(empty to emptyList(), own to emptyList())), env)
         h.running {
             for (account in listOf(empty, own)) {
                 val result = h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
@@ -100,8 +97,8 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun sendMessage_usersAudience_skipsRelayDevices() = routerTest { stores ->
-        val h = relayOwnerHarness(stores)
+    fun sendMessage_usersAudience_skipsRelayDevices() = routerTest { env ->
+        val h = relayOwnerHarness(env)
         h.running {
             val report = h.router.messages.sendMessage(relayOwner, sampleTextPayload(), Audience.USERS)
 
@@ -111,8 +108,8 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun sendMessage_everyoneAudience_includesRelayDevices() = routerTest { stores ->
-        val h = relayOwnerHarness(stores)
+    fun sendMessage_everyoneAudience_includesRelayDevices() = routerTest { env ->
+        val h = relayOwnerHarness(env)
         h.running {
             val report = h.router.messages.sendMessage(relayOwner, sampleTextPayload(), Audience.EVERYONE)
 
@@ -124,8 +121,8 @@ class DefaultRouterContractTest {
     private val relayOwner = AccountId("relay-owner")
 
     /** [relayOwner] owns a desktop ([remotePeer]) and a relay ([remotePeer2]), in the real identity store. */
-    private suspend fun relayOwnerHarness(stores: TestStores): RouterHarness {
-        stores.identity.insertPeerAccount(
+    private suspend fun relayOwnerHarness(env: RouterEnvironment): RouterHarness {
+        env.stores.identity.insertPeerAccount(
             identity = AccountIdentity(relayOwner, "Owner", signingKey = null),
             role = AccountRole.MEMBER,
             status = IdentityStatus.ACTIVE,
@@ -133,7 +130,7 @@ class DefaultRouterContractTest {
         )
         val devices = listOf(remotePeer to DeviceType.DESKTOP, remotePeer2 to DeviceType.HEADLESS)
         for ((device, type) in devices) {
-            stores.identity.insertPeerDevice(
+            env.stores.identity.insertPeerDevice(
                 accountId = relayOwner,
                 deviceType = type,
                 identity = DeviceIdentity(device, SigningPublicKey(byteArrayOf(5)), EncryptionPublicKey(byteArrayOf(6))),
@@ -142,13 +139,13 @@ class DefaultRouterContractTest {
         }
         return RouterHarness(
             identity(torEndpoints = devices.associate { it.first to TorEndpoint("${it.second.name.lowercase()}.onion", 80) }),
-            stores,
-            devices = stores.identity,
+            env,
+            devices = env.stores.identity,
         )
     }
 
     @Test
-    fun stop_messageNobodyConfirmed_waitsForARelayBeforeTheTransportsStop() = routerTest { stores ->
+    fun stop_messageNobodyConfirmed_waitsForARelayBeforeTheTransportsStop() = routerTest { env ->
         val relayTor = TorEndpoint("relay.onion", 80)
         val account = AccountId("silent-account")
         val h = RouterHarness(
@@ -156,7 +153,7 @@ class DefaultRouterContractTest {
                 devices = mapOf(account to listOf(remotePeer2), AccountId("relay-owner") to listOf(remotePeer)),
                 torEndpoints = mapOf(remotePeer to relayTor, remotePeer2 to TorEndpoint("silent.onion", 80)),
             ),
-            stores,
+            env,
         )
         h.running {
             // Hearing from the relay is what makes it usable; this one was never measured.
@@ -178,7 +175,7 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun stop_phoneOwedAWake_waitsForTheProviderBeforeTheTransportsStop() = routerTest { stores ->
+    fun stop_phoneOwedAWake_waitsForTheProviderBeforeTheTransportsStop() = routerTest { env ->
         val providerTor = TorEndpoint("provider.onion", 80)
         val phoneTor = TorEndpoint("phone.onion", 80)
         val own = AccountId("own-account")
@@ -189,7 +186,7 @@ class DefaultRouterContractTest {
         )
         identity.pushTargets[remotePeer2] = PushTarget.Fcm("project", "token")
         identity.fcmProviders["project"] = listOf(remotePeer)
-        val h = RouterHarness(identity, stores)
+        val h = RouterHarness(identity, env)
         h.tor.unlinkedEndpoints += phoneTor
         h.running {
             h.router.push.wakePhones(listOf(MessageId(Uuid.random())))
@@ -208,9 +205,9 @@ class DefaultRouterContractTest {
         envelope.packetType == PacketType.SYSTEM && SystemPayload.decode(envelope.routingHeader) is SystemPayload.PushWake
 
     @Test
-    fun sendMessage_beforeStart_throws() = routerTest { stores ->
+    fun sendMessage_beforeStart_throws() = routerTest { env ->
         val account = AccountId("not-started-account")
-        val h = RouterHarness(identity(devices = mapOf(account to listOf(remotePeer))), stores)
+        val h = RouterHarness(identity(devices = mapOf(account to listOf(remotePeer))), env)
 
         assertFailsWith<IllegalStateException> {
             h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
@@ -229,7 +226,7 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun sendMessage_multiplePeers_protectsInParallel() = routerTest { stores ->
+    fun sendMessage_multiplePeers_protectsInParallel() = routerTest { env ->
         val account = AccountId("multi-device-account")
         val passthrough = passthroughProtections()
         val h = RouterHarness(
@@ -240,7 +237,7 @@ class DefaultRouterContractTest {
                     remotePeer2 to TorEndpoint("peer2.onion", 80),
                 ),
             ),
-            stores,
+            env,
             protections = EnvelopeProtections(
                 hop = passthrough.hop,
                 signal = passthrough.signal,
@@ -262,12 +259,12 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun sendMessage_tor_resolvesTorSendWithExpectedEndpoint() = routerTest { stores ->
+    fun sendMessage_tor_resolvesTorSendWithExpectedEndpoint() = routerTest { env ->
         val account = AccountId("acc-with-peer")
         val peerTor = TorEndpoint("peer.onion", 443)
         val h = RouterHarness(
             identity(devices = mapOf(account to listOf(remotePeer)), torEndpoints = mapOf(remotePeer to peerTor)),
-            stores,
+            env,
         )
         h.running {
             val result = h.router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
@@ -283,14 +280,14 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun activity_messageSent_isDeliveringOverAnOpenLink() = routerTest { stores ->
+    fun activity_messageSent_isDeliveringOverAnOpenLink() = routerTest { env ->
         val account = AccountId("acc-with-peer")
         val h = RouterHarness(
             identity(
                 devices = mapOf(account to listOf(remotePeer)),
                 torEndpoints = mapOf(remotePeer to TorEndpoint("peer.onion", 443)),
             ),
-            stores,
+            env,
         )
         h.running {
             h.webRtc.simulateEnvelopeChannelOpen(remotePeer)
@@ -303,8 +300,8 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun inboundMessage_firstReceive_sendsSystemAck() = routerTest { stores ->
-        val h = inboundHarness(stores)
+    fun inboundMessage_firstReceive_sendsSystemAck() = routerTest { env ->
+        val h = inboundHarness(env)
         h.running {
             val first = Uuid.random()
             val second = Uuid.random()
@@ -327,8 +324,8 @@ class DefaultRouterContractTest {
      * dial takes — observed as 35 received messages stuck behind the first one's ACK.
      */
     @Test
-    fun slowAck_doesNotHoldUpTheNextInboundPackets() = routerTest { stores ->
-        val h = inboundHarness(stores)
+    fun slowAck_doesNotHoldUpTheNextInboundPackets() = routerTest { env ->
+        val h = inboundHarness(env)
         val ackGate = CompletableDeferred<Unit>()
         h.tor.beforeSend = { target, _ -> if (target == remoteTor) ackGate.await() }
         h.running {
@@ -343,8 +340,8 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun duplicateInboundPacket_invokesDedupTwice_secondSeenAsDuplicate_andReSendsAck() = routerTest { stores ->
-        val h = inboundHarness(stores)
+    fun duplicateInboundPacket_invokesDedupTwice_secondSeenAsDuplicate_andReSendsAck() = routerTest { env ->
+        val h = inboundHarness(env)
         h.running {
             val packetId = Uuid.random()
             val incoming = inboundMessage(packetId)
@@ -362,24 +359,24 @@ class DefaultRouterContractTest {
     }
 
     @Test
-    fun expiredInboundPacket_sendsNack_andDuplicateReSendsNack() = routerTest { stores ->
-        val h = inboundHarness(stores, clock = FakeClock(epochSeconds(10_001)))
+    fun expiredInboundPacket_sendsNack_andDuplicateReSendsNack() = routerTest { env ->
+        val h = inboundHarness(env)
         val packetId = Uuid.random()
         h.assertNackedTwice(
-            testEnvelope(remotePeer, localPeer, packetId = packetId, createdAt = epochSeconds(10_000), lifetime = Duration.ZERO),
+            testEnvelope(remotePeer, localPeer, packetId = packetId, createdAt = epochSeconds(9_999), lifetime = Duration.ZERO),
             PacketNackReason.EXPIRED,
         )
     }
 
     @Test
-    fun wrongTargetInbound_sendsNack_andDuplicateReSendsNack() = routerTest { stores ->
+    fun wrongTargetInbound_sendsNack_andDuplicateReSendsNack() = routerTest { env ->
         val other = PeerId("wrongtargetcccccccccccccccccccccccccccccccccccccccccccccccccccccc")
-        inboundHarness(stores).assertNackedTwice(inboundMessage(target = other).envelope, PacketNackReason.WRONG_TARGET)
+        inboundHarness(env).assertNackedTwice(inboundMessage(target = other).envelope, PacketNackReason.WRONG_TARGET)
     }
 
     @Test
-    fun decodeFailureInbound_sendsNack_andDuplicateReSendsNack() = routerTest { stores ->
-        inboundHarness(stores).assertNackedTwice(
+    fun decodeFailureInbound_sendsNack_andDuplicateReSendsNack() = routerTest { env ->
+        inboundHarness(env).assertNackedTwice(
             testEnvelope(remotePeer, localPeer, routingHeader = byteArrayOf(0x00, 0x01, 0x02)),
             PacketNackReason.DECODE_FAILED,
         )
@@ -406,14 +403,13 @@ class DefaultRouterContractTest {
     ) = FakeIdentities(localPeer, localAccount, devices, torEndpoints = torEndpoints)
 
     /** remotePeer must be a known device: MESSAGE packets from unknown sources are dropped. */
-    private fun inboundHarness(stores: TestStores, clock: Clock = FakeClock(epochSeconds(10_000))) = RouterHarness(
+    private fun inboundHarness(env: RouterEnvironment) = RouterHarness(
         identity(
             devices = mapOf(AccountId("inbound-test-account") to listOf(remotePeer)),
             torEndpoints = mapOf(remotePeer to remoteTor),
         ),
-        stores,
+        env,
         tor = RecordingTorTransport(selfTor),
-        clock = clock,
     )
 
     private fun inboundMessage(

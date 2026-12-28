@@ -27,16 +27,18 @@ import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
 import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
 import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
 import java.nio.file.WatchService
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Watches [configFile] through the system's file events and, where the system gives none (Linux allows each user only so
- * many watches), by looking at it from time to time. [openWatchService] is where the events come from.
+ * many watches), by looking at it every [pollInterval]. [openWatchService] is where the events come from.
  */
 internal class JvmConfigFileWatcher(
     configFile: Path,
     private val openWatchService: () -> WatchService = { FileSystems.getDefault().newWatchService() },
+    private val pollInterval: Duration = 10.seconds,
 ) : ConfigFileWatcher {
     private val file = java.nio.file.Path.of(configFile.toString()).toAbsolutePath()
 
@@ -89,7 +91,7 @@ internal class JvmConfigFileWatcher(
     private fun polled(): Flow<Unit> = flow {
         while (true) {
             emit(stamp())
-            delay(POLL_INTERVAL)
+            delay(pollInterval)
         }
     }.flowOn(Dispatchers.IO).distinctUntilChanged().map { }
 
@@ -98,9 +100,5 @@ internal class JvmConfigFileWatcher(
         Files.getLastModifiedTime(file).toMillis() to Files.size(file)
     } catch (_: IOException) {
         null
-    }
-
-    private companion object {
-        val POLL_INTERVAL = 10.seconds
     }
 }
