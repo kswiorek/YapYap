@@ -192,6 +192,7 @@ internal class DefaultMedia(
     private fun stillPicture(content: VideoContent) = StillPicture(
         wait = config.stillPictureWait,
         repeat = config.stillPictureRepeat.takeIf { content == VideoContent.MOTION },
+        offerAgain = config.stillPictureOfferAgain,
         timeSource = timeSource,
     )
 
@@ -403,8 +404,9 @@ internal class DefaultMedia(
 
     override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
         synchronized(lock) {
-            val track = locals[source] as? WebRtcMedia.VideoTrack ?: return emptyMap()
-            val video = videoSources[source] ?: return emptyMap()
+            val track = locals[source] ?: return emptyMap()
+            val video = videoSources[source]
+            if (video == null || track !is WebRtcMedia.VideoTrack) return limits.associateWith { source }
             val effective = limits.associateWith { effectiveLimit(video.role, video.format, it) }
             val needed = effective.values.toSet() - VideoLimit.NONE
             val known = limitedSources.filterValues { it.source == source }

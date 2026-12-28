@@ -1,20 +1,13 @@
 package org.yapyap.routing.call
 
-import dev.onvoid.webrtc.media.video.CustomVideoSource
-import dev.onvoid.webrtc.media.video.NativeI420Buffer
-import dev.onvoid.webrtc.media.video.VideoFrame
-import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -31,15 +24,16 @@ import org.yapyap.logging.AppLog
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.DefaultMedia
+import org.yapyap.media.FRAME_HEIGHT
+import org.yapyap.media.FRAME_WIDTH
+import org.yapyap.media.SyntheticCamera
 import org.yapyap.media.SyntheticMic
 import org.yapyap.media.awaitUntil
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
-import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -55,6 +49,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
@@ -93,7 +88,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
@@ -190,12 +184,12 @@ class CallAudioLiveIntegrationTest {
             val aliceNode = pair.alice
             val bobNode = pair.bob
             val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            var pushing: Job? = null
+            var pushing: SyntheticCamera? = null
             try {
                 // Step 2: alice publishes a synthetic camera, pushing moving frames until it is unpublished.
-                val source = CustomVideoSource()
-                val cameraLocal = addSyntheticVideo(aliceNode, SourceKind.CAMERA.trackId, source)
-                pushing = frameScope.launch { pushMovingFrames(source) }
+                val camera = aliceNode.syntheticVideo(SourceKind.CAMERA).also { pushing = it }
+                val cameraLocal = aliceNode.addVideo(camera)
+                camera.startPushing(frameScope)
 
                 // Step 3: publishing the open camera is accepted.
                 assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.CAMERA, cameraLocal))
@@ -247,11 +241,11 @@ class CallAudioLiveIntegrationTest {
                 )
 
                 // Step 7: stop pushing before the unpublish closes the source.
-                pushing.cancelAndJoin()
+                camera.stopPushing()
                 aliceNode.service.unpublish(SourceKind.CAMERA)
             } finally {
                 withContext(NonCancellable) {
-                    pushing?.cancelAndJoin()
+                    pushing?.stopPushing()
                     frameScope.cancel()
                     pair.close()
                 }
@@ -267,12 +261,12 @@ class CallAudioLiveIntegrationTest {
             val bobNode = pair.bob
             val room = pair.room
             val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            var pushing: Job? = null
+            var pushing: SyntheticCamera? = null
             try {
                 // Step 2: alice shares a synthetic screen, pushing moving frames until it is unpublished.
-                val source = CustomVideoSource()
-                val screenLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, source)
-                pushing = frameScope.launch { pushMovingFrames(source) }
+                val screen = aliceNode.syntheticVideo(SourceKind.SCREEN).also { pushing = it }
+                val screenLocal = aliceNode.addVideo(screen)
+                screen.startPushing(frameScope)
 
                 // Step 3: publishing the open screen is accepted, and bob sees it streaming (not a camera).
                 assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
@@ -330,16 +324,16 @@ class CallAudioLiveIntegrationTest {
                 }
 
                 // Step 8: stop pushing before the unpublish closes the source; bob then sees her stop streaming.
-                pushing.cancelAndJoin()
+                screen.stopPushing()
                 aliceNode.service.unpublish(SourceKind.SCREEN)
                 awaitUntil("bob sees alice stop streaming her screen", 10.seconds) {
                     bobNode.participant(room, ALICE_ACCOUNT)?.streaming == false
                 }
 
                 // Step 9: a new share reaches bob, still a screen: it takes the old sender over, keeping the role.
-                val secondSource = CustomVideoSource()
-                val secondLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, secondSource)
-                pushing = frameScope.launch { pushMovingFrames(secondSource) }
+                val second = aliceNode.syntheticVideo(SourceKind.SCREEN).also { pushing = it }
+                val secondLocal = aliceNode.addVideo(second)
+                second.startPushing(frameScope)
                 assertEquals(Outcome.Published, aliceNode.service.publish(SourceKind.SCREEN, secondLocal))
                 awaitUntil("alice's second screen listed for bob's call", 30.seconds) {
                     bobNode.service.current.value?.peers?.any {
@@ -351,12 +345,12 @@ class CallAudioLiveIntegrationTest {
                 val secondTrack = assertNotNull(bobNode.media.remoteTrack(secondStream))
                 val secondFrames = countFrames(bobNode.media, secondStream)
                 awaitUntil("frames of alice's second screen reach bob", 30.seconds) { secondFrames.get() > 10 }
-                pushing.cancelAndJoin()
+                second.stopPushing()
                 aliceNode.service.unpublish(SourceKind.SCREEN)
                 println("CallAudioLiveIntegrationTest: screen share watched and unpublished across both nodes")
             } finally {
                 withContext(NonCancellable) {
-                    pushing?.cancelAndJoin()
+                    pushing?.stopPushing()
                     frameScope.cancel()
                     pair.close()
                 }
@@ -369,14 +363,14 @@ class CallAudioLiveIntegrationTest {
         withTimeout(300.seconds) {
             val pair = startJoinedPair()
             val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            var pushing: Job? = null
+            var pushing: SyntheticCamera? = null
             try {
                 for (kind in listOf(SourceKind.SCREEN, SourceKind.CAMERA)) {
                     // Bob asks for less before anything is sent: the first picture he gets is a small one.
-                    pair.bob.service.setReceiveLimit(VideoLimit(VideoSize(CAMERA_WIDTH / 2, CAMERA_HEIGHT / 2), 5))
-                    val source = CustomVideoSource()
-                    val local = addSyntheticVideo(pair.alice, kind.trackId, source)
-                    pushing = frameScope.launch { pushMovingFrames(source) }
+                    pair.bob.service.setReceiveLimit(VideoLimit(MediaSize(FRAME_WIDTH / 2, FRAME_HEIGHT / 2), 5))
+                    val video = pair.alice.syntheticVideo(kind).also { pushing = it }
+                    val local = pair.alice.addVideo(video)
+                    video.startPushing(frameScope)
                     assertEquals(Outcome.Published, pair.alice.service.publish(kind, local))
                     pair.bob.service.watch(ALICE_ACCOUNT, kind)
                     val received = assertNotNull(
@@ -385,22 +379,22 @@ class CallAudioLiveIntegrationTest {
                     )
                     val width = AtomicInteger()
                     assertNotNull(pair.bob.media.showVideo(received.stream) { width.set(it.width) })
-                    awaitUntil("alice's $kind small at bob", 30.seconds) { width.get() == CAMERA_WIDTH / 2 }
+                    awaitUntil("alice's $kind small at bob", 30.seconds) { width.get() == FRAME_WIDTH / 2 }
 
                     pair.bob.service.setReceiveLimit(VideoLimit.NONE)
-                    awaitUntil("alice's $kind whole at bob", 30.seconds) { width.get() == CAMERA_WIDTH }
+                    awaitUntil("alice's $kind whole at bob", 30.seconds) { width.get() == FRAME_WIDTH }
 
-                    pair.bob.service.setReceiveLimit(VideoLimit(VideoSize(CAMERA_WIDTH / 2, CAMERA_HEIGHT / 2)))
-                    awaitUntil("alice's $kind small at bob again", 30.seconds) { width.get() == CAMERA_WIDTH / 2 }
+                    pair.bob.service.setReceiveLimit(VideoLimit(MediaSize(FRAME_WIDTH / 2, FRAME_HEIGHT / 2)))
+                    awaitUntil("alice's $kind small at bob again", 30.seconds) { width.get() == FRAME_WIDTH / 2 }
 
-                    pushing.cancelAndJoin()
+                    video.stopPushing()
                     pair.bob.service.stopWatching(ALICE_ACCOUNT, kind)
                     pair.alice.service.unpublish(kind)
                 }
             } finally {
                 // The frames stop before the peers close, also when a step failed.
                 withContext(NonCancellable) {
-                    pushing?.cancelAndJoin()
+                    pushing?.stopPushing()
                     frameScope.cancel()
                     pair.close()
                 }
@@ -415,13 +409,13 @@ class CallAudioLiveIntegrationTest {
             val aliceNode = pair.alice
             val bobNode = pair.bob
             val pushScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val pushing = mutableListOf<Job>()
+            var pushing: SyntheticCamera? = null
             var tone: SyntheticMic? = null
             try {
                 // Step 2: alice shares a synthetic screen with a synthetic tone as its sound.
-                val screen = CustomVideoSource()
-                val screenLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, screen)
-                pushing += pushScope.launch { pushMovingFrames(screen) }
+                val screen = aliceNode.syntheticVideo(SourceKind.SCREEN).also { pushing = it }
+                val screenLocal = aliceNode.addVideo(screen)
+                screen.startPushing(pushScope)
                 val sound = SyntheticMic(
                     aliceNode.native.factory,
                     sourceGoesWithTrack = true,
@@ -471,7 +465,7 @@ class CallAudioLiveIntegrationTest {
 
                 // Step 6: unpublishing the screen closes its sound too.
                 sound.stopPushing()
-                pushing.forEach { it.cancelAndJoin() }
+                screen.stopPushing()
                 aliceNode.service.unpublish(SourceKind.SCREEN)
                 assertEquals(emptyMap(), aliceNode.service.current.value?.self?.published)
                 assertFalse(aliceNode.media.isOpen(soundLocal), "alice's screen sound still open after the screen went")
@@ -479,7 +473,7 @@ class CallAudioLiveIntegrationTest {
             } finally {
                 withContext(NonCancellable) {
                     tone?.stopPushing()
-                    pushing.forEach { it.cancelAndJoin() }
+                    pushing?.stopPushing()
                     pushScope.cancel()
                     pair.close()
                 }
@@ -727,6 +721,14 @@ private class Node(
         runCatching { deleteRecursively(torDir) }
     }
 
+    /** A synthetic camera or screen on this node's stack, gone once its source is closed. */
+    fun syntheticVideo(kind: SourceKind): SyntheticCamera =
+        SyntheticCamera(native.factory, kind, sourceGoesWithTrack = true)
+
+    /** Takes [video] in as an open source. */
+    fun addVideo(video: SyntheticCamera): LocalSourceId =
+        media.addVideo(video.track, VideoFormat(MediaSize(FRAME_WIDTH, FRAME_HEIGHT), 30), VideoContent.DETAIL)
+
     /** The packets this node received of [stream] from [peer], as the transport counts them now; 0 before any. */
     suspend fun packetsReceived(peer: PeerId, stream: RemoteStreamId): Long =
         webRtc.stats(peer)?.inbound?.firstOrNull { it.stream == stream }?.packetsReceived ?: 0
@@ -742,38 +744,12 @@ private class Node(
     }
 }
 
-/**
- * Passes every call to [delegate] and records the microphones it opened, so the test can find each one's track
- * by id.
- */
-private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
+/** [media], recording the microphones it opened, so the test can find each one's track by id. */
+private class RecordingMicMedia(private val media: CallMedia) : CallMedia by media {
     val openedMics = mutableListOf<LocalSourceId>()
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? =
-        delegate.openMic(options)?.also { openedMics += it }
-
-    override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) =
-        delegate.setSourceEnabled(source, enabled)
-
-    override fun isOpen(source: LocalSourceId): Boolean = delegate.isOpen(source)
-
-    override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
-
-    override val limitedOpened get() = delegate.limitedOpened
-
-    override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
-        delegate.limited(source, limits)
-
-    override val endedSources: Flow<LocalSourceId> get() = delegate.endedSources
-
-    override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)
-
-    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) = delegate.setStreamVolume(stream, volume)
-
-    override fun setCaptureDevice(device: MediaDeviceId?) = delegate.setCaptureDevice(device)
-
-    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> =
-        delegate.speech(gate, levels)
+        media.openMic(options)?.also { openedMics += it }
 }
 
 /**
@@ -816,16 +792,6 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitStreamFrom(
     }
 }
 
-/** Adds [source] to [node]'s media as a video track named [trackId]; the track is disposed with the source. */
-private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSource): LocalSourceId {
-    val track = node.native.factory.createVideoTrack(trackId, source)
-    val owned = JvmVideoTrack(track, onDispose = {
-        track.dispose()
-        source.dispose()
-    })
-    return node.media.addVideo(owned, VideoFormat(VideoSize(CAMERA_WIDTH, CAMERA_HEIGHT), 30), VideoContent.DETAIL)
-}
-
 /**
  * Counts the frames a received [stream] hands a renderer (`Media.showVideo`) from now on, converting each the way
  * the GUI does; the renderer goes when the stream ends.
@@ -842,36 +808,6 @@ private fun countFrames(media: DefaultMedia, stream: RemoteStreamId): AtomicInte
         "no video behind $stream",
     )
     return frames
-}
-
-private const val CAMERA_WIDTH = 320
-private const val CAMERA_HEIGHT = 180
-
-/** Pushes a moving gradient into [source] every 33 ms until cancelled; cancel it before the source is closed. */
-private suspend fun pushMovingFrames(source: CustomVideoSource) {
-    var frameNumber = 0
-    while (true) {
-        val buffer = NativeI420Buffer.allocate(CAMERA_WIDTH, CAMERA_HEIGHT)
-        fillMovingGradient(buffer, frameNumber++)
-        val frame = VideoFrame(buffer, System.nanoTime())
-        source.pushFrame(frame)
-        frame.release()
-        delay(33.milliseconds)
-    }
-}
-
-/** Luma is a gradient shifted by [frame], chroma is neutral grey: content changes every frame. */
-private fun fillMovingGradient(buffer: NativeI420Buffer, frame: Int) {
-    val luma = buffer.dataY
-    for (row in 0 until buffer.height) {
-        for (column in 0 until buffer.width) {
-            luma.put(row * buffer.strideY + column, (row + column + frame).toByte())
-        }
-    }
-    val chromaU = buffer.dataU
-    for (i in 0 until chromaU.capacity()) chromaU.put(i, 128.toByte())
-    val chromaV = buffer.dataV
-    for (i in 0 until chromaV.capacity()) chromaV.put(i, 128.toByte())
 }
 
 private fun deleteRecursively(path: Path) {

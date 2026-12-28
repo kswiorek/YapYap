@@ -5,7 +5,6 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -13,11 +12,13 @@ import kotlin.time.TimeSource
  * Whether the frames of a shared screen go to its viewers (docs/modules/av/design.md §9): while the picture changes, and for
  * [wait] after it did, in which the encoder gets it sharp and lost packets are sent again. From then on the capture
  * holds its frames back but for one every [repeat], so that its viewers do not ask for the whole picture again; null: all
- * of them. [sendAgain] is for any thread, [passes] for the capture's.
+ * of them. A capture that hands over only what changes, as a phone's does, offers its last frame again every
+ * [offerAgain]. [sendAgain] is for any thread, [passes] for the capture's.
  */
 internal class StillPicture(
     private val wait: Duration,
     private val repeat: Duration?,
+    val offerAgain: Duration,
     private val timeSource: TimeSource,
 ) {
     @Volatile
@@ -33,11 +34,6 @@ internal class StillPicture(
     /** The picture changed, or somebody who has none yet is sent it. */
     fun sendAgain() {
         needed = timeSource.markNow()
-    }
-
-    companion object {
-        /** How soon a capture that hands over only what changes, as a phone's does, offers its last frame again. */
-        val OFFER_AGAIN: Duration = 1.seconds
     }
 }
 

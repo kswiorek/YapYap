@@ -52,13 +52,13 @@ internal data class WebRtcBackendConfig(
     val eventReplayDepth: Int = 256,
     /** How often a file channel's backpressure wait re-reads the live buffered amount between events. */
     val bufferedAmountRecheck: Duration = 250.milliseconds,
-    /** The least one video's share of the upload budget may be: libwebrtc sends none in less (docs/modules/av/design.md §9). */
-    val minBudgetShareBps: Int = 30_000,
+    /** The least one video is held to, whatever limit asks for less: libwebrtc's own least (docs/modules/av/design.md §9). */
+    val minVideoBitrateBps: Int = 30_000,
 ) {
     init {
         require(answerTimeout > Duration.ZERO) { "answerTimeout must be > 0" }
         require(eventReplayDepth > 0) { "eventReplayDepth must be > 0" }
         require(bufferedAmountRecheck > Duration.ZERO) { "bufferedAmountRecheck must be > 0" }
-        require(minBudgetShareBps > 0) { "minBudgetShareBps must be > 0" }
+        require(minVideoBitrateBps > 0) { "minVideoBitrateBps must be > 0" }
     }
 }

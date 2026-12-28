@@ -14,7 +14,7 @@ class StillPictureTest {
 
     @Test
     fun passes_untilTheWaitIsOver_andAgainOnceNeeded() {
-        val still = StillPicture(30.seconds, repeat = null, time)
+        val still = StillPicture(30.seconds, repeat = null, offerAgain = 1.seconds, time)
 
         time += 29.seconds
         assertTrue(still.passes())
@@ -29,7 +29,7 @@ class StillPictureTest {
 
     @Test
     fun passes_waitOverWithARepeat_onceEachRepeat() {
-        val still = StillPicture(30.seconds, repeat = 1_500.milliseconds, time)
+        val still = StillPicture(30.seconds, repeat = 1_500.milliseconds, offerAgain = 1.seconds, time)
 
         // The slowest share: its frames come a second apart.
         val passed = List(36) {

@@ -15,7 +15,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.transport.webrtc.types.FrameSize
+import org.yapyap.protocol.envelopes.MediaSize
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.EmptyCoroutineContext
@@ -809,7 +810,7 @@ class DefaultMediaTest {
 
         assertEquals(
             OpenResult.Cancelled,
-            media.open(MediaDeviceId("screen:0"), VideoFormat(VideoSize(1920, 1080), 30), VideoContent.DETAIL),
+            media.open(MediaDeviceId("screen:0"), VideoFormat(MediaSize(1920, 1080), 30), VideoContent.DETAIL),
         )
     }
 
@@ -960,7 +961,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        val limit = VideoLimit(VideoSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
+        val limit = VideoLimit(MediaSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
 
         assertEquals(emptyMap(), media.limited(source, setOf(limit)))
         runCurrent()
@@ -968,7 +969,7 @@ class DefaultMediaTest {
         val limited = media.limited(source, setOf(limit)).getValue(limit)
         assertSame(native.limitedOpens.single().second, media.local(limited))
         val encoding = assertNotNull(media.encoding(limited))
-        assertEquals(FrameSize(854, 480), encoding.maxSize)
+        assertEquals(MediaSize(854, 480), encoding.maxSize)
         assertEquals(5, encoding.maxFrameRate)
         assertEquals(150_000, encoding.maxBitrateBps)
         val full = assertNotNull(media.encoding(source))
@@ -982,11 +983,22 @@ class DefaultMediaTest {
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
         // 1080p at 30 fps is sent in 4 Mbps at the most.
-        val within = VideoLimit(VideoSize(1920, 1080), maxFrameRate = 30, maxBitrate = Bitrate(4_000_000))
+        val within = VideoLimit(MediaSize(1920, 1080), maxFrameRate = 30, maxBitrate = Bitrate(4_000_000))
         val limits = setOf(VideoLimit.NONE, within, VideoLimit(maxFrameRate = 60))
 
         assertEquals(limits.associateWith { source }, media.limited(source, limits))
         assertTrue(native.limitedOpens.isEmpty())
+    }
+
+    @Test
+    fun limited_sound_isTheSourceItselfWhileItIsOpen() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, StandardTestDispatcher(testScheduler))
+        val sound = media.addLocal(FakeTrack(SourceKind.SCREEN_AUDIO.trackId, WebRtcMedia.TrackType.AUDIO))
+        val limits = setOf(VideoLimit.NONE, VideoLimit(maxBitrate = Bitrate(100_000)))
+
+        assertEquals(limits.associateWith { sound }, media.limited(sound, limits))
+        media.closeSource(sound)
+        assertEquals(emptyMap(), media.limited(sound, limits))
     }
 
     @Test
@@ -995,7 +1007,7 @@ class DefaultMediaTest {
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
         val slow = VideoLimit(maxFrameRate = 5)
-        val alsoSlow = VideoLimit(VideoSize(2560, 1440), maxFrameRate = 5, maxBitrate = Bitrate(16_000_000))
+        val alsoSlow = VideoLimit(MediaSize(2560, 1440), maxFrameRate = 5, maxBitrate = Bitrate(16_000_000))
         val opened = async { media.limitedOpened.first() }
         runCurrent()
 
@@ -1078,7 +1090,7 @@ class DefaultMediaTest {
 
     private suspend fun openScreen(media: DefaultMedia, content: VideoContent = VideoContent.DETAIL): LocalSourceId =
         assertIs<OpenResult.Opened>(
-            media.open(MediaDeviceId("screen-1"), VideoFormat(VideoSize(1920, 1080), 30), content),
+            media.open(MediaDeviceId("screen-1"), VideoFormat(MediaSize(1920, 1080), 30), content),
         ).source
 
     @Test

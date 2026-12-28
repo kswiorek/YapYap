@@ -76,7 +76,7 @@ stored):
 | `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                                                                                                                                                                                                                |
 | `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                                                                                                                                                                                                                 |
 | `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free                                                                                                                                                                                             |
-| `receiving`      | the most each video sent to this device may have (`CallVideoLimit`): width and height, frame rate, bitrate, each a marker byte and an `Int`, or absent for no limit. The sender keeps within it (§9)                                                                                                                                                              |
+| `receiving`      | the most each video sent to this device may have (`CallVideoLimit`): frame size (two `Int`s), frame rate, bitrate (an `Int` each), each behind a marker byte, or absent for no limit. The sender keeps within it (§9)                                                                                                                                             |
 | `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                                                                                                                                                                                                            |
 | `sentAt`         | the sender's clock at sending (an `Instant` on the type, epoch millis on the wire): presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds); one older by more than its lifetime (2.5 intervals) means the sender's clock went back, and counts |
 
@@ -517,10 +517,10 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   VP8 for cameras and VP9 for screens. Peers decode H.264 and AV1 in software where they must (OpenH264, dav1d).
   H.265 is never preferred: a peer without a decoder for it could not fall back. The media stack always uses the
   hardware factory; there is no switch, since its fallback already covers a failing GPU.
-- **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate, or none (as often
-  as the source draws: on the desktop the fastest display's refresh rate, at most 240). Screens 360p to 1440p or Source at 1
-  to 60 fps or Source, from the video settings or as picked for one share; cameras 360p or 720p at 30 fps, less where the
-  video settings are lower. What is captured keeps its format while live: stop and share again to raise it.
+- **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate, of which the
+  highest, 240, is as often as the source draws (on the desktop the fastest display's refresh rate). Screens
+  360p to 1440p or Source at 1 to 60 fps or Source, from the video settings or as picked for one share; cameras 360p or 720p
+  at 30 fps, less where the video settings are lower. What is captured keeps its format while live: stop and share again to raise it.
 - **Sender tuning per source**, kept by `media` beside the track and applied by the transport when it attaches the
   track, through one platform function over the native sender and transceiver (as `receiverMid`, §13.1):
 
@@ -545,7 +545,7 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   - **Each direction holds the data limit by itself**, so a device that sends and watches may use it twice. Voices and a
     share's sound come on top.
   - The values are untrusted: a size below 16 pixels or a number that isn't positive fails decoding, and a sender that is asked
-    for next to nothing sends that viewer next to nothing.
+    for next to nothing sends that viewer next to nothing (`minVideoBitrateBps`, below, at the least).
 - **How a viewer gets less than others** (`VideoLimit`, `CallMedia.limited`): what they take that the video has anyway falls
   away (`effectiveLimit`). With nothing left they are sent the video itself, and viewers left with the same share one source.
   - **Each limit has a video source of its own**, fed the capture's frames (`MediaNative.limitedTrack`). A sender's own
@@ -601,8 +601,8 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
     video mode, or send several times as much (AV1, VP8).
   - **Who holds it back.** The desktop's capturer hands over the same picture again and again, so its frames pass
     `JvmMediaNative.heldBack`, which compares their checksums (`PictureChanges`). Phones hand over only
-    changes, so their capture offers its last frame again every second (`StillPicture.OFFER_AGAIN`), without which a picture
-    would stay as blurry as it was first sent: iOS's in `BroadcastReader`, Android's in `DrawnFrames`.
+    changes, so their capture offers its last frame again every second (`MediaConfig.stillPictureOfferAgain`), without which a
+    picture would stay as blurry as it was first sent: iOS's in `BroadcastReader`, Android's in `DrawnFrames`.
     Anything that moves counts: a blinking cursor or a clock with seconds keeps a share going.
   - **Somebody new needs the picture.** The transport says when a connection takes a source it has nothing of
     (`MediaTracks.attached`), and the picture goes out again for the length of the wait.
@@ -635,8 +635,10 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   mostly music, which needs the bitrate.
 - **Upload budget** (`VideoSettings.uploadBudget`): an optional cap on all the video this device sends, split evenly between
   every camera and screen on every connection. The transport applies it again when a watcher comes or goes and when it
-  changes (`MediaTracks.encodingChanges`). Without one, each viewer gets the full bitrate. A share is never less than
-  `minBudgetShareBps` (30 kbit/s, libwebrtc's own least), so in a crowded call a very low limit is passed.
+  changes (`MediaTracks.encodingChanges`). Without one, each viewer gets the full bitrate.
+- **No video is held to less than 30 kbit/s** (`WebRtcBackendConfig.minVideoBitrateBps`), libwebrtc's own least, whether the
+  sender's budget or the viewer's limit asks for less: a VP8 video held to 1 bit/s sent no frame at all. So in a crowded
+  call a very low limit is passed.
 - **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook
   (`VideoEncoderFactory`); the Tablet project's capture (kmsgrab, x11grab, NvFBC, screen listing via
   `kscreen-doctor`, fallback chain) as a capture provider (§8.4). Not built until needed.

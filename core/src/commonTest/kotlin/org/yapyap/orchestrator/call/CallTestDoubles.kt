@@ -139,8 +139,12 @@ internal class RecordingCallMedia : CallMedia {
     /** What [limited] was last asked for, by source. */
     val limitsAsked = mutableMapOf<LocalSourceId, Set<VideoLimit>>()
 
+    /** The sources that are sound, which every limit leaves as they are. */
+    val soundSources = mutableSetOf<LocalSourceId>()
+
     override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> {
         limitsAsked[source] = limits
+        if (source in soundSources) return limits.associateWith { source }
         return (limitedIds + (VideoLimit.NONE to source)).filterKeys { it in limits }
     }
 

@@ -26,7 +26,6 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
@@ -701,8 +700,7 @@ internal class DefaultCallService(
     private fun receivingLocked(roomId: RoomId, watching: List<CallWatch>): CallVideoLimit {
         val videos = remotes[roomId].orEmpty().values.sumOf { it.videosTo(watching) }.coerceAtLeast(1)
         return CallVideoLimit(
-            maxWidth = receiveLimit.maxSize?.width,
-            maxHeight = receiveLimit.maxSize?.height,
+            maxSize = receiveLimit.maxSize,
             maxFrameRate = receiveLimit.maxFrameRate,
             maxBitrateBps = receiveLimit.maxBitrate?.let {
                 (it.bitsPerSecond / videos).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
@@ -710,15 +708,11 @@ internal class DefaultCallService(
         )
     }
 
-    private fun videoLimit(wire: CallVideoLimit): VideoLimit {
-        val width = wire.maxWidth
-        val height = wire.maxHeight
-        return VideoLimit(
-            maxSize = if (width == null || height == null) null else VideoSize(width, height),
-            maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
-            maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
-        )
-    }
+    private fun videoLimit(wire: CallVideoLimit): VideoLimit = VideoLimit(
+        maxSize = wire.maxSize,
+        maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
+        maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
+    )
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
         muted = selfMuted || selfDeafened || !canSpeak,
@@ -951,10 +945,6 @@ internal class DefaultCallService(
         mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
         for ((kind, source) in published) {
             val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }
-            if (kind == SourceKind.SCREEN_AUDIO) {
-                if (targets.isNotEmpty()) routes[source] = targets.keys.toSet()
-                continue
-            }
             val limited = media.limited(source, targets.values.map { it.receiving }.toSet())
             for ((handle, remote) in targets) {
                 // One still opening is routed once it is there ([CallMedia.limitedOpened]), not the whole video meanwhile.

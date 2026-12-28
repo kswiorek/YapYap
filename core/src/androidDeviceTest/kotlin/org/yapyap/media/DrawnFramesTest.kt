@@ -29,7 +29,8 @@ class DrawnFramesTest {
         textures.setTextureSize(64, 64)
         val surface = Surface(textures.surfaceTexture)
         val received = Channel<Pair<Long, Int>>(Channel.UNLIMITED)
-        val frames = DrawnFrames(textures, StillPicture(30.seconds, repeat = null, TimeSource.Monotonic)) { frame ->
+        val still = StillPicture(30.seconds, repeat = null, offerAgain = 1.seconds, TimeSource.Monotonic)
+        val frames = DrawnFrames(textures, still) { frame ->
             val picture = checkNotNull(frame.buffer.toI420())
             received.trySend(frame.timestampNs to (picture.dataY.get(0).toInt() and 0xFF))
             picture.release()

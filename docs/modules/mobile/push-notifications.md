@@ -893,7 +893,7 @@ Phase 1 moved these. Phase 3 replaced `BackgroundRunner`'s `LINGER` and `SYNC_WI
 | `RouterConfig`         | `candidateRetryDelay` and `candidateMaxRetryDelay` (30 s doubling to 1 h), `candidateDuePage` (10), `signalLifetime` (10 min), `logOffTimeout` (8 s), `transferTicksPerSweep` (3), `initialReliability` (0.5) |
 | `OrchestratorConfig`   | `deliveryMaxPendingChecked` (200), `deliveryMaxWalk` (5,000), `deliveryClockSkewSlack` (10 min), `callPresenceExpiryFactor` (2.5)                                                                             |
 | `TorBackendConfig`     | `socksReopenTimeout` (10 s), `socksReopenPoll` (150 ms), `descriptorFetchStallPoll` (1 s), `probeTimeoutsBeforeRefresh` (2), `reachabilityRecheckAttempts` (3)                                                |
-| `WebRtcBackendConfig`  | `eventReplayDepth` (256), `bufferedAmountRecheck` (250 ms), `minBudgetShareBps` (30,000)                                                                                                                      |
+| `WebRtcBackendConfig`  | `eventReplayDepth` (256), `bufferedAmountRecheck` (250 ms), `minVideoBitrateBps` (30,000)                                                                                                                     |
 | `NetworkMonitorConfig` | `pollInterval` (2 s), `settlePolls` (2), `wakeGap` (30 s)                                                                                                                                                     |
 | Account settings       | `friendRequestCooldownDays` (30)                                                                                                                                                                              |
 

@@ -23,12 +23,12 @@ import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -444,10 +444,7 @@ data class VoicePrefs(
     fun receiveLimit(): VideoLimit = VideoLimit(streamResolution.size, streamFrameRate.fps, dataLimit())
 
     /** What the camera is opened at: [cameraQuality], within [streamResolution] and [streamFrameRate]. */
-    fun cameraFormat(): VideoFormat = VideoFormat(
-        listOfNotNull(cameraQuality.format.maxSize, streamResolution.size).minByOrNull { it.height },
-        listOfNotNull(cameraQuality.format.frameRate, streamFrameRate.fps).minOrNull(),
-    )
+    fun cameraFormat(): VideoFormat = cameraQuality.format.within(receiveLimit())
 
     private fun dataLimit(): Bitrate? = dataLimitMbps?.let { Bitrate((it * BITS_PER_MEGABIT).roundToLong().coerceAtLeast(1)) }
 
@@ -485,21 +482,21 @@ data class VoicePrefs(
 
 /** The largest frames of the video sent and received, saved by name; [SOURCE] keeps a screen's own size. */
 @Serializable
-enum class StreamResolution(val size: VideoSize?) {
+enum class StreamResolution(val size: MediaSize?) {
     @SerialName("360p")
-    P360(VideoSize(640, 360)),
+    P360(MediaSize(640, 360)),
 
     @SerialName("480p")
-    P480(VideoSize(854, 480)),
+    P480(MediaSize(854, 480)),
 
     @SerialName("720p")
-    P720(VideoSize(1280, 720)),
+    P720(MediaSize(1280, 720)),
 
     @SerialName("1080p")
-    P1080(VideoSize(1920, 1080)),
+    P1080(MediaSize(1920, 1080)),
 
     @SerialName("1440p")
-    P1440(VideoSize(2560, 1440)),
+    P1440(MediaSize(2560, 1440)),
 
     @SerialName("source")
     SOURCE(null),
@@ -574,7 +571,7 @@ data class StreamQuality(
     val priority: StreamPriority,
 ) {
     /** The capture format the core opens the screen at. */
-    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps)
+    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps ?: VideoFormat.MAX_FRAME_RATE)
 }
 
 /** A codec the settings prefer, saved by name; [AUTO] leaves the choice to the GPU (null). */

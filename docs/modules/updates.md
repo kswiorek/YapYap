@@ -207,7 +207,7 @@ Two rules shape the N list beyond tuning:
 | `orderedDataChannel`, `maxRetransmits`, `maxPacketLifeTimeMs`                  | —   | **C**  | the protocol assumes an ordered, reliable channel; verify nothing else sets them before moving     |
 | `answerTimeout`, `disconnectedGrace`                                           | —   | **N**  | when a silent offer or a dropped connection is given up, on both peers                             |
 | `channelOpenTimeout`, `drainChannelTimeout`, `earlyIce*`, `reachabilityProbe*` | —   | I      |                                                                                                    |
-| `eventReplayDepth`, `bufferedAmountRecheck`, `minBudgetShareBps`               | —   | I      | local                                                                                              |
+| `eventReplayDepth`, `bufferedAmountRecheck`, `minVideoBitrateBps`              | —   | I      | local                                                                                              |
 
 ### Other
 

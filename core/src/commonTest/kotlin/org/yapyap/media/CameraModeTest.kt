@@ -2,9 +2,10 @@ package org.yapyap.media
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.yapyap.protocol.envelopes.MediaSize
 
 class CameraModeTest {
-    private val hd = VideoFormat(VideoSize(1280, 720), 30)
+    private val hd = VideoFormat(MediaSize(1280, 720), 30)
 
     @Test
     fun cameraMode_severalThatFit_takesTheLargestAtItsHighestRate() {

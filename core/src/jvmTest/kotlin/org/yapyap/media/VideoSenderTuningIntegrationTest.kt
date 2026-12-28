@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.port.MediaTracks
@@ -109,9 +110,9 @@ class VideoSenderTuningIntegrationTest {
         alice.media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.VP8))
         connect(alice, bob)
         connect(alice, carol)
-        val format = VideoFormat(VideoSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
+        val format = VideoFormat(MediaSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
         val source = alice.media.addVideo(screen.track, format, VideoContent.DETAIL)
-        val limit = VideoLimit(VideoSize(FRAME_WIDTH / 2, FRAME_HEIGHT / 2), maxFrameRate = 5, Bitrate(100_000))
+        val limit = VideoLimit(MediaSize(FRAME_WIDTH / 2, FRAME_HEIGHT / 2), maxFrameRate = 5, Bitrate(100_000))
         val limited = limited(alice, source, limit)
         alice.backend.attachTrack(bob.id, source)
         alice.backend.attachTrack(carol.id, limited)
@@ -139,7 +140,7 @@ class VideoSenderTuningIntegrationTest {
     @Test
     fun setVideoSettings_budgetWhileSending_splitsItOverEveryVideo() = mediaCallTest(180.seconds) {
         val (alice, bob, carol) = listOf(peer(alicePeer), peer(bobPeer), peer(carolPeer))
-        val format = VideoFormat(VideoSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
+        val format = VideoFormat(MediaSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
         val face = alice.media.addVideo(camera(alice).track, format, VideoContent.MOTION)
         val screen = alice.media.addVideo(camera(alice, SourceKind.SCREEN).track, format, VideoContent.DETAIL)
         alice.media.setVideoSettings(VideoSettings(VideoCodec.VP8, VideoCodec.VP8, uploadBudget = Bitrate(600_000)))
@@ -170,10 +171,11 @@ class VideoSenderTuningIntegrationTest {
         connect(alice, carol)
         val source = alice.media.addVideo(screen.track, VideoFormat(null, 30), VideoContent.DETAIL)
         // The least a presence can ask for.
-        val least = VideoLimit(VideoSize(MIN_CALL_VIDEO_SIDE, MIN_CALL_VIDEO_SIDE), maxFrameRate = 1, Bitrate(1))
+        val least = VideoLimit(MediaSize(MIN_CALL_VIDEO_SIDE, MIN_CALL_VIDEO_SIDE), maxFrameRate = 1, Bitrate(1))
         val limited = limited(alice, source, least)
         alice.backend.attachTrack(bob.id, source)
         alice.backend.attachTrack(carol.id, limited)
+        assertEquals(30_000, maxBitrateOf(alice.backend, carol.id), "carol's max bitrate")
         listOf(bob, carol).forEach { withTimeout(60.seconds) { it.events.receive() } }
         screen.startPushing(scope)
 
@@ -194,7 +196,7 @@ class VideoSenderTuningIntegrationTest {
         alice.media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.VP8))
         connect(alice, bob)
         connect(alice, carol)
-        val source = alice.media.addVideo(screen.track, VideoFormat(null, null), VideoContent.MOTION)
+        val source = alice.media.addVideo(screen.track, VideoFormat(null, VideoFormat.MAX_FRAME_RATE), VideoContent.MOTION)
         val limited = limited(alice, source, VideoLimit(maxFrameRate = 1))
         alice.backend.attachTrack(bob.id, source)
         alice.backend.attachTrack(carol.id, limited)

@@ -507,7 +507,7 @@ internal class DefaultWebRtcBackend(
                     session,
                     sender,
                     encoding,
-                    bitrateShare(encoding, others.size + 1, config.value.minBudgetShareBps),
+                    bitrateShare(encoding, others.size + 1, config.value.minVideoBitrateBps),
                     preferCodecs = existing == null,
                 )
             }
@@ -569,7 +569,7 @@ internal class DefaultWebRtcBackend(
                 val source = session.sending.entries.firstOrNull { it.value == video.role }?.key ?: return@withLock
                 val sender = session.senders[video.role] ?: return@withLock
                 val encoding = mediaTracks.encoding(source)?.takeIf { lifted || it.budgetBps != null } ?: return@withLock
-                val bitrate = bitrateShare(encoding, senders, config.value.minBudgetShareBps)
+                val bitrate = bitrateShare(encoding, senders, config.value.minVideoBitrateBps)
                 tuneSenderSafely(session, sender, encoding, bitrate, preferCodecs = false)
             }
         }
@@ -1416,15 +1416,16 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    /**
-     * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
-     * judging at emit time whether [session]'s own envelope channel may carry it.
-     */
+    /** Queues [description] as [session]'s [kind], with what it says of voices ([withMicrophoneTuned]). */
     private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) {
         val tuned = withMicrophoneTuned(description.sdp, session.remoteSdp, mediaTracks.voiceLimit.value)
         emitSignal(session, kind, tuned.encodeToByteArray())
     }
 
+    /**
+     * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
+     * judging at emit time whether [session]'s own envelope channel may carry it.
+     */
     private fun emitSignal(session: Session, kind: WebRtcSignalKind, payload: ByteArray) {
         val signal = WebRtcSignal(
             kind = kind,
@@ -1733,25 +1734,6 @@ internal fun answerMatchesOffer(offerSdp: String?, answerSdp: String): Boolean {
     return offer.size == answer.size && offer.zip(answer).all { (offered, answered) ->
         offered.kind == answered.kind && (answered.mid == null || offered.mid == answered.mid)
     }
-}
-
-private data class MediaSection(val kind: String, val mid: String?)
-
-private fun mediaSections(sdp: String): List<MediaSection> {
-    val sections = mutableListOf<MediaSection>()
-    var kind: String? = null
-    var mid: String? = null
-    for (line in sdp.lineSequence()) {
-        if (line.startsWith("m=")) {
-            kind?.let { sections += MediaSection(it, mid) }
-            kind = line.removePrefix("m=").substringBefore(' ').trim()
-            mid = null
-        } else if (kind != null && line.startsWith("a=mid:")) {
-            mid = line.removePrefix("a=mid:").trim()
-        }
-    }
-    kind?.let { sections += MediaSection(it, mid) }
-    return sections
 }
 
 /**

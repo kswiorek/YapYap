@@ -28,7 +28,6 @@ import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallParticipant
@@ -37,6 +36,7 @@ import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.router.PeerConnectionState
 import kotlin.test.Test
@@ -380,7 +380,7 @@ class CallControllerTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         startController(newController(service, RecordingMedia(), prefs))
-        assertEquals(listOf(VideoLimit(VideoSize(1920, 1080), 30)), service.receiveLimits)
+        assertEquals(listOf(VideoLimit(MediaSize(1920, 1080), 30)), service.receiveLimits)
 
         updateVoice(prefs) {
             copy(streamResolution = StreamResolution.P480, streamFrameRate = StreamFrameRate.FPS_5, dataLimitMbps = 0.1)
@@ -392,7 +392,7 @@ class CallControllerTest {
         runCurrent()
 
         assertEquals(
-            listOf(VideoLimit(VideoSize(854, 480), 5, Bitrate(100_000)), VideoLimit.NONE),
+            listOf(VideoLimit(MediaSize(854, 480), 5, Bitrate(100_000)), VideoLimit.NONE),
             service.receiveLimits.drop(1),
         )
     }
@@ -408,7 +408,7 @@ class CallControllerTest {
         newController(service, media, prefs).toggleCamera()
         runCurrent()
 
-        assertEquals(listOf(VideoFormat(VideoSize(640, 360), 10)), media.openedFormats)
+        assertEquals(listOf(VideoFormat(MediaSize(640, 360), 10)), media.openedFormats)
     }
 
     @Test
@@ -709,7 +709,7 @@ class CallControllerTest {
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
         runCurrent()
 
-        assertEquals(listOf(VideoFormat(VideoSize(1280, 720), 15)), media.openedFormats)
+        assertEquals(listOf(VideoFormat(MediaSize(1280, 720), 15)), media.openedFormats)
         assertEquals(listOf(VideoContent.DETAIL), media.openedContents)
     }
 

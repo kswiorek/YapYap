@@ -203,11 +203,16 @@ internal class SyntheticMic(
 /**
  * A synthetic camera or screen: a custom video source with moving frames pushed while [startPushing] runs. Pushing starts only
  * once the receiver has the stream, as the audio test does: pushing before the track carries crashed the JVM.
+ * [sourceGoesWithTrack] disposes the native track and the source when the track is closed; stop pushing before that.
  */
-internal class SyntheticCamera(factory: PeerConnectionFactory, role: SourceKind) {
+internal class SyntheticCamera(
+    factory: PeerConnectionFactory,
+    role: SourceKind,
+    sourceGoesWithTrack: Boolean = false,
+) {
     private val source = CustomVideoSource()
     val nativeTrack = factory.createVideoTrack(role.trackId, source)
-    val track = JvmVideoTrack(nativeTrack, onDispose = {})
+    val track = JvmVideoTrack(nativeTrack, onDispose = { if (sourceGoesWithTrack) disposeWithTrack() })
 
     /** Set to push the same picture over and over. */
     @Volatile
@@ -231,6 +236,11 @@ internal class SyntheticCamera(factory: PeerConnectionFactory, role: SourceKind)
     suspend fun stopPushing() {
         pusher?.cancelAndJoin()
         pusher = null
+    }
+
+    private fun disposeWithTrack() {
+        nativeTrack.dispose()
+        source.dispose()
     }
 
     /** Disposes the source only, as the audio test does: disposing the track while a native sender may still hold it fails. */

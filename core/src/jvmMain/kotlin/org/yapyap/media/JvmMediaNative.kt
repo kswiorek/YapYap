@@ -279,7 +279,7 @@ internal class JvmMediaNative(
             val source = VideoDesktopSource()
             val captured = try {
                 source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
-                source.setFrameRate(format.frameRate ?: displayFrameRate())
+                source.setFrameRate(format.frameRate.takeIf { it < VideoFormat.MAX_FRAME_RATE } ?: displayFrameRate())
                 format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
                 factory.createVideoTrack(SourceKind.SCREEN.trackId, source)

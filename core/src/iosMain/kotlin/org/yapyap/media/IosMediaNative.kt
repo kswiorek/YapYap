@@ -35,6 +35,7 @@ import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
 import kotlinx.io.writeShortLe
 import kotlinx.io.writeString
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
@@ -118,11 +119,10 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         format: VideoFormat,
         content: VideoContent,
     ): WebRtcMedia.VideoTrack {
-        val size = format.maxSize ?: VideoSize(1280, 720)
-        val frameRate = cameraFrameRate(format)
+        val size = format.maxSize ?: MediaSize(1280, 720)
         val source = videoSource(content)
-        source.adaptOutputFormatToWidth(size.width, size.height, frameRate)
-        val stop = startCamera(device, size, frameRate, source)
+        source.adaptOutputFormatToWidth(size.width, size.height, format.frameRate)
+        val stop = startCamera(device, size, format.frameRate, source)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.CAMERA.trackId), onDispose = stop)
     }
 
@@ -150,9 +150,9 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         val from = track.getNative()
         val source = videoSource(content)
         val capturer = RTCVideoCapturer(delegate = source)
-        var adaptedTo: VideoSize? = null
+        var adaptedTo: MediaSize? = null
         val sink = yapVideoSink { frame, width, height ->
-            val upright = VideoSize(width, height)
+            val upright = MediaSize(width, height)
             if (upright != adaptedTo) {
                 adaptedTo = upright
                 // In the frames' own shape: the source cuts off what is outside the shape it is given.

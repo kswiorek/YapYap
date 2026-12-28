@@ -48,6 +48,8 @@ internal data class MediaConfig(
      * 3 s without one, and a share of one frame a second, the fewest there are, has its next only after 2 s.
      */
     val stillPictureRepeat: Duration = 1_500.milliseconds,
+    /** How soon a phone's capture, which hands over only what changes, offers its last frame again ([StillPicture]). */
+    val stillPictureOfferAgain: Duration = 1.seconds,
     /** How often a shared screen is copied for renderers that start while it stands still ([KeptPicture]). */
     val keptPictureInterval: Duration = 1.seconds,
     /** The sound in one packet of a voice held to a limit; each one longer delays the voice by as much. */
@@ -72,6 +74,7 @@ internal data class MediaConfig(
         require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
         require(tapRefresh > Duration.ZERO) { "tapRefresh must be > 0" }
         require(stillPictureRepeat > Duration.ZERO) { "stillPictureRepeat must be > 0" }
+        require(stillPictureOfferAgain > Duration.ZERO) { "stillPictureOfferAgain must be > 0" }
         require(keptPictureInterval > Duration.ZERO) { "keptPictureInterval must be > 0" }
         require(stillPictureWait > keptPictureInterval) {
             "stillPictureWait must leave time to copy the picture that stands still"

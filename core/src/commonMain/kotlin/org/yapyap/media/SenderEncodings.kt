@@ -1,7 +1,6 @@
 package org.yapyap.media
 
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.transport.webrtc.types.FrameSize
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.math.roundToInt
@@ -28,13 +27,13 @@ internal fun senderEncoding(
     val codec = (if (camera) settings.cameraCodec else settings.screenCodec)
         ?: HARDWARE_PREFERENCE.firstOrNull { it in hardware }
         ?: if (camera) VideoCodec.VP8 else VideoCodec.VP9
-    val sent = within(format, limit)
+    val sent = format.within(limit)
     val bitrate = videoBitrate(role, sent)
     return SenderEncoding(
         codecs = listOf(codec.mimeType),
         maxBitrateBps = limit.maxBitrate?.let { minOf(bitrate, bitsPerSecond(it)) } ?: bitrate,
-        maxFrameRate = sent.frameRate ?: VideoFormat.MAX_FRAME_RATE,
-        maxSize = limit.maxSize?.let { FrameSize(it.width, it.height) },
+        maxFrameRate = sent.frameRate,
+        maxSize = limit.maxSize,
         keep = when (content) {
             VideoContent.DETAIL -> SenderDegradation.RESOLUTION
             VideoContent.MOTION -> SenderDegradation.FRAME_RATE
@@ -48,19 +47,13 @@ internal fun senderEncoding(
  * A source of its own size may turn out to be within a limit on it: its frames then pass as they are.
  */
 internal fun effectiveLimit(role: SourceKind, format: VideoFormat, limit: VideoLimit): VideoLimit {
-    val bitrate = videoBitrate(role, within(format, limit))
+    val bitrate = videoBitrate(role, format.within(limit))
     return VideoLimit(
         maxSize = limit.maxSize?.takeIf { it.height < (format.maxSize?.height ?: Int.MAX_VALUE) },
-        maxFrameRate = limit.maxFrameRate?.takeIf { it < (format.frameRate ?: VideoFormat.MAX_FRAME_RATE) },
+        maxFrameRate = limit.maxFrameRate?.takeIf { it < format.frameRate },
         maxBitrate = limit.maxBitrate?.takeIf { it.bitsPerSecond < bitrate },
     )
 }
-
-/** [format] with the size and frame rate [limit] leaves of it. */
-private fun within(format: VideoFormat, limit: VideoLimit): VideoFormat = VideoFormat(
-    listOfNotNull(format.maxSize, limit.maxSize).minByOrNull { it.height },
-    listOfNotNull(format.frameRate, limit.maxFrameRate).minOrNull(),
-)
 
 private fun videoBitrate(role: SourceKind, format: VideoFormat): Int =
     if (role == SourceKind.CAMERA) cameraBitrate(format) else screenBitrate(format)
@@ -78,10 +71,9 @@ private fun screenBitrate(format: VideoFormat): Int {
         in 721..1080 -> 4_000_000.0
         else -> 6_000_000.0
     }
-    val frameRate = format.frameRate ?: VideoFormat.MAX_FRAME_RATE
     val byRate = when {
-        frameRate >= 60 -> 1.5
-        frameRate <= 15 -> 0.6
+        format.frameRate >= 60 -> 1.5
+        format.frameRate <= 15 -> 0.6
         else -> 1.0
     }
     return (base * byRate).roundToInt()

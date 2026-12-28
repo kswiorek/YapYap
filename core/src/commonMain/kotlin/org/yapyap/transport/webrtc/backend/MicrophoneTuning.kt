@@ -15,18 +15,17 @@ import org.yapyap.transport.webrtc.types.VoiceLimit
  */
 internal fun withMicrophoneTuned(sdp: String, sender: String?, limit: VoiceLimit?): String {
     if (sender == null) return sdp
-    return sdp.split(SECTION_START).joinToString("") { section ->
-        val mid = MID.find(section)?.groupValues?.get(1)
-        val microphone = mid != null && msidTrackId(sender, mid) == SourceKind.MIC.trackId
-        val opus = if (microphone) OPUS_PAYLOAD.find(section) else null
-        if (opus == null) section else tuned(section, opus.groupValues[1], limit)
+    val microphones = mediaSections(sender).filter(::isMicrophone).mapNotNull { it.mid }
+    return mediaSections(sdp).filter { it.mid in microphones }.fold(sdp) { whole, section ->
+        val opus = OPUS_PAYLOAD.find(section.text)?.groupValues?.get(1)
+        if (opus == null) whole else whole.replace(section.text, tuned(section.text, opus, limit))
     }
 }
 
 /** Whether [sdp]'s owner sends a microphone. */
-internal fun sendsMicrophone(sdp: String): Boolean = sdp.split(SECTION_START).any { section ->
-    MID.find(section)?.let { msidTrackId(sdp, it.groupValues[1]) } == SourceKind.MIC.trackId
-}
+internal fun sendsMicrophone(sdp: String): Boolean = mediaSections(sdp).any(::isMicrophone)
+
+private fun isMicrophone(section: MediaSection): Boolean = section.trackId == SourceKind.MIC.trackId
 
 private fun tuned(section: String, opus: String, limit: VoiceLimit?): String {
     val asked = section.replace(Regex("(?m)^(a=fmtp:$opus )([^\r\n]*)")) { line ->
@@ -47,7 +46,5 @@ private fun withVoiceParameters(parameters: List<String>, limit: VoiceLimit?): L
 }
 
 private const val MAX_BITRATE = "maxaveragebitrate="
-private val SECTION_START = Regex("(?m)^(?=m=)")
-private val MID = Regex("(?m)^a=mid:([^\\s]+)")
 private val OPUS_PAYLOAD = Regex("(?m)^a=rtpmap:(\\d+) opus/", RegexOption.IGNORE_CASE)
 private val PACKET_TIME = Regex("(?m)^a=ptime:(\\d+)[^\n]*\n")

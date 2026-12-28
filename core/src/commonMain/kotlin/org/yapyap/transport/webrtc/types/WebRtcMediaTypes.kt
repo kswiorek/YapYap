@@ -4,15 +4,9 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import org.yapyap.protocol.envelopes.MediaSize
 
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
-
-/** A frame size in pixels, given lying down; it bounds a frame standing up just the same. */
-internal data class FrameSize(val width: Int, val height: Int) {
-    init {
-        require(width > 0 && height > 0) { "A frame size is positive: ${width}x$height" }
-    }
-}
 
 /**
  * How a local video track is sent (docs/modules/av/design.md §9), set by the media service per source and applied by the
@@ -23,8 +17,8 @@ internal data class SenderEncoding(
     val codecs: List<String>,
     val maxBitrateBps: Int,
     val maxFrameRate: Int,
-    /** The largest frames to send; null: as the source has them. */
-    val maxSize: FrameSize?,
+    /** The largest frames to send, given lying down; it bounds one standing up just the same. Null: as the source has them. */
+    val maxSize: MediaSize?,
     /** What the encoder keeps when the network or the CPU cannot hold both. */
     val keep: SenderDegradation,
     /** The most all video is sent in together, split evenly between every video each connection is sent; null: no cap. */

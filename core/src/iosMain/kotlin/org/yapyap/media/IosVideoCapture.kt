@@ -8,6 +8,7 @@ import WebRTC.RTCVideoCapturerDelegateProtocol
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CompletableDeferred
+import org.yapyap.protocol.envelopes.MediaSize
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
 import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceFormat
@@ -31,7 +32,7 @@ internal fun cameras(): List<MediaDevice> = captureDevices().map { camera ->
  */
 internal suspend fun startCamera(
     device: MediaDeviceId,
-    size: VideoSize,
+    size: MediaSize,
     frameRate: Int,
     frames: RTCVideoCapturerDelegateProtocol,
 ): () -> Unit {
@@ -65,5 +66,5 @@ private fun captureDevices(): List<AVCaptureDevice> =
 
 private fun cameraId(camera: AVCaptureDevice) = MediaDeviceId("camera:${camera.uniqueID}")
 
-private fun sizeOf(format: AVCaptureDeviceFormat): VideoSize =
-    CMVideoFormatDescriptionGetDimensions(format.formatDescription).useContents { VideoSize(width, height) }
+private fun sizeOf(format: AVCaptureDeviceFormat): MediaSize =
+    CMVideoFormatDescriptionGetDimensions(format.formatDescription).useContents { MediaSize(width, height) }

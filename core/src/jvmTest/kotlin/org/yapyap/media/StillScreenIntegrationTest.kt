@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
@@ -28,11 +29,11 @@ class StillScreenIntegrationTest {
     fun screen_standsStill_pausesUntilItChangesOrSomebodyNewWatches() = mediaCallTest(120.seconds) {
         val (alice, bob, carol) = listOf(peer(alicePeer), peer(bobPeer), peer(carolPeer))
         val screen = camera(alice, SourceKind.SCREEN)
-        val still = StillPicture(4.seconds, repeat = null, TimeSource.Monotonic)
+        val still = StillPicture(4.seconds, repeat = null, offerAgain = 1.seconds, TimeSource.Monotonic)
         val track = alice.native.heldBack(screen.nativeTrack, VideoContentHint.DETAIL, still, onDispose = {})
         connect(alice, bob)
         connect(alice, carol)
-        val format = VideoFormat(VideoSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
+        val format = VideoFormat(MediaSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
         val source = alice.media.addVideo(track, format, VideoContent.DETAIL, still)
         alice.backend.attachTrack(bob.id, source)
         val toBob = assertIs<WebRtcRemoteStreamEvent.Added>(withTimeout(30.seconds) { bob.events.receive() })
@@ -64,10 +65,10 @@ class StillScreenIntegrationTest {
     fun screen_standsStillWithARepeat_itsViewerNeverMissesFramesLongEnoughToAskForThePicture() = mediaCallTest {
         val (alice, bob) = listOf(peer(alicePeer), peer(bobPeer))
         val screen = camera(alice, SourceKind.SCREEN)
-        val still = StillPicture(4.seconds, MediaConfig().stillPictureRepeat, TimeSource.Monotonic)
+        val still = StillPicture(4.seconds, MediaConfig().stillPictureRepeat, offerAgain = 1.seconds, TimeSource.Monotonic)
         val track = alice.native.heldBack(screen.nativeTrack, VideoContentHint.MOTION, still, onDispose = {})
         connect(alice, bob)
-        val format = VideoFormat(VideoSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
+        val format = VideoFormat(MediaSize(FRAME_WIDTH, FRAME_HEIGHT), 30)
         alice.backend.attachTrack(bob.id, alice.media.addVideo(track, format, VideoContent.MOTION, still))
         val toBob = assertIs<WebRtcRemoteStreamEvent.Added>(withTimeout(30.seconds) { bob.events.receive() })
         screen.startPushing(scope)
