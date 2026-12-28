@@ -80,6 +80,13 @@ class ReleaseFeedLoaderTest {
         assertNull(offered("0.3.9", running = "0.4.0-beta2"))
     }
 
+    @Test
+    fun nightly_isOfferedWhatComesAfterItsTag() {
+        assertEquals("0.4.0", offered("0.4.0", running = "0.4.0-beta2-nightly20261228"))
+        assertNull(offered("0.4.0", running = "0.4.0-nightly20261228"))
+        assertEquals("0.4.1", offered("0.4.1", running = "0.4.0-nightly20261228"))
+    }
+
     private fun offered(version: String, running: String): String? =
         assertIs<FeedParse.Parsed>(parseReleaseFeed(feed(version), running, PLATFORM)).update?.version
 

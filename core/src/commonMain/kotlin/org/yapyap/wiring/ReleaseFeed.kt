@@ -66,9 +66,9 @@ internal fun parseReleaseFeed(text: String, runningVersion: String, platform: St
     }
     if (feed.schema != RELEASE_FEED_SCHEMA) return FeedParse.Malformed("schema ${feed.schema}")
     val released = versionNumbers(feed.version) ?: return FeedParse.Malformed("version '${feed.version}'")
-    val running = versionNumbers(runningVersion.substringBefore(BETA_SUFFIX))
+    val running = versionNumbers(runningVersion.substringBefore('-'))
         ?: return FeedParse.Malformed("running version '$runningVersion'")
-    // The feed names plain releases only; a beta comes before the release it is named for.
+    // The feed names plain releases only; a beta comes before the release it is named for, a nightly after its tag.
     val order = compareVersions(released, running)
     val newer = order > 0 || order == 0 && BETA_SUFFIX in runningVersion
     if (!feed.url.startsWith("https://")) return FeedParse.Malformed("the release url is not https")
