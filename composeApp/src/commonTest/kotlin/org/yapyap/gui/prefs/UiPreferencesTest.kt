@@ -1,9 +1,7 @@
 package org.yapyap.gui.prefs
 
-import org.yapyap.media.StreamLimit
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 class UiPreferencesTest {
     private val chosen = PushPrefs(provider = PushProviderChoice.UNIFIED_PUSH, unifiedPushDistributor = "io.heckel.ntfy")
@@ -24,18 +22,34 @@ class UiPreferencesTest {
     }
 
     @Test
-    fun decode_streamPriorityAndLimits_asSaved() {
-        val voice = VoicePrefs(
-            streamPriority = StreamPriority.MOTION,
-            streamLimits = mapOf("alice" to ViewerLimit(ViewerSize.P720, data = ViewerData.KBPS_200)),
-        )
+    fun decode_videoQualityAndData_asSaved() {
+        for (limit in DATA_LIMITS + null) {
+            val voice = VoicePrefs(
+                streamResolution = StreamResolution.P360,
+                streamFrameRate = StreamFrameRate.SOURCE,
+                streamPriority = StreamPriority.MOTION,
+                dataLimitMbps = limit,
+            )
 
-        assertEquals(voice, UiPreferences.decode(UiPreferences(voice = voice).encode()).voice)
+            assertEquals(voice, UiPreferences.decode(UiPreferences(voice = voice).encode()).voice)
+        }
     }
 
     @Test
-    fun streamLimit_nothingLimited_isNull() {
-        assertNull(ViewerLimit.NONE.streamLimit())
-        assertEquals(StreamLimit(maxFrameRate = 5), ViewerLimit(frameRate = ViewerFrameRate.FPS_5).streamLimit())
+    fun decode_uploadLimitOfAnEarlierVersion_isTheDataLimit() {
+        val voice = UiPreferences.decode("""{"voice":{"streamFrameRate":"15","uploadBudgetMbps":4}}""").voice
+
+        assertEquals(VoicePrefs(streamFrameRate = StreamFrameRate.FPS_15, dataLimitMbps = 4.0), voice)
+    }
+
+    @Test
+    fun megabytesPerHour_everyChoice_isARoundNumber() {
+        assertEquals(listOf(50, 100, 200, 400, 1000, 2000, 4000, 8000), DATA_LIMITS.map(::megabytesPerHour))
+    }
+
+    @Test
+    fun cameraFormat_qualityAboveTheCameras_keepsTheCameras() {
+        assertEquals(CameraQuality.HD.format, VoicePrefs(streamFrameRate = StreamFrameRate.SOURCE).cameraFormat())
+        assertEquals(CameraQuality.SD.format, VoicePrefs(cameraQuality = CameraQuality.SD).cameraFormat())
     }
 }

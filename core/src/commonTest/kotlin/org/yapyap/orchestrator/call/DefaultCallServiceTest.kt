@@ -5,8 +5,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.Bitrate
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.StreamLimit
+import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
@@ -29,6 +30,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WatchedSource
@@ -1719,94 +1721,158 @@ class DefaultCallServiceTest {
     }
 
     @Test
-    fun setStreamLimit_oneViewer_onlyTheirScreenIsLimited() = runTest {
+    fun publish_viewerTakesLess_onlyTheirVideoIsLimited() = runTest {
         val rooms = standardRooms()
         rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
         val h = harness(rooms)
         val limited = LocalSourceId(Uuid.random())
-        h.media.limitedIds[limit] = limited
+        h.media.limitedIds[less] = limited
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1)
+        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
         watchedBy(h, other, handleB, device = 2)
-        val screen = h.openSource()
-        h.service.publish(SourceKind.SCREEN, screen)
 
-        h.service.setStreamLimit(peer, limit)
+        for (kind in listOf(SourceKind.SCREEN, SourceKind.CAMERA)) {
+            val source = h.openSource()
+            h.service.publish(kind, source)
 
-        assertEquals(setOf(handleA), h.carrier.lastRoutes[limited])
-        assertEquals(setOf(handleB), h.carrier.lastRoutes[screen])
+            assertEquals(setOf(handleA), h.carrier.lastRoutes[limited], "$kind")
+            assertEquals(setOf(handleB), h.carrier.lastRoutes[source], "$kind")
+            h.service.unpublish(kind)
+        }
     }
 
     @Test
-    fun setStreamLimit_beforeTheShare_appliesOnceItStarts() = runTest {
-        val h = harness(standardRooms())
+    fun publish_viewersTakeTheSame_shareOneLimitedVideo() = runTest {
+        val rooms = standardRooms()
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        val h = harness(rooms)
         val limited = LocalSourceId(Uuid.random())
-        h.media.limitedIds[limit] = limited
-        h.service.setStreamLimit(peer, limit)
+        // Two limits that come to the same for this screen.
+        h.media.limitedIds[less] = limited
+        h.media.limitedIds[less.copy(maxBitrate = Bitrate(50_000_000))] = limited
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1)
+        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
+        watchedBy(h, other, handleB, device = 2, receiving = lessOnTheWire.copy(maxBitrateBps = 50_000_000))
         val screen = h.openSource()
 
         h.service.publish(SourceKind.SCREEN, screen)
 
+        assertEquals(setOf(handleA, handleB), h.carrier.lastRoutes[limited])
         assertFalse(screen in h.carrier.lastRoutes)
-        assertEquals(setOf(handleA), h.carrier.lastRoutes[limited])
     }
 
     @Test
-    fun setStreamLimit_stillOpening_sendsNothingUntilItIs() = runTest {
+    fun publish_limitedVideoStillOpening_sendsItOnceItIsOpen() = runTest {
         val h = harness(standardRooms())
-        h.service.setStreamLimit(peer, limit)
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1)
+        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
         val screen = h.openSource()
-
         h.service.publish(SourceKind.SCREEN, screen)
+        assertEquals(setOf(less), h.media.limitsAsked[screen])
+        assertFalse(screen in h.carrier.lastRoutes)
+
+        val limited = LocalSourceId(Uuid.random())
+        h.media.limitedIds[less] = limited
+        h.media.limitedOpened.emit(Unit)
         h.settle()
 
-        assertEquals(setOf(limit), h.media.limitsAsked[screen])
-        assertFalse(screen in h.carrier.lastRoutes)
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[limited])
     }
 
     @Test
-    fun setStreamLimit_null_sendsTheWholeShareAgain() = runTest {
+    fun onPresence_viewerTakesTheWholeVideoAgain_isSentTheVideoItself() = runTest {
         val h = harness(standardRooms())
-        val limited = LocalSourceId(Uuid.random())
-        h.media.limitedIds[limit] = limited
+        h.media.limitedIds[less] = LocalSourceId(Uuid.random())
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1)
+        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
         val screen = h.openSource()
         h.service.publish(SourceKind.SCREEN, screen)
-        h.service.setStreamLimit(peer, limit)
+        h.advanceSeconds(1)
 
-        h.service.setStreamLimit(peer, null)
+        watchedBy(h, peer, handleA, device = 1)
 
         assertEquals(setOf(handleA), h.carrier.lastRoutes[screen])
-        assertFalse(limited in h.carrier.lastRoutes)
-        assertEquals(emptySet(), h.media.limitsAsked[screen])
+        assertEquals(setOf(VideoLimit.NONE), h.media.limitsAsked[screen])
     }
 
     @Test
-    fun setStreamLimit_cameraAndSoundOfTheViewer_areNotLimited() = runTest {
+    fun publish_screenSoundToAViewerWhoTakesLess_goesAsItIs() = runTest {
         val h = harness(standardRooms())
-        h.service.setStreamLimit(peer, limit)
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1)
-        val camera = h.openSource()
-        val sound = h.openSource()
-        h.service.publish(SourceKind.CAMERA, camera)
+        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
         h.service.publish(SourceKind.SCREEN, h.openSource())
+        val sound = h.openSource()
 
         h.service.publish(SourceKind.SCREEN_AUDIO, sound)
 
-        assertEquals(setOf(handleA), h.carrier.lastRoutes[camera])
         assertEquals(setOf(handleA), h.carrier.lastRoutes[sound])
     }
 
-    private val limit = StreamLimit(VideoSize(854, 480), maxFrameRate = 5)
+    @Test
+    fun setReceiveLimit_inACall_asksTheOthersForItAtOnce() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        assertEquals(CallVideoLimit(), h.carrier.sends.last().presence.receiving)
 
-    /** [account] is in the call on [device], watching our camera and screen. */
-    private suspend fun watchedBy(h: CallHarness, account: AccountId, handle: CallHandle, device: Int) = h.inbound(
+        h.service.setReceiveLimit(less.copy(maxBitrate = Bitrate(200_000)))
+        assertEquals(lessOnTheWire.copy(maxBitrateBps = 200_000), h.carrier.sends.last().presence.receiving)
+
+        h.service.setReceiveLimit(VideoLimit.NONE)
+        assertEquals(CallVideoLimit(), h.carrier.sends.last().presence.receiving)
+    }
+
+    @Test
+    fun setReceiveLimit_beforeTheCall_isInTheFirstPresence() = runTest {
+        val h = harness(standardRooms())
+        h.service.setReceiveLimit(less)
+        assertTrue(h.carrier.sends.isEmpty())
+
+        h.service.join(textRoom)
+
+        assertEquals(lessOnTheWire, h.carrier.sends.first().presence.receiving)
+    }
+
+    @Test
+    fun setReceiveLimit_severalVideosWatched_splitsTheBitrateBetweenThoseBeingSent() = runTest {
+        val rooms = standardRooms()
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        val h = harness(rooms)
+        h.service.setReceiveLimit(VideoLimit(maxBitrate = Bitrate(200_000)))
+        h.service.join(textRoom)
+        suspend fun sending(account: AccountId, handle: CallHandle, device: Int, flags: CallFlags) {
+            h.advanceSeconds(1)
+            h.inbound(presence(account, handle, textRoom, h.clock.now(), device = device, flags = flags))
+        }
+        fun asked() = h.carrier.sends.last().presence.receiving.maxBitrateBps
+        sending(peer, handleA, device = 1, CallFlags(streaming = true))
+        sending(other, handleB, device = 2, CallFlags())
+        h.service.watch(peer, SourceKind.SCREEN)
+        h.service.watch(other, SourceKind.CAMERA)
+        assertEquals(200_000, asked(), "the one video sent gets it all")
+
+        sending(other, handleB, device = 2, CallFlags(camera = true))
+        assertEquals(100_000, asked(), "a camera came on")
+        val told = h.carrier.sends.size
+        sending(other, handleB, device = 2, CallFlags(camera = true, muted = true))
+        assertEquals(told, h.carrier.sends.size, "nothing new to ask for")
+
+        h.service.stopWatching(other, SourceKind.CAMERA)
+        assertEquals(200_000, asked(), "it isn't watched any more")
+    }
+
+    private val less = VideoLimit(VideoSize(854, 480), maxFrameRate = 5)
+
+    /** [less] as a viewer's presence asks for it. */
+    private val lessOnTheWire = CallVideoLimit(maxWidth = 854, maxHeight = 480, maxFrameRate = 5)
+
+    /** [account] is in the call on [device], watching our camera and screen and taking at most [receiving] of each. */
+    private suspend fun watchedBy(
+        h: CallHarness,
+        account: AccountId,
+        handle: CallHandle,
+        device: Int,
+        receiving: CallVideoLimit = CallVideoLimit(),
+    ) = h.inbound(
         presence(
             account,
             handle,
@@ -1814,6 +1880,7 @@ class DefaultCallServiceTest {
             h.clock.now(),
             device = device,
             watching = listOf(CallWatch(local, setOf(WatchedSource.CAMERA, WatchedSource.SCREEN))),
+            receiving = receiving,
         ),
     )
 

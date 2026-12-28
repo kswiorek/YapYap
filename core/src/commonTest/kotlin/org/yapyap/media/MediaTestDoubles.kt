@@ -114,12 +114,12 @@ internal class FakeMediaNative : MediaNative {
     var hardware: Set<VideoCodec> = emptySet()
 
     /** The limits [limitedTrack] was asked for, in call order, and the tracks it handed out. */
-    val limitedOpens = mutableListOf<Pair<StreamLimit, FakeTrack>>()
+    val limitedOpens = mutableListOf<Pair<VideoLimit, FakeTrack>>()
 
     override fun limitedTrack(
         track: WebRtcMedia.VideoTrack,
         content: VideoContent,
-        limit: StreamLimit,
+        limit: VideoLimit,
     ): WebRtcMedia.VideoTrack = FakeTrack(track.id, WebRtcMedia.TrackType.VIDEO).also { limitedOpens += limit to it }
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware

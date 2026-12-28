@@ -3,7 +3,7 @@ package org.yapyap.gui.state
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.StreamLimit
+import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -88,10 +88,10 @@ class RecordingCallService : CallService {
         streamVolume += account to volume
     }
 
-    /** Every stream limit handed to the core, in order. */
-    val streamLimits = mutableListOf<Pair<AccountId, StreamLimit?>>()
+    /** Every limit on received video handed to the core, in order. */
+    val receiveLimits = mutableListOf<VideoLimit>()
 
-    override suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?) {
-        streamLimits += account to limit
+    override suspend fun setReceiveLimit(limit: VideoLimit) {
+        receiveLimits += limit
     }
 }

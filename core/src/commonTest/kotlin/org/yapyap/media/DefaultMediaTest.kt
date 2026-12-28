@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -848,7 +849,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        val limit = StreamLimit(VideoSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
+        val limit = VideoLimit(VideoSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
 
         assertEquals(emptyMap(), media.limited(source, setOf(limit)))
         runCurrent()
@@ -865,12 +866,60 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun limited_limitTheVideoIsWithin_isTheSourceItself() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
+        val source = openScreen(media)
+        // 1080p at 30 fps is sent in 4 Mbps at the most.
+        val within = VideoLimit(VideoSize(1920, 1080), maxFrameRate = 30, maxBitrate = Bitrate(4_000_000))
+        val limits = setOf(VideoLimit.NONE, within, VideoLimit(maxFrameRate = 60))
+
+        assertEquals(limits.associateWith { source }, media.limited(source, limits))
+        assertTrue(native.limitedOpens.isEmpty())
+    }
+
+    @Test
+    fun limited_limitsThatComeToTheSame_shareOneSource() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
+        val source = openScreen(media)
+        val slow = VideoLimit(maxFrameRate = 5)
+        val alsoSlow = VideoLimit(VideoSize(2560, 1440), maxFrameRate = 5, maxBitrate = Bitrate(16_000_000))
+        val opened = async { media.limitedOpened.first() }
+        runCurrent()
+
+        media.limited(source, setOf(slow, alsoSlow))
+        runCurrent()
+
+        assertTrue(opened.isCompleted)
+        assertEquals(1, native.limitedOpens.size)
+        val limited = media.limited(source, setOf(slow, alsoSlow))
+        assertEquals(limited.getValue(slow), limited.getValue(alsoSlow))
+    }
+
+    @Test
+    fun setVideoSettings_otherUploadBudget_saysTheEncodingsChanged() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+        var changes = 0
+        backgroundScope.launch { media.encodingChanges.collect { changes++ } }
+        runCurrent()
+
+        media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.AV1))
+        runCurrent()
+        assertEquals(0, changes)
+        media.setVideoSettings(VideoSettings(screenCodec = VideoCodec.AV1, uploadBudget = Bitrate(100_000)))
+        runCurrent()
+
+        assertEquals(1, changes)
+    }
+
+    @Test
     fun limited_askedAgain_keepsTheIdAndEndsTheLimitsLeftOut() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        val slow = StreamLimit(maxFrameRate = 5)
-        val slower = StreamLimit(maxFrameRate = 10)
+        val slow = VideoLimit(maxFrameRate = 5)
+        val slower = VideoLimit(maxFrameRate = 10)
         media.limited(source, setOf(slow, slower))
         runCurrent()
         val first = media.limited(source, setOf(slow, slower))
@@ -889,7 +938,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        val limit = StreamLimit(maxFrameRate = 5)
+        val limit = VideoLimit(maxFrameRate = 5)
         media.limited(source, setOf(limit))
         runCurrent()
         val limited = media.limited(source, setOf(limit)).getValue(limit)
@@ -908,7 +957,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        media.limited(source, setOf(StreamLimit(maxFrameRate = 5)))
+        media.limited(source, setOf(VideoLimit(maxFrameRate = 5)))
 
         media.limited(source, emptySet())
         runCurrent()

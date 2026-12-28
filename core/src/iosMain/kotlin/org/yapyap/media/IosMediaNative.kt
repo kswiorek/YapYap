@@ -31,7 +31,7 @@ internal class IosMediaNative : MediaNative {
     override fun limitedTrack(
         track: WebRtcMedia.VideoTrack,
         content: VideoContent,
-        limit: StreamLimit,
+        limit: VideoLimit,
     ): WebRtcMedia.VideoTrack = error("iOS opens no video")
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = emptySet()

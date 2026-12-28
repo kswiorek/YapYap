@@ -19,7 +19,6 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.prefs.ViewerLimit
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
@@ -127,15 +126,6 @@ class CallController(
             prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
         )
 
-    /** The most each account is sent of this user's screen share; an account missing here gets all of it. */
-    val streamLimits: StateFlow<Map<AccountId, ViewerLimit>> = prefs.prefs
-        .map { p -> p.voice.streamLimits.mapKeys { AccountId(it.key) } }
-        .stateIn(
-            scope,
-            SharingStarted.Eagerly,
-            prefs.prefs.value.voice.streamLimits.mapKeys { AccountId(it.key) },
-        )
-
     private val cameras = CameraOpener(media, askCamera, onError)
     private val cameraMutable = MutableStateFlow<OpenedCamera?>(null)
 
@@ -202,10 +192,11 @@ class CallController(
                 applied = muted
             }
         }
-        launch { applyEach(userVolumes, unset = 1.0) { account, volume -> calls.setUserVolume(account, volume) } }
-        launch { applyEach(streamVolumes, unset = 1.0, calls::setStreamVolume) }
+        launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
+        launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
         launch {
-            applyEach(streamLimits, ViewerLimit.NONE) { account, limit -> calls.setStreamLimit(account, limit.streamLimit()) }
+            voice.map { it.receiveLimit() }.distinctUntilChanged()
+                .collect { limit -> guarded { calls.setReceiveLimit(limit) } }
         }
         launch {
             voice.map { it.voiceGate() == VoiceGate.PushToTalk }.distinctUntilChanged().collect { on ->
@@ -251,18 +242,17 @@ class CallController(
         }
     }
 
-    /** Hands the core every account's value that changed in [values], [unset] for one no longer saved; runs until cancelled. */
-    private suspend fun <T> applyEach(
-        values: StateFlow<Map<AccountId, T>>,
-        unset: T,
-        apply: suspend (AccountId, T) -> Unit,
+    /** Hands the core every volume that changed in [volumes], 1 for one no longer saved; runs until cancelled. */
+    private suspend fun applyVolumes(
+        volumes: StateFlow<Map<AccountId, Double>>,
+        apply: suspend (AccountId, Double) -> Unit,
     ) {
-        var applied = emptyMap<AccountId, T>()
-        values.collect { current ->
+        var applied = emptyMap<AccountId, Double>()
+        volumes.collect { current ->
             guarded {
                 (current.keys + applied.keys).forEach { account ->
-                    val value = current[account] ?: unset
-                    if (value != (applied[account] ?: unset)) apply(account, value)
+                    val volume = current[account] ?: 1.0
+                    if (volume != (applied[account] ?: 1.0)) apply(account, volume)
                 }
             }
             applied = current
@@ -291,11 +281,6 @@ class CallController(
         prefs.update { p ->
             p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume)))
         }
-    }
-
-    /** Holds what [account] is sent of this user's screen share to [limit], whatever others get; saved, and applied at once. */
-    fun setStreamLimit(account: AccountId, limit: ViewerLimit) {
-        prefs.update { it.copy(voice = it.voice.withStreamLimit(account, limit)) }
     }
 
     /**
@@ -340,7 +325,7 @@ class CallController(
             return@act
         }
         val voice = prefs.prefs.value.voice
-        turnOn { cameras.open(voice.cameraDevice, voice.cameraQuality.format) }
+        turnOn { cameras.open(voice.cameraDevice, voice.cameraFormat()) }
     }
 
     /**
@@ -352,7 +337,7 @@ class CallController(
         val other = camera.value?.other ?: return@act
         if (SourceKind.CAMERA !in call.self.published) return@act
         calls.unpublish(SourceKind.CAMERA)
-        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraQuality.format) }
+        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraFormat()) }
     }
 
     private suspend fun turnOn(open: suspend () -> OpenedCamera?) {
@@ -400,7 +385,7 @@ class CallController(
      * dialog asks which app to send. */
     fun shareOneApp(): Boolean = desktopAudio && prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
 
-    /** The screen share quality saved as the default, for the share dialog's first choice. */
+    /** The saved screen share quality, for the share dialog's first choice. */
     fun savedStreamQuality(): StreamQuality = prefs.prefs.value.voice.streamQuality()
 
     /** True when this device's GPU encodes video, so the high quality choices cost little CPU. */
@@ -408,7 +393,8 @@ class CallController(
 
     /**
      * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
-     * saved default when null). A quality given is saved as the new default. Then the saved
+     * saved one when null). Of a quality given only the priority is saved: its size and frame rate are this share's, since
+     * the saved ones also say what this device receives. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
      * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (macOS) the
      * share goes out silent; other capture failures keep the screen shared and toast.
@@ -418,11 +404,7 @@ class CallController(
         if (quality != null) {
             prefs.update { p ->
                 p.copy(
-                    voice = p.voice.copy(
-                        streamResolution = quality.resolution,
-                        streamFrameRate = quality.frameRate,
-                        streamPriority = quality.priority,
-                    ),
+                    voice = p.voice.copy(streamPriority = quality.priority),
                 )
             }
         }

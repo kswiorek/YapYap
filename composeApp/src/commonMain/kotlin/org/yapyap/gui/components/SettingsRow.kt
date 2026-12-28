@@ -29,10 +29,7 @@ fun SettingsRow(
     control: @Composable () -> Unit,
 ) {
     if (stackOnCompact && LocalWidthClass.current == WidthClass.Compact) {
-        Column(modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            SettingsRowLabel(title, description)
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp)) { control() }
-        }
+        StackedSettingsRow(title, description, modifier, control)
         return
     }
     // Flex row (`label flex:1 + control auto`), like Discord's 48 dp rows.
@@ -47,6 +44,20 @@ fun SettingsRow(
         }
         Spacer(Modifier.width(12.dp))
         control()
+    }
+}
+
+/** A settings row with [control] beneath the text on any window, for one too wide to share a line with it. */
+@Composable
+fun StackedSettingsRow(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    control: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        SettingsRowLabel(title, description)
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp)) { control() }
     }
 }
 

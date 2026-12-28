@@ -6,14 +6,13 @@ import io.ktor.client.webrtc.WebRtcPeerConnection
 import org.yapyap.transport.webrtc.types.SenderEncoding
 
 /**
- * The max bitrate of one connection's sender of [encoding] when the source goes to [connections] connections: the
- * encoding's own, or its share of the upload budget, never above the encoding's own and never below
- * [minShareBps] for the share.
+ * The max bitrate of one sender of [encoding] when [senders] of them send video, over every connection: the encoding's
+ * own, or its share of the upload budget, never above the encoding's own and never below [minShareBps] for the share.
  */
-internal fun perConnectionBitrate(encoding: SenderEncoding, connections: Int, minShareBps: Int): Int {
+internal fun bitrateShare(encoding: SenderEncoding, senders: Int, minShareBps: Int): Int {
     val budget = encoding.budgetBps ?: return encoding.maxBitrateBps
-    if (connections <= 0) return encoding.maxBitrateBps
-    return minOf(encoding.maxBitrateBps, maxOf(budget / connections, minShareBps))
+    if (senders <= 0) return encoding.maxBitrateBps
+    return minOf(encoding.maxBitrateBps, maxOf(budget / senders, minShareBps))
 }
 
 /**

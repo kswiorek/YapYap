@@ -76,6 +76,7 @@ stored):
 | `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                                                                                                                                                                                                                |
 | `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                                                                                                                                                                                                                 |
 | `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free                                                                                                                                                                                             |
+| `receiving`      | the most each video sent to this device may have (`CallVideoLimit`): width and height, frame rate, bitrate, each a marker byte and an `Int`, or absent for no limit. The sender keeps within it (§9)                                                                                                                                                              |
 | `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                                                                                                                                                                                                            |
 | `sentAt`         | the sender's clock at sending (an `Instant` on the type, epoch millis on the wire): presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds); one older by more than its lifetime (2.5 intervals) means the sender's clock went back, and counts |
 
@@ -90,8 +91,8 @@ Deliberately left out:
 - **Ring list, decline packet.** Ringing is derived (§5); declining is told to the account's own linked devices only
   (`OWN_DEVICE_STATE`, docs/modules/mobile/push-notifications.md §5.2), never to the caller.
 - **A watch/subscribe packet.** `watching` in presence covers it.
-- **Stream details** (resolution, bitrate, codec). Added only when something reads them, e.g. a quality badge
-  or tier choice.
+- **What a stream has** (its resolution, bitrate, codec). Added only when something reads it, e.g. a quality badge. What
+  a viewer takes is there, as `receiving`: the sender acts on it.
 
 ### 4.2 Delivery
 
@@ -99,8 +100,8 @@ Deliberately left out:
   the sender's own other devices** (needed for §7.2).
 - Only open links are used (WebRTC first, then Tor). Nothing dials, stores or relays: presence that waits is
   a lie.
-- Sent on every change (join, leave, mute, camera, stream, watch, stop watching) and refreshed about every 15 s
-  while joined.
+- Sent on every change (join, leave, mute, camera, stream, watch, stop watching, what this device takes of a video) and
+  refreshed about every 15 s while joined.
 - **Late arrivals:** the router declares `CallPresenceSnapshotProvider` (implemented by the orchestrator, like
   `FrontierSnapshotProvider`) and sends the current snapshot when a link comes up, so a device that just came
   online sees the call immediately. `announceOnline` needs nothing of its own: it opens links, and a device that
@@ -515,31 +516,43 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   VP8 for cameras and VP9 for screens. Peers decode H.264 and AV1 in software where they must (OpenH264, dav1d).
   H.265 is never preferred: a peer without a decoder for it could not fall back. The media stack always uses the
   hardware factory; there is no switch, since its fallback already covers a failing GPU.
-- **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate. Cameras
-  360p or 720p at 30 fps; screens 720p, 1080p, 1440p or Source at 15, 30 or 60 fps, chosen in the share picker.
-  Changing it while live is not offered: stop and share again.
+- **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate, or none (as often
+  as the source draws: on the desktop the fastest display's refresh rate, at most 240). Screens 360p to 1440p or Source at 1
+  to 60 fps or Source, from the video settings or as picked for one share; cameras 360p or 720p at 30 fps, less where the
+  video settings are lower. What is captured keeps its format while live: stop and share again to raise it.
 - **Sender tuning per source**, kept by `media` beside the track and applied by the transport when it attaches the
   track, through one platform function over the native sender and transceiver (as `receiverMid`, §13.1):
 
   | Source | Codec preference   | Content hint | Degradation     | Max bitrate                                                                   |
   |--------|--------------------|--------------|-----------------|-------------------------------------------------------------------------------|
   | Camera | the GPU's, else VP8, then the rest | `motion`     | keep frame rate | 0.6 Mbps at 360p, 1.5 Mbps at 720p                                            |
-  | Screen | the GPU's, else VP9, then the rest | its content's | its content's   | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
+  | Screen | the GPU's, else VP9, then the rest | its content's | its content's   | 360p 1, 480p 1.5, 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60 and over, ×0.6 at 15 and under |
 
   The rest of the codecs stay in the list, so two sides that share no preferred codec still agree on one. The
   frame-rate cap is the format's. The settings may override the codecs (§12.4.11).
 - **What a share shows** (`VideoContent`), chosen in the share picker: `DETAIL` (the default; text, a visual novel) is
   hinted `detail` and keeps resolution, `MOTION` (a film, a game) is hinted `motion` and keeps frame rate. Android's
   tracks take no hint: its source is a screencast for `DETAIL` only. A camera is always `MOTION`.
-- **A limit per viewer** (`StreamLimit`): the sharing user holds what one account is sent of the screen to a size, a frame
-  rate and a bitrate, e.g. for a metered connection. It is set where the encoding happens, so it needs nothing on the wire
-  or from the viewer's app, and it applies to a running share at once.
+- **Everybody sets their own quality, and a video follows the lower of the two sides.** A user sets a size, a frame rate and
+  a data limit once (§12.4.11), for cameras and screens alike, for sending and for receiving.
+  - **The receiver asks.** Its presence says the most it takes of each video, `receiving` (§4.1): its size, its frame rate,
+    and its data limit split evenly between the videos it watches that are being sent (`DefaultCallService.receivingLocked`).
+    A camera or screen that starts or stops, or a changed setting, changes that share, and the device says so at once.
+  - **The sender decides.** It captures within its own size and frame rate, splits its own data limit evenly between all the
+    videos it sends (the upload budget, below), and gives each viewer the lower of that and what they take. Both apply to
+    videos already running. Nobody else's picture changes.
+  - **Each direction holds the data limit by itself**, so a device that sends and watches may use it twice. Voices and a
+    share's sound come on top.
+  - The values are untrusted: a size below 16 pixels or a number that isn't positive fails decoding, and a sender that is asked
+    for next to nothing sends that viewer next to nothing.
+- **How a viewer gets less than others** (`VideoLimit`, `CallMedia.limited`): what they take that the video has anyway falls
+  away (`effectiveLimit`). With nothing left they are sent the video itself, and viewers left with the same share one source.
   - **Each limit has a video source of its own**, fed the capture's frames (`MediaNative.limitedTrack`). A sender's own
     limits are not enough: libwebrtc hands them to the source, which turns down to the most limited of its senders, so
-    everybody would get the limited picture. `CallMedia.limited` opens these sources on the media queue and closes the ones
-    no viewer needs; the call routes limited viewers to theirs, and the router sees only another source.
+    everybody would get the limited picture. `CallMedia.limited` opens these sources on the media queue, says when one is
+    there (`limitedOpened`) and closes the ones no viewer needs; the call routes viewers to theirs, and the router sees only
+    another source.
   - The desktop's sender shrinks the frames (`scaleResolutionDownTo`), Android's source does (`adaptOutputFormat`).
-  - All sources of one role share the upload budget; a limited viewer takes the lower of its limit and its share.
   - **The bitrate is what saves data.** GPU encoders spend most of what they are allowed whatever the size. Measured on the
     desktop, in one process (a synthetic 1080p visual novel, `DETAIL`, megabytes an hour on the viewer's line, both ways,
     with IP and UDP headers):
@@ -565,8 +578,10 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   both directions and nothing on YapYap's own wire changes. Only microphones get it, told from a share's sound by the track
   id in the sender's description: Opus took the quiet end of piano notes (below about -55 dB) for silence too and cut up
   to half a second.
-- **Upload budget**: an optional cap on what one source sends in total, split evenly over the connections it goes
-  to and applied again when a watcher comes or goes. Without one, each viewer gets the full bitrate.
+- **Upload budget** (`VideoSettings.uploadBudget`): an optional cap on all the video this device sends, split evenly between
+  every camera and screen on every connection. The transport applies it again when a watcher comes or goes and when it
+  changes (`MediaTracks.encodingChanges`). Without one, each viewer gets the full bitrate. A share is never less than
+  `minBudgetShareBps` (30 kbit/s, libwebrtc's own least), so in a crowded call a very low limit is passed.
 - **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook
   (`VideoEncoderFactory`); the Tablet project's capture (kmsgrab, x11grab, NvFBC, screen listing via
   `kscreen-doctor`, fallback chain) as a capture provider (§8.4). Not built until needed.
@@ -623,7 +638,7 @@ state, ids instead of objects.
 | Voice activity with automatic or manual sensitivity                                  | `setInput(…, gate)`; `AudioLevels.selfSpeaking`; `MicTest.speaking`                                               |
 | Stream volume                                                                        | `setStreamVolume`                                                                                                 |
 | Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` and `VideoContent` on `media.open`                                                                  |
-| Less of our stream for one viewer (not Discord's)                                    | `setStreamLimit`                                                                                                  |
+| Less video, or less data for it (not Discord's)                                      | `setReceiveLimit` for what is received, `media.setVideoSettings` and the formats opened for what is sent          |
 | Focus a stream or camera, whole window, pop out to its own window                    | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
 | Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
@@ -661,8 +676,8 @@ public interface CallService {
     /** The volume of [account]'s screen share sound, 0 to 2; held like [setUserVolume]. */
     public suspend fun setStreamVolume(account: AccountId, volume: Double)
 
-    /** The most [account] is sent of our screen share (§9), null for all of it; at once, held like [setUserVolume]. */
-    public suspend fun setStreamLimit(account: AccountId, limit: StreamLimit?)
+    /** The most video this device receives (§9): each within the size and frame rate, all within the bitrate; at once. */
+    public suspend fun setReceiveLimit(limit: VideoLimit)
 
     /**
      * The microphone, its processing for the next join (reopening the microphone when in a call), and when it
@@ -812,16 +827,17 @@ public interface MicTest : AutoCloseable {
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
     window closes when the stream ends or the call is left. Mobile has no windows of its own and no pop-out; the small
     window over the rest of the app is on every platform, and Android's own takes over off screen.
-11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format and content
-    (the next share's default), each viewer's limit (`setStreamLimit`, saved per account like the volumes and applied at
-    once), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's, §9) and the upload
-    budget. These two reach `media` through `Media.setVideoSettings` and apply to the next attached track.
+11. **Video settings** are the GUI's, applied by the core like the input settings. The size, frame rate and data limit are
+    one set for both directions (§9): the GUI opens cameras and screens within the size and frame rate, hands the data limit
+    over as the upload budget (`Media.setVideoSettings`, at once), and all three as what this device takes
+    (`CallService.setReceiveLimit`, at once). The share picker may pick another size and frame rate for one share; those are
+    not saved, since they would change what is received too, while its priority (detail or motion) is. The advanced settings
+    have the camera and screen codec preferences (Auto: the GPU's, §9), which apply to the next attached track.
 
 ### 12.5 Left out
 
 Server mute, move and disconnect (needs wire and RBAC), voice channel user limits, stage channels, soundboard and
-similar extras, changing a share's quality for everyone while it is live, a viewer asking for less by themselves (it needs a
-field in presence).
+similar extras, raising a share's quality while it is live.
 
 ## 13. Open
 

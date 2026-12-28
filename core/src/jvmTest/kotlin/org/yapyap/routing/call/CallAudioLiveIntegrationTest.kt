@@ -36,7 +36,10 @@ import org.yapyap.media.awaitUntil
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.StreamLimit
+import org.yapyap.media.VideoContent
+import org.yapyap.media.VideoFormat
+import org.yapyap.media.VideoLimit
+import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -101,6 +104,7 @@ import kotlin.uuid.Uuid
  * microphone to the other node, mute silences it, deafen stops received audio, and leaving closes it. Also checks
  * that a published camera reaches a watching peer, and that unwatching stops the upload. Also checks that a
  * published screen share reaches a watching peer with its own role, and that unpublishing it clears the streaming flag.
+ * Also checks that a peer is sent a camera and a screen within what it says it takes.
  *
  * Opt-in: `./gradlew :core:jvmTest -PintegrationTests=true`
  */
@@ -351,6 +355,50 @@ class CallAudioLiveIntegrationTest {
                 aliceNode.service.unpublish(SourceKind.SCREEN)
                 println("CallAudioLiveIntegrationTest: screen share watched and unpublished across both nodes")
             } finally {
+                withContext(NonCancellable) {
+                    pushing?.cancelAndJoin()
+                    frameScope.cancel()
+                    pair.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun twoNodes_call_viewerTakesLess_theirPictureShrinksUntilTheyTakeItAllAgain() = runBlocking<Unit> {
+        withTimeout(300.seconds) {
+            val pair = startJoinedPair()
+            val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            var pushing: Job? = null
+            try {
+                for (kind in listOf(SourceKind.SCREEN, SourceKind.CAMERA)) {
+                    // Bob asks for less before anything is sent: the first picture he gets is a small one.
+                    pair.bob.service.setReceiveLimit(VideoLimit(VideoSize(CAMERA_WIDTH / 2, CAMERA_HEIGHT / 2), 5))
+                    val source = CustomVideoSource()
+                    val local = addSyntheticVideo(pair.alice, kind.trackId, source)
+                    pushing = frameScope.launch { pushMovingFrames(source) }
+                    assertEquals(Outcome.Published, pair.alice.service.publish(kind, local))
+                    pair.bob.service.watch(ALICE_ACCOUNT, kind)
+                    val received = assertNotNull(
+                        withTimeoutOrNull(60.seconds) { pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, kind.trackId) },
+                        "bob received no $kind from alice within 60 s",
+                    )
+                    val width = AtomicInteger()
+                    assertNotNull(pair.bob.media.showVideo(received.stream) { width.set(it.width) })
+                    awaitUntil("alice's $kind small at bob", 30.seconds) { width.get() == CAMERA_WIDTH / 2 }
+
+                    pair.bob.service.setReceiveLimit(VideoLimit.NONE)
+                    awaitUntil("alice's $kind whole at bob", 30.seconds) { width.get() == CAMERA_WIDTH }
+
+                    pair.bob.service.setReceiveLimit(VideoLimit(VideoSize(CAMERA_WIDTH / 2, CAMERA_HEIGHT / 2)))
+                    awaitUntil("alice's $kind small at bob again", 30.seconds) { width.get() == CAMERA_WIDTH / 2 }
+
+                    pushing.cancelAndJoin()
+                    pair.bob.service.stopWatching(ALICE_ACCOUNT, kind)
+                    pair.alice.service.unpublish(kind)
+                }
+            } finally {
+                // The frames stop before the peers close, also when a step failed.
                 withContext(NonCancellable) {
                     pushing?.cancelAndJoin()
                     frameScope.cancel()
@@ -711,7 +759,9 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
 
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
 
-    override fun limited(source: LocalSourceId, limits: Set<StreamLimit>): Map<StreamLimit, LocalSourceId> =
+    override val limitedOpened get() = delegate.limitedOpened
+
+    override fun limited(source: LocalSourceId, limits: Set<VideoLimit>): Map<VideoLimit, LocalSourceId> =
         delegate.limited(source, limits)
 
     override val endedSources: Flow<LocalSourceId> get() = delegate.endedSources
@@ -769,12 +819,11 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitStreamFrom(
 /** Adds [source] to [node]'s media as a video track named [trackId]; the track is disposed with the source. */
 private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSource): LocalSourceId {
     val track = node.native.factory.createVideoTrack(trackId, source)
-    return node.media.addLocal(
-        JvmVideoTrack(track, onDispose = {
-            track.dispose()
-            source.dispose()
-        })
-    )
+    val owned = JvmVideoTrack(track, onDispose = {
+        track.dispose()
+        source.dispose()
+    })
+    return node.media.addVideo(owned, VideoFormat(VideoSize(CAMERA_WIDTH, CAMERA_HEIGHT), 30), VideoContent.DETAIL)
 }
 
 /**

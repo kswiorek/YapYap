@@ -148,6 +148,8 @@ internal sealed interface SystemPayload {
         val joinedAgoMillis: Long,
         val flags: CallFlags,
         val watching: List<CallWatch>,
+        /** The most the sender of this takes of each video sent to it. */
+        val receiving: CallVideoLimit,
         val intervalMillis: Int,
         val sentAt: Instant,
     ) : SystemPayload {
@@ -161,7 +163,7 @@ internal sealed interface SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.CALL_PRESENCE
 
         override fun encode(): ByteArray {
-            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4 + 8)
+            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4 * 5 + 4 + 8)
             writer.writeByte(kind.wireValue)
             writer.writeUuid(roomId.value)
             writer.writeByte(state.wireValue)
@@ -172,6 +174,7 @@ internal sealed interface SystemPayload {
                 writer.writeString(it.account.id)
                 writer.writeByte(it.toWire())
             }
+            receiving.writeTo(writer)
             writer.writeInt(intervalMillis)
             writer.writeLong(sentAt.toEpochMilliseconds())
             return writer.toByteArray()
@@ -196,6 +199,7 @@ internal sealed interface SystemPayload {
                         CallWatch.fromWire(account, sources)
                     },
                 )
+                val receiving = CallVideoLimit.readFrom(reader)
                 val intervalMillis = reader.readInt()
                 val sentAt = Instant.fromEpochMilliseconds(reader.readLong())
                 reader.requireFullyRead()
@@ -205,6 +209,7 @@ internal sealed interface SystemPayload {
                     joinedAgoMillis = joinedAgoMillis,
                     flags = flags,
                     watching = watching,
+                    receiving = receiving,
                     intervalMillis = intervalMillis,
                     sentAt = sentAt,
                 )

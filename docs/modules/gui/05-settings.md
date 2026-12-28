@@ -221,8 +221,16 @@ preferences.
 | Camera                 | picker: the connected cameras                             | first camera    |
 | Camera quality         | chips: 360p / 720p                                        | 720p            |
 | Test video             | Test video / Stop: a mirrored preview                     | off             |
-| Default stream quality | chips: size, frame rate, Detail / Motion (advanced)       | 1080p, 30 fps, Detail |
-| Stream limits          | the people sent less, each with change and remove; Limit someone picks one (advanced) | nobody |
+| Resolution             | chips: 360p / 480p / 720p / 1080p / 1440p / Source        | 1080p           |
+| Frame rate             | chips: 1 / 5 / 10 / 15 / 30 / 60 / Source fps             | 30 fps          |
+| Data                   | chips: 50 to 8000 MB/h (0.1 to 16 Mbps) / No limit        | No limit        |
+| Screen share priority  | chips: Detail / Motion                                    | Detail          |
+| Camera / Screen codec  | chips: Automatic / VP8 / VP9 / H.264 / AV1 (advanced)     | Automatic       |
+
+Resolution, frame rate and data are the section "Video quality and data": the user's own limits for every camera and screen
+in both directions. Between two people the lower one counts ([`av/design.md`](../av/design.md) §9, with what each costs), so
+nobody sets anything for somebody else. Data is per direction, for all video together. The choices for one share are in the
+share dialog, which starts at these.
 
 A saved device that is not connected shows as "Not connected" and stays saved; the core plays and records on the
 system default meanwhile. Push-to-talk needs a key and, in a call, hears it wherever focus is: on Wayland through

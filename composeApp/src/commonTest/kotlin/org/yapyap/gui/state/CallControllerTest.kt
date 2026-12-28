@@ -21,10 +21,6 @@ import org.yapyap.gui.prefs.StreamFrameRate
 import org.yapyap.gui.prefs.StreamPriority
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
-import org.yapyap.gui.prefs.ViewerData
-import org.yapyap.gui.prefs.ViewerFrameRate
-import org.yapyap.gui.prefs.ViewerLimit
-import org.yapyap.gui.prefs.ViewerSize
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
@@ -36,10 +32,10 @@ import org.yapyap.media.CameraFacing
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.OpenResult
-import org.yapyap.media.StreamLimit
 import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
+import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
@@ -378,35 +374,39 @@ class CallControllerTest {
     }
 
     @Test
-    fun setStreamLimit_setThenLifted_savedAndHandedToCore() = callTest {
+    fun start_qualityAndDataChanged_coreAsksOthersForThem() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        val controller = newController(service, RecordingMedia(), prefs)
-        startController(controller)
-        val limit = ViewerLimit(ViewerSize.P480, ViewerFrameRate.FPS_5, ViewerData.KBPS_100)
+        startController(newController(service, RecordingMedia(), prefs))
+        assertEquals(listOf(VideoLimit(VideoSize(1920, 1080), 30)), service.receiveLimits)
 
-        controller.setStreamLimit(alice, limit)
+        updateVoice(prefs) {
+            copy(streamResolution = StreamResolution.P480, streamFrameRate = StreamFrameRate.FPS_5, dataLimitMbps = 0.1)
+        }
         runCurrent()
-        assertEquals(mapOf(alice.id to limit), prefs.prefs.value.voice.streamLimits)
-        controller.setStreamLimit(alice, ViewerLimit.NONE)
+        updateVoice(prefs) {
+            copy(streamResolution = StreamResolution.SOURCE, streamFrameRate = StreamFrameRate.SOURCE, dataLimitMbps = null)
+        }
         runCurrent()
 
-        assertEquals(emptyMap(), prefs.prefs.value.voice.streamLimits)
         assertEquals(
-            listOf(alice to StreamLimit(VideoSize(854, 480), 5, Bitrate(100_000)), alice to null),
-            service.streamLimits,
+            listOf(VideoLimit(VideoSize(854, 480), 5, Bitrate(100_000)), VideoLimit.NONE),
+            service.receiveLimits.drop(1),
         )
     }
 
     @Test
-    fun start_savedStreamLimit_handedToCore() = callTest {
+    fun toggleCamera_qualitySetLower_opensItWithinTheQuality() = callTest {
         val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
         val prefs = newPrefs()
-        updateVoice(prefs) { copy(streamLimits = mapOf(alice.id to ViewerLimit(frameRate = ViewerFrameRate.FPS_10))) }
+        updateVoice(prefs) { copy(streamResolution = StreamResolution.P360, streamFrameRate = StreamFrameRate.FPS_10) }
 
-        startController(newController(service, RecordingMedia(), prefs))
+        newController(service, media, prefs).toggleCamera()
+        runCurrent()
 
-        assertEquals(listOf<Pair<AccountId, StreamLimit?>>(alice to StreamLimit(maxFrameRate = 10)), service.streamLimits)
+        assertEquals(listOf(VideoFormat(VideoSize(640, 360), 10)), media.openedFormats)
     }
 
     @Test
@@ -673,7 +673,7 @@ class CallControllerTest {
     fun start_savedVideoPrefs_handsVideoSettingsToMedia() = callTest {
         val media = RecordingMedia()
         val prefs = newPrefs()
-        updateVoice(prefs) { copy(screenCodec = CodecChoice.AV1, uploadBudgetMbps = 4) }
+        updateVoice(prefs) { copy(screenCodec = CodecChoice.AV1, dataLimitMbps = 4.0) }
         startController(newController(RecordingCallService(), media, prefs))
 
         assertEquals(
@@ -699,7 +699,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun shareScreen_qualityGiven_opensItAndSavesItAsDefault() = callTest {
+    fun shareScreen_qualityGiven_opensItAndSavesOnlyItsPriority() = callTest {
         val service = RecordingCallService()
         service.current.value = call()
         val media = RecordingMedia()
@@ -710,10 +710,8 @@ class CallControllerTest {
         runCurrent()
 
         assertEquals(listOf(VideoFormat(null, 60)), media.openedFormats)
-        assertEquals(StreamResolution.SOURCE, prefs.prefs.value.voice.streamResolution)
-        assertEquals(StreamFrameRate.FPS_60, prefs.prefs.value.voice.streamFrameRate)
         assertEquals(listOf(VideoContent.MOTION), media.openedContents)
-        assertEquals(StreamPriority.MOTION, prefs.prefs.value.voice.streamPriority)
+        assertEquals(VoicePrefs(streamPriority = StreamPriority.MOTION), prefs.prefs.value.voice)
     }
 
     @Test
@@ -916,7 +914,7 @@ class CallControllerTest {
 
     @Test
     fun videoSettings_codecAndBudget_mapToCoreTypes() {
-        val prefs = VoicePrefs(cameraCodec = CodecChoice.VP8, screenCodec = CodecChoice.AUTO, uploadBudgetMbps = 8)
+        val prefs = VoicePrefs(cameraCodec = CodecChoice.VP8, screenCodec = CodecChoice.AUTO, dataLimitMbps = 8.0)
 
         assertEquals(
             VideoSettings(cameraCodec = VideoCodec.VP8, screenCodec = null, uploadBudget = Bitrate(8_000_000)),

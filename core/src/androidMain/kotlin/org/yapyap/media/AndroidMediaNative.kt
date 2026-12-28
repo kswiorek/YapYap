@@ -238,7 +238,7 @@ internal class AndroidMediaNative(
     override fun limitedTrack(
         track: WebRtcMedia.VideoTrack,
         content: VideoContent,
-        limit: StreamLimit,
+        limit: VideoLimit,
     ): WebRtcMedia.VideoTrack = video.limited(track, content, limit)
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {

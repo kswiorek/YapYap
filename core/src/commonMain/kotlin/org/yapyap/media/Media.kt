@@ -38,7 +38,7 @@ public interface Media {
     /** The codecs this device's GPU encodes; empty where every video is encoded in software. */
     public fun hardwareVideoCodecs(): Set<VideoCodec>
 
-    /** How video is sent from now on: the codecs to prefer and the upload budget; applies to the next track sent. */
+    /** How video is sent from now on: the codecs to prefer, from the next track sent, and the upload budget, at once. */
     public fun setVideoSettings(settings: VideoSettings)
 
     /**

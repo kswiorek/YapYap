@@ -33,7 +33,8 @@ internal interface MediaNative : AutoCloseable {
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
      * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), and
-     * encoded for [content]: a camera in its [cameraMode] for [format], a screen at most [format]'s size and frame rate.
+     * encoded for [content]: a camera in its [cameraMode] for [format], a screen at most [format]'s size and frame rate, or
+     * as often as the displays draw without one.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
      * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
      * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when
@@ -49,11 +50,11 @@ internal interface MediaNative : AutoCloseable {
     ): WebRtcMedia.VideoTrack
 
     /**
-     * A second local track of [track]'s frames, for viewers held to [limit]: the same id and [content], but a source of its
+     * A second local track of [track]'s frames, for viewers who take no more than [limit]: the same id and [content], but a source of its
      * own, as libwebrtc turns a source down for all its senders to what the most limited one wants. Close it before
      * [track], which it leaves open. Runs only on the media queue, as [addVideoSink] does.
      */
-    fun limitedTrack(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: StreamLimit): WebRtcMedia.VideoTrack
+    fun limitedTrack(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit): WebRtcMedia.VideoTrack
 
     /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
     fun hardwareVideoCodecs(): Set<VideoCodec>

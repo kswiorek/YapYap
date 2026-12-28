@@ -43,6 +43,7 @@ import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.streamFrameRateLabel
 import org.yapyap.gui.components.streamResolutionLabel
 import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.prefs.StreamFrameRate
@@ -218,7 +219,8 @@ private fun AudioFromSection(apps: List<AudioApp>?, selected: AudioAppId?, onSel
 private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boolean, onChange: (StreamQuality) -> Unit) {
     val colors = yapColors
     var expanded by remember { mutableStateOf(false) }
-    val heavy = quality.frameRate == StreamFrameRate.FPS_60 || quality.resolution == StreamResolution.SOURCE
+    val heavy = quality.frameRate in setOf(StreamFrameRate.FPS_60, StreamFrameRate.SOURCE) ||
+            quality.resolution == StreamResolution.SOURCE
     Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
         Row(
             Modifier.fillMaxWidth()
@@ -230,7 +232,7 @@ private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boole
                 stringResource(
                     Res.string.call_share_quality,
                     streamResolutionLabel(quality.resolution),
-                    quality.frameRate.fps,
+                    streamFrameRateLabel(quality.frameRate),
                 ),
                 style = yapType.bodySmMedium.copy(color = colors.textDefault),
                 maxLines = 1,

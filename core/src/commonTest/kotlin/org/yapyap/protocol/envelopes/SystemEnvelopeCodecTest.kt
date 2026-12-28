@@ -2,6 +2,7 @@ package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
@@ -114,6 +115,7 @@ class SystemEnvelopeCodecTest {
                 CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA)),
                 CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
             ),
+            receiving = CallVideoLimit(maxWidth = 1280, maxHeight = 720, maxFrameRate = 10, maxBitrateBps = 200_000),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -131,6 +133,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -146,6 +149,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(muted = true),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -164,6 +168,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -180,6 +185,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -192,6 +198,32 @@ class SystemEnvelopeCodecTest {
     }
 
     @Test
+    fun systemPayload_callPresence_partOfTheLimitSet_encodeDecode_roundTrip() {
+        for (receiving in listOf(CallVideoLimit(maxFrameRate = 5), CallVideoLimit(maxBitrateBps = 1), CallVideoLimit(16, 16))) {
+            val original = SystemPayload.CallPresence(
+                roomId = RoomId(Uuid.random()),
+                state = CallPresenceState.JOINED,
+                joinedAgoMillis = 1L,
+                flags = CallFlags(),
+                watching = emptyList(),
+                receiving = receiving,
+                intervalMillis = 15_000,
+                sentAt = Instant.fromEpochMilliseconds(1_000L),
+            )
+            assertEquals(original, SystemPayload.decode(original.encode()))
+        }
+    }
+
+    @Test
+    fun callVideoLimit_impossibleValue_isRefused() {
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = 640) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = 640, maxHeight = MIN_CALL_VIDEO_SIDE - 1) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = -1, maxHeight = 360) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxFrameRate = 0) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxBitrateBps = -1) }
+    }
+
+    @Test
     fun systemPayload_callPresence_decode_rejectsTrailingBytes() {
         val original = SystemPayload.CallPresence(
             roomId = RoomId(Uuid.random()),
@@ -199,6 +231,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
+            receiving = CallVideoLimit(),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )

@@ -70,16 +70,16 @@ public data class VideoSize(val width: Int, val height: Int) {
 
 /**
  * The format a camera or screen is captured at (docs/modules/av/design.md §9): frames of at most [maxSize] (null: the
- * source's own size) at [frameRate] frames a second. A camera takes its closest format at or below it; libwebrtc
- * lowers it further under load.
+ * source's own size) at [frameRate] frames a second (null: as often as the source draws, up to [MAX_FRAME_RATE]). A
+ * camera takes its closest format at or below it; libwebrtc lowers it further under load.
  */
-public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int) {
+public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int?) {
     init {
-        require(frameRate in 1..MAX_FRAME_RATE) { "Frame rate is 1 to $MAX_FRAME_RATE: $frameRate" }
+        require(frameRate == null || frameRate in 1..MAX_FRAME_RATE) { "Frame rate is 1 to $MAX_FRAME_RATE: $frameRate" }
     }
 
     public companion object {
-        public const val MAX_FRAME_RATE: Int = 60
+        public const val MAX_FRAME_RATE: Int = 240
         public val CAMERA_360P: VideoFormat = VideoFormat(VideoSize(640, 360), 30)
         public val CAMERA_720P: VideoFormat = VideoFormat(VideoSize(1280, 720), 30)
     }
@@ -115,8 +115,9 @@ public value class Bitrate(public val bitsPerSecond: Long) {
 
 /**
  * The video settings the GUI saves and hands to [Media.setVideoSettings] (docs/modules/av/design.md §12.4.11): a codec to
- * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), and the most one
- * source sends in total over every connection (null: no cap). They apply to the next track a connection takes.
+ * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), which the next track a
+ * connection takes is sent with, and the most all video is sent in together, whatever its kind and over every connection
+ * (null: no cap), which also applies to the video being sent.
  */
 public data class VideoSettings(
     val cameraCodec: VideoCodec? = null,
@@ -125,11 +126,10 @@ public data class VideoSettings(
 )
 
 /**
- * The most of our screen share one viewer is sent (docs/modules/av/design.md §9), e.g. someone on a metered connection:
- * frames of at most [maxSize], at most [maxFrameRate] of them a second, in at most [maxBitrate]. Null leaves that to the
- * share. Nobody else's picture changes.
+ * The most of a video somebody takes (docs/modules/av/design.md §9), e.g. on a metered connection: frames of at most
+ * [maxSize], at most [maxFrameRate] of them a second, in at most [maxBitrate]. Null leaves that to the video.
  */
-public data class StreamLimit(
+public data class VideoLimit(
     val maxSize: VideoSize? = null,
     val maxFrameRate: Int? = null,
     val maxBitrate: Bitrate? = null,
@@ -138,6 +138,11 @@ public data class StreamLimit(
         require(maxFrameRate == null || maxFrameRate in 1..VideoFormat.MAX_FRAME_RATE) {
             "Frame rate is 1 to ${VideoFormat.MAX_FRAME_RATE}: $maxFrameRate"
         }
+    }
+
+    public companion object {
+        /** No limit at all. */
+        public val NONE: VideoLimit = VideoLimit()
     }
 }
 

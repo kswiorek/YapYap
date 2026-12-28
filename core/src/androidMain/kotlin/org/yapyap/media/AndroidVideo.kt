@@ -113,7 +113,7 @@ internal class AndroidVideoCapture(
         try {
             // A phone lists ranges of frame rates; libwebrtc finds the one nearest to the rate asked for.
             val supported = cameras.getSupportedFormats(name).orEmpty()
-                .map { CameraMode(it.width, it.height, format.frameRate) }
+                .map { CameraMode(it.width, it.height, cameraFrameRate(format)) }
             val mode = cameraMode(supported, format)
             capture.capturer.startCapture(mode.width, mode.height, mode.frameRate)
             events.started.await()
@@ -134,7 +134,7 @@ internal class AndroidVideoCapture(
         try {
             val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN, content)
             try {
-                capture.capturer.startCapture(0, 0, format.frameRate)
+                capture.capturer.startCapture(0, 0, format.frameRate ?: VideoFormat.MAX_FRAME_RATE)
                 // The system records at whatever rate it draws.
                 capture.source.adaptOutputFormat(AspectRatio.UNDEFINED, null, AspectRatio.UNDEFINED, null, format.frameRate)
                 return capture.track {
@@ -152,7 +152,7 @@ internal class AndroidVideoCapture(
     }
 
     /** [track]'s frames in a source of their own, shrunk and thinned out to [limit] there. */
-    fun limited(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: StreamLimit): AndroidVideoTrack {
+    fun limited(track: WebRtcMedia.VideoTrack, content: VideoContent, limit: VideoLimit): AndroidVideoTrack {
         val from = track.getNative()
         val source = factory.createVideoSource(content == VideoContent.DETAIL)
         val pixels = limit.maxSize?.let { it.width * it.height }

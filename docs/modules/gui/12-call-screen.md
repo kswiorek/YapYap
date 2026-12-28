@@ -15,9 +15,9 @@ in a tray pulled up from there. It is the GUI's alone, on `runtime.calls` and `m
 | Top | The room, how many are in the call, the time. An arrow to the chat where only one of the two fits, or to a room list the call covers. On the desktop split or full, whole window, and pop out for a large screen share |
 | Middle | The tiles, all equal or one large with the others beside or below it |
 | Bottom | Mute, camera, output (phone) or deafen (desktop), share, leave. A deafened phone shows it on the mute button |
-| Tray | For the large video: its volume and stop watching. For each person: their volume, mute for me, and the limits of our stream for them (highlighted while there are any). On a phone, deafen |
+| Tray | For the large video: its volume and stop watching. For each person: their volume and mute for me. On a phone, deafen |
 
-Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes, mute and limits.
+Buttons are icons with tooltips. A right-click or long press on a person opens the same volumes and mute.
 
 ### The whole screen
 
@@ -27,14 +27,6 @@ Buttons are icons with tooltips. A right-click or long press on a person opens t
 - **A phone held sideways** shows the large video the same way without the button.
 - **Zoom:** a pinch or a double tap, then a drag, to read a shared screen. Up to 8 times.
 - **On the desktop** a popped-out screen zooms with the scroll wheel; a double-click there is its fullscreen.
-
-### Less of our stream for one person
-
-For someone on a metered or slow connection (`ViewerLimitDialog`, only with the `screenShare` capability): the most data the
-picture may take (50 to 400 MB an hour), its size (360p to 1080p) and its frame rate (5 to 30 fps), each "as shared" until
-picked. A choice applies at once, also to a running share, is saved for that account (`VoicePrefs.streamLimits`) and changes
-nobody else's picture. Settings → Voice & Video lists the limited people and sets a limit without a call
-(`StreamLimitsSection`) ([`av/design.md`](../av/design.md) §9, with what each costs).
 
 ### Tiles
 

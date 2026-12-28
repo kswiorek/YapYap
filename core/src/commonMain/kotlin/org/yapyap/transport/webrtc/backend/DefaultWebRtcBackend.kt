@@ -196,6 +196,12 @@ internal class DefaultWebRtcBackend(
                 probeOnce()
             }
         }
+        startedScope.launch {
+            mediaTracks.encodingChanges.collect {
+                val videos = sentVideos()
+                shareBudget(videos, senders = videos.size, lifted = true)
+            }
+        }
         // One drainer per queue: handlers only trySend, never launch.
         startedScope.launch {
             for (signal in signalQueue) outgoingSignalFlow.emit(signal)
@@ -476,7 +482,7 @@ internal class DefaultWebRtcBackend(
         val encoding = mediaTracks.encoding(source)
         val role = mediaTracks.local(source)?.id
         // Read before the session's lock: other sessions' locks are taken one at a time, never under this one.
-        val others = if (encoding == null || role == null) emptyList() else sendingSessions(role).filter { it !== session }
+        val others = if (encoding == null) emptyList() else sentVideos().filter { it.session !== session || it.role != role }
         session.signalMutex.withLock {
             check(!session.disposed.value) { "WebRTC session to $target closed" }
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
@@ -497,12 +503,12 @@ internal class DefaultWebRtcBackend(
                     session,
                     sender,
                     encoding,
-                    perConnectionBitrate(encoding, others.size + 1, config.value.minBudgetShareBps),
+                    bitrateShare(encoding, others.size + 1, config.value.minBudgetShareBps),
                     preferCodecs = existing == null,
                 )
             }
         }
-        if (role != null) retuneSharers(role, others, connections = others.size + 1)
+        shareBudget(others, senders = others.size + 1)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
@@ -524,39 +530,41 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
         val session = sessions.value[target] ?: return
-        val role = session.signalMutex.withLock {
+        session.signalMutex.withLock {
             if (session.disposed.value) return
             // A source another one already replaced sends nothing here to pause.
             val id = session.sending.remove(source) ?: return
             session.senders[id]?.replaceTrack(null)
-            id
         }
-        // By the sharers' own encodings: a source closed before its senders let go has none any more.
-        val sharers = sendingSessions(role)
-        retuneSharers(role, sharers, connections = sharers.size)
+        // By the encodings of what is still sent: a source closed before its senders let go has none any more.
+        val left = sentVideos()
+        shareBudget(left, senders = left.size)
+    }
+
+    /** A video [session] sends now, by its [role]: its source goes by another id to a viewer who takes less (§9). */
+    private class SentVideo(val session: Session, val role: String)
+
+    /** Every video being sent, each session read under its own lock, never two at once. */
+    private suspend fun sentVideos(): List<SentVideo> = sessions.value.values.flatMap { session ->
+        session.signalMutex.withLock {
+            if (session.disposed.value) return@withLock emptyList()
+            session.sending.filterKeys { mediaTracks.encoding(it) != null }.values.map { SentVideo(session, it) }
+        }
     }
 
     /**
-     * The sessions still sending the source of [role], each read under its own lock, never two at once. By role, not by
-     * id: a source goes by another id to a viewer held to a limit (docs/modules/av/design.md §9).
+     * Re-tunes [videos] to their share of the upload budget between [senders] (docs/modules/av/design.md §9), one session's
+     * lock at a time; without a budget they keep the bitrate they have, unless one was just [lifted].
      */
-    private suspend fun sendingSessions(role: String): List<Session> =
-        sessions.value.values.filter { session ->
-            session.signalMutex.withLock { !session.disposed.value && role in session.sending.values }
-        }
-
-    /**
-     * Re-tunes the senders of [role] in [sharers] to their share of the upload budget over [connections]
-     * (docs/modules/av/design.md §9), one session's lock at a time; senders not tuned again keep their last bitrate.
-     */
-    private suspend fun retuneSharers(role: String, sharers: List<Session>, connections: Int) {
-        for (session in sharers) {
+    private suspend fun shareBudget(videos: List<SentVideo>, senders: Int, lifted: Boolean = false) {
+        for (video in videos) {
+            val session = video.session
             session.signalMutex.withLock {
                 if (session.disposed.value) return@withLock
-                val source = session.sending.entries.firstOrNull { it.value == role }?.key ?: return@withLock
-                val sender = session.senders[role] ?: return@withLock
-                val encoding = mediaTracks.encoding(source)?.takeIf { it.budgetBps != null } ?: return@withLock
-                val bitrate = perConnectionBitrate(encoding, connections, config.value.minBudgetShareBps)
+                val source = session.sending.entries.firstOrNull { it.value == video.role }?.key ?: return@withLock
+                val sender = session.senders[video.role] ?: return@withLock
+                val encoding = mediaTracks.encoding(source)?.takeIf { lifted || it.budgetBps != null } ?: return@withLock
+                val bitrate = bitrateShare(encoding, senders, config.value.minBudgetShareBps)
                 tuneSenderSafely(session, sender, encoding, bitrate, preferCodecs = false)
             }
         }

@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
-import org.yapyap.gui.prefs.ViewerLimit
 import org.yapyap.gui.screens.createroom.CreateRoomDialog
 import org.yapyap.gui.screens.createspace.CreateSpaceDialog
 import org.yapyap.gui.screens.createspace.CreateSpaceRoomDialog
@@ -64,9 +63,6 @@ sealed interface ShellDialog {
 
     /** What to share in the call this device is in; closes when the call ends. */
     data object ShareScreen : ShellDialog
-
-    /** What [accountId] is sent of our screen share at the most. */
-    data class LimitStream(val accountId: AccountId) : ShellDialog
 
     /** Which room the content another app shared goes to ([YapSession.incomingShare]). */
     data object ShareTo : ShellDialog
@@ -312,17 +308,6 @@ fun ShellOverlays(
                     onDismiss = close,
                 )
             }
-        }
-
-        is ShellDialog.LimitStream -> {
-            val limits by calls.streamLimits.collectAsState()
-            ViewerLimitDialog(
-                name = accounts.firstOrNull { it.accountId == dialog.accountId }?.displayName
-                    ?: stringResource(Res.string.room_unknown_user),
-                limit = limits[dialog.accountId] ?: ViewerLimit.NONE,
-                onChange = { calls.setStreamLimit(dialog.accountId, it) },
-                onDismiss = close,
-            )
         }
 
         // Only a room the account may write in takes what is shared; a read-only device writes nowhere.

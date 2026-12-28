@@ -86,7 +86,6 @@ internal fun rememberShellCalls(
     val mutedForMe by controller.mutedUsers.collectAsState()
     val userVolumes by controller.userVolumes.collectAsState()
     val streamVolumes by controller.streamVolumes.collectAsState()
-    val streamLimits by controller.streamLimits.collectAsState()
     val camera by controller.camera.collectAsState()
     val videos = remember(controller, camera) {
         CallVideos(
@@ -129,8 +128,6 @@ internal fun rememberShellCalls(
             onToggleMuted = controller::toggleUserMuted,
             onVolume = controller::setUserVolume,
             onStreamVolume = controller::setStreamVolume,
-            limited = streamLimits.keys,
-            onLimit = screens.limit.takeIf { capabilities.screenShare },
         ),
         videos = videos,
         screens = screens.takeIf { capabilities.screenShare },

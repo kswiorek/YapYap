@@ -40,6 +40,8 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.SourceKind
+import java.awt.GraphicsEnvironment
+import java.awt.HeadlessException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
@@ -272,7 +274,7 @@ internal class JvmMediaNative(
             val source = VideoDesktopSource()
             val opened = try {
                 source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
-                source.setFrameRate(format.frameRate)
+                source.setFrameRate(format.frameRate ?: displayFrameRate())
                 format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
                 val track = factory.createVideoTrack(SourceKind.SCREEN.trackId, source)
@@ -321,6 +323,16 @@ internal class JvmMediaNative(
         } finally {
             native.removeSink(firstFrame)
         }
+    }
+
+    /** How many times a second the fastest display draws; 60 where the system doesn't say. */
+    private fun displayFrameRate(): Int {
+        val rates = try {
+            GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.displayMode.refreshRate }
+        } catch (_: HeadlessException) {
+            emptyList()
+        }
+        return rates.maxOrNull()?.takeIf { it > 0 }?.coerceAtMost(VideoFormat.MAX_FRAME_RATE) ?: 60
     }
 
     private fun capability(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
@@ -386,7 +398,7 @@ internal class JvmMediaNative(
     override fun limitedTrack(
         track: WebRtcMedia.VideoTrack,
         content: VideoContent,
-        limit: StreamLimit,
+        limit: VideoLimit,
     ): WebRtcMedia.VideoTrack {
         val from = track.getNative()
         // The sender's own limits turn it down (tuneSender).

@@ -108,4 +108,4 @@ Evidence:
 - `VideoSenderTuningIntegrationTest.attachTrack_limitedViewer_shrinksOnlyTheirPicture`: with one shared source the
   unlimited viewer got the limited one's 160 pixels at 5 fps; with a source each they keep the whole picture.
 - `DefaultMedia.limited`, `JvmMediaNative.limitedTrack`, `AndroidVideo.limited`.
-- docs/modules/av/design.md §9 (a limit per viewer).
+- docs/modules/av/design.md §9 (how a viewer gets less than others).

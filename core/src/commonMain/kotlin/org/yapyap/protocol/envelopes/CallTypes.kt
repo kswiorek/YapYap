@@ -1,6 +1,9 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteReader
+import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 
 internal enum class CallPresenceState(val wireValue: Byte) {
     JOINED(1),
@@ -107,6 +110,38 @@ internal data class CallWatch(
             require(sources.isNotEmpty()) { "CallWatch sources byte has no known bit set: $value" }
             return CallWatch(account, sources)
         }
+    }
+}
+
+/**
+ * The most of one video a device takes from the others (docs/modules/av/design.md §9): frames of at most [maxWidth] by
+ * [maxHeight] pixels, [maxFrameRate] of them a second, in [maxBitrateBps]. Null leaves that to the sender, who sends the
+ * lower of this and what it would send anyway.
+ */
+internal data class CallVideoLimit(
+    val maxWidth: Int? = null,
+    val maxHeight: Int? = null,
+    val maxFrameRate: Int? = null,
+    val maxBitrateBps: Int? = null,
+) {
+    init {
+        require((maxWidth == null) == (maxHeight == null)) { "A frame size is both sides or none" }
+        require(maxWidth == null || maxWidth >= MIN_CALL_VIDEO_SIDE) { "maxWidth is under $MIN_CALL_VIDEO_SIDE" }
+        require(maxHeight == null || maxHeight >= MIN_CALL_VIDEO_SIDE) { "maxHeight is under $MIN_CALL_VIDEO_SIDE" }
+        require(maxFrameRate == null || maxFrameRate > 0) { "maxFrameRate must be > 0" }
+        require(maxBitrateBps == null || maxBitrateBps > 0) { "maxBitrateBps must be > 0" }
+    }
+
+    fun writeTo(writer: ByteWriter) =
+        listOf(maxWidth, maxHeight, maxFrameRate, maxBitrateBps).forEach { writer.writeNullable(it, writer::writeInt) }
+
+    companion object {
+        fun readFrom(reader: ByteReader): CallVideoLimit = CallVideoLimit(
+            maxWidth = reader.readNullable(reader::readInt),
+            maxHeight = reader.readNullable(reader::readInt),
+            maxFrameRate = reader.readNullable(reader::readInt),
+            maxBitrateBps = reader.readNullable(reader::readInt),
+        )
     }
 }
 

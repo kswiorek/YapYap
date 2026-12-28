@@ -25,7 +25,7 @@ internal data class SenderEncoding(
     val maxSize: FrameSize?,
     /** What the encoder keeps when the network or the CPU cannot hold both. */
     val keep: SenderDegradation,
-    /** The most the source sends in total over every connection, split evenly between them; null: no cap. */
+    /** The most all video is sent in together, split evenly between every video each connection is sent; null: no cap. */
     val budgetBps: Int?,
 ) {
     init {
