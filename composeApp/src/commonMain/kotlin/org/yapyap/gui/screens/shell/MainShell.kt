@@ -878,6 +878,7 @@ private fun ShellContent(
                     roomId = roomId,
                     title = item.title,
                     memberTitled = item.memberTitled,
+                    directAccount = item.details.directAccount,
                     localId = localId,
                     names = names,
                     nameColours = nameColours,
