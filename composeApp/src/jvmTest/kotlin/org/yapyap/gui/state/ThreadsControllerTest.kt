@@ -4,7 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
@@ -58,7 +58,7 @@ class ThreadsControllerTest {
         assertTrue(controller.state.value.threads.isEmpty())
 
         messaging.threadList = listOf(summary())
-        messaging.incoming.emit(IncomingMessageEvent(room, me, text()))
+        messaging.landed.emit(MessageEvent(room, me, text()))
         runCurrent()
 
         assertEquals(1, controller.state.value.threads.size)
@@ -70,7 +70,7 @@ class ThreadsControllerTest {
         val controller = started(messaging)
 
         messaging.threadList = listOf(summary())
-        messaging.incoming.emit(IncomingMessageEvent(RoomId(Uuid.random()), me, text()))
+        messaging.landed.emit(MessageEvent(RoomId(Uuid.random()), me, text()))
         runCurrent()
 
         assertTrue(controller.state.value.threads.isEmpty())

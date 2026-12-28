@@ -156,7 +156,7 @@ this when it next syncs.` (`push.unwakeableAccounts`).
    then alphabetically.
 3. Empty-name rooms display participants' names joined with `, ` (see `RoomDetails.name` docs).
 
-Re-pull `messaging.roomPreview(roomId)` on every `incomingMessageEvents` for that room, and when a
+Re-pull `messaging.roomPreview(roomId)` on every `messageEvents` for that room, and when a
 room is opened.
 
 ### 2.2 Row states

@@ -38,7 +38,7 @@ import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
-import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
@@ -1174,7 +1174,7 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
-    fun incomingMessage_emitsSignal_onlyFromOthers() = runTest(UnconfinedTestDispatcher()) {
+    fun newMessage_ofAnyAccount_emitsEvent() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
@@ -1182,8 +1182,8 @@ class DefaultMessagingServiceTest {
         val msg1Uuid = MessageId(Uuid.random())
         val msg2Uuid = MessageId(Uuid.random())
 
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         // Structural genesis rule: only RoomCreated may have empty prevIds.
@@ -1211,7 +1211,7 @@ class DefaultMessagingServiceTest {
         assertEquals("hi from remote", item.text)
         assertEquals(msg1Uuid, item.messageId)
 
-        // From self → no event.
+        // From another device of ours: an event too, the room's preview changes with it.
         received.clear()
         val selfIncoming = DagPayload.Text(
             messageId = msg2Uuid,
@@ -1225,8 +1225,26 @@ class DefaultMessagingServiceTest {
         )
         router.emitIncoming(selfIncoming)
         advanceUntilIdle()
-        assertTrue(received.isEmpty())
+        assertEquals(listOf(msg2Uuid), received.map { it.item.messageId })
 
+        collectorJob.cancel()
+    }
+
+    @Test
+    fun sendMessage_text_emitsEventWithThePreviewReady() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        dagEngine.append(roomId, MessageDraft.Text("base"))
+        clock.advanceBy(1L.seconds)
+        val previews = mutableListOf<MessageDisplayItem?>()
+        val collectorJob = backgroundScope.launch {
+            service.messageEvents.collect { previews += service.roomPreview(it.roomId)?.item }
+        }
+
+        assertIs<SendMessageResult.Sent>(service.sendMessage(roomId, Message("mine")))
+
+        assertEquals("mine", assertIs<MessageDisplayItem.Text>(previews.single()).text)
         collectorJob.cancel()
     }
 
@@ -1240,8 +1258,8 @@ class DefaultMessagingServiceTest {
         val service = newService(pipeline)
         startStack(this, pipeline, service)
 
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val base = dagEngine.append(roomId, MessageDraft.Text("base"))
@@ -1275,8 +1293,8 @@ class DefaultMessagingServiceTest {
         startStack(this, pipeline, service)
 
         val window = service.openRoom(roomId, initialPageSize = 100)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val globalEvent = DagPayload.GlobalEvent(
@@ -1307,8 +1325,8 @@ class DefaultMessagingServiceTest {
         startStack(this, pipeline, service)
 
         val window = service.openRoom(roomId, initialPageSize = 100)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         val base = dagEngine.append(roomId, MessageDraft.Text("base"))
@@ -2462,8 +2480,8 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         router.emitIncoming(remoteCall(CallChange.JOINED, boundary = true, tick = 10L, prev = listOf(text.messageId)))
@@ -2482,8 +2500,8 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
-        val received = mutableListOf<IncomingMessageEvent>()
-        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        val received = mutableListOf<MessageEvent>()
+        val collectorJob = backgroundScope.launch { service.messageEvents.collect { received.add(it) } }
         advanceUntilIdle()
 
         router.emitIncoming(remoteCall(CallChange.LEFT, boundary = true, tick = 25L, prev = listOf(joined.messageId)))

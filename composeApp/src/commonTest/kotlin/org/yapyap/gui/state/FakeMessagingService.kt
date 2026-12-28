@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import org.yapyap.orchestrator.runtime.Outcome
-import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -45,8 +45,8 @@ class FakeMessagingService : MessagingService {
 
     override val maxTextMessageBytes = 1000
     override val maxThreadNameChars = 100
-    val incoming = MutableSharedFlow<IncomingMessageEvent>(extraBufferCapacity = 16)
-    override val incomingMessageEvents: Flow<IncomingMessageEvent> = incoming
+    val landed = MutableSharedFlow<MessageEvent>(extraBufferCapacity = 16)
+    override val messageEvents: Flow<MessageEvent> = landed
     override val unread = MutableStateFlow<Map<RoomId, RoomUnread>?>(emptyMap())
     override val missingNewest = MutableStateFlow<Set<RoomId>>(emptySet())
     private val unreadItems = mutableMapOf<RoomId, List<MessageDisplayItem>>()
