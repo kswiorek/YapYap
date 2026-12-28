@@ -30,9 +30,20 @@ class FriendRequestNotifierTest {
     @Test
     fun request_alreadySeenInPending_isNotNotified() = runTest {
         val f = fixture()
-        f.prefs.value = f.prefs.value.copy(seenFriendRequests = mapOf("alice" to 10L))
+        f.settings.change { it.copy(seenFriendRequests = mapOf(f.alice to Instant.fromEpochMilliseconds(10))) }
         f.start()
         f.receive(f.alice to 10)
+        f.assertNotNotified()
+    }
+
+    @Test
+    fun request_beforeTheSettingsAreRead_waitsForThem() = runTest {
+        val f = fixture()
+        val read = f.settings.now.copy(seenFriendRequests = mapOf(f.alice to Instant.fromEpochMilliseconds(10)))
+        f.settings.settings.value = null
+        f.start()
+        f.receive(f.alice to 10)
+        f.settings.settings.value = read
         f.assertNotNotified()
     }
 

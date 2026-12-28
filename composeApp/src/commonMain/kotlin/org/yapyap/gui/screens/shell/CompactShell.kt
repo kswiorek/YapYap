@@ -65,14 +65,13 @@ import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceRailEntry
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.app_name
 import yapyap.composeapp.generated.resources.desc_edit_profile
@@ -228,6 +227,8 @@ fun RailDrawer(
     /** Friend requests not shown yet, counted beside Friends. */
     friendsBadge: Int,
     rail: SpaceRail,
+    /** The folders that are open on this device. */
+    openFolders: List<String>,
     spaces: List<SpaceListItem>,
     spaceActions: SpaceRailActions,
     onHome: () -> Unit,
@@ -292,11 +293,11 @@ fun RailDrawer(
                     Box(
                         Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal),
                     )
-                    val byKey = remember(spaces) { spaces.associateBy { roomKey(it.details.spaceId.roomId) } }
+                    val byId = remember(spaces) { spaces.associateBy { it.details.spaceId } }
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         rail.entries.forEach { entry ->
                             when (entry) {
-                                is SpaceRailEntry.Space -> byKey[entry.key]?.let { space ->
+                                is SpaceRailEntry.Space -> byId[entry.spaceId]?.let { space ->
                                     DrawerSpaceRow(
                                         space = space,
                                         rail = rail,
@@ -308,12 +309,11 @@ fun RailDrawer(
                                 }
 
                                 is SpaceRailEntry.Folder -> {
-                                    val members = entry.spaces.mapNotNull(byKey::get)
+                                    val members = entry.spaces.mapNotNull(byId::get)
+                                    val open = entry.id in openFolders
                                     if (members.isNotEmpty()) {
                                         val folderSelected =
-                                            (destination as? RailDestination.Space)?.spaceId?.let { id ->
-                                                roomKey(id.roomId) in entry.spaces
-                                            } == true && !inboxOpen
+                                            (destination as? RailDestination.Space)?.spaceId in entry.spaces && !inboxOpen
                                         val items = moveUpDownItems(
                                             onMoveUp = if (rail.moveFolderUp(entry.id) != rail) {
                                                 { spaceActions.onMoveFolderUp(entry.id) }
@@ -334,7 +334,7 @@ fun RailDrawer(
                                             DrawerRow(
                                                 leading = {
                                                     Icon(
-                                                        if (entry.expanded) FontAwesomeIcons.Solid.FolderOpen
+                                                        if (open) FontAwesomeIcons.Solid.FolderOpen
                                                         else FontAwesomeIcons.Solid.Folder,
                                                         null,
                                                         Modifier.size(24.dp),
@@ -346,7 +346,7 @@ fun RailDrawer(
                                                 onClick = { spaceActions.onToggleFolder(entry.id) },
                                             )
                                         }
-                                        if (entry.expanded) {
+                                        if (open) {
                                             members.forEach { space ->
                                                 DrawerSpaceRow(
                                                     space = space,
@@ -406,10 +406,10 @@ private fun DrawerSpaceRow(
     onClick: () -> Unit,
     indent: Dp = 0.dp,
 ) {
-    val key = roomKey(space.details.spaceId.roomId)
+    val spaceId = space.details.spaceId
     val items = moveUpDownItems(
-        onMoveUp = if (rail.moveSpaceUp(key) != rail) ({ actions.onMoveSpaceUp(key) }) else null,
-        onMoveDown = if (rail.moveSpaceDown(key) != rail) ({ actions.onMoveSpaceDown(key) }) else null,
+        onMoveUp = if (rail.moveSpaceUp(spaceId) != rail) ({ actions.onMoveSpaceUp(spaceId) }) else null,
+        onMoveDown = if (rail.moveSpaceDown(spaceId) != rail) ({ actions.onMoveSpaceDown(spaceId) }) else null,
     )
     YapActionMenuArea(
         items = items,

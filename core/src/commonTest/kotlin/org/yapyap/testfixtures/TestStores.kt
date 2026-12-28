@@ -7,6 +7,7 @@ import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.read.DefaultReadTipStore
+import org.yapyap.orchestrator.store.DefaultAccountSettingsStore
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -44,7 +45,8 @@ internal class TestStores(
     val rooms = DefaultRoomRepository(database, dispatcher)
     val spaces = DefaultSpaceRepository(database, dispatcher)
     val metadata = DefaultMetadataRepository(database, dispatcher)
-    val roomFold = DefaultRoomFoldStore(database, rooms, spaces, metadata, messages, dispatcher)
+    val accountSettings = DefaultAccountSettingsStore(database, dispatcher)
+    val roomFold = DefaultRoomFoldStore(database, rooms, spaces, metadata, messages, accountSettings, dispatcher)
     val causalHolds = DefaultCausalHoldRepository(database, dispatcher)
     val pendingSyncs = DefaultPendingSyncRepository(database, dispatcher)
     val deliveries = DefaultMessageDeliveryRepository(database, dispatcher)

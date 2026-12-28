@@ -17,6 +17,7 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.EllipsisH
 import compose.icons.fontawesomeicons.solid.Pen
+import compose.icons.fontawesomeicons.solid.StickyNote
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.YapActionMenuArea
@@ -32,6 +33,7 @@ import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_more
 import yapyap.composeapp.generated.resources.profile_editor_title
+import yapyap.composeapp.generated.resources.room_self_title
 
 private val ACTION_ICON_SIZE = 16.dp
 private val ACTION_ICON_PADDING = 11.dp
@@ -47,6 +49,8 @@ fun UserProfileModal(
     account: AccountView,
     isLocal: Boolean,
     onEdit: () -> Unit,
+    /** Opens the account's own room from its own profile; null while there is none. */
+    onOpenNotes: (() -> Unit)?,
     onDismiss: () -> Unit,
     roles: List<SpaceRoleView> = emptyList(),
     roomItems: List<ContextMenuItem> = emptyList(),
@@ -68,6 +72,15 @@ fun UserProfileModal(
                         variant = YapButtonVariant.Secondary,
                         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                         icon = FontAwesomeIcons.Solid.Pen,
+                    )
+                }
+                if (isLocal && onOpenNotes != null) {
+                    YapButton(
+                        stringResource(Res.string.room_self_title),
+                        onClick = onOpenNotes,
+                        variant = YapButtonVariant.Secondary,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        icon = FontAwesomeIcons.Solid.StickyNote,
                     )
                 }
             },

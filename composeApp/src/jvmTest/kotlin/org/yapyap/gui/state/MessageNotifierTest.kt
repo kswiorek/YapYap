@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -99,9 +100,12 @@ class MessageNotifierTest {
             runCurrent()
         }
 
-        fun mute(details: RoomDetails) = prefs.update { it.copy(mutedRooms = listOf(roomKey(details.roomId))) }
+        fun mute(details: RoomDetails, muted: Boolean = true) = change(details) { it.copy(muted = muted) }
 
-        fun hide(details: RoomDetails) = prefs.update { it.copy(hiddenRooms = listOf(roomKey(details.roomId))) }
+        fun hide(details: RoomDetails, hidden: Boolean = true) = change(details) { it.copy(hidden = hidden) }
+
+        private fun change(details: RoomDetails, transform: (RoomListItem) -> RoomListItem) =
+            rooms.update { rows -> rows.map { if (it.details.roomId == details.roomId) transform(it) else it } }
 
         suspend fun nextNotification(): NotificationContent = awaitSignal { sink.next.receive() }.content
 
@@ -114,6 +118,7 @@ class MessageNotifierTest {
         suspend fun assertNothingNotifiedBeforeProbe(case: String) {
             focused.value = false
             prefs.update { UiPreferences.DEFAULT.copy(alerted = it.alerted) }
+            rooms.update { rows -> rows.map { it.copy(muted = false, hidden = false) } }
             deliver(text = "probe")
             assertEquals("probe", nextNotification().body, case)
             assertEquals(1, sound.plays, case)
@@ -342,7 +347,7 @@ class MessageNotifierTest {
         start()
         deliver(text = "muted")
         awaitAlerted(room)
-        prefs.update { it.copy(mutedRooms = emptyList()) }
+        mute(room, muted = false)
 
         deliver(inRoom = spaceRoom, text = "elsewhere")
 

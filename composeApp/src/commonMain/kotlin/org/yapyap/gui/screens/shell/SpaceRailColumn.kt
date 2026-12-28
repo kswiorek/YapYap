@@ -60,10 +60,8 @@ import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.parseHexColour
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -71,6 +69,7 @@ import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_space_folder
 import kotlin.math.roundToInt
+import org.yapyap.protocol.SpaceRailEntry
 
 private val ROW_HEIGHT = 52.dp
 private val ICON_SIZE = 48.dp
@@ -89,13 +88,13 @@ private fun folderTint(folder: SpaceRailEntry.Folder): Color =
 /** What the space part of the rail asks of the shell. */
 class SpaceRailActions(
     val onSelect: (SpaceId) -> Unit,
-    val onMoveSpace: (key: String, slot: RailSlot) -> Unit,
-    val onMoveSpaceUp: (key: String) -> Unit,
-    val onMoveSpaceDown: (key: String) -> Unit,
+    val onMoveSpace: (SpaceId, slot: RailSlot) -> Unit,
+    val onMoveSpaceUp: (SpaceId) -> Unit,
+    val onMoveSpaceDown: (SpaceId) -> Unit,
     val onMoveFolder: (id: String, index: Int) -> Unit,
     val onMoveFolderUp: (id: String) -> Unit,
     val onMoveFolderDown: (id: String) -> Unit,
-    val onStack: (dragged: String, target: String) -> Unit,
+    val onStack: (dragged: SpaceId, target: SpaceId) -> Unit,
     val onToggleFolder: (id: String) -> Unit,
     val onStyleFolder: (id: String, name: String?, colour: String?) -> Unit,
 )
@@ -159,12 +158,14 @@ class RailDragState {
 @Composable
 fun SpaceRailColumn(
     rail: SpaceRail,
+    /** The folders that are open on this device. */
+    openFolders: List<String>,
     spaces: List<SpaceListItem>,
     selected: SpaceId?,
     actions: SpaceRailActions,
     modifier: Modifier = Modifier,
 ) {
-    val byKey = remember(spaces) { spaces.associateBy { roomKey(it.details.spaceId.roomId) } }
+    val byId = remember(spaces) { spaces.associateBy { it.details.spaceId } }
     val drag = remember { RailDragState() }
     val onDrop: (RailRef, RailDrop) -> Unit = { dragged, landing -> applyDrop(dragged, landing, actions) }
     Box(
@@ -173,13 +174,13 @@ fun SpaceRailColumn(
         Column(Modifier.fillMaxWidth()) {
             rail.entries.forEach { entry ->
                 when (entry) {
-                    is SpaceRailEntry.Space -> byKey[entry.key]?.let { space ->
+                    is SpaceRailEntry.Space -> byId[entry.spaceId]?.let { space ->
                         SpaceRow(space, null, space.details.spaceId == selected, drag, actions, onDrop)
                     }
 
                     is SpaceRailEntry.Folder -> {
-                        val members = entry.spaces.mapNotNull { byKey[it] }
-                        if (entry.expanded) {
+                        val members = entry.spaces.mapNotNull { byId[it] }
+                        if (entry.id in openFolders) {
                             OpenFolder(entry, members, selected, drag, actions, onDrop)
                         } else {
                             ClosedFolder(entry, members, selected, drag, actions, onDrop)
@@ -206,11 +207,11 @@ fun SpaceRailColumn(
 
 private fun applyDrop(dragged: RailRef, landing: RailDrop, actions: SpaceRailActions) {
     when (landing) {
-        is RailDrop.SpaceSlot -> if (dragged is RailRef.Space) actions.onMoveSpace(dragged.key, landing.slot)
+        is RailDrop.SpaceSlot -> if (dragged is RailRef.Space) actions.onMoveSpace(dragged.spaceId, landing.slot)
         is RailDrop.IntoFolder ->
-            if (dragged is RailRef.Space) actions.onMoveSpace(dragged.key, RailSlot(landing.folderId, landing.size))
+            if (dragged is RailRef.Space) actions.onMoveSpace(dragged.spaceId, RailSlot(landing.folderId, landing.size))
 
-        is RailDrop.Stack -> if (dragged is RailRef.Space) actions.onStack(dragged.key, landing.target)
+        is RailDrop.Stack -> if (dragged is RailRef.Space) actions.onStack(dragged.spaceId, landing.target)
         is RailDrop.FolderSlot -> if (dragged is RailRef.Folder) actions.onMoveFolder(dragged.id, landing.index)
     }
 }
@@ -224,9 +225,8 @@ private fun SpaceRow(
     actions: SpaceRailActions,
     onDrop: (RailRef, RailDrop) -> Unit,
 ) {
-    val key = roomKey(space.details.spaceId.roomId)
     RailRow(
-        ref = RailRef.Space(key),
+        ref = RailRef.Space(space.details.spaceId),
         container = container,
         children = 0,
         drag = drag,

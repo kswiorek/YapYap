@@ -364,11 +364,7 @@ internal sealed interface SystemPayload {
                 require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.OWN_DEVICE_STATE) {
                     "Expected OWN_DEVICE_STATE payload kind"
                 }
-                val active = when (val flag = reader.readByte().toInt()) {
-                    0 -> false
-                    1 -> true
-                    else -> throw IllegalArgumentException("Not an activity flag: $flag")
-                }
+                val active = reader.readFlag()
                 val declined = List(reader.readCount(MAX_DECLINED_CALLS, Uuid.SIZE_BYTES)) { RoomId(reader.readUuid()) }
                 reader.requireFullyRead()
                 return OwnDeviceState(active, declined.toSet())

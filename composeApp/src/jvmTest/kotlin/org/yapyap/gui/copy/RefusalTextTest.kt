@@ -48,6 +48,8 @@ class RefusalTextTest {
             RoomEventRefusal.InvalidSuccessor,
             RoomEventRefusal.OwnerIrrevocable,
             RoomEventRefusal.SpaceRoom,
+            RoomEventRefusal.DirectRoom,
+            RoomEventRefusal.SelfRoom,
             RoomEventRefusal.NotReady,
         ).forEach { assertTrue(RefusalText.roomEvent(it).isNotBlank(), "$it") }
     }

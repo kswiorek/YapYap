@@ -28,6 +28,7 @@ import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -38,7 +39,7 @@ import kotlin.uuid.ExperimentalUuidApi
 
 /**
  * The node's commands: a name and a body of lines in, lines out. Accounts and rooms go by their names, and the direct
- * chat with an account by `@` and the account's name.
+ * chat with an account by `@` and the account's name; with the node's own account that is its self room.
  */
 internal class TestNodeCommands(private val orchestrator: Orchestrator) {
     private val windows = HashMap<RoomId, RoomMessageWindow>()
@@ -84,6 +85,12 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
                 runtime.messaging.markRead(roomNamed(lines.single()))
                 ""
             }
+
+            "archive" -> done(runtime.accountSettings.setRoomHidden(roomNamed(lines.single()), true))
+            "unarchive" -> done(runtime.accountSettings.setRoomHidden(roomNamed(lines.single()), false))
+            "mute-room" -> done(runtime.accountSettings.setRoomMuted(roomNamed(lines.single()), true))
+            "archived" -> namesOf(runtime.accountSettings.settings.value?.hiddenRooms)
+            "muted" -> namesOf(runtime.accountSettings.settings.value?.mutedRooms)
 
             "send-file" -> sendFile(roomNamed(lines[0]), Path(lines[1]))
             "files" -> shownIn(roomNamed(lines.single())).flatMap { it.attachments }.joinToString("\n") { it.fileId.value }
@@ -202,7 +209,11 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
 
     private suspend fun roomNamed(name: String): RoomId {
         val rooms = orchestrator.runtime().rooms
-        if (name.startsWith("@")) return checkNotNull(rooms.directRoom(accountNamed(name.drop(1)))) { "no chat with oneself" }
+        if (name.startsWith("@")) {
+            val account = accountNamed(name.drop(1))
+            return rooms.directRoom(account)
+                ?: checkNotNull(rooms.rooms.value.firstOrNull { it.type == RoomType.SELF }) { "no self room" }.roomId
+        }
         return checkNotNull(rooms.rooms.value.firstOrNull { it.name == name }) { "no room $name" }.roomId
     }
 
@@ -210,6 +221,12 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
         val runtime = orchestrator.runtime()
         val directWith = runtime.identity.accounts.value.firstOrNull { runtime.rooms.directRoom(it.accountId) == room }
         return directWith?.let { "@${it.displayName}" } ?: runtime.rooms.rooms.value.first { it.roomId == room }.name
+    }
+
+    /** The names of those of [rooms] that this device has. */
+    private suspend fun namesOf(rooms: Set<RoomId>?): String {
+        val held = orchestrator.runtime().rooms.rooms.value.map { it.roomId }.toSet()
+        return rooms.orEmpty().filter { it in held }.map { nameOf(it) }.sorted().joinToString("\n")
     }
 
     private suspend fun send(room: RoomId, text: String): String {

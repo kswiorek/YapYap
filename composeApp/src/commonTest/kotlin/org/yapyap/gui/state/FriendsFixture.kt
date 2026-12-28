@@ -16,12 +16,12 @@ class FriendsFixture(private val scope: TestScope, clock: Clock = Clock.System) 
     val bob = AccountId("bob")
     val service = FakeFriendService()
     val toasts = Channel<Pair<String, ToastKind>>(Channel.UNLIMITED)
-    val prefs = memoryPrefs(scope.backgroundScope)
+    val settings = FakeAccountSettingsService()
     val controller = FriendsController(
         scope.backgroundScope,
         service,
         MutableStateFlow(listOf(account(me, "Me", local = true), account(alice, "Alice"), account(bob, "Bob"))),
-        prefs,
+        settings,
         clock,
     ) { text, kind -> toasts.trySend(text to kind) }
 

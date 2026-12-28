@@ -17,6 +17,13 @@ internal class ByteReader(private val bytes: ByteArray) {
 
     fun readUnsignedByte(): Int = readByte().toInt() and 0xff
 
+    /** A byte that is 0 or 1. */
+    fun readFlag(): Boolean = when (val flag = readByte().toInt()) {
+        0 -> false
+        1 -> true
+        else -> throw IllegalArgumentException("Not a flag: $flag")
+    }
+
     fun readBytes(size: Int): ByteArray {
         require(size >= 0) { "Size must be non-negative" }
         require(size <= bytes.size - position) { "Unexpected end of envelope" }

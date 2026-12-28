@@ -14,6 +14,7 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -118,7 +119,9 @@ internal open class NoopRoomEventProjector : RoomEventProjector {
 
     override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId = error(UNUSED)
 
-    override suspend fun ensureDirectRoom(roomId: RoomId) = Unit
+    override suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean): MessageId = error(UNUSED)
+
+    override suspend fun ensureDerivedRoom(roomId: RoomId) = Unit
 
     private companion object {
         const val UNUSED = "not used"

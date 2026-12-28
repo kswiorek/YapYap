@@ -9,6 +9,7 @@ import org.yapyap.gui.state.RoomFixtures.group
 import org.yapyap.gui.state.RoomFixtures.item
 import org.yapyap.gui.state.RoomFixtures.localDevice
 import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.gui.state.RoomFixtures.member
 import org.yapyap.gui.state.RoomFixtures.room
 import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.room.RoomDetails
@@ -154,9 +155,33 @@ class RoomPlacementTest {
         val request = item(group(alice), RoomPlacement.OTHERS)
         val inSpace = item(group(alice, spaceId = SpaceId(RoomId(Uuid.random()))), RoomPlacement.MAIN)
         val all = listOf(main, request, inSpace)
-        assertEquals(listOf(main), listedIn(all, RoomPlacement.MAIN))
-        assertEquals(listOf(request), listedIn(all, RoomPlacement.OTHERS))
-        assertEquals(emptyList(), listedIn(all, RoomPlacement.BLOCKED))
+        assertEquals(listOf(main), listedIn(all, RoomListView.MAIN))
+        assertEquals(listOf(request), listedIn(all, RoomListView.REQUESTS))
+        assertEquals(emptyList(), listedIn(all, RoomListView.BLOCKED))
+    }
+
+    @Test
+    fun listedIn_archivedRooms_areOnlyInTheArchive_exceptBlockedOnes() {
+        val main = item(group(alice, own = true), hidden = true)
+        val request = item(group(alice), RoomPlacement.OTHERS, hidden = true)
+        val blocked = item(dm(bob), RoomPlacement.BLOCKED, hidden = true)
+        val bare = item(dm(carol), RoomPlacement.HIDDEN, hidden = true)
+        val inSpace = item(group(alice, spaceId = SpaceId(RoomId(Uuid.random()))), hidden = true)
+        val all = listOf(main, request, blocked, bare, inSpace)
+        assertEquals(listOf(main, request), listedIn(all, RoomListView.ARCHIVED))
+        assertEquals(listOf(blocked), listedIn(all, RoomListView.BLOCKED))
+        assertEquals(emptyList(), listedIn(all, RoomListView.MAIN) + listedIn(all, RoomListView.REQUESTS))
+    }
+
+    @Test
+    fun placementOf_selfRoom_isMain() {
+        assertEquals(RoomPlacement.MAIN, placement(room(type = RoomType.SELF, members = listOf(member(me)))))
+    }
+
+    @Test
+    fun ringableRooms_archivedOrHiddenRoom_doesNotRing() {
+        val archived = item(group(alice, own = true), hidden = true)
+        assertEquals(emptyList(), ringableRooms(listOf(archived.details.roomId), listOf(archived)))
     }
 
     @Test

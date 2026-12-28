@@ -10,8 +10,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.media.ProfileImageKind
 import org.yapyap.gui.prefs.RailSlot
-import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.message.PickedFile
@@ -25,6 +23,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceRailEntry
 
 class SpacesControllerTest {
 
@@ -128,27 +127,6 @@ class SpacesControllerTest {
     }
 
     @Test
-    fun toggleHidden_writesTheRoomIntoTheHiddenPrefsAndAgainRemovesIt() = spacesTest {
-        val rooms = listOf(linked(roomSpec(textRoom, "general")))
-        val h = harness(fakeSpaces(rooms), rooms)
-
-        h.controller.toggleHidden(textRoom)
-        assertEquals(listOf(roomKey(textRoom)), h.prefs.prefs.value.hiddenRooms)
-        h.controller.toggleHidden(textRoom)
-        assertTrue(h.prefs.prefs.value.hiddenRooms.isEmpty())
-    }
-
-    @Test
-    fun toggleMuted_writesTheRoomIntoTheMutedPrefs() = spacesTest {
-        val rooms = listOf(linked(roomSpec(textRoom, "general")))
-        val h = harness(fakeSpaces(rooms), rooms)
-
-        h.controller.toggleMuted(textRoom)
-
-        assertEquals(listOf(roomKey(textRoom)), h.prefs.prefs.value.mutedRooms)
-    }
-
-    @Test
     fun spaces_roomListChanges_regroupsTheRowsWithoutReadingTheCore() = spacesTest {
         val rooms = listOf(linked(roomSpec(textRoom, "general")))
         val h = harness(fakeSpaces(rooms), rooms)
@@ -242,20 +220,20 @@ class SpacesControllerTest {
         val h = harness(fakeSpaces(emptyList()), emptyList())
 
         runCurrent()
-        assertEquals(listOf(spaceKey()), h.controller.rail.value.keys)
+        assertEquals(listOf(spaceId), h.controller.rail.value.spaces)
     }
 
     @Test
     fun rail_savedOrderOfGoneSpaces_isDropped() = spacesTest {
         val h = harness(fakeSpaces(emptyList()), emptyList())
-        h.prefs.update { it.copy(spaceRail = SpaceRail(listOf(SpaceRailEntry.Space("gone")))) }
+        h.settings.change { it.copy(spaceRail = listOf(SpaceRailEntry.Space(SpaceId(RoomId(Uuid.random()))))) }
 
         runCurrent()
-        assertEquals(listOf(spaceKey()), h.controller.rail.value.keys)
+        assertEquals(listOf(spaceId), h.controller.rail.value.spaces)
     }
 
     @Test
-    fun moveSpace_intoANewSlot_isSavedInThePrefs() = spacesTest {
+    fun moveSpace_intoANewSlot_isSavedInTheAccountsSettings() = spacesTest {
         val second = SpaceId(RoomId(Uuid.random()))
         val third = SpaceId(RoomId(Uuid.random()))
         val spaces = FakeSpaceService(
@@ -264,27 +242,36 @@ class SpacesControllerTest {
         val h = harness(spaces, emptyList())
         runCurrent()
 
-        h.controller.moveSpace(roomKey(third.roomId), RailSlot(null, 0))
+        h.controller.moveSpace(third, RailSlot(null, 0))
+        runCurrent()
 
+        assertEquals(listOf(third, spaceId, second).map { SpaceRailEntry.Space(it) }, h.settings.now.spaceRail)
         assertEquals(
-            listOf(roomKey(third.roomId), spaceKey(), roomKey(second.roomId)),
-            h.prefs.prefs.value.spaceRail.keys,
+            listOf(third, spaceId, second),
+            h.controller.rail.value.spaces,
         )
     }
 
     @Test
-    fun stack_twoSpaces_makeAFolderThatToggles() = spacesTest {
+    fun stack_twoSpaces_makeAFolderThatOpensOnThisDeviceOnly() = spacesTest {
         val other = SpaceId(RoomId(Uuid.random()))
         val spaces = FakeSpaceService(listOf(spaceDetails(emptyList()), spaceDetails(emptyList()).copy(spaceId = other)))
         val h = harness(spaces, emptyList())
         runCurrent()
 
-        h.controller.stack(spaceKey(), roomKey(other.roomId))
-        val folder = h.prefs.prefs.value.spaceRail.entries.single() as SpaceRailEntry.Folder
-        assertFalse(folder.expanded)
+        h.controller.stack(spaceId, other)
+        runCurrent()
+        val saved = h.settings.now.spaceRail
+        val folder = h.controller.rail.value.entries.single() as SpaceRailEntry.Folder
+        assertEquals(emptyList(), h.prefs.prefs.value.openFolders)
         h.controller.toggleFolder(folder.id)
+        runCurrent()
 
-        assertTrue((h.prefs.prefs.value.spaceRail.entries.single() as SpaceRailEntry.Folder).expanded)
+        assertEquals(listOf(folder.id), h.prefs.prefs.value.openFolders)
+        assertEquals(saved, h.settings.now.spaceRail)
+        h.controller.toggleFolder(folder.id)
+        runCurrent()
+        assertEquals(emptyList(), h.prefs.prefs.value.openFolders)
     }
 
     @Test
@@ -382,17 +369,19 @@ class SpacesControllerTest {
     }
 
     @Test
-    fun styleFolder_nameAndColour_areKeptInThePreferences() = spacesTest {
+    fun styleFolder_nameAndColour_areSavedInTheAccountsSettings() = spacesTest {
         val other = SpaceId(RoomId(Uuid.random()))
         val spaces = FakeSpaceService(listOf(spaceDetails(emptyList()), spaceDetails(emptyList()).copy(spaceId = other)))
         val h = harness(spaces, emptyList())
         runCurrent()
-        h.controller.stack(spaceKey(), roomKey(other.roomId))
-        val folder = h.prefs.prefs.value.spaceRail.entries.single() as SpaceRailEntry.Folder
+        h.controller.stack(spaceId, other)
+        runCurrent()
+        val folder = h.settings.now.spaceRail.single() as SpaceRailEntry.Folder
 
         h.controller.styleFolder(folder.id, "Chess", "#3498DB")
+        runCurrent()
 
-        val styled = h.prefs.prefs.value.spaceRail.entries.single() as SpaceRailEntry.Folder
+        val styled = h.settings.now.spaceRail.single() as SpaceRailEntry.Folder
         assertEquals("Chess", styled.name)
         assertEquals("#3498DB", styled.colour)
     }

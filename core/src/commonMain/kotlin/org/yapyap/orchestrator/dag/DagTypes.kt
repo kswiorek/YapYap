@@ -113,6 +113,7 @@ internal data class RoomCreatedDraft(
         require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
         require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
         require(roomType != RoomType.UNSUPPORTED) { "room type UNSUPPORTED is local-only" }
+        require(roomType != RoomType.SELF) { "a SELF room is created only through ensureSelfGenesis" }
         require(owner == null || (spaceId != null && owner in memberAccountIds)) {
             "a foreign owner is named only for a space room, and must be an initial member"
         }

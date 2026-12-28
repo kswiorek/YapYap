@@ -21,6 +21,7 @@ Evidence:
 - Ownership table (excerpt): accounts/devices/signed_prekeys → orchestrator (global fold `IdentityWriter`);
   crypto_sessions/crypto_session_skipped_keys/crypto_session_generations/one_time_prekeys/peer_one_time_prekeys →
   crypto (the session manager, the one-time prekey stores and crypto maintenance, which also forgets banned peers);
+  account_settings → orchestrator (the room projector, from the self room);
   messages/message_parents/causal_hold/message_attachments/message_fts → orchestrator (DAG engine; `message_fts`, the
   full-text search index, is written only with the projection, and the message reprojector rewrites the projected
   columns and the attachment and FTS rows);

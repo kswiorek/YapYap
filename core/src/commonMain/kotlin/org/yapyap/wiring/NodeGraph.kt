@@ -63,6 +63,7 @@ import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
+import org.yapyap.orchestrator.store.DefaultAccountSettingsStore
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -449,12 +450,15 @@ internal class NodeGraph(
     )
 
     // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
+    private val accountSettingsStore = DefaultAccountSettingsStore(database)
+
     private val roomFoldStore = DefaultRoomFoldStore(
         database = database,
         rooms = roomRepository,
         spaces = spaceRepository,
         metadata = metadataRepository,
         messages = messageRepository,
+        accountSettings = accountSettingsStore,
     )
 
     private val roomEventProjector = DefaultRoomEventProjector(
@@ -582,6 +586,7 @@ internal class NodeGraph(
             roomEventProjector = roomEventProjector,
             directRooms = directRooms,
             roomRepository = roomRepository,
+            accountSettingsReader = accountSettingsStore,
             spaceRepository = spaceRepository,
             spaceOfferInbox = spaceOfferInbox,
             localDeviceType = bootConfig.localDeviceType,

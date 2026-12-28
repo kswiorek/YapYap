@@ -15,6 +15,7 @@ import org.yapyap.gui.screens.quickswitcher.QuickSwitcher
 import org.yapyap.gui.screens.settings.SettingsModal
 import org.yapyap.gui.screens.setup.SponsorDialog
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.AccountSettingsController
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RoomListItem
@@ -33,6 +34,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.block_body
@@ -79,6 +81,9 @@ sealed interface ShellDialog {
     data class RemoveMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class LeaveRoom(val roomId: RoomId) : ShellDialog
 
+    /** Archiving a group the account is in asks whether to leave it too; any other room is archived at once. */
+    data class ArchiveRoom(val roomId: RoomId) : ShellDialog
+
     /** Blocking [accountId] ends the friendship and moves their rooms to Blocked: asked first. */
     data class ConfirmBlock(val accountId: AccountId) : ShellDialog
 }
@@ -96,6 +101,7 @@ fun ShellOverlays(
     members: RoomMembersController,
     memberActions: (RoomId) -> RoomMemberActions,
     friends: FriendsController,
+    accountSettings: AccountSettingsController,
     spacesController: SpacesController,
     calls: CallController,
     items: List<RoomListItem>,
@@ -103,7 +109,8 @@ fun ShellOverlays(
     accounts: List<AccountView>,
     local: AccountView?,
     onOpenRoom: (RoomId) -> Unit,
-    onRoomLeft: (RoomId) -> Unit,
+    /** The room was left or archived: its chat closes. */
+    onRoomPutAway: (RoomId) -> Unit,
     /** Shows a message of a room, as the files page's origin link asks; the dialog is closed first. */
     onOpenMessage: (RoomId, MessageId) -> Unit,
     /** Opens the room the waiting share goes to, which takes it; the dialog is closed first. */
@@ -112,12 +119,19 @@ fun ShellOverlays(
 ) {
     val close = { onDialog(null) }
     val relations by friends.relations.collectAsState()
+    val selfRoom = remember(items) { items.firstOrNull { it.details.type == RoomType.SELF }?.details?.roomId }
+    val openNotes = selfRoom?.let {
+        {
+            close()
+            onOpenRoom(it)
+        }
+    }
     // Every account picker lists the friends and the members of the Main list's rooms until a name is typed.
     val defaults = remember(relations, items, local) { pickerDefaults(relations, items, local?.accountId) }
     when (dialog) {
         null -> Unit
         ShellDialog.Settings -> SettingsModal(
-            session, runtime, onClose = close,
+            session, runtime, accountSettings, onClose = close,
             onOpenMessage = { roomId, messageId ->
                 close()
                 onOpenMessage(roomId, messageId)
@@ -135,6 +149,7 @@ fun ShellOverlays(
                     close()
                     onOpenRoom(it)
                 },
+                onOpenNotes = openNotes,
                 onDismiss = close,
                 onCreate = { name, picked ->
                     members.createRoom(name, picked) { roomId ->
@@ -349,6 +364,7 @@ fun ShellOverlays(
                     }.orEmpty(),
                     isLocal = account.accountId == local?.accountId,
                     onEdit = { onDialog(ShellDialog.EditProfile) },
+                    onOpenNotes = openNotes,
                     onDismiss = close,
                 )
             }
@@ -420,24 +436,57 @@ fun ShellOverlays(
         }
 
         is ShellDialog.LeaveRoom -> {
-            val details = remember(dialog, items) { items.firstOrNull { it.details.roomId == dialog.roomId }?.details }
-            val localId = local?.accountId
-            val isOwner = details?.members?.firstOrNull { it.accountId == localId }?.role == RoomMemberRole.OWNER
-            val successors = remember(details, accounts, localId) {
-                val activeIds = details?.members
-                    ?.filter { it.status == RoomMemberStatus.ACTIVE && it.accountId != localId }
-                    ?.map { it.accountId }?.toSet().orEmpty()
-                accounts.filter { it.accountId in activeIds }.sortedBy { it.displayName.lowercase() }
-            }
+            val terms = leavingTerms(items, dialog.roomId, accounts, local)
             LeaveRoomDialog(
-                isOwner = isOwner,
-                successors = successors,
-                onConfirm = { successor ->
+                isOwner = terms.isOwner,
+                successors = terms.successors,
+                onConfirm = { successor, archive ->
                     close()
-                    members.leaveRoom(dialog.roomId, successor) { onRoomLeft(dialog.roomId) }
+                    members.leaveRoom(dialog.roomId, successor) {
+                        if (archive) accountSettings.setHidden(dialog.roomId, true)
+                        onRoomPutAway(dialog.roomId)
+                    }
+                },
+                onDismiss = close,
+            )
+        }
+
+        is ShellDialog.ArchiveRoom -> {
+            val terms = leavingTerms(items, dialog.roomId, accounts, local)
+            val archive = {
+                accountSettings.setHidden(dialog.roomId, true)
+                onRoomPutAway(dialog.roomId)
+            }
+            ArchiveRoomDialog(
+                isOwner = terms.isOwner,
+                successors = terms.successors,
+                onConfirm = { leave, successor ->
+                    close()
+                    // A room it could not leave is not archived either.
+                    if (leave) members.leaveRoom(dialog.roomId, successor, onLeft = archive) else archive()
                 },
                 onDismiss = close,
             )
         }
     }
+}
+
+/** What leaving a room takes: its owner hands it to one of the [successors]. */
+private class LeavingTerms(val isOwner: Boolean, val successors: List<AccountView>)
+
+@Composable
+private fun leavingTerms(
+    items: List<RoomListItem>,
+    roomId: RoomId,
+    accounts: List<AccountView>,
+    local: AccountView?,
+): LeavingTerms = remember(items, roomId, accounts, local) {
+    val members = items.firstOrNull { it.details.roomId == roomId }?.details?.members.orEmpty()
+    val localId = local?.accountId
+    val others = members.filter { it.status == RoomMemberStatus.ACTIVE && it.accountId != localId }
+        .map { it.accountId }.toSet()
+    LeavingTerms(
+        isOwner = members.firstOrNull { it.accountId == localId }?.role == RoomMemberRole.OWNER,
+        successors = accounts.filter { it.accountId in others }.sortedBy { it.displayName.lowercase() },
+    )
 }
