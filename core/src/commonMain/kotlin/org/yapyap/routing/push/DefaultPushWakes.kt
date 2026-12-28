@@ -257,8 +257,11 @@ internal class DefaultPushWakes(
             Event.Closing -> awaitingDesktop.value.forEach { onDesktopSilent(it) }
             is Event.HandedOver -> onHandedOver(event.messages)
             is Event.Confirmed -> onConfirmed(event.device, event.messageId)
-            is Event.Ringing -> event.devices.filter { ctx.devices.getPushTarget(it) != null }
-                .forEach { file(WakeKey(it, WakeKind.CALL), event.until) }
+            is Event.Ringing -> {
+                val phones = event.devices.filter { ctx.devices.getPushTarget(it) != null }
+                if (phones.isEmpty()) logNoWake("none of the ringing devices takes pushes", WakeKind.CALL)
+                phones.forEach { file(WakeKey(it, WakeKind.CALL), event.until) }
+            }
 
             is Event.RingingEnded -> event.devices.forEach { end(WakeKey(it, WakeKind.CALL)) }
             is Event.LinkUp -> onPhoneArrived(event.device)
@@ -267,7 +270,8 @@ internal class DefaultPushWakes(
 
     /** Owes the wake at once, or once the account's linked desktops had time to confirm the message. */
     private suspend fun onUndelivered(message: UndeliveredMessage, scope: CoroutineScope) {
-        if (ctx.devices.getPushTarget(message.phone) == null || isAwake(message.phone)) return
+        if (ctx.devices.getPushTarget(message.phone) == null) return
+        if (isAwake(message.phone)) return logNoWake("the phone is awake", WakeKind.MESSAGE, message.phone)
         if (linkedDesktopsOf(message.phone).isEmpty()) return owe(message)
         if (message in awaitingDesktop.getAndUpdate { it + message }) return
         scope.launch {
@@ -288,7 +292,9 @@ internal class DefaultPushWakes(
 
     /** Owes the wake unless a desktop confirmed the message meanwhile, or its row is gone. */
     private suspend fun owe(message: UndeliveredMessage) {
-        if (isConfirmed(message.phone, message.messageId)) return
+        if (isConfirmed(message.phone, message.messageId)) {
+            return logNoWake("a desktop of the account has the message", WakeKind.MESSAGE, message.phone)
+        }
         file(WakeKey(message.phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE) {
             if (message.row != null) return@file rows.markWakeOwed(message.row)
             oweInMemory(message.phone, listOf(message.messageId))
@@ -303,8 +309,13 @@ internal class DefaultPushWakes(
     }
 
     private suspend fun onHandedOver(messages: Collection<MessageId>) {
-        for (phone in devicesOfSameAccount(ctx.localDeviceId)) {
-            if (ctx.devices.getPushTarget(phone) == null || isAwake(phone)) continue
+        val phones = devicesOfSameAccount(ctx.localDeviceId).filter { ctx.devices.getPushTarget(it) != null }
+        if (phones.isEmpty()) logNoWake("none of the user's other devices takes pushes", WakeKind.MESSAGE)
+        for (phone in phones) {
+            if (isAwake(phone)) {
+                logNoWake("the phone is awake", WakeKind.MESSAGE, phone)
+                continue
+            }
             file(WakeKey(phone, WakeKind.MESSAGE), Instant.DISTANT_FUTURE) {
                 oweInMemory(phone, messages)
                 true
@@ -388,7 +399,29 @@ internal class DefaultPushWakes(
             wake.withoutResult.clear()
             wake.pushesWithoutResult = 0
         }
+        logWanted(key)
         core.askAnew(key)
+    }
+
+    private fun logNoWake(reason: String, kind: WakeKind, phone: PeerId? = null) = AppLog.info(
+        component = LogComponent.ROUTER,
+        event = LogEvent.PUSH_WAKE_DROPPED,
+        message = "No push: $reason",
+        fields = listOfNotNull("kind" to kind, phone?.let { "phone" to it }).toMap(),
+    )
+
+    /** Says who could push: a wake nobody can be asked for leaves no other line. */
+    private suspend fun logWanted(key: WakeKey) {
+        val providers = strategy.candidateDevices(key)
+        val reachable = providers.count { it == ctx.localDeviceId || ctx.peerLinks.linksOf(it).isNotEmpty() }
+        AppLog.info(
+            component = LogComponent.ROUTER,
+            event = LogEvent.PUSH_WAKE_WANTED,
+            message = "A phone is to be woken",
+            fields = mapOf(
+                "phone" to key.phone, "kind" to key.kind, "providers" to providers.size, "reachable" to reachable,
+            ),
+        )
     }
 
     /** Ends [key]'s wake, if there is one. */
