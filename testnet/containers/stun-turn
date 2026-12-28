@@ -1,6 +1,11 @@
 #!/bin/sh
 # A STUN server on Google's port, or with `turn` a TURN server for the user testnet with the password testnet.
 if [ "${1:-stun}" = turn ]; then
+  # Devices also name the addresses they have at home, which only a server on the internet can send to: there the packet is
+  # lost. Without a way to them the send fails, and coturn then closes the whole relay. So they go to nobody.
+  nobody="$(hostname -i | cut -d ' ' -f 1 | cut -d . -f 1-3).254"
+  ip neigh add "$nobody" lladdr 02:00:00:00:00:fe dev eth0
+  ip route add default via "$nobody"
   exec turnserver -n --log-file=stdout --no-tls --listening-port=3478 \
     --lt-cred-mech --user=testnet:testnet --realm=testnet
 fi

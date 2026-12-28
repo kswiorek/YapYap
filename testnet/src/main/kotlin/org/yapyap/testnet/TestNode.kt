@@ -34,17 +34,18 @@ fun main() {
     runBlocking { orchestrator.start() }
 
     val commands = TestNodeCommands(orchestrator)
+    val videoCommands = VideoCommands(orchestrator)
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", COMMAND_PORT), 0)
     server.executor = Executors.newCachedThreadPool()
-    server.createContext("/") { exchange -> exchange.use { answer(it, commands) } }
+    server.createContext("/") { exchange -> exchange.use { answer(it, commands, videoCommands) } }
     server.start()
 }
 
-private fun answer(exchange: HttpExchange, commands: TestNodeCommands) {
+private fun answer(exchange: HttpExchange, commands: TestNodeCommands, videoCommands: VideoCommands) {
     val command = exchange.requestURI.path.removePrefix("/")
     val body = exchange.requestBody.readBytes().decodeToString()
     val (status, reply) = try {
-        200 to runBlocking { commands.run(command, body) }
+        200 to runBlocking { videoCommands.run(command, body.lines()) ?: commands.run(command, body) }
     } catch (e: Throwable) {
         // Also what is no Exception, such as a native library that does not load.
         500 to "$command failed: ${e.stackTraceToString()}"

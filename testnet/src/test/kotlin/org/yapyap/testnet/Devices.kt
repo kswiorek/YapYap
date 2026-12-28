@@ -48,10 +48,19 @@ internal abstract class SimulatedDevice(val name: String, val container: String)
     val isOn: Boolean get() = podman("inspect", "--format", "{{.State.Running}}", container) == "true"
 
     fun saveLog(directory: File) {
-        val log = ProcessBuilder("podman", "logs", container).redirectErrorStream(true).start()
+        val log = readLog()
         File(directory, "$name.log").outputStream().use { log.inputStream.copyTo(it) }
         log.waitFor()
     }
+
+    /** The lines of the log so far with [text] in them. */
+    fun logLines(text: String): List<String> {
+        val log = readLog()
+        return log.inputStream.bufferedReader().useLines { lines -> lines.filter { text in it }.toList() }
+            .also { log.waitFor() }
+    }
+
+    private fun readLog(): Process = ProcessBuilder("podman", "logs", container).redirectErrorStream(true).start()
 
     private companion object {
         /** More than the node allows itself, so that podman never cuts a close short. */
@@ -118,12 +127,71 @@ internal class Desktop(name: String, container: String) : SimulatedDevice(name, 
 
     fun checksumAt(path: String): String = podman("exec", container, "sha256sum", path).substringBefore(' ')
 
+    /**
+     * Shares the screen, held to [height] and [frameRate]. Little moves on it, so it arrives as asked for; a [wild] one,
+     * shared as motion, takes all the data it may, in smaller frames where it has to.
+     */
+    fun share(height: Int, frameRate: Int, wild: Boolean = false) {
+        command("share", "$height", "$frameRate", if (wild) "MOTION" else "DETAIL")
+    }
+
+    /** Says what this device takes of each video; null for no limit. */
+    fun limitReceiving(height: Int? = null, frameRate: Int? = null, kilobits: Int? = null) {
+        command("receive-limit", *listOf(height, frameRate, kilobits).map { "${it ?: "none"}" }.toTypedArray())
+    }
+
+    /** Says how much all video this device sends may take together; null for no limit. */
+    fun limitSending(kilobits: Int?) {
+        command("send-limit", "${kilobits ?: "none"}")
+    }
+
+    /** Says what each voice may take, this device's and those it hears; null for no limit. */
+    fun limitVoices(kilobits: Int?) {
+        command("voice-limit", "${kilobits ?: "none"}")
+    }
+
+    /** The screen [of] somebody as it arrives here, measured for four seconds; null while none arrives. */
+    fun picture(of: String): Picture? = command("picture", of).takeIf { it.isNotEmpty() }?.let { picture ->
+        val (size, frameRate) = picture.split(' ')
+        Picture(size.substringAfter('x').toInt(), frameRate.toDouble())
+    }
+
+    /** The kilobits a second this device receives and sends, over all its connections, measured for [time]. */
+    fun traffic(time: Duration): Traffic {
+        val before = trafficBytes()
+        val start = TimeSource.Monotonic.markNow()
+        Thread.sleep(time.inWholeMilliseconds)
+        val after = trafficBytes()
+        val seconds = start.elapsedNow().inWholeMilliseconds / 1000.0
+        fun kilobits(from: Long, to: Long) = ((to - from) * 8 / 1000 / seconds).toInt()
+        return Traffic(kilobits(before.first, after.first), kilobits(before.second, after.second))
+    }
+
+    /** What came in and went out since the container started, by its network's own counters. */
+    private fun trafficBytes(): Pair<Long, Long> {
+        val counters = podman("exec", container, "cat", "/proc/net/dev").lines()
+            .filter { ':' in it && !it.trim().startsWith("lo:") }
+            .map { line -> line.substringAfter(':').trim().split(Regex(" +")).map { it.toLong() } }
+        return counters.sumOf { it[0] } to counters.sumOf { it[SENT_BYTES] }
+    }
+
     /** The other devices in this device's call. */
     fun peersInCall(): List<CallPeer> = command("in-call").lines().filter { it.isNotEmpty() }.map { line ->
         val (account, connection, level) = line.split(' ')
         CallPeer(account, connected = connection == "CONNECTED", level = level.toFloat())
     }
+
+    private companion object {
+        /** The place of the sent bytes in a line of /proc/net/dev. */
+        const val SENT_BYTES = 8
+    }
 }
+
+/** A shared screen as it arrives: how high its frames are, and how many come a second. */
+internal data class Picture(val height: Int, val frameRate: Double)
+
+/** Kilobits a second. */
+internal data class Traffic(val received: Int, val sent: Int)
 
 /** A file as a device has it: the name of its state (TestNodeCommands.kt), and its place or the bytes that arrived. */
 internal data class FileOnDevice(val state: String, private val detail: String) {

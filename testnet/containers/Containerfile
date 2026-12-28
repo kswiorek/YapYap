@@ -24,10 +24,11 @@ RUN cp $JAVA_HOME/lib/security/cacerts node-cacerts \
       && keytool -importcert -noprompt -keystore $store-cacerts -storepass changeit -alias testnet -file push-server.crt; done
 
 FROM docker.io/library/eclipse-temurin:21-jdk AS node
-# What the WebRTC library links to, and a sound server for desktop-node.
+# What the WebRTC library links to, and a sound server and a screen for desktop-node.
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl libx11-6 libxext6 libxfixes3 libxdamage1 libxtst6 libxrandr2 \
-      libxcomposite1 libglib2.0-0t64 libgbm1 libdrm2 pulseaudio > /dev/null \
+      libxcomposite1 libglib2.0-0t64 libgbm1 libdrm2 pulseaudio \
+      xvfb libxi6 libxrender1 libfreetype6 > /dev/null \
  && rm -rf /var/lib/apt/lists/*
 COPY desktop-node /usr/local/bin/desktop-node
 COPY node /opt/node
