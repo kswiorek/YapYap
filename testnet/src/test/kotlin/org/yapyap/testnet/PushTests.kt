@@ -136,7 +136,10 @@ class PushTests {
         await("all of them on the phone", ARRIVAL) { phone.messages(ALICE).containsAll(sent) }
         // Not the order they were sent in: that of one second's messages is by their random ids.
         assertEquals(atAlice, phone.messages(ALICE).filter { it in sent })
-        assertEquals(BACKLOG, phone.unread(ALICE))
+        sandbox.note("unread on the phone right away: ${phone.unread(ALICE)}")
+        // What Bob read on his desktop before, the phone is told as it wakes up, maybe after the messages.
+        val took = await("only the backlog unread on the phone", 30.seconds) { phone.unread(ALICE) == BACKLOG }
+        sandbox.note("only the backlog is unread after $took")
     }
 
     @Test
