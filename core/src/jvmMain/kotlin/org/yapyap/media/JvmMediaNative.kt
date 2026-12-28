@@ -1,6 +1,8 @@
 package org.yapyap.media
 
 import dev.onvoid.webrtc.PeerConnectionFactory
+import dev.onvoid.webrtc.PeerConnectionObserver
+import dev.onvoid.webrtc.RTCConfiguration
 import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
 import dev.onvoid.webrtc.media.MediaDevices
@@ -47,7 +49,7 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
  * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
  * Cameras, screens and windows are opened per track, each on its own source; screens run a [GlibMainLoop] for the
- * Wayland portal. Closing this closes the engine, then disposes the factory and the audio module, then stops the loop.
+ * Wayland portal. Closing this closes the connections, then disposes the factory and the audio module, then stops the loop.
  */
 internal class JvmMediaNative(
     internal val audioModule: AudioDeviceModuleBase,
@@ -64,6 +66,21 @@ internal class JvmMediaNative(
         .setAudioDeviceModule(audioModule)
         .setVideoEncoderFactory(videoEncoders)
         .build()
+
+    // Never connects anywhere. libwebrtc shuts the audio module down with the last connection, after which every call
+    // to it fails, and puts it back on the default devices with the next first one; this one keeps it running. Null for
+    // the headless module, which has no devices.
+    private val idleConnection =
+        if (audioModule is HeadlessAudioDeviceModule) null
+        else factory.createPeerConnection(RTCConfiguration(), PeerConnectionObserver { })
+
+    init {
+        // Only now: the connection has just put the module on libwebrtc's own defaults.
+        if (audioModule !is HeadlessAudioDeviceModule) {
+            MediaDevices.getDefaultAudioCaptureDevice()?.let { audioModule.setRecordingDevice(it) }
+            MediaDevices.getDefaultAudioRenderDevice()?.let { audioModule.setPlayoutDevice(it) }
+        }
+    }
 
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
@@ -303,11 +320,11 @@ internal class JvmMediaNative(
 
     /**
      * Switches the audio module to [microphone]. It switches only while stopped: an [active] capture restarts, on the
-     * old device if the switch failed, and any other starts when a track is next sent.
+     * old device if the stop or the switch failed, and any other starts when a track is next sent.
      */
     private fun recordFrom(microphone: AudioDevice, active: Boolean) {
-        audioModule.stopRecording()
         try {
+            audioModule.stopRecording()
             audioModule.setRecordingDevice(microphone)
             routing?.recordFrom(microphone.descriptor)
             recordingFrom = microphone
@@ -367,8 +384,8 @@ internal class JvmMediaNative(
         chosenSpeaker = device
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
-        if (active) audioModule.stopPlayout()
         try {
+            if (active) audioModule.stopPlayout()
             audioModule.setPlayoutDevice(chosen)
             routing?.playOn(chosen.descriptor)
         } finally {
@@ -413,6 +430,7 @@ internal class JvmMediaNative(
     override fun close() {
         playTone(null)
         engine.close()
+        idleConnection?.close()
         factory.dispose()
         audioModule.dispose()
         routing?.close()
@@ -456,14 +474,7 @@ internal class JvmMediaNative(
          * an audio system.
          */
         fun audioModule(withSound: Boolean): AudioDeviceModuleBase =
-            if (withSound) {
-                AudioDeviceModule().apply {
-                    MediaDevices.getDefaultAudioCaptureDevice()?.let { setRecordingDevice(it) }
-                    MediaDevices.getDefaultAudioRenderDevice()?.let { setPlayoutDevice(it) }
-                }
-            } else {
-                HeadlessAudioDeviceModule()
-            }
+            if (withSound) AudioDeviceModule() else HeadlessAudioDeviceModule()
     }
 }
 
