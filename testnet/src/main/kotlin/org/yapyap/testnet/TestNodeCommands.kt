@@ -80,6 +80,7 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
             "rooms" -> runtime.rooms.rooms.value.joinToString("\n") { it.name }
             "send" -> send(roomNamed(lines.first()), lines.drop(1).joinToString("\n"))
             "messages" -> texts(roomNamed(lines.single())).joinToString("\n")
+            "count" -> countMessages(roomNamed(lines.single())).toString()
             "unread" -> (runtime.messaging.unread.value?.let { it[roomNamed(lines.single())]?.count ?: 0 }).toString()
             "read" -> {
                 runtime.messaging.markRead(roomNamed(lines.single()))
@@ -266,6 +267,14 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
     private suspend fun shownIn(room: RoomId): List<MessageDisplayItem.Text> {
         val window = windowsLock.withLock { windows.getOrPut(room) { orchestrator.runtime().messaging.openRoom(room) } }
         return window.displayItems.value.filterIsInstance<MessageDisplayItem.Text>()
+    }
+
+    /** How many messages the device can show in [room], from the newest one back; as [shownIn], complete from the second call on. */
+    private suspend fun countMessages(room: RoomId): Int {
+        shownIn(room)
+        val window = windowsLock.withLock { windows.getValue(room) }
+        while (window.loadOlder() > 0) Unit
+        return shownIn(room).size
     }
 
     private fun done(outcome: Outcome<*>): String {

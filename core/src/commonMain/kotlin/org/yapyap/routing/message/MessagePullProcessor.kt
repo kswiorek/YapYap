@@ -10,6 +10,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.SyncPayload
+import org.yapyap.routing.candidate.AskingState
 import org.yapyap.routing.candidate.AttemptExecutor
 import org.yapyap.routing.candidate.AttemptState
 import org.yapyap.routing.candidate.BuiltAttempt
@@ -78,8 +79,15 @@ internal class MessagePullProcessor(
     /** Starts asking for [syncId] (idempotent). */
     suspend fun start(syncId: SyncId, firstAttemptAt: Instant) = core.start(syncId, firstAttemptAt)
 
-    /** [syncId]'s message is here. */
-    suspend fun end(syncId: SyncId) = core.forgetExternal(syncId)
+    /** [syncId]'s message is here; whether a device had been asked for it. */
+    suspend fun end(syncId: SyncId): Boolean {
+        val asked = core.activity.value[syncId] != AskingState.DUE
+        core.forgetExternal(syncId)
+        return asked
+    }
+
+    /** Asks for those of [syncIds] now that still wait for their first attempt. */
+    suspend fun hurry(syncIds: Collection<SyncId>) = core.hurry(syncIds)
 
     /**
      * [account] asserts it can serve [syncId] after all. When every candidate device has

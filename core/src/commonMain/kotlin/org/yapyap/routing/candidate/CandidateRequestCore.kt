@@ -157,6 +157,14 @@ internal class CandidateRequestCore<K>(
         wake()
     }
 
+    /** Asks for those of [ids] now that are about to be asked for ([AskingState.DUE]), whatever their first attempt's time. */
+    suspend fun hurry(ids: Collection<K>) {
+        val due = ids.filter { _activity.value[it] == AskingState.DUE }
+        if (due.isEmpty()) return
+        strategy.ledger.advanceToNow(due, ctx.clock.now())
+        wake()
+    }
+
     /** How one attempt's outbox entry ended (Outbox executor only; Call maps its own outcomes). */
     suspend fun onAttemptOutcome(outcome: OutboxOutcome) {
         val outboxStrategy = (executor as? AttemptExecutor.Outbox<K>)?.strategy ?: return

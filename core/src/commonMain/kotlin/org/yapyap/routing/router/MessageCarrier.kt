@@ -103,8 +103,14 @@ internal interface MessageCarrier {
      */
     suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant)
 
-    /** [syncId]'s message arrived: stops asking for it. */
-    suspend fun endSync(syncId: SyncId)
+    /**
+     * [syncId]'s message arrived: stops asking for it. True when a device had been asked, so that the message most
+     * likely came as the answer; false while the sync still waited for its first attempt.
+     */
+    suspend fun endSync(syncId: SyncId): Boolean
+
+    /** Asks for those of [syncIds] now that still wait for their first attempt; one already asked for is left alone. */
+    suspend fun hurrySyncs(syncIds: Collection<SyncId>)
 
     /**
      * [account] asserts it can serve [syncId] after all (e.g. its ping advertises the sync's

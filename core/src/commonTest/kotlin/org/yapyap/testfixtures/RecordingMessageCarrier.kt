@@ -28,6 +28,10 @@ internal open class RecordingMessageCarrier : NoopMessageCarrier() {
     val typing = mutableListOf<Pair<Set<AccountId>, RoomId>>()
     val startedSyncs = mutableListOf<Pair<SyncId, Instant>>()
     val endedSyncs = mutableListOf<SyncId>()
+    val hurriedSyncs = mutableListOf<SyncId>()
+
+    /** The syncs a device has been asked for: [endSync] says so. */
+    val askedSyncs = mutableSetOf<SyncId>()
     val reopenedSyncs = mutableListOf<Pair<SyncId, AccountId>>()
 
     var report = AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
@@ -71,8 +75,13 @@ internal open class RecordingMessageCarrier : NoopMessageCarrier() {
         startedSyncs += syncId to firstAttemptAt
     }
 
-    override suspend fun endSync(syncId: SyncId) {
+    override suspend fun endSync(syncId: SyncId): Boolean {
         endedSyncs += syncId
+        return syncId in askedSyncs
+    }
+
+    override suspend fun hurrySyncs(syncIds: Collection<SyncId>) {
+        hurriedSyncs += syncIds
     }
 
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) {

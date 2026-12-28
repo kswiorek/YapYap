@@ -270,7 +270,7 @@ internal class DefaultOnboardingProvider(
             torEndpoint = intro.torEndpoint,
         )
         projector.seedProvisionalMember(intro.account.accountId)
-        syncCoordinator.requestFrontierSync(RoomId.GLOBAL, intro.dagHeadTipIds)
+        syncCoordinator.requestFrontierSync(RoomId.GLOBAL, intro.dagHeadTipIds, atOnce = true)
         // SYNCING is terminal until the fold reports our own Add event: the projector's
         // stateChanges collector (see activate) drives COMPLETE + burn via onIdentityStateChange
         // once our device is committed; the timeout above is the backstop.

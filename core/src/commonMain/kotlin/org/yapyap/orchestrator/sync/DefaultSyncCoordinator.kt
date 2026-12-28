@@ -43,6 +43,10 @@ import kotlin.uuid.Uuid
  * Fixpoint invariant: after any ingested batch, every still-missing parent of every
  * stored message has a sync row. Each delivered message reveals its own gaps, so the
  * sync never needs to know the shape of what is missing in advance.
+ *
+ * A new row waits [OrchestratorConfig.syncGracePeriod] before it is asked for, since a push may still bring its
+ * message. Not so when an answer revealed it: responders serve a long history page by page, newest first, so
+ * what a page leaves missing is the next page, which nobody pushes. It is asked for as soon as the page is complete.
  */
 internal class DefaultSyncCoordinator(
     private val pipeline: InboundMessagePipeline,
@@ -143,6 +147,7 @@ internal class DefaultSyncCoordinator(
         tips: List<MessageId>,
         senderAccount: AccountId?,
         candidates: Set<AccountId>,
+        atOnce: Boolean,
     ) {
         syncMutex.withLock {
             for (tip in tips) {
@@ -152,6 +157,7 @@ internal class DefaultSyncCoordinator(
                 // Known tip: chainable (nothing to do), orphan (holds chase parents),
                 // or quarantined (complete holds but non-VERIFIED ancestry; nothing to do).
             }
+            if (atOnce) hurrySyncsIn(roomId)
         }
         if (senderAccount == null) return
         // A ping about the room is the sender's assertion that its projection has us in the
@@ -244,10 +250,11 @@ internal class DefaultSyncCoordinator(
             // delivery — normal for store-and-forward) keeps its row forever: later
             // Inserteds target other IDs, gap closure re-emits nothing for it, and
             // duplicate re-ingests return null.
-            endSyncFor(roomId, result.payload.messageId)
+            val answered = endSyncFor(roomId, result.payload.messageId)
             for (missing in result.missingPrevIds) {
                 insertSyncForTarget(roomId, missing, listOf(authorAccount))
             }
+            if (answered) hurrySyncsIn(roomId)
         }
     }
 
@@ -258,7 +265,8 @@ internal class DefaultSyncCoordinator(
      */
     private suspend fun processInserted(result: IngestResult.Inserted) {
         syncMutex.withLock {
-            endSyncFor(result.payload.roomId, result.payload.messageId)
+            val roomId = result.payload.roomId
+            if (endSyncFor(roomId, result.payload.messageId)) hurrySyncsIn(roomId)
         }
     }
 
@@ -266,12 +274,19 @@ internal class DefaultSyncCoordinator(
     // Helpers
     // ------------------------------------------------------------------
 
-    /** [messageId] arrived: whatever asked for it stops, here and in the router. */
-    private suspend fun endSyncFor(roomId: RoomId, messageId: MessageId) {
-        val sync = pendingSyncRepository.findSyncByTarget(roomId, messageId) ?: return
+    /**
+     * [messageId] arrived: whatever asked for it stops, here and in the router. True when it had been asked for: the
+     * page it ends is complete, since a responder sends what it was asked for after everything before it.
+     */
+    private suspend fun endSyncFor(roomId: RoomId, messageId: MessageId): Boolean {
+        val sync = pendingSyncRepository.findSyncByTarget(roomId, messageId) ?: return false
         pendingSyncRepository.deleteSync(sync.syncId)
-        messageCarrier.endSync(sync.syncId)
+        return messageCarrier.endSync(sync.syncId)
     }
+
+    /** What is still missing in [roomId] is asked for now, without the rest of its grace. */
+    private suspend fun hurrySyncsIn(roomId: RoomId) =
+        messageCarrier.hurrySyncs(pendingSyncRepository.syncIdsInRoom(roomId))
 
     /**
      * [revealers] are the accounts that revealed this target or are known to hold it: the ping sender

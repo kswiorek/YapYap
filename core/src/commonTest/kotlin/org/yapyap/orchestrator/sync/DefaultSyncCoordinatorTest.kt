@@ -285,6 +285,49 @@ class DefaultSyncCoordinatorTest {
         assertEquals(1, syncCount())
         syncFor(other.messageId)
         assertEquals(listOf(targetSync), carrier.endedSyncs)
+        assertTrue(carrier.hurriedSyncs.isEmpty(), "it was pushed, so the other one may still be")
+    }
+
+    // ------------------------------------------------------------------
+    // The next page of a long history
+    // ------------------------------------------------------------------
+
+    @Test
+    fun inserted_targetWasAskedFor_asksForWhatItsRoomStillMissesAtOnce() = coordinatorTest {
+        val target = textMsg()
+        val nextPage = MessageId(Uuid.random())
+        carrier.askedSyncs += syncRow(target.messageId)
+        val elsewhere = syncRow(MessageId(Uuid.random()), room = RoomId.GLOBAL)
+        started()
+
+        ingested(orphanOf(listOf(nextPage)))
+        assertTrue(carrier.hurriedSyncs.isEmpty(), "the rest of the page is still on its way")
+        ingested(IngestResult.Inserted(payload = target))
+
+        assertEquals(listOf(syncFor(nextPage).syncId), carrier.hurriedSyncs)
+        assertTrue(elsewhere !in carrier.hurriedSyncs)
+    }
+
+    @Test
+    fun becameOrphan_targetWasAskedFor_asksForItsParentsAtOnce() = coordinatorTest {
+        val parent = MessageId(Uuid.random())
+        val orphan = orphanOf(listOf(parent))
+        carrier.askedSyncs += syncRow(orphan.payload.messageId)
+        started()
+
+        ingested(orphan)
+
+        assertEquals(listOf(syncFor(parent).syncId), carrier.hurriedSyncs)
+    }
+
+    @Test
+    fun requestFrontierSync_atOnce_hurriesTheTipsAndWhatTheRoomAlreadyMisses() = coordinatorTest {
+        val earlier = syncRow(MessageId(Uuid.random()))
+        val tip = MessageId(Uuid.random())
+
+        coordinator.requestFrontierSync(roomId, listOf(tip), atOnce = true)
+
+        assertEquals(setOf(earlier, syncFor(tip).syncId), carrier.hurriedSyncs.toSet())
     }
 
     // ------------------------------------------------------------------

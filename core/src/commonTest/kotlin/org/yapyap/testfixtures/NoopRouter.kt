@@ -56,7 +56,8 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) = Unit
 
     override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) = Unit
-    override suspend fun endSync(syncId: SyncId) = Unit
+    override suspend fun endSync(syncId: SyncId): Boolean = false
+    override suspend fun hurrySyncs(syncIds: Collection<SyncId>) = Unit
 
     override suspend fun reopenSync(syncId: SyncId, account: AccountId) = Unit
 

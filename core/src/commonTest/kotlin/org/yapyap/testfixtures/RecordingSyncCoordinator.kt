@@ -12,6 +12,7 @@ internal data class SyncRequest(
     val tips: List<MessageId>,
     val senderAccount: AccountId?,
     val candidates: Set<AccountId>,
+    val atOnce: Boolean = false,
 )
 
 internal class RecordingSyncCoordinator : SyncCoordinator {
@@ -24,8 +25,9 @@ internal class RecordingSyncCoordinator : SyncCoordinator {
         tips: List<MessageId>,
         senderAccount: AccountId?,
         candidates: Set<AccountId>,
+        atOnce: Boolean,
     ) {
-        requests += SyncRequest(roomId, tips, senderAccount, candidates)
+        requests += SyncRequest(roomId, tips, senderAccount, candidates, atOnce)
     }
 
     override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit

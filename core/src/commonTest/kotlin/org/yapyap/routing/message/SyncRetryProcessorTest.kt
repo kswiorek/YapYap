@@ -67,7 +67,7 @@ class SyncRetryProcessorTest {
             scope.runCurrent()
         }
 
-        suspend fun pendingSync(): SyncId {
+        suspend fun pendingSync(firstAttemptAt: Instant = now): SyncId {
             val syncId = SyncId(Uuid.random())
             pending.insertSync(
                 syncId,
@@ -75,7 +75,7 @@ class SyncRetryProcessorTest {
                 targetMessageId = MessageId(Uuid.random()),
                 candidateAccounts = listOf(remoteAccount)
             )
-            processor.start(syncId, firstAttemptAt = now)
+            processor.start(syncId, firstAttemptAt)
             return syncId
         }
     }
@@ -377,5 +377,43 @@ class SyncRetryProcessorTest {
 
         assertFalse(h.processor.active.first())
         assertNull(attemptOf(syncId))
+    }
+
+    @Test
+    fun hurry_syncStillInItsGrace_isAskedForNow() = runTest {
+        val h = harness()
+        val syncId = h.pendingSync(firstAttemptAt = now + 60.seconds)
+        h.runOnce()
+        assertTrue(h.outbox.enqueued.isEmpty())
+
+        h.processor.hurry(listOf(syncId))
+        h.runOnce()
+
+        assertEquals(remoteDevice, h.outbox.enqueued.single().target)
+    }
+
+    @Test
+    fun hurry_syncAlreadyAskedFor_isNotAskedAgain() = runTest {
+        val h = harness()
+        val syncId = h.pendingSync()
+        h.runOnce()
+        val request = h.outbox.enqueued.single()
+        h.processor.onAttemptOutcome(OutboxOutcome.Acked(OutboxTag.Sync(syncId), remoteDevice, request.packetId))
+
+        h.processor.hurry(listOf(syncId))
+        h.runOnce()
+
+        assertEquals(1, h.outbox.enqueued.size)
+    }
+
+    @Test
+    fun end_saysWhetherADeviceHadBeenAsked() = runTest {
+        val h = harness()
+        val waiting = h.pendingSync(firstAttemptAt = now + 60.seconds)
+        val asked = h.pendingSync()
+        h.runOnce()
+
+        assertFalse(h.processor.end(waiting))
+        assertTrue(h.processor.end(asked))
     }
 }

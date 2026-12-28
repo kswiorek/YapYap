@@ -87,8 +87,19 @@ four of these five rounds were lost per group:
 Closing takes about a second. In two of the fifteen rounds it took about six: WebRTC needed the other five to stop, with
 Bob gone without a goodbye.
 
-Also seen while devices join: the first sync of a new device often finds nobody to ask and waits for its backoff, so
-onboarding takes about a minute longer than it needs to.
+Devices that join used to take about a minute longer than needed: what the sponsor's first messages left missing waited for
+the sync grace, which is for messages that are still being pushed. A newcomer now asks at once (2026-12-28).
+
+### The first link after a start (`FirstLinkTests`)
+
+Alice's address is never published after her start, so nobody can reach her and everything goes over links she opened. She
+writes the moment her app stops saying that it is connecting: both chats and the group have it, what was written to her
+meanwhile arrives, and Carol, who is away then, gets it after she is back.
+
+### A long history (`LongHistoryTests`)
+
+Alice adds a second desktop to an account whose room has 130 messages, seven pages of a sync. It guards a fault that made
+every page wait a minute (2026-12-28).
 
 ### Pushes and receiving (`PushTests`)
 
