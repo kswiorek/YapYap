@@ -1,5 +1,7 @@
 package org.yapyap.media
 
+import org.yapyap.protocol.envelopes.MediaSize
+
 /** A size and frame rate a camera lists. */
 internal data class CameraMode(val width: Int, val height: Int, val frameRate: Int)
 
@@ -15,8 +17,8 @@ internal fun cameraMode(supported: List<CameraMode>, format: VideoFormat): Camer
         ?: wanted
 }
 
-/** What [format] asks of a camera: [VideoFormat.CAMERA_720P]'s size or frame rate where it names none. */
+/** What [format] asks of a camera: [VideoFormat.CAMERA_720P]'s size where it names none. */
 internal fun wantedCameraMode(format: VideoFormat): CameraMode {
     val size = checkNotNull(format.maxSize ?: VideoFormat.CAMERA_720P.maxSize)
-    return CameraMode(size.width, size.height, checkNotNull(format.frameRate ?: VideoFormat.CAMERA_720P.frameRate))
+    return CameraMode(size.width, size.height, format.frameRate)
 }

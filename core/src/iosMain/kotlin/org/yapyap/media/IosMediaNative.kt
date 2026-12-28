@@ -34,6 +34,7 @@ import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
 import kotlinx.io.writeShortLe
 import kotlinx.io.writeString
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
@@ -107,8 +108,10 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
-    ): WebRtcMedia.VideoTrack = if (device == SCREEN) openScreen(format, content, ended) else openCamera(device, format, content)
+    ): WebRtcMedia.VideoTrack =
+        if (device == SCREEN) openScreen(format, content, still, ended) else openCamera(device, format, content)
 
     private suspend fun openCamera(
         device: MediaDeviceId,
@@ -118,13 +121,18 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
         val mode = wantedCameraMode(format)
         val source = videoSource(content)
         source.adaptOutputFormatToWidth(mode.width, mode.height, mode.frameRate)
-        val stop = startCamera(device, VideoSize(mode.width, mode.height), mode.frameRate, source)
+        val stop = startCamera(device, MediaSize(mode.width, mode.height), mode.frameRate, source)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.CAMERA.trackId), onDispose = stop)
     }
 
-    private fun openScreen(format: VideoFormat, content: VideoContent, ended: () -> Unit): WebRtcMedia.VideoTrack {
+    private fun openScreen(
+        format: VideoFormat,
+        content: VideoContent,
+        still: StillPicture,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
         val source = videoSource(content)
-        val stop = broadcast.start(format, source, ended)
+        val stop = broadcast.start(format, source, still, ended)
         return IosVideoTrack(factory.videoTrackWithSource(source, trackId = SourceKind.SCREEN.trackId), onDispose = stop)
     }
 
@@ -139,9 +147,9 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
     ): WebRtcMedia.VideoTrack {
         val from = track.getNative()
         val source = videoSource(content)
-        var captured: VideoSize? = null
+        var captured: MediaSize? = null
         val sink = yapVideoSink { frame, width, height ->
-            val size = VideoSize(width, height)
+            val size = MediaSize(width, height)
             if (size != captured) {
                 captured = size
                 // In the frame's own shape: libwebrtc crops to the one it is given.

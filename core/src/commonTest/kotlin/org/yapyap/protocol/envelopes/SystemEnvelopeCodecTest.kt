@@ -115,7 +115,7 @@ class SystemEnvelopeCodecTest {
                 CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA)),
                 CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
             ),
-            receiving = CallVideoLimit(maxWidth = 1280, maxHeight = 720, maxFrameRate = 10, maxBitrateBps = 200_000),
+            receiving = CallVideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrateBps = 200_000),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -199,7 +199,7 @@ class SystemEnvelopeCodecTest {
 
     @Test
     fun systemPayload_callPresence_partOfTheLimitSet_encodeDecode_roundTrip() {
-        for (receiving in listOf(CallVideoLimit(maxFrameRate = 5), CallVideoLimit(maxBitrateBps = 1), CallVideoLimit(16, 16))) {
+        for (receiving in listOf(CallVideoLimit(maxFrameRate = 5), CallVideoLimit(maxBitrateBps = 1), CallVideoLimit(MediaSize(16, 16)))) {
             val original = SystemPayload.CallPresence(
                 roomId = RoomId(Uuid.random()),
                 state = CallPresenceState.JOINED,
@@ -216,9 +216,8 @@ class SystemEnvelopeCodecTest {
 
     @Test
     fun callVideoLimit_impossibleValue_isRefused() {
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = 640) }
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = 640, maxHeight = MIN_CALL_VIDEO_SIDE - 1) }
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxWidth = -1, maxHeight = 360) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(640, MIN_CALL_VIDEO_SIDE - 1)) }
+        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(MIN_CALL_VIDEO_SIDE - 1, 360)) }
         assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxFrameRate = 0) }
         assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxBitrateBps = -1) }
     }

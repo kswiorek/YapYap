@@ -2,6 +2,8 @@ package org.yapyap.transport.webrtc.types
 
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
 
@@ -23,6 +25,23 @@ internal data class SenderEncoding(
 }
 
 internal enum class SenderDegradation { FRAME_RATE, RESOLUTION }
+
+/**
+ * The most a microphone is sent in, by this device and to it (docs/modules/av/design.md §9): Opus at [maxBitrateBps], in
+ * packets of [packet] each. Longer packets save as much as a lower bitrate, as each carries its headers.
+ */
+internal data class VoiceLimit(val maxBitrateBps: Int, val packet: Duration) {
+    init {
+        require(maxBitrateBps in OPUS_BITRATES) { "Opus takes $OPUS_BITRATES bit/s: $maxBitrateBps" }
+        require(packet in OPUS_PACKETS) { "Opus takes packets of $OPUS_PACKETS: $packet" }
+    }
+
+    companion object {
+        /** What Opus takes (RFC 7587). */
+        val OPUS_BITRATES: IntRange = 6_000..510_000
+        private val OPUS_PACKETS = 10.milliseconds..120.milliseconds
+    }
+}
 
 /** A stream a peer device sends us, started or ended (docs/modules/av/design.md §8.6). */
 internal sealed interface WebRtcRemoteStreamEvent {

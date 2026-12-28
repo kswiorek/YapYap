@@ -71,6 +71,9 @@ internal class FakeMediaNative : MediaNative {
     /** What each [openVideo] call was opened for, in call order. */
     val videoContents = mutableListOf<VideoContent>()
 
+    /** What holds back the frames of each video opened, in call order. */
+    val stillPictures = mutableListOf<StillPicture>()
+
     /** The video tracks [openVideo] handed out, in order. */
     val openedCameras = mutableListOf<FakeTrack>()
 
@@ -103,11 +106,13 @@ internal class FakeMediaNative : MediaNative {
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack {
         endVideo = ended
         cameraOpens += device to format
         videoContents += content
+        stillPictures += still
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
@@ -226,4 +231,12 @@ internal class FakeTrack(
     override fun close() {
         closed = true
     }
+}
+
+/** A frame of 2 by 2 pixels whose every byte is [shade]. */
+internal class PlainFrame(private val shade: Byte) : VideoFrame {
+    override val width: Int = 2
+    override val height: Int = 2
+
+    override fun writeBgra(into: ByteArray) = into.fill(shade)
 }

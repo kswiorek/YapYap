@@ -6,14 +6,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SenderTuningTest {
-    private fun share(budgetBps: Int?, senders: Int) = bitrateShare(encoding, budgetBps, senders, minShareBps = 30_000)
-
     private val encoding = SenderEncoding(
         codecs = listOf("video/H264"),
         maxBitrateBps = 2_500_000,
         maxFrameRate = 30,
         keep = SenderDegradation.RESOLUTION,
     )
+
+    private fun share(budgetBps: Int?, senders: Int, encoding: SenderEncoding = this.encoding) =
+        bitrateShare(encoding, budgetBps, senders, minBps = 30_000)
 
     @Test
     fun bitrateShare_withoutBudget_returnsEncodingMax() =
@@ -34,6 +35,14 @@ class SenderTuningTest {
     @Test
     fun bitrateShare_crowdedBudget_returnsFloor() =
         assertEquals(30_000, share(budgetBps = 1_000_000, senders = 40))
+
+    @Test
+    fun bitrateShare_viewerTakesLessThanTheFloor_returnsFloor() {
+        // A viewer's 100 kbit/s, split between the four videos they watch.
+        val limited = encoding.copy(maxBitrateBps = 25_000)
+        assertEquals(30_000, share(budgetBps = null, senders = 1, limited))
+        assertEquals(30_000, share(budgetBps = 6_000_000, senders = 1, limited))
+    }
 
     @Test
     fun preferredCodecOrder_preferredMimes_putsThemFirstInPreferenceOrder() {

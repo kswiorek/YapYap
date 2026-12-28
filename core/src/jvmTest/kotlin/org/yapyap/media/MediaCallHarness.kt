@@ -3,6 +3,8 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
+import dev.onvoid.webrtc.media.video.CustomVideoSource
+import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
@@ -38,12 +41,16 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import dev.onvoid.webrtc.media.video.VideoFrame as NativeFrame
 
 internal val alicePeer = PeerId("a".repeat(64))
 internal val bobPeer = PeerId("b".repeat(64))
 internal val carolPeer = PeerId("c".repeat(64))
 
 internal const val MIC_TRACK_ID = "mic"
+
+internal const val FRAME_WIDTH = 320
+internal const val FRAME_HEIGHT = 180
 
 /**
  * One side of a call: its own native stack, media service, backend and transport. [tracks] is what the backend is
@@ -104,6 +111,13 @@ internal class MediaCall(val scope: CoroutineScope) {
         beforeClose += { mic.stopPushing() }
         closeAfterPeers { mic.dispose() }
     }
+
+    /** A synthetic camera or screen on [peer]'s stack. Its track does not own the source. */
+    fun camera(peer: MediaPeer, role: SourceKind = SourceKind.CAMERA): SyntheticCamera =
+        SyntheticCamera(peer.native.factory, role).also { camera ->
+            beforeClose += { camera.stopPushing() }
+            closeAfterPeers { camera.dispose() }
+        }
 
     /** Runs [stop] while the peers are still up, for whatever feeds their sources. */
     fun stopBeforePeersClose(stop: suspend () -> Unit) {
@@ -184,6 +198,67 @@ internal class SyntheticMic(
         const val FRAMES_PER_BUFFER = 480
         const val TONE_HZ = 440.0
     }
+}
+
+/**
+ * A synthetic camera or screen: a custom video source with moving frames pushed while [startPushing] runs. Pushing starts only
+ * once the receiver has the stream, as the audio test does: pushing before the track carries crashed the JVM.
+ * [sourceGoesWithTrack] disposes the native track and the source when the track is closed; stop pushing before that.
+ */
+internal class SyntheticCamera(
+    factory: PeerConnectionFactory,
+    role: SourceKind,
+    sourceGoesWithTrack: Boolean = false,
+) {
+    private val source = CustomVideoSource()
+    val nativeTrack = factory.createVideoTrack(role.trackId, source)
+    val track = JvmVideoTrack(nativeTrack, onDispose = { if (sourceGoesWithTrack) disposeWithTrack() })
+
+    /** Set to push the same picture over and over. */
+    @Volatile
+    var still = false
+    private var pusher: Job? = null
+
+    fun startPushing(scope: CoroutineScope, interval: Duration = 33.milliseconds) {
+        pusher = scope.launch {
+            var frameNumber = 0
+            while (isActive) {
+                val buffer = NativeI420Buffer.allocate(FRAME_WIDTH, FRAME_HEIGHT)
+                fillMovingGradient(buffer, if (still) frameNumber else ++frameNumber)
+                val frame = NativeFrame(buffer, System.nanoTime())
+                source.pushFrame(frame)
+                frame.release()
+                delay(interval)
+            }
+        }
+    }
+
+    suspend fun stopPushing() {
+        pusher?.cancelAndJoin()
+        pusher = null
+    }
+
+    private fun disposeWithTrack() {
+        nativeTrack.dispose()
+        source.dispose()
+    }
+
+    /** Disposes the source only, as the audio test does: disposing the track while a native sender may still hold it fails. */
+    fun dispose() = source.dispose()
+}
+
+/** Luma is a gradient shifted by [frame], chroma is neutral grey: content changes every frame. */
+private fun fillMovingGradient(buffer: NativeI420Buffer, frame: Int) {
+    val luma = buffer.dataY
+    for (row in 0 until buffer.height) {
+        for (column in 0 until buffer.width) {
+            luma.put(row * buffer.strideY + column, (row + column + frame).toByte())
+        }
+    }
+    val chromaU = buffer.dataU
+    for (i in 0 until chromaU.capacity()) chromaU.put(i, 128.toByte())
+    val chromaV = buffer.dataV
+    for (i in 0 until chromaV.capacity()) chromaV.put(i, 128.toByte())
 }
 
 /** Polls [check] every 100 ms, for native state that reports no change; fails with [what] after [timeout]. */

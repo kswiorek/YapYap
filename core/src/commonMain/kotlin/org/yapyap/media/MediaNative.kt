@@ -45,15 +45,17 @@ internal interface MediaNative : AutoCloseable {
      * screen at most [format]'s size and frame rate, or as often as the displays draw without one.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
      * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
-     * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when
-     * [device] is not there any more, and otherwise when it cannot be opened. [ended] is called, on any thread, when
-     * the system stops the capture by itself (the system's own "stop sharing", a shared window closed, a camera
-     * unplugged or taken by another app), and may be called again; the track is still the caller's to close.
+     * for [MediaConfig.pickerTimeout]. A screen whose picture does not change goes out only when [still] lets it.
+     * Throws [MediaDeviceGoneException] when [device] is not there any more, and otherwise when it cannot be opened.
+     * [ended] is called, on any thread, when the system stops the capture by itself (the system's own "stop sharing", a
+     * shared window closed, a camera unplugged or taken by another app), and may be called again; the track is still
+     * the caller's to close.
      */
     suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack
 

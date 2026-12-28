@@ -37,6 +37,23 @@ internal data class MediaConfig(
     val wasapiBufferDuration: Duration = 200.milliseconds,
     /** How often a Core Audio tap looks for processes that started or ended, and for a new sample rate. */
     val tapRefresh: Duration = 1.seconds,
+    /**
+     * How long a shared screen that stopped changing is still sent ([StillPicture]). A low bitrate takes up to 25 s to get
+     * a picture sharp, and the first change after a pause sends the whole picture again, which costs as much as about
+     * 30 s without one (docs/modules/av/design.md §9).
+     */
+    val stillPictureWait: Duration = 30.seconds,
+    /**
+     * How often a `MOTION` share that stands still sends a frame all the same. A receiver asks for the whole picture after
+     * 3 s without one, and a share of one frame a second, the fewest there are, has its next only after 2 s.
+     */
+    val stillPictureRepeat: Duration = 1_500.milliseconds,
+    /** How soon a phone's capture, which hands over only what changes, offers its last frame again ([StillPicture]). */
+    val stillPictureOfferAgain: Duration = 1.seconds,
+    /** How often a shared screen is copied for renderers that start while it stands still ([KeptPicture]). */
+    val keptPictureInterval: Duration = 1.seconds,
+    /** The sound in one packet of a voice held to a limit; each one longer delays the voice by as much. */
+    val limitedVoicePacket: Duration = 60.milliseconds,
 ) {
     init {
         require(micTestLevelInterval > Duration.ZERO) { "micTestLevelInterval must be > 0" }
@@ -56,5 +73,11 @@ internal data class MediaConfig(
         require(wasapiActivationTimeout > Duration.ZERO) { "wasapiActivationTimeout must be > 0" }
         require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
         require(tapRefresh > Duration.ZERO) { "tapRefresh must be > 0" }
+        require(stillPictureRepeat > Duration.ZERO) { "stillPictureRepeat must be > 0" }
+        require(stillPictureOfferAgain > Duration.ZERO) { "stillPictureOfferAgain must be > 0" }
+        require(keptPictureInterval > Duration.ZERO) { "keptPictureInterval must be > 0" }
+        require(stillPictureWait > keptPictureInterval) {
+            "stillPictureWait must leave time to copy the picture that stands still"
+        }
     }
 }

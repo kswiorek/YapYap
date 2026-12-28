@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.transport.webrtc.backend.addTrackOnOwnTransceiver
 import org.yapyap.transport.webrtc.backend.receiverMid
 import org.yapyap.transport.webrtc.backend.tuneSender
@@ -74,7 +75,7 @@ class IosVideoTest {
     fun limitedTrack_smallerSize_shrinksItsOwnFramesOnly() = runBlocking<Unit> {
         val native = IosMediaNative(MediaConfig())
         val (source, track) = videoTrack(native)
-        val limited = native.limitedTrack(track, VideoContent.MOTION, VideoLimit(maxSize = VideoSize(320, 180)))
+        val limited = native.limitedTrack(track, VideoContent.MOTION, VideoLimit(maxSize = MediaSize(320, 180)))
         val full = CompletableDeferred<Shown>()
         val small = CompletableDeferred<Shown>()
         val removeFull = native.addVideoSink(track) { full.complete(Shown.of(it)) }

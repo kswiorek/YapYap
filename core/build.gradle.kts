@@ -267,6 +267,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*ChosenAudioDeviceIntegrationTest")
             excludeTestsMatching("*TurnedFrameIntegrationTest")
             excludeTestsMatching("*VideoSenderTuningIntegrationTest")
+            excludeTestsMatching("*StillScreenIntegrationTest")
         }
     }
 }

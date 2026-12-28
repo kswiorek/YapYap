@@ -222,8 +222,9 @@ internal class AndroidMediaNative(
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
-    ): WebRtcMedia.VideoTrack = video.open(device, format, content, ended)
+    ): WebRtcMedia.VideoTrack = video.open(device, format, content, still, ended)
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> =
         HardwareVideoEncoderFactory(egl.eglBaseContext, true, false).supportedCodecs.mapNotNull { info ->

@@ -15,7 +15,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaSize
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.SenderDegradation
+import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +29,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -327,8 +331,8 @@ class DefaultMediaTest {
         val audio = FakeTrack("remote-audio")
         val video = FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO)
 
-        media.remoteAdded(audio)
-        media.remoteAdded(video)
+        media.remoteAdded(audio, audio.id)
+        media.remoteAdded(video, video.id)
         runCurrent()
 
         assertFalse(audio.enabled)
@@ -340,7 +344,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("remote-audio")
-        val id = media.remoteAdded(track)
+        val id = media.remoteAdded(track, track.id)
 
         media.setStreamVolume(id, 0.5)
         runCurrent()
@@ -364,8 +368,8 @@ class DefaultMediaTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val first = FakeTrack("first")
         val second = FakeTrack("second")
-        val firstId = media.remoteAdded(first)
-        media.remoteAdded(second)
+        val firstId = media.remoteAdded(first, first.id)
+        media.remoteAdded(second, second.id)
 
         media.setStreamEnabled(firstId, true)
         runCurrent()
@@ -383,7 +387,7 @@ class DefaultMediaTest {
     fun setStreamEnabled_endedStream_isIgnored() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("remote-audio")
-        val id = media.remoteAdded(track)
+        val id = media.remoteAdded(track, track.id)
         runCurrent()
         media.remoteEnded(id)
 
@@ -398,7 +402,7 @@ class DefaultMediaTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("mic")
 
-        val stream = media.remoteAdded(track)
+        val stream = media.remoteAdded(track, track.id)
 
         assertSame(track, media.remoteTrack(stream))
     }
@@ -407,7 +411,7 @@ class DefaultMediaTest {
     fun remoteEnded_thenRemoteTrack_isNullAndTrackStaysOpen() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("mic")
-        val stream: RemoteStreamId = media.remoteAdded(track)
+        val stream: RemoteStreamId = media.remoteAdded(track, track.id)
 
         media.remoteEnded(stream)
 
@@ -482,7 +486,7 @@ class DefaultMediaTest {
     fun setPlayoutDevice_withRemoteAudio_switchesActive() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        media.remoteAdded(FakeTrack("remote-audio"))
+        media.remoteAdded(FakeTrack("remote-audio"), "remote-audio")
         val device = MediaDeviceId("speaker:test")
 
         media.setPlayoutDevice(device)
@@ -495,7 +499,7 @@ class DefaultMediaTest {
     fun setPlayoutDevice_withoutRemoteAudio_switchesInactive() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        media.remoteAdded(FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO))
+        media.remoteAdded(FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO), "remote-video")
         val device = MediaDeviceId("speaker:test")
 
         media.setPlayoutDevice(device)
@@ -686,7 +690,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val track = FakeTrack("camera", WebRtcMedia.TrackType.VIDEO)
-        val stream = media.remoteAdded(track)
+        val stream = media.remoteAdded(track, track.id)
         assertNotNull(media.showVideo(stream) {})
         runCurrent()
         assertEquals(1, native.sinks[track]?.size)
@@ -700,13 +704,113 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun showVideo_sharedScreenStandsStill_startsWithWhatItShows() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(), testScheduler.timeSource)
+        val received = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+        val stream = media.remoteAdded(received, "screen")
+        val screen = MediaDeviceId("screen:0")
+        val own = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat(null, 30), VideoContent.DETAIL)).source
+        runCurrent()
+        for (track in listOf(received, native.openedCameras.single())) {
+            native.sinks.getValue(track).single()(PlainFrame(1))
+            advanceTimeBy(1.seconds)
+            native.sinks.getValue(track).single()(PlainFrame(2))
+        }
+
+        val shown = mutableListOf<Byte>()
+        val renderer: (VideoFrame) -> Unit = { frame -> shown += ByteArray(16).also(frame::writeBgra).toSet().single() }
+        media.showVideo(stream, renderer)
+        media.showVideo(own, renderer)
+        runCurrent()
+
+        assertEquals(listOf<Byte>(2, 2), shown)
+    }
+
+    @Test
+    fun showVideo_receivedCamera_isNotCopied() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val camera = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+
+        media.remoteAdded(camera, "camera")
+        runCurrent()
+
+        assertNull(native.sinks[camera])
+    }
+
+    @Test
+    fun remoteEnded_sharedScreen_leavesNothingOnItsTrack() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val screen = FakeTrack("random", WebRtcMedia.TrackType.VIDEO)
+        val stream = media.remoteAdded(screen, "screen")
+        media.showVideo(stream) {}
+        runCurrent()
+        assertEquals(2, native.sinks[screen]?.size)
+
+        media.remoteEnded(stream)
+        runCurrent()
+
+        assertEquals(0, native.sinks[screen]?.size)
+    }
+
+    @Test
+    fun attached_screenStandsStill_goesOutAgainForWhoeverHasNoneYet() = runTest {
+        val native = FakeMediaNative()
+        val config = MediaConfig(stillPictureWait = 30.seconds)
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, config, testScheduler.timeSource)
+        val screen = MediaDeviceId("screen:0")
+        val source = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat(null, 30), VideoContent.DETAIL)).source
+        val still = native.stillPictures.single()
+        val limit = VideoLimit(maxFrameRate = 5)
+        media.limited(source, setOf(limit))
+        runCurrent()
+        val limited = media.limited(source, setOf(limit)).getValue(limit)
+
+        for (sent in listOf(source, limited)) {
+            advanceTimeBy(30.seconds)
+            assertFalse(still.passes())
+            media.attached(sent)
+            assertTrue(still.passes())
+        }
+    }
+
+    @Test
+    fun open_screenThatStandsStill_isRepeatedForMotionOnly() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(), testScheduler.timeSource)
+        for (content in listOf(VideoContent.DETAIL, VideoContent.MOTION)) {
+            assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat(null, 30), content))
+        }
+
+        advanceTimeBy(1.hours)
+
+        assertEquals(listOf(false, true), native.stillPictures.map { it.passes() })
+        assertEquals(listOf(false, false), native.stillPictures.map { it.passes() })
+    }
+
+    @Test
+    fun setVoiceLimit_bitrate_isTheVoiceLimitWithinWhatOpusTakes() = runTest {
+        val config = MediaConfig(limitedVoicePacket = 40.milliseconds)
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext, config)
+
+        media.setVoiceLimit(Bitrate(16_000))
+        assertEquals(VoiceLimit(16_000, 40.milliseconds), media.voiceLimit.value)
+        media.setVoiceLimit(Bitrate(1))
+        assertEquals(6_000, media.voiceLimit.value?.maxBitrateBps)
+        media.setVoiceLimit(null)
+        assertNull(media.voiceLimit.value)
+    }
+
+    @Test
     fun open_systemPickerDismissed_cancelledAndNothingOpen() = runTest {
         val native = FakeMediaNative().apply { screenPickCancelled = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
 
         assertEquals(
             OpenResult.Cancelled,
-            media.open(MediaDeviceId("screen:0"), VideoFormat(VideoSize(1920, 1080), 30), VideoContent.DETAIL),
+            media.open(MediaDeviceId("screen:0"), VideoFormat(MediaSize(1920, 1080), 30), VideoContent.DETAIL),
         )
     }
 
@@ -856,7 +960,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
-        val limit = VideoLimit(VideoSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
+        val limit = VideoLimit(MediaSize(854, 480), maxFrameRate = 5, maxBitrate = Bitrate(150_000))
 
         assertEquals(emptyMap(), media.limited(source, setOf(limit)))
         runCurrent()
@@ -877,11 +981,22 @@ class DefaultMediaTest {
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
         // 1080p at 30 fps is sent in 4 Mbps at the most.
-        val within = VideoLimit(VideoSize(1920, 1080), maxFrameRate = 30, maxBitrate = Bitrate(4_000_000))
+        val within = VideoLimit(MediaSize(1920, 1080), maxFrameRate = 30, maxBitrate = Bitrate(4_000_000))
         val limits = setOf(VideoLimit.NONE, within, VideoLimit(maxFrameRate = 60))
 
         assertEquals(limits.associateWith { source }, media.limited(source, limits))
         assertTrue(native.limitedOpens.isEmpty())
+    }
+
+    @Test
+    fun limited_sound_isTheSourceItselfWhileItIsOpen() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, StandardTestDispatcher(testScheduler))
+        val sound = media.addLocal(FakeTrack(SourceKind.SCREEN_AUDIO.trackId, WebRtcMedia.TrackType.AUDIO))
+        val limits = setOf(VideoLimit.NONE, VideoLimit(maxBitrate = Bitrate(100_000)))
+
+        assertEquals(limits.associateWith { sound }, media.limited(sound, limits))
+        media.closeSource(sound)
+        assertEquals(emptyMap(), media.limited(sound, limits))
     }
 
     @Test
@@ -890,7 +1005,7 @@ class DefaultMediaTest {
         val media = DefaultMedia(native, backgroundScope, StandardTestDispatcher(testScheduler))
         val source = openScreen(media)
         val slow = VideoLimit(maxFrameRate = 5)
-        val alsoSlow = VideoLimit(VideoSize(2560, 1440), maxFrameRate = 5, maxBitrate = Bitrate(16_000_000))
+        val alsoSlow = VideoLimit(MediaSize(2560, 1440), maxFrameRate = 5, maxBitrate = Bitrate(16_000_000))
         val opened = async { media.limitedOpened.first() }
         runCurrent()
 
@@ -982,7 +1097,7 @@ class DefaultMediaTest {
 
     private suspend fun openScreen(media: DefaultMedia, content: VideoContent = VideoContent.DETAIL): LocalSourceId =
         assertIs<OpenResult.Opened>(
-            media.open(MediaDeviceId("screen-1"), VideoFormat(VideoSize(1920, 1080), 30), content),
+            media.open(MediaDeviceId("screen-1"), VideoFormat(MediaSize(1920, 1080), 30), content),
         ).source
 
     @Test

@@ -120,31 +120,35 @@ internal data class CallWatch(
 }
 
 /**
- * The most of one video a device takes from the others (docs/modules/av/design.md §9): frames of at most [maxWidth] by
- * [maxHeight] pixels, [maxFrameRate] of them a second, in [maxBitrateBps]. Null leaves that to the sender, who sends the
- * lower of this and what it would send anyway.
+ * The most of one video a device takes from the others (docs/modules/av/design.md §9): frames of at most [maxSize],
+ * [maxFrameRate] of them a second, in [maxBitrateBps]. Null leaves that to the sender, who sends the lower of this and
+ * what it would send anyway.
  */
 internal data class CallVideoLimit(
-    val maxWidth: Int? = null,
-    val maxHeight: Int? = null,
+    val maxSize: MediaSize? = null,
     val maxFrameRate: Int? = null,
     val maxBitrateBps: Int? = null,
 ) {
     init {
-        require((maxWidth == null) == (maxHeight == null)) { "A frame size is both sides or none" }
-        require(maxWidth == null || maxWidth >= MIN_CALL_VIDEO_SIDE) { "maxWidth is under $MIN_CALL_VIDEO_SIDE" }
-        require(maxHeight == null || maxHeight >= MIN_CALL_VIDEO_SIDE) { "maxHeight is under $MIN_CALL_VIDEO_SIDE" }
+        require(maxSize == null || minOf(maxSize.width, maxSize.height) >= MIN_CALL_VIDEO_SIDE) {
+            "$maxSize has a side under $MIN_CALL_VIDEO_SIDE"
+        }
         require(maxFrameRate == null || maxFrameRate > 0) { "maxFrameRate must be > 0" }
         require(maxBitrateBps == null || maxBitrateBps > 0) { "maxBitrateBps must be > 0" }
     }
 
-    fun writeTo(writer: ByteWriter) =
-        listOf(maxWidth, maxHeight, maxFrameRate, maxBitrateBps).forEach { writer.writeNullable(it, writer::writeInt) }
+    fun writeTo(writer: ByteWriter) {
+        writer.writeNullable(maxSize) {
+            writer.writeInt(it.width)
+            writer.writeInt(it.height)
+        }
+        writer.writeNullable(maxFrameRate, writer::writeInt)
+        writer.writeNullable(maxBitrateBps, writer::writeInt)
+    }
 
     companion object {
         fun readFrom(reader: ByteReader): CallVideoLimit = CallVideoLimit(
-            maxWidth = reader.readNullable(reader::readInt),
-            maxHeight = reader.readNullable(reader::readInt),
+            maxSize = reader.readNullable { MediaSize(reader.readInt(), reader.readInt()) },
             maxFrameRate = reader.readNullable(reader::readInt),
             maxBitrateBps = reader.readNullable(reader::readInt),
         )

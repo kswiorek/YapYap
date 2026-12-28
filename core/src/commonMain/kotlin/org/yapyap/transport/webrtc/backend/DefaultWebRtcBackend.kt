@@ -199,6 +199,10 @@ internal class DefaultWebRtcBackend(
         startedScope.launch {
             mediaTracks.uploadBudget.collect { shareBudget() }
         }
+        startedScope.launch {
+            // The current one is in every description from the start.
+            mediaTracks.voiceLimit.drop(1).collect { renegotiateVoices() }
+        }
         // One drainer per queue: handlers only trySend, never launch.
         startedScope.launch {
             for (signal in signalQueue) outgoingSignalFlow.emit(signal)
@@ -505,6 +509,7 @@ internal class DefaultWebRtcBackend(
                 )
             }
         }
+        mediaTracks.attached(source)
         if (encoding != null && mediaTracks.uploadBudget.value != null) shareBudget()
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
@@ -567,7 +572,7 @@ internal class DefaultWebRtcBackend(
 
     /** The bitrate [encoding] is sent at now, as one of [senders] videos (docs/modules/av/design.md §9). */
     private fun budgetShare(encoding: SenderEncoding, senders: Int): Int =
-        bitrateShare(encoding, mediaTracks.uploadBudget.value, senders, config.value.minBudgetShareBps)
+        bitrateShare(encoding, mediaTracks.uploadBudget.value, senders, config.value.minVideoBitrateBps)
 
     /** Applies [encoding] to [sender]; a failure is logged, never thrown, so the attach or re-split still lands. */
     private fun tuneSenderSafely(
@@ -657,7 +662,7 @@ internal class DefaultWebRtcBackend(
 
             val offer = WebRtc.SessionDescription(
                 WebRtc.SessionDescriptionType.OFFER,
-                withSilentMicrophoneSkipped(offerSdp, sender = pc.localDescription?.sdp),
+                withMicrophoneTuned(offerSdp, sender = pc.localDescription?.sdp, mediaTracks.voiceLimit.value),
             )
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
@@ -836,7 +841,7 @@ internal class DefaultWebRtcBackend(
             }
             try {
                 session.remoteSdp = answerSdp
-                val answer = withSilentMicrophoneSkipped(answerSdp, sender = localOffer)
+                val answer = withMicrophoneTuned(answerSdp, sender = localOffer, mediaTracks.voiceLimit.value)
                 session.peerConnection.setRemoteDescription(
                     WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, answer),
                 )
@@ -990,6 +995,22 @@ internal class DefaultWebRtcBackend(
             message = "Emitted renegotiation offer",
             fields = mapOf("peer" to session.remotePeer),
         )
+    }
+
+    /**
+     * Offers again on every connection with a microphone on it: the descriptions say what voices are sent in
+     * ([withMicrophoneTuned]), so one exchange sets both directions.
+     */
+    private suspend fun renegotiateVoices() {
+        for (session in sessions.value.values) {
+            session.signalMutex.withLock {
+                if (session.disposed.value) return@withLock
+                val descriptions = listOfNotNull(session.peerConnection.localDescription?.sdp, session.remoteSdp)
+                if (descriptions.none(::sendsMicrophone)) return@withLock
+                session.renegotiationPending.value = true
+                maybeRenegotiateLocked(session)
+            }
+        }
     }
 
     /**
@@ -1174,14 +1195,14 @@ internal class DefaultWebRtcBackend(
         when (event) {
             is TrackEvent.Add -> {
                 session.endRemoteStream(trackId)
-                val stream = mediaTracks.remoteAdded(event.track)
+                // The role travels as the sender's track id, which our own track may not carry (§13.1).
+                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
+                val stream = mediaTracks.remoteAdded(event.track, senderTrack)
                 session.remoteStreams.update { it + (trackId to stream) }
                 val kind = when (event.track.kind) {
                     WebRtcMedia.TrackType.AUDIO -> WebRtcMediaKind.AUDIO
                     WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
                 }
-                // The role travels as the sender's track id, which our own track may not carry (§13.1).
-                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, senderTrack))
                 AppLog.debug(
                     component = LogComponent.WEBRTC_BACKEND,
@@ -1394,9 +1415,11 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    /** Queues our [description], which asks the peer not to send its microphone's silence. */
-    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) =
-        emitSignal(session, kind, withSilentMicrophoneSkipped(description.sdp, session.remoteSdp).encodeToByteArray())
+    /** Queues [description] as [session]'s [kind], with what it says of voices ([withMicrophoneTuned]). */
+    private fun emitDescription(session: Session, kind: WebRtcSignalKind, description: WebRtc.SessionDescription) {
+        val tuned = withMicrophoneTuned(description.sdp, session.remoteSdp, mediaTracks.voiceLimit.value)
+        emitSignal(session, kind, tuned.encodeToByteArray())
+    }
 
     /**
      * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and

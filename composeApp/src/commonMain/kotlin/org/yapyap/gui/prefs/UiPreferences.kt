@@ -23,12 +23,12 @@ import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -437,6 +437,8 @@ data class VoicePrefs(
      */
     @SerialName("uploadBudgetMbps")
     val dataLimitMbps: Double? = null,
+    /** What each voice may use, this device's and the ones it hears; between two people the lower one counts. */
+    val voiceData: VoiceData = VoiceData.FULL,
 ) {
     /** The screen share quality the share dialog starts at. */
     fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate, streamPriority)
@@ -483,21 +485,21 @@ data class VoicePrefs(
 
 /** The largest frames of the video sent and received, saved by name; [SOURCE] keeps a screen's own size. */
 @Serializable
-enum class StreamResolution(val size: VideoSize?) {
+enum class StreamResolution(val size: MediaSize?) {
     @SerialName("360p")
-    P360(VideoSize(640, 360)),
+    P360(MediaSize(640, 360)),
 
     @SerialName("480p")
-    P480(VideoSize(854, 480)),
+    P480(MediaSize(854, 480)),
 
     @SerialName("720p")
-    P720(VideoSize(1280, 720)),
+    P720(MediaSize(1280, 720)),
 
     @SerialName("1080p")
-    P1080(VideoSize(1920, 1080)),
+    P1080(MediaSize(1920, 1080)),
 
     @SerialName("1440p")
-    P1440(VideoSize(2560, 1440)),
+    P1440(MediaSize(2560, 1440)),
 
     @SerialName("source")
     SOURCE(null),
@@ -537,6 +539,25 @@ val DATA_LIMITS = listOf(0.1, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 16.0)
 /** What a [mbps] limit comes to in megabytes an hour on the line at the most, rounded, as measured (docs/modules/av/design.md §9). */
 fun megabytesPerHour(mbps: Double): Int = (mbps * 500).roundToInt()
 
+/**
+ * What one voice may use while it speaks, saved by name: Opus at [kbps], and the [megabytesPerHour] that comes to on the
+ * line, as measured (docs/modules/av/design.md §9). Every one of them is easy to understand.
+ */
+@Serializable
+enum class VoiceData(val kbps: Int, val megabytesPerHour: Int) {
+    @SerialName("least")
+    LEAST(kbps = 8, megabytesPerHour = 12),
+
+    @SerialName("less")
+    LESS(kbps = 16, megabytesPerHour = 15),
+
+    @SerialName("full")
+    FULL(kbps = 32, megabytesPerHour = 32);
+
+    /** What each voice is held to; null for [FULL], which Opus takes by itself. */
+    val limit: Bitrate? get() = if (this == FULL) null else Bitrate(kbps * 1_000L)
+}
+
 /** What a screen share keeps when the connection or the computer can't carry both, saved by name. */
 @Serializable
 enum class StreamPriority(val content: VideoContent) {
@@ -556,7 +577,7 @@ data class StreamQuality(
     val priority: StreamPriority,
 ) {
     /** The capture format the core opens the screen at. */
-    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps)
+    fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps ?: VideoFormat.MAX_FRAME_RATE)
 }
 
 /** A codec the settings prefer, saved by name; [AUTO] leaves the choice to the GPU (null). */

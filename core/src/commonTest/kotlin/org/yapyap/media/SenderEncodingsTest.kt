@@ -1,5 +1,6 @@
 package org.yapyap.media
 
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import kotlin.test.Test
@@ -9,10 +10,10 @@ import kotlin.test.assertNull
 
 class SenderEncodingsTest {
 
-    private val p360 = VideoFormat(VideoSize(640, 360), 30)
-    private val p720 = VideoFormat(VideoSize(1280, 720), 30)
-    private val p1080 = VideoFormat(VideoSize(1920, 1080), 30)
-    private val p1440 = VideoFormat(VideoSize(2560, 1440), 30)
+    private val p360 = VideoFormat(MediaSize(640, 360), 30)
+    private val p720 = VideoFormat(MediaSize(1280, 720), 30)
+    private val p1080 = VideoFormat(MediaSize(1920, 1080), 30)
+    private val p1440 = VideoFormat(MediaSize(2560, 1440), 30)
 
     @Test
     fun senderEncoding_codecSettingOverride_usesTheSettingOverHardware() {
@@ -100,7 +101,7 @@ class SenderEncodingsTest {
     @Test
     fun senderEncoding_smallScreens_getLowerCaps() {
         fun cap(width: Int, height: Int) =
-            senderEncoding(SourceKind.SCREEN, VideoFormat(VideoSize(width, height), 30), VideoContent.DETAIL, VideoSettings(), emptySet())
+            senderEncoding(SourceKind.SCREEN, VideoFormat(MediaSize(width, height), 30), VideoContent.DETAIL, VideoSettings(), emptySet())
                 .maxBitrateBps
 
         assertEquals(1_000_000, cap(640, 360))
@@ -109,7 +110,7 @@ class SenderEncodingsTest {
 
     @Test
     fun senderEncoding_sourceFrameRate_leavesItToTheSource() {
-        val encoding = senderEncoding(SourceKind.SCREEN, VideoFormat(null, null), VideoContent.DETAIL, VideoSettings(), emptySet())
+        val encoding = senderEncoding(SourceKind.SCREEN, VideoFormat(null, VideoFormat.MAX_FRAME_RATE), VideoContent.DETAIL, VideoSettings(), emptySet())
 
         assertEquals(VideoFormat.MAX_FRAME_RATE, encoding.maxFrameRate)
         assertEquals(9_000_000, encoding.maxBitrateBps)
@@ -134,21 +135,21 @@ class SenderEncodingsTest {
 
     @Test
     fun senderEncoding_screen1080pAt60fps_raisesBitrateBy1Point5() {
-        val format = VideoFormat(VideoSize(1920, 1080), 60)
+        val format = VideoFormat(MediaSize(1920, 1080), 60)
 
         assertEquals(6_000_000, senderEncoding(SourceKind.SCREEN, format, VideoContent.DETAIL, VideoSettings(), emptySet()).maxBitrateBps)
     }
 
     @Test
     fun senderEncoding_screen720pAt15fps_lowersBitrateBy0Point6() {
-        val format = VideoFormat(VideoSize(1280, 720), 15)
+        val format = VideoFormat(MediaSize(1280, 720), 15)
 
         assertEquals(1_500_000, senderEncoding(SourceKind.SCREEN, format, VideoContent.DETAIL, VideoSettings(), emptySet()).maxBitrateBps)
     }
 
     @Test
     fun senderEncoding_cameraAt60fps_keepsBitrateUnchanged() {
-        val format = VideoFormat(VideoSize(1280, 720), 60)
+        val format = VideoFormat(MediaSize(1280, 720), 60)
 
         assertEquals(1_500_000, senderEncoding(SourceKind.CAMERA, format, VideoContent.MOTION, VideoSettings(), emptySet()).maxBitrateBps)
     }
@@ -186,7 +187,7 @@ class SenderEncodingsTest {
 
     @Test
     fun senderEncoding_limit_lowersFrameRateAndBitrate() {
-        val encoding = limitedShare(VideoLimit(VideoSize(1280, 720), maxFrameRate = 10, maxBitrate = Bitrate(200_000)))
+        val encoding = limitedShare(VideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrate = Bitrate(200_000)))
 
         assertEquals(10, encoding.maxFrameRate)
         assertEquals(200_000, encoding.maxBitrateBps)
@@ -194,14 +195,14 @@ class SenderEncodingsTest {
 
     @Test
     fun senderEncoding_limitWithoutBitrate_takesTheBitrateOfTheSmallerSize() {
-        val encoding = limitedShare(VideoLimit(VideoSize(1280, 720), maxFrameRate = 10))
+        val encoding = limitedShare(VideoLimit(MediaSize(1280, 720), maxFrameRate = 10))
 
         assertEquals(1_500_000, encoding.maxBitrateBps)
     }
 
     @Test
     fun senderEncoding_limitAboveTheShare_raisesNothing() {
-        val encoding = limitedShare(VideoLimit(VideoSize(2560, 1440), maxFrameRate = 60, maxBitrate = Bitrate(50_000_000)))
+        val encoding = limitedShare(VideoLimit(MediaSize(2560, 1440), maxFrameRate = 60, maxBitrate = Bitrate(50_000_000)))
 
         assertEquals(30, encoding.maxFrameRate)
         assertEquals(4_000_000, encoding.maxBitrateBps)

@@ -8,7 +8,6 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VideoLimit
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -32,6 +31,7 @@ import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
@@ -1860,10 +1860,10 @@ class DefaultCallServiceTest {
         assertEquals(200_000, asked(), "it isn't watched any more")
     }
 
-    private val less = VideoLimit(VideoSize(854, 480), maxFrameRate = 5)
+    private val less = VideoLimit(MediaSize(854, 480), maxFrameRate = 5)
 
     /** [less] as a viewer's presence asks for it. */
-    private val lessOnTheWire = CallVideoLimit(maxWidth = 854, maxHeight = 480, maxFrameRate = 5)
+    private val lessOnTheWire = CallVideoLimit(MediaSize(854, 480), maxFrameRate = 5)
 
     /** [account] is in the call on [device], watching our camera and screen and taking at most [receiving] of each. */
     private suspend fun watchedBy(

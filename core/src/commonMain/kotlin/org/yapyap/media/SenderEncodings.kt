@@ -31,7 +31,7 @@ internal fun senderEncoding(
     return SenderEncoding(
         codecs = listOf(codec.mimeType),
         maxBitrateBps = limit.maxBitrate?.let { minOf(bitrate, it.toIntBps()) } ?: bitrate,
-        maxFrameRate = sent.highestFrameRate,
+        maxFrameRate = sent.frameRate,
         keep = when (content) {
             VideoContent.DETAIL -> SenderDegradation.RESOLUTION
             VideoContent.MOTION -> SenderDegradation.FRAME_RATE
@@ -47,7 +47,7 @@ internal fun effectiveLimit(role: SourceKind, format: VideoFormat, limit: VideoL
     val bitrate = videoBitrate(role, format.within(limit))
     return VideoLimit(
         maxSize = limit.maxSize?.takeIf { it.height < (format.maxSize?.height ?: Int.MAX_VALUE) },
-        maxFrameRate = limit.maxFrameRate?.takeIf { it < format.highestFrameRate },
+        maxFrameRate = limit.maxFrameRate?.takeIf { it < format.frameRate },
         maxBitrate = limit.maxBitrate?.takeIf { it.bitsPerSecond < bitrate },
     )
 }
@@ -66,10 +66,9 @@ private fun screenBitrate(format: VideoFormat): Int {
         in 721..1080 -> 4_000_000.0
         else -> 6_000_000.0
     }
-    val frameRate = format.highestFrameRate
     val byRate = when {
-        frameRate >= 60 -> 1.5
-        frameRate <= 15 -> 0.6
+        format.frameRate >= 60 -> 1.5
+        format.frameRate <= 15 -> 0.6
         else -> 1.0
     }
     return (base * byRate).roundToInt()

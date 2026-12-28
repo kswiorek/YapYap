@@ -92,7 +92,7 @@
     <string name="call_share_priority">Priority</string>
     <string name="call_share_priority_detail">Detail</string>
     <string name="call_share_priority_motion">Motion</string>
-    <string name="call_share_priority_desc">When the connection can't carry both: Detail keeps text and pictures sharp, Motion keeps movement smooth.</string>
+    <string name="call_share_priority_desc">On a slow connection, Detail stays sharp and Motion stays smooth</string>
     <string name="call_share_cpu_warning">Without a hardware encoder, this may use a lot of CPU.</string>
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>

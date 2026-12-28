@@ -26,7 +26,6 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoLimit
-import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
@@ -694,8 +693,7 @@ internal class DefaultCallService(
             WatchedSource.entries.count { remote.flags.sends(it) && isWatching(watching, remote.account, it) }
         }.coerceAtLeast(1)
         return CallVideoLimit(
-            maxWidth = receiveLimit.maxSize?.width,
-            maxHeight = receiveLimit.maxSize?.height,
+            maxSize = receiveLimit.maxSize,
             maxFrameRate = receiveLimit.maxFrameRate,
             maxBitrateBps = receiveLimit.maxBitrate?.let {
                 Bitrate((it.bitsPerSecond / videos).coerceAtLeast(1)).toIntBps()
@@ -703,15 +701,11 @@ internal class DefaultCallService(
         )
     }
 
-    private fun videoLimit(wire: CallVideoLimit): VideoLimit {
-        val width = wire.maxWidth
-        val height = wire.maxHeight
-        return VideoLimit(
-            maxSize = if (width == null || height == null) null else VideoSize(width, height),
-            maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
-            maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
-        )
-    }
+    private fun videoLimit(wire: CallVideoLimit): VideoLimit = VideoLimit(
+        maxSize = wire.maxSize,
+        maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
+        maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
+    )
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
         muted = selfMuted || selfDeafened || !canSpeak,
