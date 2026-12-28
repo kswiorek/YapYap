@@ -18,6 +18,7 @@ import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.Speaking
+import org.yapyap.gui.state.StreamWindowStart
 import org.yapyap.gui.state.shownCameras
 import org.yapyap.media.MediaDevice
 import org.yapyap.orchestrator.runtime.call.CurrentCall
@@ -37,8 +38,8 @@ internal class ShellCalls(
     val stalled: Boolean,
     /** The video shown large. */
     val focused: CallVideoKey?,
-    /** Screens shown in windows of their own. */
-    val poppedOut: Set<CallVideoKey>,
+    /** Screens shown in windows of their own, with how each was opened. */
+    val poppedOut: Map<CallVideoKey, StreamWindowStart>,
     /** False without cameras (no `video` capability). */
     val cameras: Boolean,
     val people: CallPeople,
@@ -57,7 +58,7 @@ internal class ShellCalls(
         stalled = stalled,
         cameras = cameras,
         focused = focused,
-        poppedOut = poppedOut,
+        poppedOut = poppedOut.keys,
     )
 }
 
@@ -87,11 +88,14 @@ internal fun rememberShellCalls(
     val userVolumes by controller.userVolumes.collectAsState()
     val streamVolumes by controller.streamVolumes.collectAsState()
     val camera by controller.camera.collectAsState()
-    val videos = remember(controller, camera) {
+    val turns by controller.turns.collectAsState()
+    val videos = remember(controller, camera, turns) {
         CallVideos(
             controller::showVideo,
             selfMirrored = camera?.mirrored ?: true,
             onSwitchCamera = if (camera?.other != null) controller::switchCamera else null,
+            turns = turns,
+            onTurn = controller::turn,
         )
     }
     // It lists the outputs only while a call shows it.

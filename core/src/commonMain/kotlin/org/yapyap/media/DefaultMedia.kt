@@ -193,25 +193,16 @@ internal class DefaultMedia(
     }
 
     override suspend fun open(device: MediaDeviceId, format: VideoFormat, content: VideoContent): OpenResult {
+        val notPicked = failingAs({ e -> notOpened(device, e) }) {
+            native.awaitPick(device)
+            null
+        }
+        if (notPicked != null) return notPicked
         val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
         // A screen may wait for the platform's picker first.
         val limit = config.pickerTimeout + config.nativeCallStall
         val result = onQueue(failed = OpenResult.Failed, abandon = abandon, limit = limit) {
-            failingAs({ e ->
-                if (e is MediaDeviceGoneException) {
-                    OpenResult.DeviceGone
-                } else if (e is ScreenPickCancelledException) {
-                    OpenResult.Cancelled
-                } else {
-                    AppLog.warn(
-                        component = LogComponent.MEDIA,
-                        event = LogEvent.MEDIA_SOURCE_FAILED,
-                        message = "Video source could not be opened",
-                        fields = mapOf("device" to device.value, "error" to e.toString()),
-                    )
-                    OpenResult.Failed
-                }
-            }) {
+            failingAs({ e -> notOpened(device, e) }) {
                 val source = openEnding({ track -> addVideo(track, format, content) }) { ended ->
                     native.openVideo(device, format, content, ended)
                 }
@@ -227,6 +218,21 @@ internal class DefaultMedia(
             )
         }
         return result
+    }
+
+    /** What [open] answers when [device] did not open because of [error]. */
+    private fun notOpened(device: MediaDeviceId, error: Throwable): OpenResult = when (error) {
+        is MediaDeviceGoneException -> OpenResult.DeviceGone
+        is ScreenPickCancelledException -> OpenResult.Cancelled
+        else -> {
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Video source could not be opened",
+                fields = mapOf("device" to device.value, "error" to error.toString()),
+            )
+            OpenResult.Failed
+        }
     }
 
     /**
@@ -280,7 +286,9 @@ internal class DefaultMedia(
 
     override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {
         val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
-        val result = onQueue(failed = OpenResult.Failed, abandon = abandon) {
+        // macOS holds the first capture until the user has answered whether it may record the system's audio.
+        val limit = config.pickerTimeout + config.nativeCallStall
+        val result = onQueue(failed = OpenResult.Failed, abandon = abandon, limit = limit) {
             failingAs({ e ->
                 AppLog.warn(
                     component = LogComponent.MEDIA,

@@ -79,6 +79,7 @@ class ArchitectureTest {
     /** Generated queries class → the only package prefix allowed to use it. */
     private val queryOwners: Map<String, String> = mapOf(
         "identityQueries" to "orchestrator.identity",
+        "accountSettingsQueries" to "orchestrator",
         "roomQueries" to "orchestrator",
         "messageQueries" to "orchestrator.store",
         "messageDeliveryQueries" to "orchestrator.store",

@@ -342,7 +342,7 @@ at the PC, which would silence the phone:
 It must reach a phone that syncs after the PC is off, so it needs relay copies; the owner had asked whether it should be
 "fire and forget or something that goes through relays". *Rejected:* a SYSTEM packet (no end-to-end encryption, no
 relay copies), a room message (kept forever), and the self room, of which the owner said "it may not need to be as
-robust" and which `docs/modules/friends/friends.md` §10 rules out for read markers.
+robust" and which `docs/modules/self-room.md` §3 rules out for read markers.
 
 **D26. "Loading new messages".** *Owner* for the idea, *Agreed* for the form.
 
@@ -750,7 +750,7 @@ travel this way. A device accepts it only from its own account.
 An unknown tip is kept, and requested through the path a ping's unknown tip takes (`requestFrontierSync`), with the own
 account as a candidate.
 
-The self room is not used: it keeps everything forever, and `docs/modules/friends/friends.md` §10 rules out read markers there.
+The self room is not used: it keeps everything forever, and `docs/modules/self-room.md` §3 rules out read markers there.
 
 ### 4.3 "Loading new messages"
 
@@ -895,7 +895,7 @@ Phase 1 moved these. Phase 3 replaced `BackgroundRunner`'s `LINGER` and `SYNC_WI
 | `TorBackendConfig`     | `socksReopenTimeout` (10 s), `socksReopenPoll` (150 ms), `descriptorFetchStallPoll` (1 s), `probeTimeoutsBeforeRefresh` (2), `reachabilityRecheckAttempts` (3)                                                |
 | `WebRtcBackendConfig`  | `eventReplayDepth` (256), `bufferedAmountRecheck` (250 ms), `minBudgetShareBps` (30,000)                                                                                                                      |
 | `NetworkMonitorConfig` | `pollInterval` (2 s), `settlePolls` (2), `wakeGap` (30 s)                                                                                                                                                     |
-| `UiPreferences`        | `friendRequestCooldownDays` (30)                                                                                                                                                                              |
+| Account settings       | `friendRequestCooldownDays` (30)                                                                                                                                                                              |
 
 Purely visual numbers may stay beside their screens.
 

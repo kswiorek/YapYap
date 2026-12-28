@@ -5,15 +5,17 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.yapyap.gui.state.CallLayout
+import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
 import org.yapyap.gui.state.SmallCallSpot
+import org.yapyap.gui.state.roomOfKey
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
 import org.yapyap.media.VideoCodec
@@ -24,12 +26,16 @@ import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
+import org.yapyap.orchestrator.runtime.settings.AccountSettings
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
- * 06-yapyap-mapping.md §3): alerts, pins, mutes, drafts, embed dismissals.
+ * 06-yapyap-mapping.md §3): alerts, drafts, embed dismissals.
  * Honest UI: two devices will disagree — that is expected, not a bug.
+ * What the user sets for the whole account (mutes, pins, archived rooms, the order of the spaces) is in the core's
+ * `AccountSettings`; the fields of the same names here are only what older versions left ([oldAccountSettings]).
  */
 @Serializable
 data class UiPreferences(
@@ -53,27 +59,43 @@ data class UiPreferences(
     val toldOfMissing: List<String> = emptyList(),
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
-    /** Space rooms the local account keeps out of the sidebar; a space's room is hidden here, never left. */
     val hiddenRooms: List<String> = emptyList(),
-    /** The user's order of the spaces in the rail, with their folders. */
-    val spaceRail: SpaceRail = SpaceRail(),
+    val spaceRail: OldSpaceRail = OldSpaceRail(),
+    /** The folders of the rail that are open on this device, by their ids. */
+    val openFolders: List<String> = emptyList(),
     val drafts: Map<String, String> = emptyMap(),
     /** The rooms whose call the user shows another way than is usual for their kind. */
     val callLayouts: Map<String, CallLayout> = emptyMap(),
-    /**
-     * Incoming friend requests the Pending tab has shown: account id string → epoch millis the request was sent. Only
-     * accounts whose request is still incoming are kept.
-     */
     val seenFriendRequests: Map<String, Long> = emptyMap(),
-    /**
-     * Days after the local account declines an account's request that a further request of that account is held back
-     * (docs/modules/friends/friends.md §4.4); it shows once they have passed.
-     */
-    val friendRequestCooldownDays: Int = 30,
+    val friendRequestCooldownDays: Int = DEFAULT_REQUEST_COOLDOWN_DAYS,
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
-    /** [friendRequestCooldownDays] as a duration; none for a negative number of days. */
-    val friendRequestCooldown: Duration get() = friendRequestCooldownDays.coerceAtLeast(0).days
+    /**
+     * The account settings an older version kept on this device alone, for the core to take over; null once
+     * [withoutOldAccountSettings] cleared them, or when there never were any.
+     */
+    fun oldAccountSettings(): AccountSettings? = AccountSettings(
+        hiddenRooms = hiddenRooms.mapNotNull(::roomOfKey).toSet(),
+        mutedRooms = mutedRooms.mapNotNull(::roomOfKey).toSet(),
+        pinnedRooms = pinnedRooms.mapNotNull(::roomOfKey).toSet(),
+        spaceRail = spaceRail.toEntries(),
+        // The default was written into the file as well, so it says nothing of the user's choice.
+        friendRequestCooldownDays = friendRequestCooldownDays.takeIf { it != DEFAULT_REQUEST_COOLDOWN_DAYS }
+            ?.coerceIn(OLD_COOLDOWN_DAYS),
+        seenFriendRequests = seenFriendRequests.entries
+            .associate { (account, sentAt) -> AccountId(account) to Instant.fromEpochMilliseconds(sentAt) },
+    ).takeIf { it != AccountSettings() }
+
+    /** These preferences once the core has [oldAccountSettings]; which folders are open stays with the device. */
+    fun withoutOldAccountSettings(): UiPreferences = copy(
+        pinnedRooms = emptyList(),
+        mutedRooms = emptyList(),
+        hiddenRooms = emptyList(),
+        spaceRail = OldSpaceRail(),
+        openFolders = openFolders + spaceRail.openFolders,
+        seenFriendRequests = emptyMap(),
+        friendRequestCooldownDays = DEFAULT_REQUEST_COOLDOWN_DAYS,
+    )
 
     fun encode(): String = json.encodeToString(serializer(), this)
 
@@ -86,6 +108,10 @@ data class UiPreferences(
 
     companion object {
         const val CURRENT_SCHEMA = 1
+
+        /** What the old cooldown is cut to, since it could only be set by editing the file. */
+        private val OLD_COOLDOWN_DAYS = 0..365
+
         val DEFAULT = UiPreferences()
 
         val json: Json = Json {
@@ -193,6 +219,8 @@ data class DesktopPrefs(
     val keepInTray: Boolean = true,
     /** Whether the user has been told, the first time they closed the window, that the app goes on in the tray. */
     val trayNoticeShown: Boolean = false,
+    /** The screen a stream was last moved to, where its fullscreen opens; null for the app's own. */
+    val streamScreen: String? = null,
 )
 
 @Serializable

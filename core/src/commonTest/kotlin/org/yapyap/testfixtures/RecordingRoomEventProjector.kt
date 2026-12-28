@@ -11,6 +11,7 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -22,7 +23,7 @@ internal enum class RoomWriteKind {
     SPACE_CREATED, ROOM_CREATED, MEMBER_ADD, MEMBER_REMOVE, ADD_ADMIN, REMOVE_ADMIN, MEMBER_INVITE, MEMBER_BAN,
     MEMBER_UNBAN, SET_ACCESS, SETTING, MEMBER_JOIN, SPACE_METADATA, SPACE_ROOM_LINK, SPACE_ROOM_ACCESS,
     SPACE_ROOM_SETTING, SPACE_ROOM_METADATA, ROLE_CREATED, ROLE_METADATA, ROLE_ASSIGN, ROLE_UNASSIGN, ROLE_DELETED,
-    PIN, RELATION,
+    PIN, RELATION, ACCOUNT_SETTINGS,
 }
 
 /**
@@ -52,6 +53,8 @@ internal class RecordingRoomEventProjector : NoopRoomEventProjector() {
     /** The ids the next created room and space get. */
     var nextRoomId = RoomId(Uuid.random())
     var nextSpaceId = SpaceId(RoomId(Uuid.random()))
+
+    val selfRoomId = RoomId(Uuid.random())
 
     /** The media of each space metadata write, in order. */
     val spaceMedia = mutableListOf<List<MediaEntry>>()
@@ -172,4 +175,8 @@ internal class RecordingRoomEventProjector : NoopRoomEventProjector() {
 
     override suspend fun publishRelation(roomId: RoomId, value: RelationValue) =
         record(RoomWriteKind.RELATION, roomId, detail = value)
+
+    /** The room is [selfRoomId], the detail the settings and whether they are initial. */
+    override suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean) =
+        record(RoomWriteKind.ACCOUNT_SETTINGS, selfRoomId, detail = settings to initial)
 }

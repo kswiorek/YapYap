@@ -34,6 +34,7 @@ internal class FakeDagEngine : DagEngine {
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = error("not used")
     override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = error("not used")
+    override suspend fun ensureSelfGenesis(): DagPayload.RoomEvent? = error("not used")
     override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent = error("not used")
     override suspend fun ingest(payload: DagPayload): IngestResult? = error("not used")
 

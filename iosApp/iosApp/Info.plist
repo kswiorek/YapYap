@@ -5,7 +5,11 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>YapYap uses the camera to scan invite QR codes.</string>
+	<string>YapYap uses the camera in video calls and to scan invite QR codes.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>YapYap uses the microphone in calls.</string>
+	<key>YapYapAppGroup</key>
+	<string>$(APP_GROUP)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>YapYap connects directly to your devices and contacts on the same network.</string>
 	<key>CFBundleURLTypes</key>
@@ -21,6 +25,7 @@
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>fetch</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>

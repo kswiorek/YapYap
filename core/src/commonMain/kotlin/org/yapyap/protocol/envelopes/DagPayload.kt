@@ -578,6 +578,19 @@ internal sealed interface DagPayload : MessagePayload {
                 return writer.toByteArray()
             }
 
+            private val SELF_ROOM_ID_DOMAIN: ByteArray = "YapYapSelfRoomV1".encodeToByteArray()
+
+            /**
+             * The canonical input of an account's self room id (docs/modules/self-room.md §2): the domain, then the
+             * account id (u16 length + UTF-8).
+             */
+            fun selfDerivationBytes(account: AccountId): ByteArray {
+                val writer = ByteWriter(SELF_ROOM_ID_DOMAIN.size + 2 + account.id.length)
+                writer.writeBytes(SELF_ROOM_ID_DOMAIN)
+                writer.writeString(account.id)
+                return writer.toByteArray()
+            }
+
             private fun compareUnsigned(x: ByteArray, y: ByteArray): Int {
                 for (i in 0 until minOf(x.size, y.size)) {
                     val diff = (x[i].toInt() and 0xFF) - (y[i].toInt() and 0xFF)

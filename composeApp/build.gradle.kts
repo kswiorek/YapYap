@@ -43,6 +43,13 @@ val waylandScaleSyncJvmArgs = if (System.getProperty("os.name").startsWith("Linu
     emptyList()
 }
 
+// A stream's window goes fullscreen the Mac's own way through com.apple.eawt (WindowFullScreen.kt).
+val macFullScreenJvmArgs = if (System.getProperty("os.name").startsWith("Mac")) {
+    listOf("--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED")
+} else {
+    emptyList()
+}
+
 if (enableAndroid) {
     apply(plugin = "com.android.kotlin.multiplatform.library")
 }
@@ -355,6 +362,7 @@ tasks.withType<AbstractProguardTask>().configureEach {
 tasks.withType<JavaExec>().configureEach {
     if (name.startsWith("hotRun") || name.startsWith("hotDev")) {
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
+        jvmArgs(*macFullScreenJvmArgs.toTypedArray())
     }
 }
 
@@ -390,6 +398,7 @@ compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
+        jvmArgs(*macFullScreenJvmArgs.toTypedArray())
         // The version as the app compares it (DesktopUpdater): a package's own can be written differently.
         jvmArgs("-Dyapyap.version=$appVersion")
         // Run and package on the JetBrains Runtime: only it lets the custom title bar hand a drag to
@@ -461,6 +470,8 @@ compose.desktop {
                         <string>YapYap uses the camera for video calls.</string>
                         <key>NSScreenCaptureUsageDescription</key>
                         <string>YapYap uses screen recording to share your screen or a window in calls.</string>
+                        <key>NSAudioCaptureUsageDescription</key>
+                        <string>YapYap records other apps' sound to send it with a screen you share.</string>
                         <key>NSLocalNetworkUsageDescription</key>
                         <string>YapYap connects to peers on your local network for WebRTC calls and file transfers.</string>
                     """.trimIndent()

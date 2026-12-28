@@ -68,6 +68,7 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.components.rememberDraggedValue
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.platform.LocalPushToTalkHook
@@ -613,18 +614,16 @@ private fun updateVoice(session: YapSession, change: (VoicePrefs) -> VoicePrefs)
 }
 
 /**
- * The loudness threshold as a slider position 0 to 1 ([loudnessLevel]), saved when the drag ends; the dragged value is
- * held here until then, as the volume sliders do. Behind the thumb, [test]'s live level on the same scale: green while
+ * The loudness threshold as a slider position 0 to 1 ([loudnessLevel]), saved when the drag ends. Behind the thumb, [test]'s live level on the same scale: green while
  * the microphone would send (the gate's answer, or while dragging whether the level clears the dragged threshold).
  */
 @Composable
 private fun LoudnessSlider(saved: Double, test: MicTest?, onSave: (Double) -> Unit) {
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(saved) { dragging = null }
+    val threshold = rememberDraggedValue(saved, onSave)
     val level = test?.level?.collectAsState()?.value ?: 0f
     val speaking = test?.speaking?.collectAsState()?.value ?: false
     val fill by animateFloatAsState(loudnessPosition(level.toDouble()).toFloat())
-    val sending = dragging?.let { level >= loudnessLevel(it.toDouble()) } ?: speaking
+    val sending = if (threshold.dragging) level >= loudnessLevel(threshold.shown.toDouble()) else speaking
     Box(Modifier.width(260.dp), contentAlignment = Alignment.Center) {
         // Inset by the thumb's radius, so the bar's ends line up with the thumb's.
         Box(
@@ -641,9 +640,9 @@ private fun LoudnessSlider(saved: Double, test: MicTest?, onSave: (Double) -> Un
             )
         }
         Slider(
-            value = dragging ?: saved.toFloat(),
-            onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let { onSave(it.toDouble()) } },
+            value = threshold.shown,
+            onValueChange = threshold.drag,
+            onValueChangeFinished = threshold.drop,
             valueRange = 0f..1f,
             colors = SliderDefaults.colors(
                 thumbColor = yapColors.brand,

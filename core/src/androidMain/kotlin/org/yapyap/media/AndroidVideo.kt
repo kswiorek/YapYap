@@ -34,8 +34,6 @@ import org.webrtc.VideoSource.AspectRatio
 import org.webrtc.YuvHelper
 import org.yapyap.protocol.envelopes.SourceKind
 import java.nio.ByteBuffer
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.time.Duration
 
 /**
@@ -299,17 +297,6 @@ private class ScreenRecorder(
     }
 
     private fun onThread(block: () -> Unit) = ThreadUtils.invokeAtFrontUninterruptibly(textures.handler, block)
-}
-
-/** [screen] shrunk to fit [most], which is given lying down, whichever way the screen is; even, as encoders want it. */
-internal fun fitted(screen: VideoSize, most: VideoSize?): VideoSize {
-    val scale = if (most == null) 1.0 else minOf(
-        1.0,
-        max(most.width, most.height).toDouble() / max(screen.width, screen.height),
-        min(most.width, most.height).toDouble() / min(screen.width, screen.height),
-    )
-    fun even(side: Int) = ((side * scale).toInt() / 2 * 2).coerceAtLeast(2)
-    return VideoSize(even(screen.width), even(screen.height))
 }
 
 /** Completes [started] with the camera's first frame or its failure; a failure after that [ended] the capture. */

@@ -10,7 +10,18 @@
 		A10000000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000011 /* WebRTC */; };
 		A10000000000000000000002 /* SQLCipher in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000012 /* SQLCipher */; };
 		A10000000000000000000003 /* LibTor.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* LibTor.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		B10000000000000000000001 /* YapYapBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* YapYapBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B10000000000000000000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 3374706F4BA681A384BD4AB8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B10000000000000000000004;
+			remoteInfo = BroadcastExtension;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
 		A10000000000000000000021 /* Embed Frameworks */ = {
@@ -24,11 +35,23 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000005 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B10000000000000000000001 /* YapYapBroadcast.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A10000000000000000000013 /* LibTor.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = LibTor.xcframework; path = "../build/kmp-tor-resource/LibTor.xcframework"; sourceTree = "<group>"; };
 		CD5CBFF23C495DC15C042FB0 /* YapYap.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YapYap.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000002 /* YapYapBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = YapYapBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -38,6 +61,13 @@
 				Info.plist,
 			);
 			target = 8F629BD80FF7CDDA05547051 /* iosApp */;
+		};
+		B10000000000000000000006 /* Exceptions for "BroadcastExtension" folder in "BroadcastExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = B10000000000000000000004 /* BroadcastExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -55,6 +85,14 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
+		B10000000000000000000007 /* BroadcastExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B10000000000000000000006 /* Exceptions for "BroadcastExtension" folder in "BroadcastExtension" target */,
+			);
+			path = BroadcastExtension;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +105,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -75,6 +120,7 @@
 			children = (
 				71160886D92719238F08D588 /* Configuration */,
 				82463CDABCDEF79EF2F94084 /* iosApp */,
+				B10000000000000000000007 /* BroadcastExtension */,
 				A10000000000000000000031 /* Frameworks */,
 				498B5C6939F5562EDB1BE4A4 /* Products */,
 			);
@@ -84,6 +130,7 @@
 			isa = PBXGroup;
 			children = (
 				CD5CBFF23C495DC15C042FB0 /* YapYap.app */,
+				B10000000000000000000002 /* YapYapBroadcast.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,11 +155,13 @@
 				FDF43CCC826FFCDFCE22B6A8 /* Frameworks */,
 				8B6B665487E296C13DB5FBD3 /* Resources */,
 				A10000000000000000000021 /* Embed Frameworks */,
+				B10000000000000000000005 /* Embed Foundation Extensions */,
 				A10000000000000000000022 /* Set Version */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B10000000000000000000011 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				82463CDABCDEF79EF2F94084 /* iosApp */,
@@ -126,6 +175,29 @@
 			productReference = CD5CBFF23C495DC15C042FB0 /* YapYap.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B10000000000000000000004 /* BroadcastExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B10000000000000000000012 /* Build configuration list for PBXNativeTarget "BroadcastExtension" */;
+			buildPhases = (
+				B10000000000000000000010 /* Sources */,
+				B10000000000000000000008 /* Frameworks */,
+				B10000000000000000000009 /* Resources */,
+				B10000000000000000000013 /* Set Version */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B10000000000000000000007 /* BroadcastExtension */,
+			);
+			name = BroadcastExtension;
+			packageProductDependencies = (
+			);
+			productName = BroadcastExtension;
+			productReference = B10000000000000000000002 /* YapYapBroadcast.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -138,6 +210,9 @@
 				TargetAttributes = {
 					8F629BD80FF7CDDA05547051 = {
 						CreatedOnToolsVersion = 16.2;
+					};
+					B10000000000000000000004 = {
+						CreatedOnToolsVersion = 26.3;
 					};
 				};
 			};
@@ -159,12 +234,20 @@
 			projectRoot = "";
 			targets = (
 				8F629BD80FF7CDDA05547051 /* iosApp */,
+				B10000000000000000000004 /* BroadcastExtension */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		8B6B665487E296C13DB5FBD3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B10000000000000000000009 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -213,6 +296,26 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nversion=$(sed -n 's/^appVersion=//p' \"$SRCROOT/../gradle.properties\")\nplist=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n# Apple allows digits and dots only: a beta carries its release's number.\n/usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString ${version%%-*}\" -c \"Set :CFBundleVersion ${version%%-*}\" \"$plist\"\n";
 		};
+		B10000000000000000000013 /* Set Version */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Set Version";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nversion=$(sed -n 's/^appVersion=//p' \"$SRCROOT/../gradle.properties\")\nplist=\"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n# Apple allows digits and dots only: a beta carries its release's number.\n/usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString ${version%%-*}\" -c \"Set :CFBundleVersion ${version%%-*}\" \"$plist\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -223,7 +326,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B10000000000000000000011 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B10000000000000000000004 /* BroadcastExtension */;
+			targetProxy = B10000000000000000000003 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		C379B9E7712785CA6B6A8B58 /* Debug */ = {
@@ -355,6 +473,7 @@
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Configuration/AppGroup.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
@@ -383,6 +502,7 @@
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Configuration/AppGroup.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
@@ -405,6 +525,56 @@
 			};
 			name = Release;
 		};
+		B10000000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = Configuration/AppGroup.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = BroadcastExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = YapYap;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).Broadcast";
+				PRODUCT_NAME = YapYapBroadcast;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B10000000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = Configuration/AppGroup.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = "${TEAM_ID}";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = BroadcastExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = YapYap;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).Broadcast";
+				PRODUCT_NAME = YapYapBroadcast;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -422,6 +592,15 @@
 			buildConfigurations = (
 				F9B20A504251F6EDBAD2CC00 /* Debug */,
 				5AE57AB5D1BBD9BD7F7168B8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B10000000000000000000012 /* Build configuration list for PBXNativeTarget "BroadcastExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B10000000000000000000014 /* Debug */,
+				B10000000000000000000015 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

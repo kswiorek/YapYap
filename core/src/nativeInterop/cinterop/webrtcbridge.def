@@ -1,0 +1,123 @@
+language = Objective-C
+package = WebRTCBridge
+compilerOpts = -fobjc-arc
+---
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <stdlib.h>
+
+// What of WebRTC cannot be called from Kotlin as it is. Its classes are reached by name, so that this builds without its
+// headers.
+
+// Video renderers that keep each frame on this side of the bridge: a frame wrapped by a Kotlin object lives until
+// the next garbage collection, and a camera or decoder with a fixed pool of buffers stops once they are all held. So
+// Kotlin sees a frame as a plain pointer, good only until its callback returns. The
+// renderer's class is made at run time, since a definition file can hold functions but no class.
+
+static inline int yapInt(id object, const char *name) {
+    return ((int (*)(id, SEL))objc_msgSend)(object, sel_registerName(name));
+}
+
+static inline uint8_t *yapBytes(id object, const char *name) {
+    return ((uint8_t *(*)(id, SEL))objc_msgSend)(object, sel_registerName(name));
+}
+
+// How far the frame is to be turned clockwise to stand upright: 0, 90, 180 or 270 degrees.
+static inline NSInteger yapRotation(id frame) {
+    return ((NSInteger (*)(id, SEL))objc_msgSend)(frame, sel_registerName("rotation"));
+}
+
+extern NSString *const kRTCMediaStreamTrackKindVideo;
+
+// The video codecs factory can send, as RTCRtpCodecCapability. The library compares the kind by its address, so the string
+// Kotlin makes of the same constant finds none.
+static NSArray *yapVideoSendCodecs(id factory) {
+    id capabilities = ((id (*)(id, SEL, id))objc_msgSend)(
+        factory, sel_registerName("rtpSenderCapabilitiesForKind:"), kRTCMediaStreamTrackKindVideo);
+    return ((id (*)(id, SEL))objc_msgSend)(capabilities, sel_registerName("codecs"));
+}
+
+// A renderer that hands each frame, with its upright size, to frames on WebRTC's thread.
+static id yapVideoSink(void (^frames)(void *frame, int width, int height)) {
+    static Class sinkClass;
+    static dispatch_once_t once;
+    static char framesKey;
+    dispatch_once(&once, ^{
+        sinkClass = objc_allocateClassPair([NSObject class], "YapVideoSink", 0);
+        class_addMethod(sinkClass, sel_registerName("setSize:"), imp_implementationWithBlock(^(id self, CGSize size) {}),
+                        "v@:{CGSize=dd}");
+        class_addMethod(sinkClass, sel_registerName("renderFrame:"), imp_implementationWithBlock(^(id self, id frame) {
+            if (!frame) return;
+            @autoreleasepool {
+                void (^taken)(void *, int, int) = objc_getAssociatedObject(self, &framesKey);
+                NSInteger rotation = yapRotation(frame);
+                int width = yapInt(frame, "width"), height = yapInt(frame, "height");
+                BOOL sideways = rotation == 90 || rotation == 270;
+                taken((__bridge void *)frame, sideways ? height : width, sideways ? width : height);
+            }
+        }), "v@:@");
+        objc_registerClassPair(sinkClass);
+    });
+    id sink = [[sinkClass alloc] init];
+    objc_setAssociatedObject(sink, &framesKey, frames, OBJC_ASSOCIATION_COPY);
+    return sink;
+}
+
+static void yapAttach(id sink, id track) {
+    ((void (*)(id, SEL, id))objc_msgSend)(track, sel_registerName("addRenderer:"), sink);
+}
+
+static void yapDetach(id sink, id track) {
+    ((void (*)(id, SEL, id))objc_msgSend)(track, sel_registerName("removeRenderer:"), sink);
+}
+
+// Hands frame on to source, a video source, as capturer's.
+static void yapForward(void *frame, id source, id capturer) {
+    ((void (*)(id, SEL, id, id))objc_msgSend)(
+        source, sel_registerName("capturer:didCaptureVideoFrame:"), capturer, (__bridge id)frame);
+}
+
+// Writes frame upright as packed BGRA rows of its upright width * 4 bytes.
+static void yapWriteBgra(void *frame, void *into) {
+    @autoreleasepool {
+        id buffer = ((id (*)(id, SEL))objc_msgSend)((__bridge id)frame, sel_registerName("buffer"));
+        id i420 = ((id (*)(id, SEL))objc_msgSend)(buffer, sel_registerName("toI420"));
+        NSInteger rotation = yapRotation((__bridge id)frame);
+        Class yuv = NSClassFromString(@"RTCYUVHelper");
+        const uint8_t *y = yapBytes(i420, "dataY"), *u = yapBytes(i420, "dataU"), *v = yapBytes(i420, "dataV");
+        int strideY = yapInt(i420, "strideY"), strideU = yapInt(i420, "strideU"), strideV = yapInt(i420, "strideV");
+        int width = yapInt(i420, "width"), height = yapInt(i420, "height");
+        uint8_t *turned = NULL;
+        if (rotation != 0) {
+            BOOL sideways = rotation == 90 || rotation == 270;
+            int upWidth = sideways ? height : width, upHeight = sideways ? width : height;
+            int chromaWidth = (upWidth + 1) / 2, chromaHeight = (upHeight + 1) / 2;
+            size_t luma = (size_t)upWidth * upHeight, chroma = (size_t)chromaWidth * chromaHeight;
+            turned = (uint8_t *)malloc(luma + 2 * chroma);
+            if (!turned) return;
+            // The size given is the picture's before the turn.
+            ((void (*)(id, SEL, const uint8_t *, int, const uint8_t *, int, const uint8_t *, int, uint8_t *, int,
+                       uint8_t *, int, uint8_t *, int, int, int, NSInteger))objc_msgSend)(
+                yuv,
+                sel_registerName("I420Rotate:srcStrideY:srcU:srcStrideU:srcV:srcStrideV:dstY:dstStrideY:dstU:"
+                                 "dstStrideU:dstV:dstStrideV:width:height:mode:"),
+                y, strideY, u, strideU, v, strideV, turned, upWidth, turned + luma, chromaWidth,
+                turned + luma + chroma, chromaWidth, width, height, rotation);
+            y = turned;
+            u = turned + luma;
+            v = turned + luma + chroma;
+            strideY = width = upWidth;
+            height = upHeight;
+            strideU = strideV = chromaWidth;
+        }
+        // libyuv's ARGB is B, G, R, A in memory.
+        ((int (*)(id, SEL, const uint8_t *, int, const uint8_t *, int, const uint8_t *, int, uint8_t *, int, int,
+                  int))objc_msgSend)(
+            yuv,
+            sel_registerName("I420ToARGB:srcStrideY:srcU:srcStrideU:srcV:srcStrideV:dstARGB:dstStrideARGB:width:height:"),
+            y, strideY, u, strideU, v, strideV, (uint8_t *)into, width * 4, width, height);
+        free(turned);
+    }
+}

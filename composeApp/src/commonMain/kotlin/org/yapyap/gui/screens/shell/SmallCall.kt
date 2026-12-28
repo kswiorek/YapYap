@@ -100,6 +100,7 @@ internal class SmallCall(
         show = calls.videos.show,
         mirrored = video?.account == calls.people.localId && calls.videos.selfMirrored,
         modifier = modifier,
+        turn = calls.videos.turnOf(video),
         onShape = { shapeState.floatValue = it },
     )
 }
@@ -112,7 +113,7 @@ internal fun rememberSmallCall(calls: ShellCalls, expand: () -> Unit): SmallCall
     val localId = calls.people.localId
     val video = calls.current?.takeIf { !closed }?.let { call ->
         val options =
-            CallTileOptions(call.self, localId, calls.cameras, calls.screens != null, calls.poppedOut, previewOwnScreen = false)
+            CallTileOptions(call.self, localId, calls.cameras, calls.screens != null, calls.poppedOut.keys, previewOwnScreen = false)
         smallVideo(callTiles(calls.live[call.roomId]?.participants.orEmpty(), options), calls.focused, talker, localId)
     }
     return SmallCall(

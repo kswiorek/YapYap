@@ -35,10 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -136,29 +133,10 @@ fun VideoPlayer(
         VideoPlayerSurface(
             playerState = state,
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.turned(videoShape(source)?.quarterTurns ?: 0),
+            modifier = Modifier.turned(videoShape(source)?.turn ?: Turn.None).fillMaxSize(),
         )
         VideoControls(state, onFullView)
     }
-}
-
-/**
- * Fills the parent with the content turned [quarterTurns] clockwise. A quarter or three-quarter
- * turn lays the content out with width and height swapped, so once turned it covers the parent.
- */
-fun Modifier.turned(quarterTurns: Int): Modifier {
-    val turns = quarterTurns.mod(4)
-    val laidOut = if (turns % 2 == 0) {
-        fillMaxSize()
-    } else {
-        layout { measurable, constraints ->
-            val width = constraints.maxWidth
-            val height = constraints.maxHeight
-            val placeable = measurable.measure(Constraints.fixed(height, width))
-            layout(width, height) { placeable.place((width - height) / 2, (height - width) / 2) }
-        }
-    }
-    return if (turns == 0) laidOut else laidOut.graphicsLayer { rotationZ = 90f * turns }
 }
 
 /** How long the controls a tap showed stay on a playing video after the last touch on them. */

@@ -20,6 +20,7 @@ class FriendRequestFixture(private val scope: TestScope) {
     val dm = RoomId(Uuid.random())
     val relations = MutableStateFlow(Relations.EMPTY)
     val prefs = MutableStateFlow(UiPreferences.DEFAULT)
+    val settings = FakeAccountSettingsService()
     val watched = MutableStateFlow(false)
     val sink = RecordingNotificationSink(NotificationKind.FRIEND_REQUEST)
     val sound = RecordingNotificationSound()
@@ -35,6 +36,7 @@ class FriendRequestFixture(private val scope: TestScope) {
                 listOf(account(me, "Me", local = true), account(alice, "Alice"), account(bob, "Bob")),
             ),
             prefs = prefs,
+            settings = settings.settings,
             watched = watched,
             directRoom = {
                 roomsAsked += it

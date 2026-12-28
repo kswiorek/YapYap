@@ -8,7 +8,7 @@ import org.yapyap.protocol.RoomMemberStatus
 
 /** Who an account picker lists before anything is typed: the friends and the other members of the Main list's rooms. */
 fun pickerDefaults(relations: Relations, items: List<RoomListItem>, localId: AccountId?): Set<AccountId> {
-    val members = listedIn(items, RoomPlacement.MAIN).flatMap { item ->
+    val members = listedIn(items, RoomListView.MAIN).flatMap { item ->
         item.details.members.filter { it.status == RoomMemberStatus.ACTIVE }.map { it.accountId }
     }
     return (relations.friends + members).filter { it != localId }.toSet()

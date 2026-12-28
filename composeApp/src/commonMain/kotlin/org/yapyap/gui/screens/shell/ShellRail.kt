@@ -66,6 +66,8 @@ fun Rail(
     destination: RailDestination,
     spaces: List<SpaceListItem>,
     rail: SpaceRail,
+    /** The folders that are open on this device. */
+    openFolders: List<String>,
     spaceActions: SpaceRailActions,
     onHome: () -> Unit,
     inboxOpen: Boolean,
@@ -99,6 +101,7 @@ fun Rail(
         Box(Modifier.padding(vertical = 8.dp).width(32.dp).height(2.dp).background(yapColors.borderNormal))
         SpaceRailColumn(
             rail = rail,
+            openFolders = openFolders,
             spaces = spaces,
             selected = (destination as? RailDestination.Space)?.spaceId,
             actions = spaceActions,

@@ -54,6 +54,7 @@ class DefaultRoomServiceTest {
     private val service = DefaultRoomService(
         world.roomEvents, countingRooms, messages, world.pipeline, world.dagEngine, world.stores.identity,
         world.identities, SpaceViewReader(countingRooms, countingSpaces, world.crypto), countingMetadata, directRooms,
+        world.globalEvents,
     )
 
     @AfterTest

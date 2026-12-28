@@ -33,7 +33,7 @@ fun placementOf(details: RoomDetails, relations: Relations, localId: AccountId?)
     return when (details.type) {
         RoomType.DIRECT -> directPlacement(details, relations)
         RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL -> groupPlacement(details, relations, localId)
-        RoomType.GLOBAL_CONTROL, RoomType.SPACE_CONTROL, RoomType.UNKNOWN, RoomType.UNSUPPORTED -> RoomPlacement.MAIN
+        RoomType.SELF, RoomType.GLOBAL_CONTROL, RoomType.SPACE_CONTROL, RoomType.UNKNOWN, RoomType.UNSUPPORTED -> RoomPlacement.MAIN
     }
 }
 
@@ -59,16 +59,30 @@ private fun groupPlacement(details: RoomDetails, relations: Relations, localId: 
     }
 }
 
-/** The standalone rooms of [items] that [placement] lists; a room of a space is always on Main, in its space. */
-fun listedIn(items: List<RoomListItem>, placement: RoomPlacement): List<RoomListItem> =
-    items.filter { it.details.spaceId == null && it.placement == placement }
+/** A list of standalone rooms the Home pane shows: [MAIN], with an entry for each of the others that holds rooms. */
+enum class RoomListView { MAIN, REQUESTS, BLOCKED, ARCHIVED }
 
 /**
- * The rooms of [ringing] that ring, in their order: only a room on Main does (docs/modules/friends/friends.md §5.3). A room
- * the list does not know rings nothing; the call stays visible inside the room.
+ * The standalone rooms of [items] that [view] lists; the rooms of a space are listed in it. An archived room is only in
+ * the archive, but one with a blocked account stays under Blocked.
+ */
+fun listedIn(items: List<RoomListItem>, view: RoomListView): List<RoomListItem> =
+    items.filter { it.details.spaceId == null && viewOf(it) == view }
+
+/** The view that lists [item]; null for a room listed nowhere. */
+private fun viewOf(item: RoomListItem): RoomListView? = when (item.placement) {
+    RoomPlacement.HIDDEN -> null
+    RoomPlacement.BLOCKED -> RoomListView.BLOCKED
+    RoomPlacement.OTHERS -> if (item.hidden) RoomListView.ARCHIVED else RoomListView.REQUESTS
+    RoomPlacement.MAIN -> if (item.hidden) RoomListView.ARCHIVED else RoomListView.MAIN
+}
+
+/**
+ * The rooms of [ringing] that ring, in their order: only a room on Main that is neither archived nor
+ * hidden does (docs/modules/friends/friends.md §5.3). A room the list does not know rings nothing; the call stays visible inside the room.
  */
 fun ringableRooms(ringing: Collection<RoomId>, items: List<RoomListItem>): List<RoomId> {
-    val main = items.filter { it.placement == RoomPlacement.MAIN }.map { it.details.roomId }.toSet()
+    val main = items.filter { it.placement == RoomPlacement.MAIN && !it.hidden }.map { it.details.roomId }.toSet()
     return ringing.filter { it in main }
 }
 

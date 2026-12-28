@@ -62,7 +62,7 @@ class CallTilesTest {
         )
 
         assertEquals(
-            listOf(anna to CallTileContent.Camera, ben to CallTileContent.Screen(poppedOut = false)),
+            listOf(anna to CallTileContent.Camera, ben to CallTileContent.Screen),
             tiles.shown(),
         )
     }
@@ -77,7 +77,7 @@ class CallTilesTest {
         assertEquals(
             listOf(
                 anna to CallTileContent.Camera,
-                anna to CallTileContent.Screen(poppedOut = false),
+                anna to CallTileContent.Screen,
                 ben to CallTileContent.Camera,
             ),
             tiles.shown(),
@@ -111,7 +111,7 @@ class CallTilesTest {
     }
 
     @Test
-    fun callTiles_poppedOutScreen_keepsATileWithoutItsVideo() {
+    fun callTiles_poppedOutScreen_leavesThePersonsTile() {
         val key = CallVideoKey(anna, SourceKind.SCREEN)
 
         val tile = callTiles(
@@ -119,9 +119,8 @@ class CallTilesTest {
             options(watching = setOf(anna), poppedOut = setOf(key)),
         ).single()
 
-        assertEquals(CallTileContent.Screen(poppedOut = true), tile.content)
-        assertFalse(tile.video)
-        assertEquals(key, tile.videoKey)
+        assertEquals(CallTileContent.Person, tile.content)
+        assertFalse(tile.unwatched)
     }
 
     @Test

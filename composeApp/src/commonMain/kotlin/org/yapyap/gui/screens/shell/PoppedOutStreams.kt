@@ -2,12 +2,8 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -22,48 +18,54 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
-import compose.icons.FontAwesomeIcons
-import compose.icons.fontawesomeicons.Solid
-import compose.icons.fontawesomeicons.solid.Compress
-import compose.icons.fontawesomeicons.solid.Expand
-import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.YapFilledIconButton
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.ShowVideo
+import org.yapyap.gui.media.Turn
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.AppearancePrefs
+import org.yapyap.gui.state.StreamWindowStart
 import org.yapyap.gui.theme.YapTheme
-import org.yapyap.gui.theme.yapColors
-import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_video_exit_fullscreen
-import yapyap.composeapp.generated.resources.call_video_fullscreen
 
 /**
  * The screens popped out of the call view, one OS window each. A window's content is its own composition, so it
  * brings the app theme from [appearance]. Closing the window, or Esc outside fullscreen, brings the screen back into the
- * call.
+ * call. Leaving fullscreen goes back to where the user entered it: the window, or the call.
  */
 @Composable
 internal fun PoppedOutStreams(calls: ShellCalls, appearance: AppearancePrefs) {
     val windows = LocalStreamWindows.current ?: return
     val screens = calls.screens ?: return
-    calls.poppedOut.forEach { stream ->
+    calls.poppedOut.forEach { (stream, start) ->
         key(stream) {
             val settings = streamActions(stream.account, calls.people, screens)
             val bringBack = { calls.controller.bringBack(stream) }
+            val fromCall = start == StreamWindowStart.Fullscreen
             windows.StreamWindow(
                 title = settings.title,
+                startFullscreen = fromCall,
                 onCloseRequest = bringBack,
-            ) { fullscreen, toggleFullscreen ->
+            ) { window ->
+                val toggle = if (window.fullscreen && fromCall) bringBack else window.toggleFullscreen
                 YapTheme(appearance) {
                     StreamWindowContent(
                         video = videoFor(stream, calls.current, calls.people.localId),
                         show = calls.videos.show,
+                        turn = calls.videos.turnOf(stream),
                         settings = settings,
-                        fullscreen = fullscreen,
-                        onToggleFullscreen = toggleFullscreen,
-                        onClose = { if (fullscreen) toggleFullscreen() else bringBack() },
+                        buttons = StreamBarButtons(
+                            onTurn = { clockwise -> calls.videos.onTurn(stream, clockwise) },
+                            onOtherScreen = window.toOtherScreen,
+                            onToggleFullscreen = toggle,
+                            fullscreen = window.fullscreen,
+                        ),
+                        hiddenPointer = window.hiddenPointer,
+                        onClose = if (window.fullscreen) toggle else bringBack,
+                        microphone = calls.current?.self?.let { self ->
+                            { MuteControl(self, calls.controller::toggleMute, MICROPHONE) }
+                        },
                     )
                 }
             }
@@ -71,30 +73,41 @@ internal fun PoppedOutStreams(calls: ShellCalls, appearance: AppearancePrefs) {
     }
 }
 
+private val MICROPHONE = 32.dp
+
 /**
- * A screen in a window of its own: the video whole on black, and under it its settings with the fullscreen button. F11
- * and a double-click on the video change fullscreen too, and the scroll wheel zooms.
+ * A screen in a window of its own: the video whole on black, and over it a [StreamBar] while the pointer moves; both the bar
+ * and the pointer then go. F11 and a double-click on the video change fullscreen too, and the scroll wheel zooms.
  */
 @Composable
-private fun StreamWindowContent(
+internal fun StreamWindowContent(
     video: Video?,
     show: ShowVideo,
+    turn: Turn,
     settings: StreamActions,
-    fullscreen: Boolean,
-    onToggleFullscreen: () -> Unit,
+    buttons: StreamBarButtons,
+    hiddenPointer: PointerIcon,
+    /** Esc: out of fullscreen, or back into the call. */
     onClose: () -> Unit,
+    microphone: (@Composable () -> Unit)?,
 ) {
-    val colors = yapColors
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    Column(
+    val controls = rememberPointerControls()
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        controls.wake()
+    }
+    Box(
         Modifier.fillMaxSize().background(Color.Black)
+            .then(controls.watch())
+            .pointerHoverIcon(if (controls.shown) PointerIcon.Default else hiddenPointer)
             .onPreviewKeyEvent { event ->
-                when {
-                    event.type != KeyEventType.KeyDown -> false
-                    event.key == Key.Escape -> true.also { onClose() }
-                    event.key == Key.F11 -> true.also { onToggleFullscreen() }
-                    else -> false
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Escape -> true.also { onClose() }
+                    Key.F11 -> true.also { buttons.onToggleFullscreen() }
+                    // Tab reaches the buttons without a pointer.
+                    else -> false.also { controls.wake() }
                 }
             }
             .focusRequester(focus)
@@ -104,23 +117,10 @@ private fun StreamWindowContent(
             video,
             show,
             mirrored = false,
-            Modifier.weight(1f).fillMaxWidth(),
-            onDoubleTap = onToggleFullscreen,
+            Modifier.fillMaxSize(),
+            turn = turn,
+            onDoubleTap = buttons.onToggleFullscreen,
         )
-        Row(
-            Modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LiveBadge()
-            StreamSettings(settings, Modifier.weight(1f))
-            YapFilledIconButton(
-                if (fullscreen) FontAwesomeIcons.Solid.Compress else FontAwesomeIcons.Solid.Expand,
-                stringResource(
-                    if (fullscreen) Res.string.call_video_exit_fullscreen else Res.string.call_video_fullscreen,
-                ),
-                onToggleFullscreen,
-            )
-        }
+        StreamBar(settings, buttons, controls, Modifier.align(Alignment.BottomCenter), microphone)
     }
 }

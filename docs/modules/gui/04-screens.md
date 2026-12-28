@@ -249,14 +249,19 @@ never notifies.
   offers a colour from the role palette (`SpaceRoles.PALETTE`) and Rename, plus the default colour once one is set:
   the colour tints the folder, the name replaces the member list in a closed folder's tooltip and is written beside the
   glyph of an open one (ellipsised in its ~36 dp, the full name is the tooltip of that text on hover); a blank name
-  clears it. Both are `SpaceRailEntry.Folder.name` / `colour` in the local
-  preferences (`SpaceRail.styleFolder`, `SpacesController.styleFolder`). A closed folder aggregates the pill and badge
-  of its spaces. Order and folders are the
-  device-local `UiPreferences.spaceRail` (`SpaceRail`, reconciled with the spaces that exist).
+  clears it. Both are `SpaceRailEntry.Folder.name` / `colour` in the account's
+  settings (`SpaceRail.styleFolder`, `SpacesController.styleFolder`). A closed folder aggregates the pill and badge
+  of its spaces. Order and folders are
+  the same on all devices of the account ([`self-room.md`](../self-room.md) §3; `SpaceRail`, reconciled with the spaces
+  that exist); which folders are open is device-local (`UiPreferences.openFolders`).
 - **Rail drag and drop.** Press and drag an icon or a folder: it follows the pointer; between icons an insertion line
   shows where it lands, over the middle half of a space the target is ringed (stack: a new folder, or into the
   target's folder; over a closed folder: into it). Folders move between top-level entries only. A click without a
   drag selects. The target is resolved by the plain function `resolveRailDrop` over the icons' extents.
+- **Room list.** The rooms outside spaces, pinned ones first, are listed under one `RoomListView`: the main list, whose
+  entries open Message requests, Blocked and Archived. A right click or long press on a room opens its menu
+  (`roomMenuOptions`): Pin, Mute, Archive, Leave. Notes to self is always in the main list. What archiving means is in
+  [`self-room.md`](../self-room.md) §5.
 - **Space pane.** Opening a space replaces the Home room list with `SpacePane` (same width, call bar and user panel
   below): a 48 dp header with the space name (opens the space profile), an invite button for whoever may invite, and
   "+" creating a room for owner/admin of a space not archived (new rooms would be born archived), and a "..." menu
@@ -415,7 +420,7 @@ never notifies.
   panels (pinned messages, threads, members) share `PanelRow`: a leading slot (avatar or fallback icon), a content
   column and a trailing slot; `PanelRowDensity` picks the compact member spacing or the comfortable message spacing.
 - **Space rooms are never left (R9).** The header shows no leave button; the row menu (right click, or the
-  `...` button on hover) offers mute and hide. Both are local UI preferences (`mutedRooms`, `hiddenRooms`); a
+  `...` button on hover) offers mute and hide. Both hold on all devices of the account ([`self-room.md`](../self-room.md)); a
   hidden room disappears from the space pane, with a `Show N hidden` toggle and the quick switcher still
   reaching it.
 - **Access.** The chat follows the room's effective bits: no `WRITE` replaces the composer (and thread composer, file

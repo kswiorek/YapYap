@@ -532,7 +532,7 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   frame-rate cap is the format's. The settings may override the codecs (§12.4.11).
 - **What a share shows** (`VideoContent`), chosen in the share picker: `DETAIL` (the default; text, a visual novel) is
   hinted `detail` and keeps resolution, `MOTION` (a film, a game) is hinted `motion` and keeps frame rate. Android's
-  tracks take no hint: its source is a screencast for `DETAIL` only. A camera is always `MOTION`.
+  and iOS's tracks take no hint: their source is a screencast for `DETAIL` only. A camera is always `MOTION`.
 - **Everybody sets their own quality, and a video follows the lower of the two sides.** A user sets a size, a frame rate and
   a data limit once (§12.4.11), for cameras and screens alike, for sending and for receiving.
   - **The receiver asks.** Its presence says the most it takes of each video, `receiving` (§4.1): its size, its frame rate,
@@ -552,7 +552,7 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
     everybody would get the limited picture. `CallMedia.limited` opens these sources on the media queue, says when one is
     there (`limitedOpened`) and closes the ones no viewer needs; the call routes viewers to theirs, and the router sees only
     another source.
-  - The desktop's sender shrinks the frames (`scaleResolutionDownTo`), Android's source does (`adaptOutputFormat`).
+  - The desktop's sender shrinks the frames (`scaleResolutionDownTo`), Android's and iOS's source does (`adaptOutputFormat`).
   - **The bitrate is what saves data.** GPU encoders spend most of what they are allowed whatever the size. Measured on the
     desktop, in one process (a synthetic 1080p visual novel, `DETAIL`, megabytes an hour on the viewer's line, both ways,
     with IP and UDP headers):

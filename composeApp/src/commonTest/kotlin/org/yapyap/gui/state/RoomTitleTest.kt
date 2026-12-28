@@ -17,12 +17,12 @@ class RoomTitleTest {
 
     @Test
     fun roomTitle_dm_isTheOtherName() {
-        assertEquals("Alice", roomTitle(dm(alice), names, me))
+        assertEquals("Alice", roomTitle(dm(alice), names, me, "Notes"))
     }
 
     @Test
     fun roomTitle_unnamedGroup_isMemberNames() {
-        assertEquals("Alice, Bob", roomTitle(group(bob, alice), names, me))
+        assertEquals("Alice, Bob", roomTitle(group(bob, alice), names, me, "Notes"))
     }
 
     @Test
@@ -34,11 +34,11 @@ class RoomTitleTest {
 
     @Test
     fun roomTitle_namedGroup_isItsName() {
-        assertEquals("Plans", roomTitle(group(alice, bob, name = "Plans"), names, me))
+        assertEquals("Plans", roomTitle(group(alice, bob, name = "Plans"), names, me, "Notes"))
     }
 
     @Test
     fun roomTitle_unnamedGroupWithNoKnownNames_isBlank() {
-        assertEquals("", roomTitle(group(AccountId("stranger")), names, me))
+        assertEquals("", roomTitle(group(AccountId("stranger")), names, me, "Notes"))
     }
 }

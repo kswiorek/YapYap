@@ -50,7 +50,7 @@ the information a verdict would.
 
 ## 2. Core model
 
-> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): the room id is derived from the account pair, not from the genesis, and the membership is frozen at the pair. See §13.
+> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): the room id is derived from the account pair, not from the genesis, and the membership is frozen at the pair. See §13. An account's room with itself is in §14.
 
 - **Room membership lives in the room DAG**, not in live tables. `room_members` becomes a
   materialized projection of the room event log (exactly as `accounts`/`devices` are
@@ -1194,3 +1194,9 @@ The design is [`friends/friends.md`](friends/friends.md); these are the exceptio
 - **Serve and sync.** The block is silent: the blocked account is served the room except the block and its
   descendants (`VisibilityScope.Except`), its pings are answered with the frontier of that set, and §6's removal
   re-push is skipped. On unblock the history push of §6 delivers what was written meanwhile.
+
+## 14. `SELF` rooms (notes and private settings)
+
+An account's room with itself ([`self-room.md`](self-room.md)). Its id is derived from the account, its genesis is
+`SelfRoomCreated` (kind 23), and only that account's nodes are `VERIFIED` in it. The fold applies the genesis, pins and
+`AccountSettingsSet` (kind 24); every membership, access and settings event of other rooms is ignored.

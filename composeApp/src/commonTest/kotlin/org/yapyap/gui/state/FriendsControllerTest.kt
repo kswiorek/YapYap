@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.settings.AccountSettings
 
 class FriendsControllerTest {
 
@@ -60,7 +61,7 @@ class FriendsControllerTest {
         runCurrent()
         assertEquals(emptyList(), f.controller.listing.value.incoming)
 
-        now = declined + f.prefs.prefs.value.friendRequestCooldown
+        now = declined + f.controller.requestCooldown
         f.service.relations.value = Relations.EMPTY.copy(
             incoming = mapOf(f.alice to at(2001)),
             declined = mapOf(f.alice to declined),
@@ -80,7 +81,7 @@ class FriendsControllerTest {
         f.controller.markPendingSeen()
         runCurrent()
         assertEquals(0, f.controller.unseen.value)
-        assertEquals(mapOf("alice" to 100L, "bob" to 200L), f.prefs.prefs.value.seenFriendRequests)
+        assertEquals(mapOf(f.alice to at(100), f.bob to at(200)), f.settings.now.seenFriendRequests)
         // Alice asks again later (after a removal): a new request, unseen.
         f.service.relations.value = Relations.EMPTY.copy(
             incoming = mapOf(f.alice to at(900), f.bob to at(200)),
@@ -90,13 +91,31 @@ class FriendsControllerTest {
     }
 
     @Test
-    fun markPendingSeen_dropsEntriesOfRequestsNoLongerIncoming() = runTest {
+    fun unseen_beforeTheSettingsAreRead_countsNothing() = runTest {
         val f = fixture()
-        f.prefs.update { it.copy(seenFriendRequests = mapOf("alice" to 100L, "bob" to 200L)) }
-        f.service.relations.value = Relations.EMPTY.copy(incoming = mapOf(f.bob to at(200)))
+        f.settings.settings.value = null
+        f.service.relations.value = Relations.EMPTY.copy(incoming = mapOf(f.alice to at(100)))
         runCurrent()
-        f.controller.markPendingSeen()
+        assertEquals(0, f.controller.unseen.value)
+        f.settings.settings.value = AccountSettings()
         runCurrent()
-        assertEquals(mapOf("bob" to 200L), f.prefs.prefs.value.seenFriendRequests)
+        assertEquals(1, f.controller.unseen.value)
+    }
+
+    @Test
+    fun listing_shorterCooldown_showsTheRequestAtOnce() = runTest {
+        val clock = object : Clock {
+            override fun now() = at(0) + 2.days
+        }
+        val f = FriendsFixture(this, clock)
+        f.service.relations.value = Relations.EMPTY.copy(
+            incoming = mapOf(f.alice to at(2000)), declined = mapOf(f.alice to at(0)),
+        )
+        runCurrent()
+        assertEquals(emptyList(), f.controller.listing.value.incoming)
+
+        f.settings.change { it.copy(friendRequestCooldownDays = 1) }
+        runCurrent()
+        assertEquals(listOf(f.alice), f.controller.listing.value.incoming.map { it.account.accountId })
     }
 }

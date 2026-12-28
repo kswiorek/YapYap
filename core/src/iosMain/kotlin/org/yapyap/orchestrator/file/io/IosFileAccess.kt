@@ -25,6 +25,7 @@ import platform.posix.O_RDONLY
 import platform.posix.O_RDWR
 import platform.posix.SEEK_END
 import platform.posix.S_IRUSR
+import platform.posix.S_IRWXU
 import platform.posix.S_IWUSR
 import platform.posix.close
 import platform.posix.errno
@@ -32,6 +33,7 @@ import platform.posix.fcntl
 import platform.posix.fsync
 import platform.posix.ftruncate
 import platform.posix.lseek
+import platform.posix.mkdir
 import platform.posix.open
 import platform.posix.pread
 import platform.posix.strerror
@@ -50,7 +52,7 @@ internal class IosFileAccess : FileAccess {
         SystemFileSystem.list(dir).filter { SystemFileSystem.metadataOrNull(it)?.isRegularFile == true }.map { it.name }
     }
 
-    override suspend fun createDirectories(path: Path): Unit = io { SystemFileSystem.createDirectories(path) }
+    override suspend fun createDirectories(path: Path): Unit = io { makeDirectories(path) }
 
     override suspend fun fileSize(path: Path): Long? = io { SystemFileSystem.metadataOrNull(path)?.size }
 
@@ -60,7 +62,7 @@ internal class IosFileAccess : FileAccess {
     }
 
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle = io {
-        path.parent?.let { SystemFileSystem.createDirectories(it) }
+        path.parent?.let { makeDirectories(it) }
         val handle = DescriptorAppendHandle(openDescriptor(path, O_RDWR or O_CREAT))
         try {
             if (truncateToLength != null && handle.sizeNow() != truncateToLength) handle.truncateNow(truncateToLength)
@@ -89,7 +91,7 @@ internal class IosFileAccess : FileAccess {
     }
 
     override suspend fun move(source: Path, target: Path): Unit = io {
-        target.parent?.let { SystemFileSystem.createDirectories(it) }
+        target.parent?.let { makeDirectories(it) }
         SystemFileSystem.atomicMove(source, target)
     }
 
@@ -108,8 +110,20 @@ internal class IosFileAccess : FileAccess {
         SystemFileSystem.list(storeDir).filter { it.name.startsWith(prefix) }
             .forEach { SystemFileSystem.delete(it, mustExist = false) }
     }
+}
 
-    private fun isDirectory(path: Path): Boolean = SystemFileSystem.metadataOrNull(path)?.isDirectory == true
+private fun isDirectory(path: Path): Boolean = SystemFileSystem.metadataOrNull(path)?.isDirectory == true
+
+/**
+ * Creates [path] and its missing parents, for the app only. One that another caller makes meanwhile is fine, which
+ * [SystemFileSystem]'s own function refuses: two files imported at once both make the store's directory.
+ */
+private fun makeDirectories(path: Path) {
+    if (isDirectory(path)) return
+    path.parent?.let { makeDirectories(it) }
+    if (mkdir(path.toString(), S_IRWXU.convert()) == 0) return
+    val error = errno
+    if (!isDirectory(path)) fail("create directory", error)
 }
 
 private class DescriptorAppendHandle(private val descriptor: Int) : AppendHandle {
@@ -210,5 +224,5 @@ private fun sync(descriptor: Int) {
     if (fcntl(descriptor, F_FULLFSYNC) != 0 && fsync(descriptor) != 0) fail("fsync")
 }
 
-private fun fail(action: String): Nothing =
-    throw IOException("File $action failed: ${strerror(errno)?.toKString()}")
+private fun fail(action: String, error: Int = errno): Nothing =
+    throw IOException("File $action failed: ${strerror(error)?.toKString()}")

@@ -109,7 +109,7 @@
     <string name="room_action_failed">Couldn't update this member.</string>
     <string name="leave_successor_title">Choose a new owner</string>
     <string name="leave_successor_body">You're the owner of this room. Pick an active member to take over — you'll leave as soon as ownership transfers.</string>
-    <string name="leave_no_successor">There are no other active members, so ownership can't transfer. Add someone first, or stay.</string>
+    <string name="leave_no_successor">There are no other active members, so ownership can't transfer. Add someone first, or only archive the room.</string>
     <string name="leave_transfer_confirm">Transfer and leave</string>
     <plurals name="member_device_count">
         <item quantity="one">%1$d device</item>

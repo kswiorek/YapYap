@@ -712,6 +712,15 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun open_pickUnanswered_cancelledWithoutOpening() = runTest {
+        val native = FakeMediaNative().apply { pickUnanswered = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(OpenResult.Cancelled, media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P, VideoContent.DETAIL))
+        assertTrue(native.cameraOpens.isEmpty())
+    }
+
+    @Test
     fun openDesktopAudio_opensASourceForTheTarget() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

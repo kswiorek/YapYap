@@ -63,7 +63,7 @@ private val COMPACT_ICON_PADDING = 14.dp
 
 private val PICTURE = 28.dp
 
-/** Whom a DM is with: [online] is null while it is not known. */
+/** Whom a DM is with, or the account itself in its own room: [online] is null while it is not known, or not said. */
 class HeaderPerson(val account: AccountId, val online: Boolean?)
 
 /** One header action, defined once and drawn inline in the full header or in Compact's inline/More layout. */
@@ -80,7 +80,7 @@ private class ChatHeaderAction(
 private class ChatHeaderActions(
     val threads: ChatHeaderAction,
     val pinned: ChatHeaderAction,
-    val members: ChatHeaderAction,
+    val members: ChatHeaderAction?,
     val search: ChatHeaderAction?,
     val leave: ChatHeaderAction?,
     val close: ChatHeaderAction,
@@ -99,12 +99,13 @@ fun ChatHeader(
     title: String,
     /** The title is the members' names of an unnamed group room ([RoomTitle]). */
     memberTitled: Boolean,
-    /** The other person of a DM, whose picture and presence lead the title; null in every other room. */
+    /** The other person of a DM, or the account itself in its own room, whose picture leads the title; else null. */
     person: HeaderPerson?,
     activePanel: SidePanelKind?,
     onOpenThreads: () -> Unit,
     onOpenPinned: () -> Unit,
-    onOpenMembers: () -> Unit,
+    /** Opens the members; null hides the button (the account's own room). */
+    onOpenMembers: (() -> Unit)?,
     onOpenSearch: () -> Unit,
     /** Leaves the room; null hides the button (a room of a space is left by leaving the space). */
     onLeave: (() -> Unit)?,
@@ -131,12 +132,14 @@ fun ChatHeader(
             selected = activePanel == SidePanelKind.Pinned,
             onClick = onOpenPinned,
         ),
-        members = ChatHeaderAction(
-            FontAwesomeIcons.Solid.Users,
-            stringResource(Res.string.desc_members),
-            selected = activePanel == SidePanelKind.Members,
-            onClick = onOpenMembers,
-        ),
+        members = onOpenMembers?.let {
+            ChatHeaderAction(
+                FontAwesomeIcons.Solid.Users,
+                stringResource(Res.string.desc_members),
+                selected = activePanel == SidePanelKind.Members,
+                onClick = it,
+            )
+        },
         search = if (LocalCapabilities.current.search) {
             ChatHeaderAction(
                 FontAwesomeIcons.Solid.Search,
@@ -188,7 +191,7 @@ fun ChatHeader(
         onStartCall?.let { StartCallButton(it) }
         HeaderActionButton(actions.threads)
         HeaderActionButton(actions.pinned)
-        HeaderActionButton(actions.members)
+        actions.members?.let { HeaderActionButton(it) }
         actions.search?.let { search ->
             if (onBack == null) {
                 Spacer(Modifier.width(4.dp))
@@ -303,7 +306,7 @@ private fun ShortChatHeader(
         )
         onStartCall?.let { StartCallButton(it, padding = padding) }
         actions.search?.let { HeaderActionButton(it, padding = padding) }
-        HeaderActionButton(actions.members, padding = padding)
+        actions.members?.let { HeaderActionButton(it, padding = padding) }
         YapActionMenuArea(items = menu, enabled = menu.isNotEmpty()) { openMenu ->
             YapIconButton(
                 FontAwesomeIcons.Solid.EllipsisV,

@@ -1,5 +1,8 @@
 package org.yapyap.orchestrator.file.io
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
@@ -46,6 +49,24 @@ class FileAccessTest {
         }
 
         assertContentEquals(ByteArray(40) { it.toByte() } + byteArrayOf(8, 7), read(path))
+    }
+
+    @Test
+    fun createDirectories_sameOnesFromSeveralThreads_allSucceed() = runTest {
+        // Many rounds, since the callers meet inside the check and the creation only now and then.
+        repeat(200) { round ->
+            val directory = tempPath("a$round", "b", "c")
+            List(4) { async(Dispatchers.Default) { access.createDirectories(directory) } }.awaitAll()
+            assertTrue(access.exists(directory))
+        }
+    }
+
+    @Test
+    fun createDirectories_whereAFileIs_isRefused() = runTest {
+        val path = tempPath("file")
+        write(path, byteArrayOf(1))
+
+        assertFailsWith<IOException> { access.createDirectories(path) }
     }
 
     @Test

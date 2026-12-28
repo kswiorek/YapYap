@@ -24,10 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +46,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapFilledIconButton
+import org.yapyap.gui.components.rememberDraggedValue
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -64,6 +63,9 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 
 /** The most of the call view the open tray takes; the rest of it scrolls. */
 private const val TRAY_SHARE = 0.45f
+
+/** A volume slider's upper end: twice as loud as sent. */
+internal const val MAX_VOLUME = 2f
 
 /** How far, in dp, the tray's handle is dragged before it opens or closes. */
 private const val DRAG_TO_TOGGLE = 24f
@@ -188,16 +190,11 @@ private fun PersonVolume(account: AccountId, name: String, people: CallPeople, m
     }
 }
 
-/**
- * A 0 to 200 % volume slider with its label and percentage. The dragged value is held here and saved once the
- * drag ends; [saved] is the value the prefs hold and takes over again when it changes.
- */
+/** A 0 to 200 % volume slider with its label and percentage. */
 @Composable
 internal fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit) {
     val colors = yapColors
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(saved) { dragging = null }
-    val shown = dragging ?: saved.toFloat()
+    val volume = rememberDraggedValue(saved, onSave)
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
@@ -206,15 +203,15 @@ internal fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit
                 modifier = Modifier.weight(1f),
             )
             BasicText(
-                stringResource(Res.string.call_volume_percent, (shown * 100).roundToInt()),
+                stringResource(Res.string.call_volume_percent, (volume.shown * 100).roundToInt()),
                 style = yapType.bodySmMedium.copy(color = colors.textDefault),
             )
         }
         Slider(
-            value = shown,
-            onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let { onSave(it.toDouble()) } },
-            valueRange = 0f..2f,
+            value = volume.shown,
+            onValueChange = volume.drag,
+            onValueChangeFinished = volume.drop,
+            valueRange = 0f..MAX_VOLUME,
             colors = SliderDefaults.colors(
                 thumbColor = colors.brand,
                 activeTrackColor = colors.brand,
