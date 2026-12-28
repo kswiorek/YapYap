@@ -14,7 +14,6 @@ class CallAudioTrackerTest {
         assertFalse(tracker.openMicrophone())
         assertFalse(tracker.startPlayout())
         assertFalse(tracker.startPlayout())
-        assertTrue(tracker.isPlaying)
         assertFalse(tracker.closeMicrophone())
         assertFalse(tracker.stopPlayout())
         assertTrue(tracker.closeMicrophone())

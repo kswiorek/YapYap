@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+import org.yapyap.gui.platform.DesktopOs
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.caption_breeze_close
 import yapyap.composeapp.generated.resources.caption_breeze_maximize
@@ -57,11 +58,10 @@ import yapyap.composeapp.generated.resources.caption_win_restore
 enum class CaptionPlatform { Mac, Windows, Other }
 
 val captionPlatform: CaptionPlatform by lazy {
-    val os = System.getProperty("os.name", "").lowercase()
-    when {
-        "mac" in os || "darwin" in os -> CaptionPlatform.Mac
-        "win" in os -> CaptionPlatform.Windows
-        else -> CaptionPlatform.Other
+    when (DesktopOs.current) {
+        DesktopOs.MacOs -> CaptionPlatform.Mac
+        DesktopOs.Windows -> CaptionPlatform.Windows
+        DesktopOs.Linux, DesktopOs.Other -> CaptionPlatform.Other
     }
 }
 

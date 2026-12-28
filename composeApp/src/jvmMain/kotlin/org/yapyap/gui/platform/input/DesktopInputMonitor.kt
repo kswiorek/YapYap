@@ -17,6 +17,7 @@ import org.yapyap.gui.session.runGuarded
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.gui.platform.DesktopOs
 
 /** One way to learn that nobody touches the computer. */
 internal interface IdleSource {
@@ -83,13 +84,12 @@ internal class DesktopInputMonitor(
 /** The monitor for the system this runs on. */
 fun desktopInputMonitor(): InputMonitor {
     val config = InputConfig()
-    val os = System.getProperty("os.name").orEmpty()
-    val (sources, locked) = when {
-        os.startsWith("Windows") -> listOf(WindowsIdle(config)) to windowsLocked(config)
-        os.startsWith("Linux") ->
+    val (sources, locked) = when (DesktopOs.current) {
+        DesktopOs.Windows -> listOf(WindowsIdle(config)) to windowsLocked(config)
+        DesktopOs.Linux ->
             listOf(GnomeIdle(config), WaylandIdle.ofSession(), KdeIdle(config)) to screenSaverLocked(config)
 
-        else -> emptyList<IdleSource>() to flowOf(false)
+        DesktopOs.MacOs, DesktopOs.Other -> emptyList<IdleSource>() to flowOf(false)
     }
     return DesktopInputMonitor(sources, AppInputIdle, locked, config)
 }

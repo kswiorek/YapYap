@@ -56,11 +56,12 @@ Components read individual fields; only the settings screens write.
 | Voice & Video                                                  | **ready (audio)**                                   | Voice & Video (§3.4a): devices, processing, push-to-talk, mic test, camera and its preview.    |
 | Notifications                                                  | **ready + stub**                                    | Local notifications are real (per room; a burst alerts once and later messages update silently), and so are the phone's push settings (§3.2); sounds settings are stubs. |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
+| Windows / Linux Settings                                       | **ready** (desktop)                                 | This computer (§3.2a): keep running in the tray, start with the computer.                                  |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
-| Advanced                                                       | **ready**                                           | Data dir, log level, reset.                                                                                |
+| Advanced                                                       | **ready**                                           | Data dir, save the log, log level, reset. The start-up failure and reset screens offer the log too.         |
 
 ---
 
@@ -98,6 +99,9 @@ No editable fields — changing identity is a network event, not a setting.
 | Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
 | Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
 
+**Notification sound** also covers a call ringing in the app; Android's call notification sounds as its channel is set. The
+dialing tone a caller hears is part of the call and always plays ([`../av/design.md`](../av/design.md) §5).
+
 **Desktop notifications** raises a system notification for a new message while nobody watches the window: it is
 minimized, hidden, behind another window or on another workspace (`WindowFocus`), or the user is away. A message that
 comes while the window is watched counts as seen, unless *Notify when the window is focused* is on. Off, nothing is
@@ -130,6 +134,29 @@ Android):
 | Firebase project    | radio list: Automatic + each project      | `PushPrefs.preferredProjectId`, `push.gateways`; FCM only       |
 | UnifiedPush app     | radio list: Automatic + each distributor  | `PushPrefs.unifiedPushDistributor`, the installed distributors  |
 | Start at once…      | `Allow` (battery exemption request)       | shown while UnifiedPush may be used and the app isn't exempt    |
+
+### 3.2a This computer
+
+How the app runs outside its window; shown where there is a `DesktopIntegration` (the desktop, not with `--standalone`).
+
+| Row                      | Control | Default |
+|--------------------------|---------|---------|
+| Keep running in the tray | switch  | on      |
+| Start with the computer  | switch  | off     |
+
+*Start with the computer* is no preference of ours: the switch shows and changes the system's own list (`Autostart`,
+`SystemAutostart`), so a change in the system's settings shows here. It starts the installed app with `--hidden`; it is
+left out where there is nothing to start again (`gradlew run`, a start with `--data-dir`, a macOS app still on its disk
+image).
+
+| System  | The entry                                                                                              |
+|---------|--------------------------------------------------------------------------------------------------------|
+| Linux   | `~/.config/autostart/yapyap-YapYap.desktop`; `Hidden` or GNOME's own key in it switches it off           |
+| Windows | `YapYap` in the user's `Run` key; Task Manager's Startup page switches it off under `StartupApproved`    |
+| macOS   | the launch agent `~/Library/LaunchAgents/org.yapyap.YapYap.plist`, which opens the app through Launch Services. macOS tells no app when the user switches it off under Login Items, so the switch stays on then. |
+
+Where the desktop shows no tray icons *Keep running in the tray* is off and disabled, and its text says that closing quits
+([`10-windows.md`](10-windows.md) §0.1).
 
 ### 3.3 Chat
 
@@ -201,10 +228,10 @@ the portal's global shortcuts, where the desktop holds the key (ours is its sugg
 dialog on the first call, and Change… opens its settings); elsewhere through a global keyboard hook (JNativeHook;
 macOS asks for the Accessibility permission). The hook is in only while in a call with push-to-talk on. Where neither
 works it hears the key in this window only (the key is not consumed; leaving the window releases it). Per-user mute
-lives on the call strip (right-click a participant), saved
+lives on a person's tile (right-click) and in the call's tray, saved
 as `VoicePrefs.mutedUsers`. The camera button in a call opens the saved camera (or the first connected one) at
-the saved quality and publishes it; the call view watches the cameras it shows, everyone becomes a 16:9 tile
-once anyone has a camera on, and our own camera shows mirrored.
+the saved quality and publishes it; the call view watches the cameras it shows
+([`12-call-screen.md`](12-call-screen.md)), and our own camera shows mirrored.
 
 ### 3.5 Keybinds
 

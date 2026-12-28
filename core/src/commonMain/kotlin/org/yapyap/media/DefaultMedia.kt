@@ -12,9 +12,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -135,6 +137,8 @@ internal class DefaultMedia(
     private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
     private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
     private var videoSettings = VideoSettings()
+    private val ended = MutableSharedFlow<LocalSourceId>()
+    override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
     private var closed = false
 
@@ -169,7 +173,7 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 null
-            }) { addLocal(native.openMic(options)) }
+            }) { openEnding(::addLocal) { ended -> native.openMic(options, ended) } }
         } ?: return null
         AppLog.info(
             component = LogComponent.MEDIA,
@@ -199,7 +203,10 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            }) { OpenResult.Opened(addVideo(native.openVideo(device, format), format)) }
+            }) {
+                val source = openEnding({ track -> addVideo(track, format) }) { ended -> native.openVideo(device, format, ended) }
+                OpenResult.Opened(source)
+            }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -210,6 +217,31 @@ internal class DefaultMedia(
             )
         }
         return result
+    }
+
+    /**
+     * Runs [open] on the media queue and takes its track in with [add]; a capture the system ends closes its source,
+     * after the opening at the soonest and only if it is still open.
+     */
+    private suspend fun <T : WebRtcMedia.Track> openEnding(
+        add: (T) -> LocalSourceId,
+        open: suspend (ended: () -> Unit) -> T,
+    ): LocalSourceId {
+        val opened = CompletableDeferred<LocalSourceId>()
+        val track = open {
+            scope.launch {
+                val source = opened.await()
+                if (!dropLocal(source)) return@launch
+                AppLog.info(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_CLOSED,
+                    message = "The system ended a source",
+                    fields = mapOf("source" to source.value),
+                )
+                ended.emit(source)
+            }
+        }
+        return add(track).also { opened.complete(it) }
     }
 
     override suspend fun listScreens(): List<MediaDevice> = onQueue(failed = emptyList()) {
@@ -247,7 +279,9 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 OpenResult.Failed
-            }) { OpenResult.Opened(addLocal(native.openDesktopAudio(target))) }
+            }) {
+                OpenResult.Opened(openEnding(::addLocal) { ended -> native.openDesktopAudio(target, ended) })
+            }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -288,12 +322,16 @@ internal class DefaultMedia(
     override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
 
     override fun closeSource(source: LocalSourceId) {
-        synchronized(lock) {
-            val track = locals.remove(source) ?: return
-            videoSources.remove(source)
-            removeRenderers(track)
-            later { track.close() }
-        }
+        dropLocal(source)
+    }
+
+    /** False when [source] was closed before. */
+    private fun dropLocal(source: LocalSourceId): Boolean = synchronized(lock) {
+        val track = locals.remove(source) ?: return false
+        videoSources.remove(source)
+        removeRenderers(track)
+        later { track.close() }
+        true
     }
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
@@ -332,6 +370,10 @@ internal class DefaultMedia(
             val active = synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
             native.setPlayoutDevice(device, active)
         }
+    }
+
+    override fun setDialingTone(on: Boolean) {
+        later { native.playTone(if (on) dialingTone() else null) }
     }
 
     override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {

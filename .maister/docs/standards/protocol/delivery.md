@@ -69,6 +69,9 @@ Upward, the router reports only push-path ACKs, per account (`MessageCarrier.del
 and the pull path never ACK to the original sender. The user-facing delivery tracker records an account as holding a
 message on a push ACK, or when that account's ping frontier descends from the message.
 
+The one other ACK reported upward is for a call that rings (`CallInbound.RingReceived`, per account): its presence asks
+for one while it rings, so the caller knows a device of theirs has the call. It is not resent for the lack of one.
+
 Sources: docs (guide.md §6) · confidence 92.
 Evidence:
 

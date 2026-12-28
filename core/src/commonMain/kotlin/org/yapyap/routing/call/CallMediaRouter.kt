@@ -44,7 +44,9 @@ import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
  * says which source goes to which participants, by handle ([setRoutes]); this keeps that applied on the WebRTC
  * sessions as they come and go: a device without a session gets one opened (explicit intent, through
  * [linkKeeper]'s `await`), a session that connects gets its sources attached, a device that drops out of the
- * routes gets them paused. A session that closes takes its senders with it, so its next one starts from nothing.
+ * routes gets them paused. Sources that go are paused on every session before others are attached: a platform's
+ * recorder starts afresh only once nothing sends its microphone, so one that died comes back with the next.
+ * A session that closes takes its senders with it, so its next one starts from nothing.
  *
  * Inbound, it tags each stream the transport receives with the sending device's handle ([inboundStreams]).
  * For the call view it reports how each device's session stands ([connections]) and, while sessions carry
@@ -231,6 +233,11 @@ internal class CallMediaRouter(
         attached.keys.retainAll { attachedOn[it] == connectedOn[it] }
         attachedOn.keys.retainAll(attached.keys)
 
+        for ((device, sources) in attached.toMap()) {
+            // A failed pause stays attached in our books, so the next reconcile tries again.
+            val paused = (sources - wanted[device].orEmpty()).filter { send(device, it, attach = false) }
+            attached[device] = sources - paused.toSet()
+        }
         for ((device, sources) in wanted) {
             if (device !in connected) {
                 open(scope, device)
@@ -243,11 +250,6 @@ internal class CallMediaRouter(
                     attachedOn[device] = connectedOn.getValue(device)
                 }
             }
-        }
-        for ((device, sources) in attached.toMap()) {
-            // A failed pause stays attached in our books, so the next reconcile tries again.
-            val paused = (sources - wanted[device].orEmpty()).filter { send(device, it, attach = false) }
-            attached[device] = sources - paused.toSet()
         }
         attached.values.removeAll { it.isEmpty() }
         for (device in opening.keys - wanted.keys) opening.remove(device)?.cancel()

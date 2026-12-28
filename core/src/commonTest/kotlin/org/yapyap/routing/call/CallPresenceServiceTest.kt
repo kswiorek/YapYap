@@ -46,6 +46,7 @@ import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -297,6 +298,74 @@ class CallPresenceServiceTest {
             repeat(5) { yield() }
 
             assertTrue(s.webRtc.sendEnvelopeCalls.isEmpty())
+        } finally {
+            jobs.forEach { it.cancelAndJoin() }
+        }
+    }
+
+    @Test
+    fun onAck_ofARingingCall_reportsTheAccountOnce() = runBlocking {
+        val s = setup()
+        openWebRtcLink(s.webRtc, peerDevice)
+        val events = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.take(2).toList() }
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        val sent = s.webRtc.sendEnvelopeCalls.single().second
+        assertTrue(sent.dispositionRequested)
+        s.service.onAck(peerDevice, sent.packetId)
+        s.service.onAck(peerDevice, sent.packetId)
+        s.service.onCallPresence(peerDevice, presence())
+
+        val received = events.await()
+        assertEquals(peerAccount to roomId, (received[0] as CallInbound.RingReceived).let { it.account to it.roomId })
+        assertTrue(received[1] is CallInbound.Presence)
+    }
+
+    @Test
+    fun onAck_fromAnotherDeviceOrForAnotherPacket_reportsNothing() = runBlocking {
+        val s = setup()
+        openWebRtcLink(s.webRtc, peerDevice)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.first() }
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        s.service.onAck(silentDevice, s.webRtc.sendEnvelopeCalls.single().second.packetId)
+        s.service.onAck(peerDevice, Uuid.random())
+        s.service.onCallPresence(peerDevice, presence())
+
+        assertTrue(first.await() is CallInbound.Presence)
+    }
+
+    @Test
+    fun sendPresence_repeatedWhileRinging_asksUntilTheDeviceConfirmedOrTheRingingEnds() = runBlocking {
+        val s = setup()
+        openWebRtcLink(s.webRtc, peerDevice)
+        suspend fun asks(): Boolean {
+            s.service.sendPresence(listOf(peerAccount), presence())
+            return s.webRtc.sendEnvelopeCalls.last().second.dispositionRequested
+        }
+        assertFalse(asks(), "nothing rings yet")
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        assertTrue(asks(), "not confirmed yet")
+        s.service.onAck(peerDevice, s.webRtc.sendEnvelopeCalls.last().second.packetId)
+        assertFalse(asks(), "confirmed")
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        assertTrue(asks(), "the next call asks again")
+        s.clock.advanceBy(45.seconds)
+        assertFalse(asks(), "the ringing is over")
+    }
+
+    @Test
+    fun linkUp_whileRinging_asksTheWokenDeviceToConfirm() = runBlocking {
+        val s = setup(snapshots = RecordingSnapshots(listOf(presence())))
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        val jobs: List<Job> = s.service.runIn(this)
+        try {
+            openWebRtcLink(s.webRtc, peerDevice)
+            awaitUntil { s.webRtc.sendEnvelopeCalls.isNotEmpty() }
+
+            assertTrue(s.webRtc.sendEnvelopeCalls.single().second.dispositionRequested)
         } finally {
             jobs.forEach { it.cancelAndJoin() }
         }

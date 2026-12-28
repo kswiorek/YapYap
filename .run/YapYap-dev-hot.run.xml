@@ -6,7 +6,7 @@
             <option name="externalProjectPath" value="$PROJECT_DIR$/composeApp"/>
             <option name="externalSystemIdString" value="GRADLE"/>
             <option name="scriptParameters"
-                    value="--mainClass &quot;org.yapyap.MainKt&quot; --args=&quot;--data-dir ../working-dir/yapyap-dev-a --loopback --keyring-ns dev-a&quot;"/>
+                    value="--mainClass &quot;org.yapyap.MainKt&quot; --args=&quot;--data-dir ../working-dir/yapyap-dev-a --loopback --keyring-ns dev-a --standalone&quot;"/>
             <option name="taskDescriptions">
                 <list/>
             </option>

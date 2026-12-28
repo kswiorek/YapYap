@@ -2,6 +2,7 @@ package org.yapyap.gui.media
 
 import com.sun.jna.NativeLibrary
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
+import org.yapyap.gui.platform.DesktopOs
 
 /**
  * The player loads its native bridge on first use, on its own background scope, where a missing
@@ -9,12 +10,11 @@ import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
  * turns that into a plain "no video" answer, once per process.
  */
 private val available: Boolean by lazy {
-    val os = System.getProperty("os.name").orEmpty().lowercase()
-    val bridge = when {
-        "linux" in os -> "linux.LinuxNativeBridge"
-        "mac" in os -> "mac.MacNativeBridge"
-        "windows" in os -> "windows.WindowsNativeBridge"
-        else -> return@lazy false
+    val bridge = when (DesktopOs.current) {
+        DesktopOs.Linux -> "linux.LinuxNativeBridge"
+        DesktopOs.MacOs -> "mac.MacNativeBridge"
+        DesktopOs.Windows -> "windows.WindowsNativeBridge"
+        DesktopOs.Other -> return@lazy false
     }
     try {
         Class.forName(
@@ -41,7 +41,7 @@ actual fun videoPlaybackAvailable(): Boolean = available
  * report. Only Linux plays video through GStreamer; without it this does nothing.
  */
 fun disableGstreamerSegtrap() {
-    if ("linux" !in System.getProperty("os.name").orEmpty().lowercase()) return
+    if (DesktopOs.current != DesktopOs.Linux) return
     try {
         NativeLibrary.getInstance("gstreamer-1.0").getFunction("gst_segtrap_set_enabled").invokeVoid(arrayOf(0))
     } catch (_: UnsatisfiedLinkError) {

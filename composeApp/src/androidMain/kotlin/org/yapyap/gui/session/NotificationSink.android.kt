@@ -114,6 +114,7 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
     private fun notificationId(kind: NotificationKind): Int = when (kind) {
         NotificationKind.MESSAGE -> AndroidNotifications.MESSAGE_NOTIFICATION_ID
         NotificationKind.FRIEND_REQUEST -> AndroidNotifications.FRIEND_REQUEST_NOTIFICATION_ID
+        NotificationKind.CALL -> AndroidNotifications.CALL_NOTIFICATION_ID
         NotificationKind.MISSING_MESSAGES -> AndroidNotifications.MISSING_MESSAGES_NOTIFICATION_ID
     }
 }

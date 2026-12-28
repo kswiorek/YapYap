@@ -110,10 +110,10 @@ class SpacePaneActions(
     val onToggleHidden: (RoomId) -> Unit,
     /** Puts a dragged room in its slot; the last argument runs when the attempt is over, written or not. */
     val onPlaceRoom: (RoomId, RoomSlot, () -> Unit) -> Unit,
-    /** Moves a room to the end of a category (null: none); the last argument runs once it is written. */
-    val onMoveToCategory: (RoomId, String?, () -> Unit) -> Unit,
-    /** Renames a category on its rooms; the last argument runs once it is written. */
-    val onRenameCategory: (String, String, () -> Unit) -> Unit,
+    /** Asks which category to move a room to. */
+    val onMoveToCategory: (RoomId) -> Unit,
+    /** Asks for a category's new name. */
+    val onRenameCategory: (String) -> Unit,
     val onSetArchived: (RoomId, Boolean) -> Unit,
 )
 
@@ -125,13 +125,6 @@ class SpacesViewState {
     var folded by mutableStateOf(emptySet<SpaceSectionKey>())
     var revealed by mutableStateOf(emptySet<SpaceId>())
     var archivedOpen by mutableStateOf(emptySet<SpaceId>())
-}
-
-/** The dialog the pane has open, over the room or category it was opened on. */
-private sealed interface PaneDialog {
-    data class MoveRoom(val roomId: RoomId) : PaneDialog
-
-    data class RenameCategory(val category: String) : PaneDialog
 }
 
 private val ROOM_INDENT = 12.dp
@@ -169,7 +162,6 @@ fun SpacePane(
     var draft by remember(spaceId) { mutableStateOf<List<SpaceTreeRow>?>(null) }
     val rows = draft ?: liveRows
     val drag = remember { ReorderDrag<String>() }
-    var dialog by remember(spaceId) { mutableStateOf<PaneDialog?>(null) }
     val currentRows by rememberUpdatedState(rows)
     val currentTree by rememberUpdatedState(tree)
     val currentActions by rememberUpdatedState(actions)
@@ -187,7 +179,7 @@ fun SpacePane(
                             folded = isFolded,
                             canRename = canEdit,
                             onToggle = { state.folded = if (isFolded) state.folded - key else state.folded + key },
-                            onRename = { dialog = PaneDialog.RenameCategory(row.category) },
+                            onRename = { actions.onRenameCategory(row.category) },
                             modifier = Modifier.onSizeChanged { drag.report(row.key, it.height.toFloat()) },
                         )
                     }
@@ -205,7 +197,7 @@ fun SpacePane(
                             canEdit = canEdit,
                             spaceArchived = space.details.archived,
                             actions = actions,
-                            onMoveToCategory = { dialog = PaneDialog.MoveRoom(roomId) },
+                            onMoveToCategory = { actions.onMoveToCategory(roomId) },
                             onMoveUp = onMoveUp,
                             onMoveDown = onMoveDown,
                             moveEnabled = !busy,
@@ -279,7 +271,7 @@ fun SpacePane(
                             canEdit = canEdit,
                             spaceArchived = space.details.archived,
                             actions = actions,
-                            onMoveToCategory = { dialog = PaneDialog.MoveRoom(room.details.roomId) },
+                            onMoveToCategory = { actions.onMoveToCategory(room.details.roomId) },
                         )
                     }
                 }
@@ -299,23 +291,6 @@ fun SpacePane(
                 }
             }
         }
-    }
-    when (val open = dialog) {
-        null -> Unit
-        is PaneDialog.MoveRoom -> MoveToCategoryDialog(
-            categories = tree.categoryNames,
-            current = tree.categoryOf(open.roomId),
-            busy = busy,
-            onDismiss = { dialog = null },
-            onMove = { category -> actions.onMoveToCategory(open.roomId, category) { dialog = null } },
-        )
-
-        is PaneDialog.RenameCategory -> RenameCategoryDialog(
-            current = open.category,
-            busy = busy,
-            onDismiss = { dialog = null },
-            onRename = { name -> actions.onRenameCategory(open.category, name) { dialog = null } },
-        )
     }
 }
 

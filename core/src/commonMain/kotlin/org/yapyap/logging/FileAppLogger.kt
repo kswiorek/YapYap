@@ -71,6 +71,22 @@ internal class FileAppLogger(
         log(LogLevel.ERROR, component, event, message, throwable, fields)
     }
 
+    /** Under the lock: no line is written, and no file moves up a number, while they are read. */
+    override fun copy(): Path? {
+        if (!config.toFile) return null
+        val target = Path(logDirectory, COPY_NAME)
+        synchronized(writeLock) {
+            SystemFileSystem.createDirectories(logDirectory)
+            SystemFileSystem.sink(target).buffered().use { copy ->
+                for (n in config.fileCount - 1 downTo 0) {
+                    if (!SystemFileSystem.exists(numbered(n))) continue
+                    SystemFileSystem.source(numbered(n)).buffered().use { it.transferTo(copy) }
+                }
+            }
+        }
+        return target
+    }
+
     override fun close() {
         synchronized(writeLock) { closeFile() }
     }
@@ -148,8 +164,9 @@ internal class FileAppLogger(
         return fields.entries.joinToString(", ") { (k, v) -> "$k=${v ?: "null"}" }
     }
 
-    private companion object {
+    companion object {
         const val FILE_NAME = "yapyap.log"
+        private const val COPY_NAME = "yapyap-copy.log"
     }
 }
 

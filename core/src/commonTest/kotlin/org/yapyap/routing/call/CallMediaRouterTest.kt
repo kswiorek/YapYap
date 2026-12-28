@@ -50,6 +50,7 @@ class CallMediaRouterTest {
 
     private val localDevice = PeerId("callmedia-local-device")
     private val peerDevice = PeerId("callmedia-peer-device")
+    private val otherDevice = PeerId("callmedia-other-device")
     private val localAccount = AccountId("callmedia-local-account")
     private val peerAccount = AccountId("callmedia-peer-account")
     private val source = LocalSourceId(Uuid.random())
@@ -159,6 +160,23 @@ class CallMediaRouterTest {
 
         awaitUntil { s.webRtc.detachedTracks.isNotEmpty() }
         assertEquals(listOf(peerDevice to source), s.webRtc.detachedTracks)
+    }
+
+    @Test
+    fun setRoutes_sourceReplaced_pausesTheOldOneEverywhereBeforeTheNewOneStarts() = routerTest { s, scope ->
+        val devices = listOf(peerDevice, otherDevice)
+        devices.forEach { s.webRtc.setSessionState(connected(it)) }
+        val handles = devices.map(s.handles::handleOf).toSet()
+        val next = LocalSourceId(Uuid.random())
+        s.router.runIn(scope)
+        s.router.setRoutes(mapOf(source to handles))
+        awaitUntil { s.webRtc.attachedTracks.size == 2 }
+        s.webRtc.trackCalls.clear()
+
+        s.router.setRoutes(mapOf(next to handles))
+
+        awaitUntil { s.webRtc.trackCalls.size == 4 }
+        assertEquals(listOf(source, source, next, next), s.webRtc.trackCalls)
     }
 
     @Test

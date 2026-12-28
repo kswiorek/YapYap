@@ -29,7 +29,6 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
-import compose.icons.fontawesomeicons.solid.UserCog
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
@@ -39,6 +38,7 @@ import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.copy.AccountText
+import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -48,16 +48,14 @@ import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.gui.state.isGroupRoom
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
 import yapyap.composeapp.generated.resources.member_role_admin
 import yapyap.composeapp.generated.resources.member_role_owner
 import yapyap.composeapp.generated.resources.member_you_suffix
-import yapyap.composeapp.generated.resources.room_add_members
 import yapyap.composeapp.generated.resources.refusal_direct_room
-import yapyap.composeapp.generated.resources.room_manage_member
+import yapyap.composeapp.generated.resources.room_add_members
 import yapyap.composeapp.generated.resources.room_members_title
 import yapyap.composeapp.generated.resources.room_offline_count
 import yapyap.composeapp.generated.resources.room_online_count
@@ -75,7 +73,8 @@ fun RightPanel(
     onClose: () -> Unit,
     /** Hoisted: dialogs render at the MainShell window overlay, not in this Row. */
     onAddMembers: () -> Unit,
-    onManageMember: (AccountId) -> Unit,
+    onOpenProfile: (AccountId) -> Unit,
+    memberActions: RoomMemberActions,
     modifier: Modifier = Modifier,
     onCopyRoomId: () -> Unit = {},
 ) {
@@ -86,14 +85,8 @@ fun RightPanel(
     val activeMembers = remember(details) {
         details.members.filter { it.status == RoomMemberStatus.ACTIVE }
     }
-    val localMembership = remember(details, localId) {
-        details.members.firstOrNull { it.accountId == localId }
-    }
-    val isLocalAdmin = localMembership?.role == RoomMemberRole.OWNER ||
-            localMembership?.role == RoomMemberRole.ADMIN
-    val localActive = localMembership?.status == RoomMemberStatus.ACTIVE
     // A DM's two members are fixed: nothing to add or manage there, the panel says to create a group room instead.
-    val canManage = isGroup && isLocalAdmin && localActive && !LocalReadOnly.current
+    val canManage = canManageMembers(details, localId) && !LocalReadOnly.current
 
     // Fixed 264 dp pane, flex column: fixed header, weight(1f) list.
     Column(
@@ -142,8 +135,8 @@ fun RightPanel(
                     details = details,
                     accounts = accounts,
                     localId = localId,
-                    canManage = canManage,
-                    onManage = onManageMember,
+                    onOpenProfile = onOpenProfile,
+                    memberActions = memberActions,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -177,8 +170,8 @@ private fun MemberList(
     details: RoomDetails,
     accounts: Map<AccountId, AccountView>,
     localId: AccountId?,
-    canManage: Boolean,
-    onManage: (AccountId) -> Unit,
+    onOpenProfile: (AccountId) -> Unit,
+    memberActions: RoomMemberActions,
     modifier: Modifier = Modifier,
 ) {
     // ACTIVE only — REMOVED rows are fold history, never listed.
@@ -186,7 +179,6 @@ private fun MemberList(
     val (online, offline) = visible.partition {
         accounts[it.accountId]?.availability?.label == AvailabilityLabel.ONLINE
     }
-    val manageLabel = stringResource(Res.string.room_manage_member)
     val sections = listOf(
         MemberSection("online", Res.string.room_online_count, online),
         MemberSection("offline", Res.string.room_offline_count, offline),
@@ -202,16 +194,8 @@ private fun MemberList(
                     id = m.accountId,
                     role = m.role,
                     isLocal = m.accountId == localId,
-                    onClick = if (canManage && m.accountId != localId) {
-                        { onManage(m.accountId) }
-                    } else null,
-                    menuExtra = if (canManage && m.accountId != localId) {
-                        listOf(
-                            ContextMenuItem(FontAwesomeIcons.Solid.UserCog, manageLabel) { onManage(m.accountId) },
-                        )
-                    } else {
-                        emptyList()
-                    },
+                    onClick = { onOpenProfile(m.accountId) },
+                    menuExtra = roomMemberItems(details, m.accountId, localId, memberActions),
                 )
             }
         }

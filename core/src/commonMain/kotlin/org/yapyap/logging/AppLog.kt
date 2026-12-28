@@ -1,5 +1,7 @@
 package org.yapyap.logging
 
+import kotlinx.io.files.Path
+
 internal object AppLog {
     private var delegate: AppLogger = NoopAppLogger
 
@@ -14,6 +16,9 @@ internal object AppLog {
     fun reset() {
         init(NoopAppLogger)
     }
+
+    /** The installed logger's [AppLogger.copy]. */
+    fun copy(): Path? = delegate.copy()
 
     fun debug(
         component: LogComponent,

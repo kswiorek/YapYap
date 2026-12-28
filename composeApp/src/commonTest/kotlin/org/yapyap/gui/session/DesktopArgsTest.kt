@@ -71,4 +71,15 @@ class DesktopArgsTest {
         assertEquals(false, parseDesktopArgs(emptyArray()).nativeTitlebar)
         assertEquals(true, parseDesktopArgs(arrayOf("--native-titlebar")).nativeTitlebar)
     }
+
+    @Test
+    fun hiddenAndStandalone_flagsParse() {
+        assertEquals(true, parseDesktopArgs(arrayOf("--hidden")).hidden)
+        assertEquals(true, parseDesktopArgs(arrayOf("--standalone")).standalone)
+    }
+
+    @Test
+    fun hiddenStandalone_failsFast() {
+        assertFailsWith<IllegalArgumentException> { parseDesktopArgs(arrayOf("--hidden", "--standalone")) }
+    }
 }

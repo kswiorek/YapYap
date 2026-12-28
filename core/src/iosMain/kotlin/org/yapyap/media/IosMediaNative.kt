@@ -16,18 +16,22 @@ internal class IosMediaNative : MediaNative {
 
     override fun devices(): Flow<List<MediaDevice>> = flowOf(emptyList())
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack = notBuilt()
+    override suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack = notBuilt()
 
     override fun screens(): List<MediaDevice> = emptyList()
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         throw MediaDeviceGoneException(device)
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = emptySet()
 
     override fun audioApps(): List<AudioApp> = emptyList()
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack = notBuilt()
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack = notBuilt()
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit = notBuilt()
 
@@ -37,6 +41,10 @@ internal class IosMediaNative : MediaNative {
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         require(device == null) { "No connected speaker $device" }
+    }
+
+    override fun playTone(samples: ShortArray?) {
+        if (samples != null) notBuilt()
     }
 
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) = notBuilt()

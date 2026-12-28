@@ -19,25 +19,30 @@ internal interface MediaNative : AutoCloseable {
     fun devices(): Flow<List<MediaDevice>>
 
     /**
-     * Opens the default microphone as a local audio track whose id is [org.yapyap.protocol.envelopes.SourceKind.MIC]'s,
-     * built on the engine's factory. Closing the track releases its native object. Throws when there is no
-     * microphone or it cannot be opened.
+     * Opens the microphone, the one [setRecordingDevice] chose while it is connected and otherwise the system's default,
+     * as a local audio track whose id is [org.yapyap.protocol.envelopes.SourceKind.MIC]'s, built on the engine's
+     * factory. Closing the track releases its native object. Throws when there is no microphone or it cannot be opened.
+     * [ended] is called, on any thread, when the microphone stops recording by itself (unplugged, or its recording
+     * failed), and may be called again; the track is still the caller's to close.
      */
-    suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack
+    suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack
 
     /** The screens and windows that can be shared now; blocks on the platform's window system. */
     fun screens(): List<MediaDevice>
 
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
-     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), with
-     * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
-     * [format], a screen at most [format]'s size and frame rate.
-     * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
-     * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
-     * [device] is not there any more, and otherwise when it cannot be opened.
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), and
+     * encoded for it (motion for a camera, detail for a screen): a camera in its [cameraMode] for [format], a screen at
+     * most [format]'s size and frame rate.
+     * Closing the track stops the capture. A screen behind the system's picker (Wayland's portal, a phone's dialog)
+     * returns once the user picked one, throwing [ScreenPickCancelledException] when they dismissed it or left it open
+     * for [MediaConfig.pickerTimeout]. Throws [MediaDeviceGoneException] when
+     * [device] is not there any more, and otherwise when it cannot be opened. [ended] is called, on any thread, when
+     * the system stops the capture by itself (the system's own "stop sharing", a shared window closed, a camera
+     * unplugged or taken by another app), and may be called again; the track is still the caller's to close.
      */
-    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack
+    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack
 
     /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
     fun hardwareVideoCodecs(): Set<VideoCodec>
@@ -49,9 +54,10 @@ internal interface MediaNative : AutoCloseable {
      * Opens the desktop's sound as [target] says, as a local audio track on the engine's factory whose id is
      * [org.yapyap.protocol.envelopes.SourceKind.SCREEN_AUDIO]'s. The audio module records only the microphone, so
      * this is our own capture pushed into the track. Closing the track stops the capture. Blocks on the audio
-     * system; throws where the platform cannot capture desktop sound, or when it fails.
+     * system; throws where the platform cannot capture desktop sound, or when it fails. [ended] is called as
+     * [openVideo]'s is, when the capture stops by itself (the sound server went away).
      */
-    fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack
+    fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack
 
     /**
      * Starts handing [track]'s frames to [frames] on the platform's decode thread; the returned call stops them.
@@ -63,12 +69,19 @@ internal interface MediaNative : AutoCloseable {
      * Captures microphones from [device] (null: the system's default), for every microphone track at once: the
      * platform's audio module has one input. [active] says a microphone track is open, so capture restarts on
      * the new device; otherwise it starts there when a track first needs it. Blocks on the audio system, so it
-     * never runs on the GUI's thread. Throws when [device] is not a connected microphone.
+     * never runs on the GUI's thread. Throws when [device] is not a connected microphone, leaving the input as it was;
+     * it stays the choice for the next [openMic].
      */
     fun setRecordingDevice(device: MediaDeviceId?, active: Boolean)
 
     /** Plays received audio on [device] (null: the system's default), as [setRecordingDevice] does for input. */
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
+
+    /**
+     * Plays [samples] (one channel at [TONE_SAMPLE_RATE]) over and over where received audio plays, following
+     * [setPlayoutDevice], in place of what it played before; null stops. Closing the stack stops it too.
+     */
+    fun playTone(samples: ShortArray?)
 
     /**
      * Plays received [track] at [volume] (0 to 2, 1 as received): the mixer's gain for that stream, so echo

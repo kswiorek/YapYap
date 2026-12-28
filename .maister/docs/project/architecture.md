@@ -183,7 +183,7 @@ changes ship with `.sqm` migrations (FKs off + `foreign_key_check`). Per-table d
 ## Configuration
 
 TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`. Desktop CLI flags: `--data-dir`,
-`--loopback`, `--keyring-ns`.
+`--loopback`, `--keyring-ns`, `--hidden`, `--standalone`.
 
 ## Deployment Architecture
 

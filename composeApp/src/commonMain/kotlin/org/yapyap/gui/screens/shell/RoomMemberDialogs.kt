@@ -19,8 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -35,17 +33,20 @@ import compose.icons.fontawesomeicons.solid.UserShield
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountMultiPicker
 import org.yapyap.gui.components.AccountPickList
+import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapDialogFrame
 import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.yapClickable
+import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_role
 import yapyap.composeapp.generated.resources.desc_selected
@@ -62,9 +63,6 @@ import yapyap.composeapp.generated.resources.room_add_empty
 import yapyap.composeapp.generated.resources.room_add_search
 import yapyap.composeapp.generated.resources.room_add_title
 import yapyap.composeapp.generated.resources.room_make_admin
-import yapyap.composeapp.generated.resources.room_manage_title
-import yapyap.composeapp.generated.resources.room_no_actions
-import yapyap.composeapp.generated.resources.room_owner_note
 import yapyap.composeapp.generated.resources.room_remove_member
 import yapyap.composeapp.generated.resources.room_revoke_admin
 import yapyap.composeapp.generated.resources.room_role_admin
@@ -184,71 +182,48 @@ fun AddMembersDialog(
     }
 }
 
-/**
- * Per-member admin actions for a non-self member. Owner targets and
- * non-ACTIVE targets render a note only — never actions.
- */
-@Composable
-fun MemberActionDialog(
-    displayName: String,
-    isOwnerTarget: Boolean,
-    isActiveTarget: Boolean,
-    showGrant: Boolean,
-    showRevoke: Boolean,
-    showRemove: Boolean,
-    onGrant: () -> Unit,
-    onRevoke: () -> Unit,
-    onRemove: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = yapColors
-    YapDialogFrame(title = stringResource(Res.string.room_manage_title, displayName), onDismiss = onDismiss) {
-        if (isOwnerTarget) {
-            BasicText(stringResource(Res.string.room_owner_note), style = yapType.bodySm.copy(color = colors.textMuted))
-        } else if (!isActiveTarget) {
-            BasicText(stringResource(Res.string.room_no_actions), style = yapType.bodySm.copy(color = colors.textMuted))
-        } else {
-            if (showGrant) {
-                MemberActionRow(
-                    FontAwesomeIcons.Solid.UserShield,
-                    stringResource(Res.string.room_make_admin),
-                    colors.textDefault,
-                    onGrant,
-                )
-            }
-            if (showRevoke) {
-                MemberActionRow(
-                    FontAwesomeIcons.Solid.UserMinus,
-                    stringResource(Res.string.room_revoke_admin),
-                    colors.textDefault,
-                    onRevoke,
-                )
-            }
-            if (showRemove) {
-                MemberActionRow(
-                    FontAwesomeIcons.Solid.TrashAlt,
-                    stringResource(Res.string.room_remove_member),
-                    colors.danger,
-                    onRemove,
-                )
-            }
-        }
-    }
+/** Whether [localId] may add and manage the members of [details]: an admin of a group room (a DM's two are fixed). */
+fun canManageMembers(details: RoomDetails, localId: AccountId?): Boolean {
+    val local = details.members.firstOrNull { it.accountId == localId } ?: return false
+    return isGroupRoom(details.type) && local.status == RoomMemberStatus.ACTIVE &&
+            (local.role == RoomMemberRole.OWNER || local.role == RoomMemberRole.ADMIN)
 }
 
+/** What a room's admin does with one of its members; [onRemove] asks for confirmation first. */
+class RoomMemberActions(
+    val onGrantAdmin: (AccountId) -> Unit,
+    val onRevokeAdmin: (AccountId) -> Unit,
+    val onRemove: (AccountId) -> Unit,
+)
+
+/**
+ * The menu rows for managing [account] in the room [details]: make or remove admin, remove from the room. Empty when
+ * the local account may not manage members, and for itself, the owner and anyone no longer in the room.
+ */
 @Composable
-private fun MemberActionRow(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .clickable(onClick = onClick)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(14.dp), tint)
-        Spacer(Modifier.width(10.dp))
-        BasicText(label, style = yapType.bodySmMedium.copy(color = tint), modifier = Modifier.weight(1f))
+fun roomMemberItems(
+    details: RoomDetails,
+    account: AccountId,
+    localId: AccountId?,
+    actions: RoomMemberActions,
+): List<ContextMenuItem> {
+    val member = details.members.firstOrNull { it.accountId == account }
+    if (LocalReadOnly.current || account == localId || !canManageMembers(details, localId)) return emptyList()
+    if (member == null || member.status != RoomMemberStatus.ACTIVE) return emptyList()
+    val changeRole = when (member.role) {
+        RoomMemberRole.OWNER -> return emptyList()
+        RoomMemberRole.ADMIN -> ContextMenuItem(
+            FontAwesomeIcons.Solid.UserMinus, stringResource(Res.string.room_revoke_admin),
+        ) { actions.onRevokeAdmin(account) }
+
+        RoomMemberRole.MEMBER -> ContextMenuItem(
+            FontAwesomeIcons.Solid.UserShield, stringResource(Res.string.room_make_admin),
+        ) { actions.onGrantAdmin(account) }
     }
+    val remove = ContextMenuItem(
+        FontAwesomeIcons.Solid.TrashAlt, stringResource(Res.string.room_remove_member), danger = true,
+    ) { actions.onRemove(account) }
+    return listOf(changeRole, remove)
 }
 
 /**

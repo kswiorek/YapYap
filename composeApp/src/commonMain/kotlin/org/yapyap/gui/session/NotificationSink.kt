@@ -27,6 +27,9 @@ enum class NotificationKind {
     MESSAGE,
     FRIEND_REQUEST,
 
+    /** A call rings; only where [CallSink] shows it as a notification like any other (a desktop). */
+    CALL,
+
     /** The room has messages this device could not fetch before its run in the background ended. */
     MISSING_MESSAGES,
 }

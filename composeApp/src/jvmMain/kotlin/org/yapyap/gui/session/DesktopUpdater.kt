@@ -13,6 +13,7 @@ import java.security.MessageDigest
 import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.readLines
+import org.yapyap.gui.platform.DesktopOs
 
 /** Where the RPM installs the app; the portable image runs from anywhere else. */
 private val RPM_DIRECTORY: Path = Path.of("/opt/yapyap")
@@ -123,7 +124,7 @@ internal class DesktopUpdater(
             val launcher = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return AppUpdater.None
             val version = System.getProperty(VERSION_PROPERTY) ?: return AppUpdater.None
             val method = methodFor(
-                System.getProperty("os.name").orEmpty(),
+                DesktopOs.current,
                 launcher,
                 localAppData = System.getenv("LOCALAPPDATA")?.let(Path::of),
             )
@@ -134,12 +135,11 @@ internal class DesktopUpdater(
          * The RPM and the per-user MSI each update in their own way. A portable image, and an MSI of a release that
          * still installed for the whole machine, go to the release's page.
          */
-        internal fun methodFor(osName: String, launcher: Path, localAppData: Path?): UpdateMethod {
-            val os = osName.lowercase()
+        internal fun methodFor(os: DesktopOs, launcher: Path, localAppData: Path?): UpdateMethod {
             return when {
-                "mac" in os -> UpdateMethod.DOWNLOAD
+                os == DesktopOs.MacOs -> UpdateMethod.DOWNLOAD
                 launcher.startsWith(RPM_DIRECTORY) -> UpdateMethod.PACKAGE_MANAGER
-                "windows" in os && localAppData != null && launcher.startsWith(localAppData.resolve("YapYap")) ->
+                os == DesktopOs.Windows && localAppData != null && launcher.startsWith(localAppData.resolve("YapYap")) ->
                     UpdateMethod.INSTALLER
 
                 else -> UpdateMethod.RELEASE_PAGE

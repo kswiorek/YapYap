@@ -41,6 +41,8 @@ import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import kotlin.time.Duration
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 /**
  * The router's call service (docs/modules/av/design.md §4.2–§4.3). Today it carries call presence: fanned
@@ -62,6 +64,21 @@ internal class CallPresenceService(
     /** What each device last said of each call; both transports' inbound paths write it. */
     private val lastStates = MutableStateFlow<Map<Pair<PeerId, RoomId>, CallPresenceState>>(emptyMap())
 
+    /**
+     * Our call that rings for others until [until] on [devices], and who has [confirmed] knowing of it. A link that
+     * looks open may be dead, so its presence is sent with an ACK asked for until the device gave one; [asked] holds
+     * those packets by id.
+     */
+    private data class Ringing(
+        val roomId: RoomId,
+        val devices: Set<PeerId>,
+        val until: Instant,
+        val asked: Map<Uuid, PeerId> = emptyMap(),
+        val confirmed: Set<PeerId> = emptySet(),
+    )
+
+    private val ringing = MutableStateFlow<Ringing?>(null)
+
     override val inbound: SharedFlow<CallInbound> = inboundMutable.asSharedFlow()
 
     override suspend fun sendPresence(
@@ -74,8 +91,14 @@ internal class CallPresenceService(
             .filter { it != ctx.localDeviceId }
             .distinct()
         // A device without a link is skipped below; a woken one gets the snapshot when its link comes up.
-        if (ringingFor != null) pushWakes.callRinging(devices, ringingFor)
-        if (presence.state == CallPresenceState.LEFT) pushWakes.callEnded(devices)
+        if (ringingFor != null) {
+            ringing.value = Ringing(presence.roomId, devices.toSet(), ctx.clock.now() + ringingFor)
+            pushWakes.callRinging(devices, ringingFor)
+        }
+        if (presence.state == CallPresenceState.LEFT) {
+            ringing.value = null
+            pushWakes.callEnded(devices)
+        }
         coroutineScope {
             devices.map { device ->
                 async {
@@ -86,10 +109,27 @@ internal class CallPresenceService(
                         "Call presence dispatch to device failed",
                         fields = mapOf("device" to device, "roomId" to presence.roomId),
                         level = LogLevel.WARN,
-                    ) { systemSender.sendCallPresence(device, presence) }
+                    ) { send(device, presence) }
                 }
             }.awaitAll()
         }
+    }
+
+    /** Sends [presence] to [device], asking for an ACK while our call rings there and the device has not given one. */
+    private suspend fun send(device: PeerId, presence: SystemPayload.CallPresence) {
+        val call = ringing.value?.takeIf {
+            it.roomId == presence.roomId && device in it.devices && device !in it.confirmed && ctx.clock.now() < it.until
+        }
+        val confirmAs = call?.let { Uuid.random() }
+        if (confirmAs != null) ringing.update { it?.copy(asked = it.asked + (confirmAs to device)) }
+        systemSender.sendCallPresence(device, presence, confirmAs)
+    }
+
+    override suspend fun onAck(source: PeerId, packetId: Uuid) {
+        val call = ringing.value?.takeIf { it.asked[packetId] == source && source !in it.confirmed } ?: return
+        ringing.update { it?.copy(confirmed = it.confirmed + source) }
+        val account = ctx.devices.getAccountIdForDevice(source) ?: return
+        inboundMutable.emit(CallInbound.RingReceived(account, handles.handleOf(source), call.roomId))
     }
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = media.setRoutes(routes)
@@ -143,7 +183,7 @@ internal class CallPresenceService(
     private suspend fun sendSnapshotTo(up: PeerLinkUp) {
         val account = ctx.devices.getAccountIdForDevice(up.peer) ?: return
         for (presence in snapshots.callPresenceFor(account)) {
-            systemSender.sendCallPresence(up.peer, presence)
+            send(up.peer, presence)
         }
     }
 }

@@ -3,9 +3,9 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
-import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.MediaDevices
 import dev.onvoid.webrtc.media.MediaStreamTrack
+import dev.onvoid.webrtc.media.MediaStreamTrackState
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
@@ -13,13 +13,11 @@ import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
 import dev.onvoid.webrtc.media.audio.VoiceActivityListener
-import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
 import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
-import dev.onvoid.webrtc.media.video.VideoFrameBuffer
 import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.codec.HardwareVideoEncoderFactory
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
@@ -52,7 +50,7 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * Wayland portal. Closing this closes the engine, then disposes the factory and the audio module, then stops the loop.
  */
 internal class JvmMediaNative(
-    private val audioModule: AudioDeviceModuleBase,
+    internal val audioModule: AudioDeviceModuleBase,
     private val config: MediaConfig,
 ) : MediaNative {
     // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9).
@@ -70,8 +68,20 @@ internal class JvmMediaNative(
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
 
-    // A pushed audio source walks its sinks unguarded while it pushes; senders change them. One at a time: a
-    // sender change waits (suspending) for a push to end, a push during a sender change is skipped (10 ms).
+    // Puts calls on the chosen devices where the audio module cannot; null where it can, and without sound devices.
+    private val routing = if (audioModule is HeadlessAudioDeviceModule) null else PulseCallRouting.forThisPlatform()
+
+    // The microphone chosen for calls, null for the system's default. Written on the media queue, like [openMics].
+    private var chosenMicrophone: MediaDeviceId? = null
+    private var openMics = 0
+
+    // The microphone the audio module records from, once a call or a choice set it; the device listeners read it.
+    @Volatile
+    private var recordingFrom: AudioDevice? = null
+
+    // The output last chosen for calls, null for the system's default, and the tone playing there. On the media queue.
+    private var chosenSpeaker: MediaDeviceId? = null
+    private var tone: LoopedTone? = null
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
@@ -96,7 +106,12 @@ internal class JvmMediaNative(
         awaitClose { MediaDevices.removeDeviceChangeListener(listener) }
     }.flowOn(Dispatchers.IO)
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
+    override suspend fun openMic(
+        options: AudioOptions,
+        ended: () -> Unit,
+    ): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
+        // The headless module captures silence without a device.
+        if (audioModule !is HeadlessAudioDeviceModule) followMicrophone()
         val source = factory.createAudioSource(
             NativeAudioOptions().apply {
                 echoCancellation = options.echoCancellation
@@ -106,7 +121,32 @@ internal class JvmMediaNative(
             }
         )
         val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
-        JvmAudioTrack(track, onDispose = { release(track) })
+        // The audio module goes on without a microphone pulled out and says nothing; the device list tells.
+        val unplugged = object : DeviceChangeListener {
+            override fun deviceConnected(device: Device) = Unit
+            override fun deviceDisconnected(device: Device) {
+                val used = recordingFrom ?: return
+                if (MediaDevices.getAudioCaptureDevices().none { it.descriptor == used.descriptor }) ended()
+            }
+        }
+        MediaDevices.addDeviceChangeListener(unplugged)
+        openMics++
+        JvmAudioTrack(track, onDispose = {
+            openMics--
+            MediaDevices.removeDeviceChangeListener(unplugged)
+            release(track)
+        })
+    }
+
+    /** Has the audio module record from the microphone calls should use now; throws when none is connected. */
+    private fun followMicrophone() {
+        val connected = MediaDevices.getAudioCaptureDevices()
+        val default = MediaDevices.getDefaultAudioCaptureDevice()?.descriptor
+        val wanted = connected.firstOrNull { it.toMediaDevice(MediaDeviceKind.MIC).id == chosenMicrophone }
+            ?: connected.firstOrNull { it.descriptor == default }
+            ?: connected.firstOrNull()
+            ?: throw IllegalStateException("No microphone is connected")
+        if (wanted.descriptor != recordingFrom?.descriptor) recordFrom(wanted, active = openMics > 0)
     }
 
     override fun screens(): List<MediaDevice> =
@@ -131,11 +171,15 @@ internal class JvmMediaNative(
             capturer.dispose()
         }
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        ended: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
             when (device.value.substringBefore(':')) {
-                "camera" -> openCamera(device, format)
-                "screen", "window" -> openScreen(device, format)
+                "camera" -> openCamera(device, format, ended)
+                "screen", "window" -> openScreen(device, format, ended)
                 else -> throw MediaDeviceGoneException(device)
             }
         }
@@ -145,17 +189,26 @@ internal class JvmMediaNative(
             VideoCodec.entries.firstOrNull { it.name.equals(info.name, ignoreCase = true) }
         }.toSet()
 
-    private fun openCamera(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    private fun openCamera(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
         val camera = MediaDevices.getVideoCaptureDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
             ?: throw MediaDeviceGoneException(device)
         val source = VideoDeviceSource()
         try {
             source.setVideoCaptureDevice(camera)
-            source.setVideoCaptureCapability(captureFormat(camera, format))
+            source.setVideoCaptureCapability(capability(camera, format))
             source.start()
             val track = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
                 .apply { setContentHint(VideoContentHint.MOTION) }
+            // The source of a camera pulled out goes on without frames and says nothing; the device list tells.
+            val unplugged = object : DeviceChangeListener {
+                override fun deviceConnected(device: Device) = Unit
+                override fun deviceDisconnected(device: Device) {
+                    if (device is VideoDevice && device.descriptor == camera.descriptor) ended()
+                }
+            }
+            MediaDevices.addDeviceChangeListener(unplugged)
             return JvmVideoTrack(track, onDispose = {
+                MediaDevices.removeDeviceChangeListener(unplugged)
                 release(track)
                 source.stop()
                 source.dispose()
@@ -170,7 +223,7 @@ internal class JvmMediaNative(
      * A screen or window still listed; on Wayland, starting it opens the portal dialog. The Wayland placeholder gets
      * a new id with every listing, so a picked placeholder opens as the one listed now.
      */
-    private fun openScreen(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    private fun openScreen(device: MediaDeviceId, format: VideoFormat, ended: () -> Unit): WebRtcMedia.VideoTrack {
         val kind = if (device.value.startsWith("window:")) MediaDeviceKind.WINDOW else MediaDeviceKind.SCREEN
         val current = screens().filter { it.kind == kind }
         val listed = current.firstOrNull { it.id == device }
@@ -201,6 +254,11 @@ internal class JvmMediaNative(
                 opened.close()
                 throw ScreenPickCancelledException()
             }
+            val track = opened.getNative()
+            // The source ends its track when the window closes or the user stops the share in the system's own controls.
+            // The listener hears only what happens from now on.
+            track.addTrackEndedListener { ended() }
+            if (track.state == MediaStreamTrackState.ENDED) ended()
             return opened
         } finally {
             portal?.close()
@@ -229,26 +287,30 @@ internal class JvmMediaNative(
         }
     }
 
-    /**
-     * The camera's largest format no bigger than [format]'s size, at the highest frame rate up to [format]'s; the size
-     * itself when the camera lists none that fits (libwebrtc then picks the nearest). A camera without a size asked
-     * for is captured at 720p.
-     */
-    private fun captureFormat(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
-        val size = format.maxSize ?: VideoSize(1280, 720)
-        return MediaDevices.getVideoCaptureCapabilities(camera)
-            .filter { it.width <= size.width && it.height <= size.height && it.frameRate <= format.frameRate }
-            .maxWithOrNull(compareBy<VideoCaptureCapability> { it.width * it.height }.thenBy { it.frameRate })
-            ?: VideoCaptureCapability(size.width, size.height, format.frameRate)
+    private fun capability(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
+        val supported = MediaDevices.getVideoCaptureCapabilities(camera)
+            .map { CameraMode(it.width, it.height, it.frameRate) }
+        val mode = cameraMode(supported, format)
+        return VideoCaptureCapability(mode.width, mode.height, mode.frameRate)
     }
 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
+        chosenMicrophone = device
         val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())
             ?: MediaDevices.getDefaultAudioCaptureDevice() ?: return
-        // The module switches only while stopped; a running capture restarts, on the old device if the switch failed.
-        if (active) audioModule.stopRecording()
+        recordFrom(chosen, active)
+    }
+
+    /**
+     * Switches the audio module to [microphone]. It switches only while stopped: an [active] capture restarts, on the
+     * old device if the switch failed, and any other starts when a track is next sent.
+     */
+    private fun recordFrom(microphone: AudioDevice, active: Boolean) {
+        audioModule.stopRecording()
         try {
-            audioModule.setRecordingDevice(chosen)
+            audioModule.setRecordingDevice(microphone)
+            routing?.recordFrom(microphone.descriptor)
+            recordingFrom = microphone
         } finally {
             if (active) {
                 audioModule.initRecording()
@@ -259,14 +321,14 @@ internal class JvmMediaNative(
 
     override fun audioApps(): List<AudioApp> = desktopAudio?.apps(ProcessHandle.current()).orEmpty()
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack {
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack {
         val capture = desktopAudio
             ?: throw UnsupportedOperationException("No desktop sound capture on ${System.getProperty("os.name")}")
         val source = CustomAudioSource()
         val track = factory.createAudioTrack(SourceKind.SCREEN_AUDIO.trackId, source)
         val running = try {
             // The source guards its sinks itself, so senders may take or drop the track while it pushes.
-            capture.start(target, ProcessHandle.current()) { block ->
+            capture.start(target, ProcessHandle.current(), ended) { block ->
                 source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
             }
         } catch (e: Exception) {
@@ -287,11 +349,12 @@ internal class JvmMediaNative(
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()
+        val scratch = PixelScratch()
         // Each frame holds a reference to its buffer, the capturer's own for a shared one, until released: one kept
         // starves a capturer with a fixed pool after its first frame.
         val sink = VideoTrackSink { frame ->
             try {
-                frames(JvmVideoFrame(frame.buffer))
+                frames(JvmVideoFrame(frame, scratch))
             } finally {
                 frame.release()
             }
@@ -301,17 +364,30 @@ internal class JvmMediaNative(
     }
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
+        chosenSpeaker = device
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
         if (active) audioModule.stopPlayout()
         try {
             audioModule.setPlayoutDevice(chosen)
+            routing?.playOn(chosen.descriptor)
         } finally {
             if (active) {
                 audioModule.initPlayout()
                 audioModule.startPlayout()
             }
         }
+        tone?.moveTo(chosen)
+    }
+
+    override fun playTone(samples: ShortArray?) {
+        tone?.stop()
+        tone = null
+        if (samples == null || audioModule is HeadlessAudioDeviceModule) return
+        val speaker = MediaDevices.getAudioRenderDevices()
+            .firstOrNull { it.toMediaDevice(MediaDeviceKind.SPEAKER).id == chosenSpeaker }
+            ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        tone = LoopedTone(samples).also { it.moveTo(speaker) }
     }
 
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
@@ -335,9 +411,11 @@ internal class JvmMediaNative(
         }
 
     override fun close() {
+        playTone(null)
         engine.close()
         factory.dispose()
         audioModule.dispose()
+        routing?.close()
         glibLoop.close()
     }
 
@@ -387,15 +465,6 @@ internal class JvmMediaNative(
                 HeadlessAudioDeviceModule()
             }
     }
-}
-
-/** A frame valid while libwebrtc's sink callback runs; converted only when asked. */
-private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
-    override val width: Int get() = buffer.width
-    override val height: Int get() = buffer.height
-
-    // libyuv's ARGB is B, G, R, A in memory.
-    override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
 }
 
 /**

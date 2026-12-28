@@ -23,10 +23,12 @@ import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.Bitrate
+import org.yapyap.media.CameraFacing
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoCodec
@@ -66,6 +68,8 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 private const val UNUSED = "not used by CallController.start"
+private val FRONT = MediaDeviceId("camera:front")
+private val BACK = MediaDeviceId("camera:back")
 
 class CallControllerTest {
     private val roomId = RoomId(Uuid.random())
@@ -144,6 +148,8 @@ class CallControllerTest {
     }
 
     private class RecordingMedia : Media {
+        override fun setDialingTone(on: Boolean) = Unit
+
         override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
         override val stalled = MutableStateFlow(false)
         val playoutDevices = mutableListOf<MediaDeviceId?>()
@@ -151,8 +157,11 @@ class CallControllerTest {
         /** Every source closed, in order. */
         val closed = mutableListOf<LocalSourceId>()
 
-        /** What [open] answers, for the screen being shared. */
+        /** What [open] answers, for the screen being shared or the camera turned on. */
         var screenResult: OpenResult = OpenResult.Failed
+
+        /** Every device opened, in order. */
+        val openedDevices = mutableListOf<MediaDeviceId>()
 
         /** Every format a device was opened at, in order. */
         val openedFormats = mutableListOf<VideoFormat>()
@@ -176,6 +185,7 @@ class CallControllerTest {
         override suspend fun listAudioApps(): List<AudioApp> = emptyList()
 
         override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+            openedDevices += device
             openedFormats += format
             return screenResult
         }
@@ -216,6 +226,7 @@ class CallControllerTest {
         media: RecordingMedia,
         prefs: UiPreferencesController,
         microphoneAllowed: Boolean = true,
+        cameraAllowed: Boolean = true,
         voiceDetector: Boolean = true,
         desktopAudio: Boolean = true,
     ): CallController = CallController(
@@ -225,6 +236,7 @@ class CallControllerTest {
         prefs = prefs,
         clock = { testScheduler.currentTime.milliseconds },
         askPermissions = { microphoneAllowed },
+        askCamera = { cameraAllowed },
         voiceDetector = voiceDetector,
         desktopAudio = desktopAudio,
         onError = { errors += it },
@@ -238,10 +250,24 @@ class CallControllerTest {
     private fun UiPreferencesController.updateVoice(change: VoicePrefs.() -> VoicePrefs) =
         update { it.copy(voice = it.voice.change()) }
 
-    private fun call(muted: Boolean = false, transmitting: Boolean = true) = CurrentCall(
+    private fun call(
+        muted: Boolean = false,
+        transmitting: Boolean = true,
+        published: Map<SourceKind, LocalSourceId> = emptyMap(),
+        microphone: Boolean = true,
+        watching: Map<AccountId, Set<SourceKind>> = emptyMap(),
+    ) = CurrentCall(
         roomId = roomId,
-        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = emptyMap(), watching = emptyMap()),
+        self = SelfCallState(
+            muted = muted,
+            deafened = false,
+            transmitting = transmitting,
+            published = published,
+            watching = watching,
+            microphone = microphone,
+        ),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
+        ringOut = null,
     )
 
     @Test
@@ -256,6 +282,33 @@ class CallControllerTest {
 
         assertTrue(controller.mediaStalled.value)
         assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun start_microphoneLostInACall_saysSoOnce() = runTest {
+        val service = RecordingCallService()
+        startController(newController(service, RecordingMedia(), newPrefs()))
+        service.current.value = call()
+        runCurrent()
+        assertTrue(errors.isEmpty())
+
+        service.current.value = call(microphone = false)
+        runCurrent()
+        service.current.value = call(microphone = false, muted = true)
+        runCurrent()
+
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun start_joinedWithoutAMicrophone_isNoLoss() = runTest {
+        val service = RecordingCallService()
+        startController(newController(service, RecordingMedia(), newPrefs()))
+
+        service.current.value = call(microphone = false)
+        runCurrent()
+
+        assertTrue(errors.isEmpty())
     }
 
     @Test
@@ -306,6 +359,103 @@ class CallControllerTest {
 
         assertNull(prefs.prefs.value.voice.outputDevice)
         assertEquals(listOf(null, MediaDeviceId("speaker:loudspeaker"), null), media.playoutDevices)
+    }
+
+    @Test
+    fun setInputDevice_chosenThenAutomatic_savedAndApplied() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setInputDevice(MediaDeviceId("mic:phone"))
+        runCurrent()
+        controller.setInputDevice(null)
+        runCurrent()
+
+        assertNull(prefs.prefs.value.voice.inputDevice)
+        assertEquals(listOf(null, MediaDeviceId("mic:phone"), null), service.inputs.map { it.first })
+    }
+
+    @Test
+    fun toggleCamera_notAllowed_saysSoAndOpensNothing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+
+        newController(service, media, newPrefs(), cameraAllowed = false).toggleCamera()
+        runCurrent()
+
+        assertEquals(1, errors.size)
+        assertTrue(media.openedDevices.isEmpty())
+        assertTrue(service.publishes.isEmpty())
+    }
+
+    @Test
+    fun switchCamera_cameraOn_closesItBeforeOpeningTheOther() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        val controller = newController(service, media, newPrefs())
+        controller.toggleCamera()
+        runCurrent()
+        assertEquals(CameraFacing.FRONT, controller.camera.value?.device?.facing)
+        service.current.value = call(published = mapOf(SourceKind.CAMERA to camera))
+
+        controller.switchCamera()
+        runCurrent()
+
+        assertEquals(listOf(FRONT, BACK), media.openedDevices)
+        assertEquals(CameraFacing.BACK, controller.camera.value?.device?.facing)
+        assertEquals(
+            listOf<Pair<SourceKind, LocalSourceId?>>(
+                SourceKind.CAMERA to camera,
+                SourceKind.CAMERA to null,
+                SourceKind.CAMERA to camera,
+            ),
+            service.publishes,
+        )
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun toggleCamera_phoneWithOneCamera_offersNoOther() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        media.devices.value = media.devices.value.filter { it.id == FRONT }
+        val controller = newController(service, media, newPrefs())
+
+        controller.toggleCamera()
+        runCurrent()
+
+        assertEquals(FRONT, controller.camera.value?.device?.id)
+        assertNull(controller.camera.value?.other)
+    }
+
+    @Test
+    fun switchCamera_cameraOff_doesNothing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = phoneCameras()
+        val controller = newController(service, media, newPrefs())
+        controller.toggleCamera()
+        runCurrent()
+
+        controller.switchCamera()
+        runCurrent()
+
+        assertEquals(listOf(FRONT), media.openedDevices)
+    }
+
+    private val camera = LocalSourceId(Uuid.random())
+
+    private fun phoneCameras() = RecordingMedia().apply {
+        devices.value = listOf(
+            MediaDevice(FRONT, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.FRONT),
+            MediaDevice(BACK, MediaDeviceKind.CAMERA, label = "", facing = CameraFacing.BACK),
+        )
+        screenResult = OpenResult.Opened(camera)
     }
 
     @Test
@@ -667,6 +817,86 @@ class CallControllerTest {
     }
 
     @Test
+    fun setOnScreen_appLeavesTheScreen_camerasStopUntilItReturns() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call(watching = mapOf(alice to setOf(SourceKind.CAMERA)))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        controller.showCameras(setOf(alice))
+        startController(controller)
+
+        controller.setOnScreen(false)
+        runCurrent()
+        service.current.value = call()
+        runCurrent()
+        controller.setOnScreen(true)
+        runCurrent()
+
+        assertEquals(
+            listOf(Triple(alice, SourceKind.CAMERA, false), Triple(alice, SourceKind.CAMERA, true)),
+            service.watches,
+        )
+    }
+
+    @Test
+    fun stopWatchingStreams_poppedOutScreen_isKept() = runTest {
+        val bob = AccountId("b")
+        val service = RecordingCallService()
+        service.current.value =
+            call(watching = mapOf(alice to setOf(SourceKind.SCREEN, SourceKind.CAMERA), bob to setOf(SourceKind.SCREEN)))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        controller.popOut(CallVideoKey(bob, SourceKind.SCREEN))
+
+        controller.stopWatchingStreams()
+        runCurrent()
+
+        assertEquals(listOf(Triple(alice, SourceKind.SCREEN, false)), service.watches)
+    }
+
+    @Test
+    fun talker_shortRemark_keepsWhoSpokeBefore() = runTest {
+        val bob = AccountId("b")
+        val bobPeer = PeerId("q")
+        val service = RecordingCallService()
+        service.current.value = call().let {
+            it.copy(peers = it.peers + CallPeer(bob, bobPeer, PeerConnectionState.CONNECTED, emptyMap()))
+        }
+        service.calls.value = mapOf(
+            roomId to RoomCall(
+                roomId,
+                listOf(alice, bob).map {
+                    CallParticipant(
+                        it, Instant.fromEpochSeconds(1), muted = false, deafened = false, camera = true,
+                        streaming = false, watchers = emptyMap(),
+                    )
+                },
+                since = Instant.fromEpochSeconds(1),
+            ),
+        )
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+        fun loud(vararg peers: PeerId) {
+            service.audioLevels.value =
+                AudioLevels(self = 0f, selfSpeaking = false, peers = peers.associateWith { 0.5f })
+        }
+
+        loud(alicePeer)
+        advanceTimeBy(400.milliseconds)
+        assertNull(controller.talker.value)
+        repeat(8) {
+            loud(alicePeer)
+            service.audioLevels.value = service.audioLevels.value.copy(self = it / 1000f)
+            advanceTimeBy(300.milliseconds)
+        }
+        assertEquals(alice, controller.talker.value)
+
+        loud(bobPeer)
+        advanceTimeBy(300.milliseconds)
+        service.audioLevels.value = AudioLevels.NONE
+        advanceTimeBy(5000.milliseconds)
+        assertEquals(alice, controller.talker.value)
+    }
+
+    @Test
     fun shareScreen_streamSoundAllButYapYap_publishesScreenThenDesktopSound() = runTest {
         val service = RecordingCallService()
         service.current.value = call()
@@ -873,7 +1103,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun popOut_focusedScreen_clearsFocusAndFullView() = runTest {
+    fun popOut_focusedScreen_clearsFocus() = runTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
         service.calls.value = roomWith(streaming = true)
@@ -881,11 +1111,9 @@ class CallControllerTest {
         startController(controller)
 
         controller.toggleFocus(aliceScreen)
-        controller.showFull(aliceScreen)
         controller.popOut(aliceScreen)
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(setOf(aliceScreen), controller.poppedOut.value)
     }
 
@@ -912,6 +1140,35 @@ class CallControllerTest {
     }
 
     @Test
+    fun watchStream_nothingFocused_focusesTheScreen() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.watchStream(alice)
+        runCurrent()
+
+        assertEquals(aliceScreen, controller.focused.value)
+    }
+
+    @Test
+    fun watchStream_cameraFocused_keepsTheCamera() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.toggleFocus(aliceCamera)
+        controller.watchStream(alice)
+        runCurrent()
+
+        assertEquals(aliceCamera, controller.focused.value)
+    }
+
+    @Test
     fun stopWatchingStream_poppedOutScreen_dropsItEverywhere() = runTest {
         val service = RecordingCallService()
         service.current.value = watchingScreen()
@@ -920,12 +1177,10 @@ class CallControllerTest {
         startController(controller)
 
         controller.popOut(aliceScreen)
-        controller.showFull(aliceScreen)
         controller.toggleFocus(aliceScreen)
         controller.stopWatchingStream(alice)
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(emptySet(), controller.poppedOut.value)
     }
 
@@ -956,14 +1211,12 @@ class CallControllerTest {
         startController(controller)
 
         controller.popOut(aliceScreen)
-        controller.showFull(aliceCamera)
         controller.toggleFocus(aliceCamera)
         runCurrent()
         service.current.value = null
         runCurrent()
 
         assertNull(controller.focused.value)
-        assertNull(controller.fullView.value)
         assertEquals(emptySet(), controller.poppedOut.value)
     }
 

@@ -32,9 +32,8 @@ The flags and their current values are in `composeApp/src/commonMain/kotlin/org/
 Several `STUB` flags there have no reader yet.
 
 Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `StubPage()`. The app takes them from
-`platformCapabilities()`: the desktop's are the defaults; Android and iOS turn `video` and `screenShare` off, and
-`voiceDetection` (their WebRTC libraries have no voice detector, so the voice settings offer none). iOS turns `voice` off too: it has no
-calls yet.
+`platformCapabilities()`: the desktop's are the defaults; Android and iOS turn `voiceDetection` off (their WebRTC libraries have no voice detector, so the voice settings offer none). iOS turns `voice`, `video` and `screenShare` off
+too: it has no calls yet.
 
 ---
 
@@ -85,7 +84,7 @@ calls yet.
 | Blocking | **READY** | Silent blocks, from the account menu | — | `AccountActions` |
 | Notifications (desktop)               | **READY**           | New messages while the window is not in focus, or the user is away; one per room | — | `NotificationSink`, `WindowFocus` |
 | Notifications (Android)               | **READY**           | One per room on the Messages channel, listing its messages with their senders (a burst alerts once, later messages update silently); a tap opens the room | — | `AndroidNotificationSink`, `MessageNotifier` |
-| Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
+| Calls (Android)                       | **READY**           | Voice and video: the output picked beside the call controls (phone, speaker, headset, Bluetooth), with the phone's own microphone if wanted; a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen and a self-managed Telecom account for system surfaces/cellular hold; the call goes on with the screen off | — | `AndroidCallSink`, `AndroidTelecom`, `AudioOutputControl` |
 | Invite QR code / scanning (Android)   | **READY**           | Invite overlay shows the base64 invite as a 280 dp QR code (error correction M); Android's Scan button decodes an invite with the camera (paste still works when no camera/permission) | — | `InviteQr`, `QrScanner` |
 | Background mode (Android)             | **READY**           | Push (a wake runs an expedited job and the node service), periodic (WorkManager sync every 15 to 45 min) or always on (node service) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
 | Notifications (push)                  | **READY**           | Android: the push background mode and its rows (method, Firebase project, UnifiedPush app); iOS: notifications through Bark; desktop: Settings → Services | — | `runtime.push`, `AndroidPushManager` |
@@ -99,10 +98,10 @@ calls yet.
 | Servers / guilds | **READY** | Spaces, with folders in the rail | — | `SpacePane`, `runtime.spaces` |
 | Categories | **READY** | Room categories in a space, reordered by dragging | — | `SpaceRoomTree` |
 | Channel topics                     | **STUB**           | Header shows the last-message preview instead                                                                     | Topic slot, editable later                       | Header subtitle                           |
-| Voice channels | **READY** | The call strip shows who is there; joining carries audio, on Android too | — | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
+| Voice channels | **READY** | The call view shows who is there; joining carries audio, on Android too | — | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
 | Stage channels                     | **STUB**           | Same as voice with a stage icon                                                                                   | W29 stage variant                                | `RoomType`                                |
 | Forum / announcement channels      | **STUB**           | Render with their icon in the list; opening behaves like a text room + `Soon`                                     | Placeholder layout inside the room               | `RoomType`                                |
-| Video / screen share               | **READY** (desktop) | Camera tiles and screen share with desktop sound on the desktop, behind `video`/`screenShare` (on); off on Android and iOS, which show no camera, share or video settings and watch no camera | —                                                | `Media.showVideo`                         |
+| Video / screen share               | **READY** (desktop, Android) | Camera tiles and screen share, with desktop sound on the desktop, behind `video`/`screenShare`; a phone changes between its front and back camera on its own tile. Off on iOS, which shows no camera, share or video settings and watch no camera | —                                                | `Media.showVideo`                         |
 | Roles & permissions | **READY** | Owner, admin, member, and custom roles with bits per room | — | `RoleAccessMatrix` |
 | Server settings | **READY** | The manage dialog: overview, roles, members | — | `screens/managespace` |
 | Server events                      | **STUB**           | —                                                                                                                 | Events pane inside W25b                          | `EventService`                            |

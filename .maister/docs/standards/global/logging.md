@@ -15,6 +15,11 @@ two numbered files of 10 MB; `AppLog.init` closes the logger it replaces); tests
 and no logging framework anywhere in common code — the only println in the codebase is the desktop's console sink. The GUI does not log; it
 surfaces failures as toasts/state.
 
+An exception nobody caught is logged (`UNCAUGHT_EXCEPTION`, `logUncaughtExceptions()`) before the platform's own handler
+ends the app; on iOS only Kotlin's own. At each start `PROCESS_ENDED` lines say how earlier runs ended, as Android
+recorded it (crash, freeze with the main thread's stack, low memory, stopped by the system or the user). The user can save
+the whole log (`Orchestrator.exportLog`), so it holds nothing secret: no keys, no message text.
+
 Sources: code · confidence 85.
 Evidence:
 

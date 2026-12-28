@@ -72,9 +72,9 @@ Every surface a back gesture should close (an overlay, a sheet, a pushed screen 
 Android's system and predictive back and, on the desktop, an Esc that no key handler consumed. `ScrimOverlay`
 registers one for every overlay: it dismisses, or swallows back when the overlay has no dismiss. The last handler
 composed and enabled wins, so compose an inner level's handler after its container's and enable it only while there is
-something to pop: settings register their pane pop after the scrim's handler, the stream full view after the shell's.
-Never use Compose's deprecated `BackHandler` or the activity's `OnBackPressedDispatcher`. A new surface needs no Esc key
-handler of its own. The older surfaces that keep one (`ScrimOverlay`, the lightbox, the inbox popout, the call view)
+something to pop: settings register their pane pop after the scrim's handler, the call over the whole window after the
+shell's. Never use Compose's deprecated `BackHandler` or the activity's `OnBackPressedDispatcher`. A new surface needs
+no Esc key handler of its own. The older surfaces that keep one (`ScrimOverlay`, the lightbox and the inbox popout)
 consume Esc before the dispatcher sees it, so the two never both fire. An Esc handler without a back handler leaves
 Android's back to whatever is beneath.
 
@@ -82,7 +82,7 @@ Sources: owner decision (2026-12-13, mobile plan Phase 5), code · confidence 90
 Evidence:
 
 - `ScrimOverlay`, `Lightbox`, `InboxPopout`, `SettingsModal` (a pushed pane pops first) and `MainShell` (the stacked
-  shell's back path, the stream full view) register `BackPressHandler`.
+  shell's back path, a call covering its chat or the window) register `BackPressHandler`.
 - The dispatcher sends Esc as back only for an unconsumed Esc key-down; back and Esc were checked on a phone, a tablet
   and a narrow desktop window (docs/modules/mobile/plan.md Phase 5 outcome).
 

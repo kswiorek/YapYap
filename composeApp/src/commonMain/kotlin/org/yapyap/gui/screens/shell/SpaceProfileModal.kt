@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -67,15 +68,16 @@ fun SpaceProfileModal(space: SpaceListItem, onInvite: () -> Unit, onManage: () -
     val members = space.details.members.count { it.status == RoomMemberStatus.ACTIVE }
     val rooms = space.rooms.size
     val description = spaceDescription(space)
-    ProfileModalFrame(onDismiss) {
+    ProfileModalFrame(onDismiss) { cardColor ->
         ProfileBanner(
             bannerBrush = spaceBannerBrush(),
             banner = rememberImageSource(space.details.media[SpaceMediaKeys.BANNER]),
-            ringColor = colors.bgSurface,
+            ringColor = cardColor,
             icon = { size ->
                 YapSpaceIcon(space.details, size, shape = RoundedCornerShape(SPACE_ICON_CORNER))
             },
             ringShape = RoundedCornerShape(SPACE_ICON_CORNER + PROFILE_ICON_RING),
+            bannerShape = RectangleShape,
         )
         Column(Modifier.padding(horizontal = PROFILE_CONTENT_INSET).padding(top = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

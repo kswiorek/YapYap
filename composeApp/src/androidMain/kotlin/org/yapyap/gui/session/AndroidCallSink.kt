@@ -63,8 +63,11 @@ class AndroidCallSink(context: Context) : CallSink {
         }
     }
 
+    /** By the calls channel's sound. */
+    override val ringsAloud: Boolean = true
+
     @SuppressLint("MissingPermission") // Checked by mayPostNotifications.
-    override fun ring(call: RingingCall?) {
+    override suspend fun ring(call: RingingCall?) {
         if (call == null) {
             notifications.cancel(AndroidNotifications.CALL_NOTIFICATION_ID)
             AndroidTelecom.ring(null)

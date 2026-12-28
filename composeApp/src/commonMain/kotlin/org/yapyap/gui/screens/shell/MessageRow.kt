@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -310,7 +311,9 @@ internal fun MessageRow(
                 MessageToolbar(
                     toolbarActions,
                     onAction = ::perform,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 12.dp),
+                    // Over the row, never part of its height: the toolbar is taller than one line of text.
+                    modifier = Modifier.matchParentSize().wrapContentSize(Alignment.TopEnd, unbounded = true)
+                        .padding(top = 1.dp, end = 12.dp),
                 )
             }
         }

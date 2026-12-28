@@ -104,6 +104,8 @@ fun ChatHeader(
     onStartCall: (() -> Unit)? = null,
     /** Returns to the room list; null when the list is beside the chat. */
     onBack: (() -> Unit)? = null,
+    /** Whether the chat is as narrow as a phone's beside other panes: the rarer actions then go behind More. */
+    narrow: Boolean = false,
 ) {
     val colors = yapColors
     val actions = ChatHeaderActions(
@@ -149,8 +151,8 @@ fun ChatHeader(
             onClick = onCloseView,
         ),
     )
-    if (LocalWidthClass.current == WidthClass.Compact && onBack != null) {
-        CompactChatHeader(title, memberTitled, actions, onStartCall, onBack, modifier)
+    if (narrow || LocalWidthClass.current == WidthClass.Compact && onBack != null) {
+        ShortChatHeader(title, memberTitled, actions, onStartCall, onBack, modifier)
         return
     }
     Row(
@@ -235,17 +237,22 @@ private fun SearchEntry(active: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** The chat header of a Compact window: [ChatHeader]'s actions in 48 dp buttons, the rarer ones behind More. */
+/**
+ * The chat header where there is little width: [ChatHeader]'s actions with the rarer ones behind More. On a Compact
+ * window its buttons are 48 dp. Without [onBack] (beside a call) More closes the view too.
+ */
 @Composable
-private fun CompactChatHeader(
+private fun ShortChatHeader(
     title: String,
     memberTitled: Boolean,
     actions: ChatHeaderActions,
     onStartCall: (() -> Unit)?,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val colors = yapColors
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    val padding = if (compact) COMPACT_ICON_PADDING else 6.dp
     val menu = buildList {
         add(actions.threads.menuItem())
         add(actions.pinned.menuItem())
@@ -253,34 +260,37 @@ private fun CompactChatHeader(
             add(null)
             add(it.menuItem())
         }
+        if (onBack == null) add(actions.close.menuItem())
     }
     Row(
-        modifier.fillMaxWidth().height(COMPACT_HEIGHT).padding(horizontal = 4.dp),
+        modifier.fillMaxWidth().height(if (compact) COMPACT_HEIGHT else 49.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        YapIconButton(
-            FontAwesomeIcons.Solid.ArrowLeft,
-            stringResource(Res.string.desc_back),
-            onBack,
-            size = HEADER_ICON_SIZE,
-            padding = COMPACT_ICON_PADDING,
-        )
+        onBack?.let {
+            YapIconButton(
+                FontAwesomeIcons.Solid.ArrowLeft,
+                stringResource(Res.string.desc_back),
+                it,
+                size = HEADER_ICON_SIZE,
+                padding = padding,
+            )
+        }
         RoomTitle(
             title,
             memberTitled,
-            yapType.headingMd.copy(color = colors.textStrong),
-            Modifier.weight(1f).padding(start = 4.dp),
+            (if (compact) yapType.headingMd else yapType.bodyMdMedium).copy(color = colors.textStrong),
+            Modifier.weight(1f).padding(start = if (onBack == null) 8.dp else 4.dp),
         )
-        onStartCall?.let { StartCallButton(it, padding = COMPACT_ICON_PADDING) }
-        actions.search?.let { HeaderActionButton(it, padding = COMPACT_ICON_PADDING) }
-        HeaderActionButton(actions.members, padding = COMPACT_ICON_PADDING)
+        onStartCall?.let { StartCallButton(it, padding = padding) }
+        actions.search?.let { HeaderActionButton(it, padding = padding) }
+        HeaderActionButton(actions.members, padding = padding)
         YapActionMenuArea(items = menu, enabled = menu.isNotEmpty()) { openMenu ->
             YapIconButton(
                 FontAwesomeIcons.Solid.EllipsisV,
                 stringResource(Res.string.desc_more),
                 openMenu,
                 size = HEADER_ICON_SIZE,
-                padding = COMPACT_ICON_PADDING,
+                padding = padding,
             )
         }
     }

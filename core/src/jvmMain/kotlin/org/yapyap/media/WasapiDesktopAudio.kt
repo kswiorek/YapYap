@@ -34,14 +34,19 @@ internal class WasapiDesktopAudio(private val config: MediaConfig) : DesktopAudi
             .sortedBy { it.name.lowercase() }
     }
 
-    override fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable {
+    override fun start(
+        target: DesktopAudio,
+        own: ProcessHandle,
+        ended: () -> Unit,
+        blocks: (ByteArray) -> Unit,
+    ): AutoCloseable {
         val (pid, mode) = when (target) {
             DesktopAudio.AllButOurs -> own.pid() to PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
             is DesktopAudio.App -> (target.app.value.toLongOrNull()
                 ?: error("Not a process id: ${target.app.value}")) to
                     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
         }
-        return LoopbackCapture(pid.toInt(), mode, blocks, config)
+        return LoopbackCapture(pid.toInt(), mode, ended, blocks, config)
     }
 }
 
@@ -49,6 +54,7 @@ internal class WasapiDesktopAudio(private val config: MediaConfig) : DesktopAudi
 private class LoopbackCapture(
     pid: Int,
     mode: Int,
+    private val ended: () -> Unit,
     blocks: (ByteArray) -> Unit,
     private val config: MediaConfig,
 ) : AutoCloseable {
@@ -93,6 +99,7 @@ private class LoopbackCapture(
                     message = "Desktop sound capture stopped",
                     fields = mapOf("error" to e.toString()),
                 )
+                ended()
             }
         }
     }

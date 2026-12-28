@@ -100,7 +100,7 @@ class MicTestIntegrationTest {
         @Volatile
         private var mic: SineMic? = null
 
-        override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack =
+        override suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack =
             SineMic(jvm.factory).also { mic = it }.track
 
         fun startPushing(scope: CoroutineScope) {

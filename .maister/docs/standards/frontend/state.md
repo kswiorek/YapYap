@@ -54,6 +54,8 @@ Evidence:
 
 - `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/DocumentRequests.kt`: the bridge (`register`,
   `openDocuments`, `createDocument`).
+- `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/IntentRequest.kt`: the same for one screen started for an
+  answer that needs no cleaning up; `QrScanRequests` and `ScreenCaptureRequests` hold one each.
 - `androidApp/src/main/kotlin/org/yapyap/MainActivity.kt` registers the bridge in `onCreate`:
   `DocumentRequests.register(this) { ShareIntents.offer(session, it) }`.
 - A pick made while the activity was recreated was lost with a `CompletableDeferred` and arrives with the cancellable

@@ -11,6 +11,7 @@ import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.SetupResult
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
@@ -54,6 +55,9 @@ class FakeOrchestrator : Orchestrator {
     }
 
     override suspend fun relayStatus(): RelayStatus = error("not used by the background runner")
+
+    override suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean =
+        error("not used by the background runner")
 
     /** What [runtime] says the node is busy with. */
     val activity = MutableStateFlow(NodeActivity())

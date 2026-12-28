@@ -11,6 +11,9 @@
     <string name="channel_calls_desc">Rings for a call in your rooms while YapYap is not on screen</string>
     <string name="call_ringing_title">%1$s is calling</string>
     <string name="call_ringing_text">Call in %1$s</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_leave">Leave call</string>
     <string name="node_call_title">In a call</string>
     <string name="channel_updates">New versions</string>
     <string name="channel_updates_desc">Tells you once when a new version of YapYap is out</string>

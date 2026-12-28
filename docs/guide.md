@@ -301,11 +301,13 @@ The composition root (`wiring`) builds the core in two phases, each built fresh 
 The orchestrator never constructs anything. It declares what its lifecycle needs (`NodeAssembler`, `Vault`,
 `Node` in `orchestrator/boot`), and `wiring` implements those. The public entry point
 `OrchestratorFactory` lives in `wiring`; each platform (JVM, Android, iOS) gives it a `Platform` (keyring,
-database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
+database driver, network monitor, media stack (`MediaNative`), logger, the system's
+record of how earlier runs ended, config watcher, file access).
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
 directory; the relay's key file and the log level), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
-builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
+builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`;
+the GUI's that draws through Skia (the desktop and iOS) in `skiaMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
@@ -405,6 +407,8 @@ desktop of the account says its user is active.
 - Upward, the router reports only push-path ACKs, per account (`MessageCarrier.deliveries` for messages,
   `BootstrapCarrier.deliveries` for bootstrap packets). An ACK proves delivery;
   its absence proves nothing, since relays and the pull path never ACK to the original sender.
+  A ringing call is the one exception: its presence asks for an ACK, reported per account as `CallInbound.RingReceived`,
+  so that the caller hears the dialing tone only once a device of theirs has the call.
 - What the user sees is the orchestrator's: the delivery tracker records an account as holding a message on
   a push ACK, or when that account's ping frontier descends from the message (which covers relay and sync
   delivery). There is no "failed" state while the pull path exists — only "not known delivered yet".
@@ -534,7 +538,8 @@ Working:
   (`room_relations`), served by `runtime.friends`; silent blocks on the removal machinery; the GUI places rooms into
   Main / Message requests / Blocked from the room details' content flags and the relations. The self room (§10 there)
   is future work.
-- Compose desktop GUI.
+- Compose desktop GUI. Closing its window keeps the node running in the tray, on Linux, Windows and macOS
+  ([`gui/10-windows.md`](modules/gui/10-windows.md) §0.1), and it can start there with the computer.
 
 Not done yet. What to build next is in the [GitHub issues](https://github.com/kswiorek/YapYap/issues), labelled `greenfield` (needs a design
 first) or `brownfield` (fits what exists); this list is the state of what is partly built:
@@ -545,11 +550,12 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
 - Audio/video media: designed in [`av/design.md`](modules/av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
   `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
-  indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
+  indicator; camera and screen share work on the desktop (with desktop sound) and on Android (without), behind the `voice`/`video`/
   `screenShare` capabilities (on). On webrtc-java 1.0.2 they also have per-user and stream volume, a stream
-  viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
-  activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
-  calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
+  viewer (focus, whole window, pop-out window; a small window over the rest of the app, on Android over other apps),
+  encoder tuning (stream quality, the GPU's codec, upload budget) and voice
+  activity ([`av/plan.md`](history/av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android's
+  calls have no voice detector (the capability is off there);
   iOS media is not built, and its GUI shows no calls (`voice` is off).
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
   network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message over
@@ -566,7 +572,7 @@ first) or `brownfield` (fits what exists); this list is the state of what is par
   composer has a send button and stays above the soft keyboard, and the emoji picker is a sheet on a phone. Files are
   picked, opened and saved through the system's picker, viewers and save dialog, and come in from other apps' share
   sheets; on touch a long-press on an attachment offers Open and Save a copy, and a tap shows a playing video's
-  controls. Voice calls work on Android, with the phone's echo canceller, the output picked beside the call controls
+  controls. Voice and video calls work on Android, with the phone's echo canceller, the output picked beside the call controls
   (earpiece, speaker, headset, Bluetooth), a call that goes on with the screen off (the node service records as a
   `microphone` service), and a ringing call notification while the app is off screen. The Android release build is
   minified by R8 and signed with a key kept out of the repository. It comes in two flavors: `play` (FCM and UnifiedPush)

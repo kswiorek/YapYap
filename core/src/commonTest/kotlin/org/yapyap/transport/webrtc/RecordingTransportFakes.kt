@@ -82,11 +82,16 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     /** Every detachTrack call as (target, source), in call order. */
     val detachedTracks = mutableListOf<Pair<PeerId, LocalSourceId>>()
 
+    /** The source of every attachTrack and detachTrack call, in call order. */
+    val trackCalls = mutableListOf<LocalSourceId>()
+
     override suspend fun attachTrack(target: PeerId, source: LocalSourceId) {
+        trackCalls += source
         attachedTracks += target to source
     }
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
+        trackCalls += source
         detachedTracks += target to source
     }
 
