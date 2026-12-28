@@ -139,14 +139,16 @@ internal class SystemSender(
 
     /**
      * Sends call presence over the preferred open link, like [sendTypingIndicator]: a peer with no
-     * link is skipped, never dialed or parked (the link-up snapshot catches it up later).
+     * link is skipped, never dialed or parked (the link-up snapshot catches it up later). With [confirmAs] the peer is
+     * asked to ACK it, and the ACK names that id; nothing is resent without one.
      */
     suspend fun sendCallPresence(
         target: PeerId,
         payload: SystemPayload.CallPresence,
+        confirmAs: Uuid? = null,
     ) {
         val transport = transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: return
-        sendSystemEnvelope(payload, target, transport)
+        sendSystemEnvelope(payload, target, transport, confirmAs = confirmAs)
         AppLog.debug(
             component = LogComponent.ROUTER,
             event = LogEvent.CALL_PRESENCE_SENT,
@@ -208,13 +210,15 @@ internal class SystemSender(
         transport: RouterTransport,
         endpointOverride: TorEndpoint? = null,
         torReplyLink: TorLinkId? = null,
+        confirmAs: Uuid? = null,
     ) {
         val envelope = ctx.envelope(
             packetType = PacketType.SYSTEM,
             target = target,
             routingHeader = payload.encode(),
             expiresAt = ctx.clock.now() + ctx.routerConfig.value.ackLifetime,
-            dispositionRequested = false,
+            dispositionRequested = confirmAs != null,
+            packetId = confirmAs ?: Uuid.random(),
         )
         dispatcher.dispatch(envelope, transport, endpointOverride, torReplyLink = torReplyLink)
     }

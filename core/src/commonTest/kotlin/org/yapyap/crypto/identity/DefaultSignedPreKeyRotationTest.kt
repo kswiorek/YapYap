@@ -5,12 +5,14 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.TestIdentityStack
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -23,7 +25,7 @@ class DefaultSignedPreKeyRotationTest {
 
     private class Rig(
         val clock: FakeClock,
-        val store: InMemoryIdentityStore,
+        val store: DefaultIdentityStore,
         val keys: InMemoryKeyStore,
         val rotation: DefaultSignedPreKeyRotation,
         val activeId: SignedPreKeyId,
@@ -37,10 +39,15 @@ class DefaultSignedPreKeyRotationTest {
         retiredSignedPreKeyRetention = 7.days,
     )
 
+    private val opened = mutableListOf<TestStores>()
+
+    @AfterTest
+    fun closeStores() = opened.forEach { it.close() }
+
     private suspend fun rig(provisionDevice: Boolean = true): Rig {
         val clock = FakeClock(epochSeconds(1_000_000L))
         val crypto = DefaultCryptoProvider()
-        val store = InMemoryIdentityStore(clock = clock)
+        val store = TestStores(clock).also { opened += it }.identity
         val keys = InMemoryKeyStore()
         val stack = TestIdentityStack(crypto, store, keys)
         val provisioning = DefaultIdentityProvisioning(crypto, store, keys, stack, stack, clock)

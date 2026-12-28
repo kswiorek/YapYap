@@ -10,6 +10,11 @@ import org.yapyap.wiring.LoopbackTransport
  *   instead of the custom in-app title bar. Opt-in escape hatch only; the
  *   custom bar is used on every OS by default.
  *
+ * - `--hidden` starts without showing the window, in the tray, as the start with the computer does. A desktop without
+ *   a tray gets the window.
+ * - `--standalone` goes without the tray icon and without looking for an app that runs on the data directory already,
+ *   and closing the window quits. For running several sessions side by side while debugging.
+ *
  * Unknown flags and missing values fail fast with [DESKTOP_ARGS_USAGE].
  */
 data class DesktopArgs(
@@ -17,19 +22,31 @@ data class DesktopArgs(
     val loopback: LoopbackTransport = LoopbackTransport.NONE,
     val keyringNamespace: String? = null,
     val nativeTitlebar: Boolean = false,
+    val hidden: Boolean = false,
+    val standalone: Boolean = false,
 )
+
+/** The flag of [DesktopArgs.hidden], which the start with the computer passes. */
+const val HIDDEN_FLAG: String = "--hidden"
 
 const val DESKTOP_ARGS_USAGE: String =
     "Usage: YapYap [--data-dir <path>] [--loopback] [--keyring-ns <name>] [--native-titlebar]\n" +
+        "              [--hidden | --standalone]\n" +
         "  Two-instance local dev, e.g.:\n" +
-        "    YapYap --data-dir .yapyap-dev-a --loopback --keyring-ns dev-a"
+        "    YapYap --data-dir .yapyap-dev-a --loopback --keyring-ns dev-a --standalone"
 
 fun parseDesktopArgs(args: Array<String>): DesktopArgs {
     var dataDir: String? = null
     var loopback = LoopbackTransport.NONE
     var keyringNamespace: String? = null
     var nativeTitlebar = false
+    var hidden = false
+    var standalone = false
     var i = 0
+
+    fun requireNoValue(flag: String, inline: String?) {
+        require(inline == null) { "$flag takes no value\n\n$DESKTOP_ARGS_USAGE" }
+    }
 
     fun nextValue(flag: String): String {
         i++
@@ -55,25 +72,32 @@ fun parseDesktopArgs(args: Array<String>): DesktopArgs {
                 keyringNamespace = value
             }
             "--loopback" -> {
-                if (inline != null) {
-                    throw IllegalArgumentException("--loopback takes no value\n\n$DESKTOP_ARGS_USAGE")
-                }
+                requireNoValue(flag, inline)
                 loopback = LoopbackTransport.TOR
             }
             "--native-titlebar" -> {
-                if (inline != null) {
-                    throw IllegalArgumentException("--native-titlebar takes no value\n\n$DESKTOP_ARGS_USAGE")
-                }
+                requireNoValue(flag, inline)
                 nativeTitlebar = true
+            }
+            HIDDEN_FLAG -> {
+                requireNoValue(flag, inline)
+                hidden = true
+            }
+            "--standalone" -> {
+                requireNoValue(flag, inline)
+                standalone = true
             }
             else -> throw IllegalArgumentException("Unknown argument: $raw\n\n$DESKTOP_ARGS_USAGE")
         }
         i++
     }
+    require(!(hidden && standalone)) { "--hidden needs the tray, which --standalone goes without\n\n$DESKTOP_ARGS_USAGE" }
     return DesktopArgs(
         dataDir = dataDir,
         loopback = loopback,
         keyringNamespace = keyringNamespace,
         nativeTitlebar = nativeTitlebar,
+        hidden = hidden,
+        standalone = standalone,
     )
 }

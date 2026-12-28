@@ -14,18 +14,20 @@ import kotlin.time.Duration.Companion.seconds
  */
 class HomeNetworkTests {
 
-    /** Alice and Bob are at home, each behind an ordinary router, and in no call. */
+    /** Alice and Bob are at home, each behind an ordinary router, and in no call; no TURN server runs. */
     @Before
     fun setUp() {
         move(alice, aliceHome)
         move(bob, bobHome)
         inCall.forEach { it.command("hang-up") }
+        sandbox.stopTurn()
         awaitMessage(alice, bob, "before the test ${System.nanoTime()}")
         awaitMessage(bob, alice, "before the test ${System.nanoTime()}")
     }
 
     @Test
     fun bothBehindOrdinaryRouters_callConnectsDirectly() {
+        // Without a TURN server (setUp) a connection has no other path than the direct one.
         call()
         awaitSound()
     }

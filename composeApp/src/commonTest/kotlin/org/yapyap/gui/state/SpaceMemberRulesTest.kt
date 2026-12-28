@@ -1,19 +1,14 @@
 package org.yapyap.gui.state
 
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceMemberView
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.JoinPolicy
-import org.yapyap.protocol.RoleId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
+import org.yapyap.orchestrator.runtime.space.SpaceMemberView
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.JoinPolicy
+import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
 
 class SpaceMemberRulesTest {
     private val local = AccountId("local")
@@ -106,18 +101,8 @@ class SpaceMemberRulesTest {
         )
     }
 
-    private fun details(vararg members: SpaceMemberView) = SpaceDetails(
-        spaceId = SpaceId(RoomId(Uuid.random())),
-        name = "Club",
-        archived = false,
-        joinPolicy = JoinPolicy.CLOSED,
-        localRole = RoomMemberRole.OWNER,
-        defaultRoleId = RoleId(Uuid.random()),
-        roles = emptyList(),
-        metadata = emptyMap(),
-        media = emptyMap(),
-        members = members.toList(),
-        rooms = emptyList(),
+    private fun details(vararg members: SpaceMemberView) = RoomFixtures.space(
+        members = members.toList(), localRole = RoomMemberRole.OWNER, joinPolicy = JoinPolicy.CLOSED,
     )
 
     @Test

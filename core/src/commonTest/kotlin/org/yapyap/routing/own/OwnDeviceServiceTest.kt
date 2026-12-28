@@ -1,6 +1,5 @@
 package org.yapyap.routing.own
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -12,16 +11,14 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.routing.outbound.EnvelopeDispatcher
-import org.yapyap.routing.outbound.SystemSender
-import org.yapyap.routing.policy.LinkPreferencePolicy
 import org.yapyap.routing.push.DESKTOP_DEVICE
 import org.yapyap.routing.push.OWN_DESKTOP_DEVICE
 import org.yapyap.routing.push.OWN_PHONE_DEVICE
 import org.yapyap.routing.push.PHONE_DEVICE
 import org.yapyap.routing.push.PushTestWorld
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,23 +28,25 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /** What the account's devices tell each other over their links (docs/modules/mobile/push-notifications.md §5.2). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class OwnDeviceServiceTest {
     private val room = RoomId(Uuid.random())
+    private val stores = TestStores()
     private val world = PushTestWorld().also {
         it.identity.deviceTypes[OWN_DESKTOP_DEVICE] = DeviceType.DESKTOP
         it.identity.deviceTypes[OWN_PHONE_DEVICE] = DeviceType.ANDROID
         it.identity.deviceTypes[DESKTOP_DEVICE] = DeviceType.DESKTOP
     }
-    private val service = OwnDeviceService(
-        world.ctx,
-        SystemSender(
-            world.ctx,
-            LinkPreferencePolicy(world.ctx.routerConfig),
-            EnvelopeDispatcher(world.ctx),
-            InMemoryPacketDeduplicator(),
-        ),
-    )
+    private val kernel = world.kernel(stores)
+    private val service = OwnDeviceService(kernel.ctx, kernel.systemSender)
+
+    @AfterTest
+    fun close() = stores.close()
+
+    /** Gives [OWN_DESKTOP_DEVICE] a Tor link beside whatever WebRTC link it has. */
+    private suspend fun openTorLinkToTheDesktop() {
+        world.identity.setTorEndpoint(OWN_DESKTOP_DEVICE, TorEndpoint("owndesktop.onion", 80))
+        kernel.ctx.torPeers.openSession(OWN_DESKTOP_DEVICE)
+    }
 
     private val grace = world.config.ownDeviceGrace
 
@@ -203,7 +202,7 @@ class OwnDeviceServiceTest {
     }
 
     @Test
-    fun setActive_sendFails_isSentAgain() = runTest {
+    fun setActive_sendFails_theNewerStateIsSent() = runTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         world.webRtc.sendEnvelopeFailure = IllegalStateException("link broke")
@@ -235,8 +234,7 @@ class OwnDeviceServiceTest {
 
     @Test
     fun linkDown_anotherLinkStays_isToldAgain_andStaysActive() = runTest {
-        world.torByPeer[OWN_DESKTOP_DEVICE] = TorEndpoint("owndesktop.onion", 80)
-        world.ctx.torPeers.openSession(OWN_DESKTOP_DEVICE)
+        openTorLinkToTheDesktop()
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         service.setActive(true)
@@ -265,8 +263,7 @@ class OwnDeviceServiceTest {
 
     @Test
     fun stopTelling_aLinkClosesAfterwards_saysNothingMore() = runTest {
-        world.torByPeer[OWN_DESKTOP_DEVICE] = TorEndpoint("owndesktop.onion", 80)
-        world.ctx.torPeers.openSession(OWN_DESKTOP_DEVICE)
+        openTorLinkToTheDesktop()
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         service.setActive(true)

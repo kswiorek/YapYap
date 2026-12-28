@@ -6,3 +6,6 @@ package org.yapyap.gui.platform
  * microphone may be used. Without it a call is joined listening only.
  */
 expect suspend fun askCallPermissions(): Boolean
+
+/** Asks for the camera where the platform asks and the user has not granted it; true when it may be used. */
+expect suspend fun askCameraPermission(): Boolean

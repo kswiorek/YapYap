@@ -2,6 +2,8 @@ package org.yapyap.routing.presence
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -9,15 +11,12 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.routing.message.SyncRoutingStack
-import org.yapyap.routing.message.buildSyncRoutingStack
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
-import org.yapyap.routing.message.testDeviceIdentity
 import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.RouterConfig
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.TestStores
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -32,31 +31,19 @@ import kotlin.uuid.Uuid
  */
 class PingProviderTest {
 
-    private val localDevice = PeerId("ping-local-device")
     private val remoteDevice = PeerId("ping-remote-device")
     private val remoteAccount = AccountId("ping-remote-account")
     private val roomId = RoomId(Uuid.random())
-    private val now = epochSeconds(10_000L)
+    private val stores = TestStores()
 
-    private fun buildProvider(
-        stack: SyncRoutingStack,
-        frontiersAskedFor: MutableList<AccountId> = mutableListOf(),
-        config: RouterConfig = RouterConfig(),
-    ): PingProvider = PingProvider(
-        ctx = stack.ctx,
-        config = MutableStateFlow(config),
-        frontierSnapshotProvider = object : FrontierSnapshotProvider {
-            override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> {
-                frontiersAskedFor += account
-                return emptyList()
-            }
-        },
-        systemSender = stack.systemSender,
-        peerAvailabilityRegistry = PeerAvailabilityRegistry(
-            stack.ctx.clock,
-            MutableStateFlow(RouterConfig()),
-            FakePeerAvailabilityStore(),
-        ),
+    @AfterTest
+    fun close() = stores.close()
+
+    private fun TestScope.harness() = PeerPacketHarness(
+        this,
+        stores,
+        devices = mapOf(remoteAccount to listOf(remoteDevice)),
+        torEndpoints = mapOf(remoteDevice to TorEndpoint("ping-remote.onion", 80)),
     )
 
     private fun replyPing(vararg rooms: Pair<RoomId, List<MessageId>>): SystemPayload.Ping =
@@ -67,27 +54,23 @@ class PingProviderTest {
             roomFrontiers = rooms.toList(),
         )
 
-    private fun stack(): SyncRoutingStack =
-        buildSyncRoutingStack(
-            localDevice = testDeviceIdentity(localDevice),
-            peersByAccount = mapOf(remoteAccount to listOf(remoteDevice)),
-            torByPeer = mutableMapOf(remoteDevice to TorEndpoint("ping-remote.onion", 80)),
-            clock = FakeClock(now),
-        )
+    /** What [provider] passes up, collected from now on. */
+    private fun TestScope.frontiersOf(provider: PingProvider): List<PingFrontiers> {
+        val received = mutableListOf<PingFrontiers>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { provider.frontiers.collect { received += it } }
+        return received
+    }
 
     @Test
     fun handlePing_reply_emitsResolvedSenderAccount() = runTest {
-        val stack = stack()
-        val provider = buildProvider(stack)
-        val received = mutableListOf<PingFrontiers>()
-        val collectJob = launch { provider.frontiers.collect { received.add(it) } }
+        val provider = harness().pingProvider()
+        val received = frontiersOf(provider)
         val tip = MessageId(Uuid.random())
 
         provider.handlePing(remoteDevice, replyPing(roomId to listOf(tip)))
         testScheduler.advanceUntilIdle()
 
         assertEquals(listOf(PingFrontiers(remoteAccount, listOf(roomId to listOf(tip)))), received)
-        collectJob.cancel()
     }
 
     @Test
@@ -95,53 +78,54 @@ class PingProviderTest {
         // Known-room frontier sync doesn't need the sender — only the
         // unknown-room candidate path does (§6.2), so the ping is forwarded
         // with a null sender instead of being dropped.
-        val stack = stack()
-        val provider = buildProvider(stack)
-        val received = mutableListOf<PingFrontiers>()
-        val collectJob = launch { provider.frontiers.collect { received.add(it) } }
-        val unknownDevice = PeerId("ping-unknown-device")
+        val provider = harness().pingProvider()
+        val received = frontiersOf(provider)
         val tip = MessageId(Uuid.random())
 
-        provider.handlePing(unknownDevice, replyPing(roomId to listOf(tip)))
+        provider.handlePing(PeerId("ping-unknown-device"), replyPing(roomId to listOf(tip)))
         testScheduler.advanceUntilIdle()
 
         assertEquals(listOf(PingFrontiers(null, listOf(roomId to listOf(tip)))), received)
-        collectJob.cancel()
     }
 
     @Test
     fun probe_isAnsweredWithFrontiersForTheSendersAccount() = runTest {
-        val stack = stack()
+        val h = harness()
         val askedFor = mutableListOf<AccountId>()
-        val provider = buildProvider(stack, askedFor)
+        val provider = h.pingProvider(
+            frontiers = object : FrontierSnapshotProvider {
+                override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> {
+                    askedFor += account
+                    return emptyList()
+                }
+            },
+        )
 
         provider.handlePing(remoteDevice, replyPing().copy(isReply = false))
 
         assertEquals(listOf(remoteAccount), askedFor)
-        assertEquals(1, stack.tor.sends.size, "the probe is answered")
+        assertEquals(1, h.tor.sends.size, "the probe is answered")
     }
 
-    private fun sentPing(stack: SyncRoutingStack): SystemPayload.Ping =
-        SystemPayload.decode(stack.tor.sends.single().second.routingHeader) as SystemPayload.Ping
+    private fun sentPing(h: PeerPacketHarness): SystemPayload.Ping =
+        SystemPayload.decode(h.tor.sends.single().second.routingHeader) as SystemPayload.Ping
 
     @Test
     fun ping_relayingForOthers_reportsOwnAvailability() = runTest {
-        val stack = stack()
-        val provider = buildProvider(stack)
+        val h = harness()
 
-        provider.pingPeer(remoteDevice)
+        h.pingProvider().pingPeer(remoteDevice)
 
-        assertTrue(sentPing(stack).selfReportedAvailability > 0.0, "a fresh device reports its neutral score")
+        assertTrue(sentPing(h).selfReportedAvailability > 0.0, "a fresh device reports its neutral score")
     }
 
     @Test
     fun ping_notRelayingForOthers_reportsZeroAvailability() = runTest {
         // Relay selection reads a reported 0 as opted out, so no peer deposits with us.
-        val stack = stack()
-        val provider = buildProvider(stack, config = RouterConfig(relayForOthers = false))
+        val h = harness()
 
-        provider.pingPeer(remoteDevice)
+        h.pingProvider(config = MutableStateFlow(RouterConfig(relayForOthers = false))).pingPeer(remoteDevice)
 
-        assertEquals(0.0, sentPing(stack).selfReportedAvailability)
+        assertEquals(0.0, sentPing(h).selfReportedAvailability)
     }
 }

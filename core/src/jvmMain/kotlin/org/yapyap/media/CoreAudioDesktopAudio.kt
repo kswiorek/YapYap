@@ -35,7 +35,13 @@ internal class CoreAudioDesktopAudio(private val config: MediaConfig) : DesktopA
             .map { pid -> AudioApp(AudioAppId(pid.toString()), appName(pid)) }
             .sortedBy { it.name.lowercase() }
 
-    override fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable {
+    /** [ended] is never called: a tap goes on, silent, whatever its apps and the output device do. */
+    override fun start(
+        target: DesktopAudio,
+        own: ProcessHandle,
+        ended: () -> Unit,
+        blocks: (ByteArray) -> Unit,
+    ): AutoCloseable {
         val app = (target as? DesktopAudio.App)?.app?.value?.let { it.toLongOrNull() ?: error("Not a process id: $it") }
         val tapped = {
             val processes = audioProcesses()

@@ -48,7 +48,12 @@ internal class FakeMediaNative : MediaNative {
     /** The microphone tracks [openMic] handed out, in order. */
     val openedMics = mutableListOf<FakeTrack>()
 
-    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack {
+    /** Ends the last microphone opened, as one pulled out does. */
+    var endMic: () -> Unit = {}
+        private set
+
+    override suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack {
+        endMic = ended
         micOptions += options
         if (micFails) throw IllegalStateException("no microphone")
         return FakeTrack("mic").also { openedMics += it }
@@ -87,25 +92,22 @@ internal class FakeMediaNative : MediaNative {
         if (pickUnanswered) throw ScreenPickCancelledException()
     }
 
-    /** Ends the capture of each video track in [openedCameras], as the platform would. */
-    val endCapture = mutableListOf<() -> Unit>()
-
-    /** Set by a test to make a capture end while it is being opened. */
-    var captureEndsAtOnce: Boolean = false
+    /** Ends the last video source opened, as the system does by itself. */
+    var endVideo: () -> Unit = {}
+        private set
 
     override suspend fun openVideo(
         device: MediaDeviceId,
         format: VideoFormat,
-        onEnded: () -> Unit,
+        ended: () -> Unit,
     ): WebRtcMedia.VideoTrack {
+        endVideo = ended
         cameraOpens += device to format
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
         if (cameraNativeError) throw Error("Unhandled Exception")
         if (screenPickCancelled) throw ScreenPickCancelledException()
-        endCapture += onEnded
-        if (captureEndsAtOnce) onEnded()
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
 
@@ -123,10 +125,18 @@ internal class FakeMediaNative : MediaNative {
     val desktopAudioOpens = mutableListOf<DesktopAudio>()
     var desktopAudioFails: Boolean = false
 
-    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack {
+    /** The tracks [openDesktopAudio] handed out, in order. */
+    val openedDesktopAudio = mutableListOf<FakeTrack>()
+
+    /** Ends the last desktop sound opened, as a sound server going away does. */
+    var endDesktopAudio: () -> Unit = {}
+        private set
+
+    override fun openDesktopAudio(target: DesktopAudio, ended: () -> Unit): WebRtcMedia.AudioTrack {
+        endDesktopAudio = ended
         desktopAudioOpens += target
         if (desktopAudioFails) throw UnsupportedOperationException("no desktop sound here")
-        return FakeTrack("screen-audio")
+        return FakeTrack("screen-audio").also { openedDesktopAudio += it }
     }
 
     /** The renderers on each track now, as [addVideoSink] added and its stop removed them. */
@@ -167,6 +177,13 @@ internal class FakeMediaNative : MediaNative {
 
     /** Every [setVolume] call as (track, volume), in call order. */
     val volumes = mutableListOf<Pair<WebRtcMedia.AudioTrack, Double>>()
+
+    /** Whether each [playTone] call started a tone (or stopped it), in call order. */
+    val tones = mutableListOf<Boolean>()
+
+    override fun playTone(samples: ShortArray?) {
+        tones += samples != null
+    }
 
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
         volumes += track to volume

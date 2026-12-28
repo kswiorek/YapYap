@@ -1,15 +1,16 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.CallChange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
+import org.yapyap.gui.state.RoomFixtures
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.CallChange
 
 class ChatRowsTest {
 
@@ -18,7 +19,7 @@ class ChatRowsTest {
     private val now = Clock.System.now()
 
     private fun text(author: AccountId, secondsAgo: Int, id: MessageId = MessageId(Uuid.random())) =
-        MessageDisplayItem.Text(id, author, now - secondsAgo.seconds, "hi", emptyList())
+        RoomFixtures.text(from = author, id = id, at = now - secondsAgo.seconds)
 
     /**
      * The crash: an orphan whose gap precedes it and which starts a new group (different
@@ -81,10 +82,7 @@ class ChatRowsTest {
         assertEquals(listOf<MessageDisplayItem>(orphan), rows[2].items)
     }
 
-    private fun reply(author: AccountId, secondsAgo: Int, to: MessageId) =
-        MessageDisplayItem.Text(
-            MessageId(Uuid.random()), author, now - secondsAgo.seconds, "re", emptyList(), replyTo = to,
-        )
+    private fun reply(author: AccountId, secondsAgo: Int, to: MessageId) = text(author, secondsAgo).copy(replyTo = to)
 
     @Test
     fun replyFromTheSameAuthorWithinWindow_startsANewGroup() {

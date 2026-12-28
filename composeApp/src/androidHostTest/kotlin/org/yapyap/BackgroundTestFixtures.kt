@@ -3,28 +3,15 @@ package org.yapyap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import org.yapyap.config.AvailableUpdate
-import org.yapyap.media.Media
+import org.yapyap.gui.state.FakeOrchestratorRuntime
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.SetupResult
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.account.AccountService
-import org.yapyap.orchestrator.runtime.admin.AdminService
-import org.yapyap.orchestrator.runtime.call.CallService
-import org.yapyap.orchestrator.runtime.config.ConfigService
-import org.yapyap.orchestrator.runtime.file.FileTransferService
-import org.yapyap.orchestrator.runtime.friend.FriendService
-import org.yapyap.orchestrator.runtime.hosting.HostingService
-import org.yapyap.orchestrator.runtime.identity.IdentityService
-import org.yapyap.orchestrator.runtime.message.MessagingService
-import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
-import org.yapyap.orchestrator.runtime.push.PushService
-import org.yapyap.orchestrator.runtime.room.RoomService
-import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NodeActivity
@@ -55,29 +42,13 @@ class FakeOrchestrator : Orchestrator {
 
     override suspend fun relayStatus(): RelayStatus = error("not used by the background runner")
 
+    override suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean =
+        error("not used by the background runner")
+
     /** What [runtime] says the node is busy with. */
     val activity = MutableStateFlow(NodeActivity())
 
-    override fun runtime(): OrchestratorRuntime = ActivityRuntime(activity)
-}
-
-/** An [OrchestratorRuntime] that is only its [activity]. */
-private class ActivityRuntime(override val activity: StateFlow<NodeActivity>) : OrchestratorRuntime {
-    override val messaging: MessagingService get() = error("not used by the background runner")
-    override val config: ConfigService get() = error("not used by the background runner")
-    override val onboarding: OnboardingService get() = error("not used by the background runner")
-    override val identity: IdentityService get() = error("not used by the background runner")
-    override val rooms: RoomService get() = error("not used by the background runner")
-    override val files: FileTransferService get() = error("not used by the background runner")
-    override val admin: AdminService get() = error("not used by the background runner")
-    override val account: AccountService get() = error("not used by the background runner")
-    override val calls: CallService get() = error("not used by the background runner")
-    override val spaces: SpaceService get() = error("not used by the background runner")
-    override val friends: FriendService get() = error("not used by the background runner")
-    override val media: Media get() = error("not used by the background runner")
-    override val push: PushService get() = error("not used by the background runner")
-    override val hosting: HostingService get() = error("not used by the background runner")
-    override val updates: StateFlow<AvailableUpdate?> get() = error("not used by the background runner")
+    override fun runtime(): OrchestratorRuntime = FakeOrchestratorRuntime(activity = activity)
 }
 
 /**

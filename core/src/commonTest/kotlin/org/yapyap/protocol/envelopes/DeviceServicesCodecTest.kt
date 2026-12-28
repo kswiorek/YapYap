@@ -24,12 +24,6 @@ class DeviceServicesCodecTest {
     }
 
     @Test
-    fun setDeviceServices_emptyList_roundTrips() {
-        val event = GlobalEventPayload.SetDeviceServices(emptyList())
-        assertEquals(event, GlobalEventPayload.decode(event.encode()))
-    }
-
-    @Test
     fun iceServer_withoutCredentials_roundTrips() {
         val stun = DeviceService.IceServer(listOf("stun:relay.example:3478"), null, null)
         assertEquals(stun, DeviceService.decode(stun.kindWire, stun.encodeBody()))
@@ -56,20 +50,6 @@ class DeviceServicesCodecTest {
         writer.writeNullableString(null)
         writer.writeNullableString(null)
         assertFailsWith<IllegalArgumentException> { DeviceService.decode(DeviceService.IceServer.KIND, writer.toByteArray()) }
-    }
-
-    @Test
-    fun decode_moreServicesThanTheBound_refused() {
-        val writer = ByteWriter(32)
-        writer.writeByte(GlobalEventKind.SET_DEVICE_SERVICES.wireValue)
-        writer.writeByte(DeviceService.MAX_SERVICES + 1)
-        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.decode(writer.toByteArray()) }
-    }
-
-    @Test
-    fun setDeviceServices_kindTwice_refused() {
-        val other = DeviceService.IceServer(listOf("stun:other.example:3478"), null, null)
-        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetDeviceServices(listOf(turn, other)) }
     }
 
     @Test

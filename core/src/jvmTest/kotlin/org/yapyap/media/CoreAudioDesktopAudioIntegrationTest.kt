@@ -47,7 +47,7 @@ class CoreAudioDesktopAudioIntegrationTest {
     private fun record(target: DesktopAudio): Pair<Int, Int> {
         val blocks = AtomicInteger()
         val peak = AtomicInteger()
-        val running = capture.start(target, own) { block ->
+        val running = capture.start(target, own, ended = {}) { block ->
             blocks.incrementAndGet()
             for (i in 0 until BLOCK_FRAMES * CHANNELS) {
                 val sample = (block[2 * i].toInt() and 0xFF) or (block[2 * i + 1].toInt() shl 8)

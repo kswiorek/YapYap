@@ -38,7 +38,7 @@ fun YapModal(
         }
     } else {
         ScrimOverlay(onDismiss, maxContentWidth = maxWidth, onConfirm = onConfirm, confirmEnabled = confirmEnabled) {
-            YapDialogCard(modifier, content)
+            YapDialogCard(modifier, content = content)
         }
     }
 }

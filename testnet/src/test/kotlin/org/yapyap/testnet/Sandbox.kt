@@ -104,6 +104,12 @@ internal class Sandbox(label: String) : AutoCloseable {
         return "turn:$prefix.$TURN_ADDRESS:3478"
     }
 
+    /** Takes the [turn] server away, if one runs: whatever connects afterwards does so directly. */
+    fun stopTurn() {
+        val container = "$id-turn-$TURN_ADDRESS"
+        if (servers.remove(container)) podman("rm", "--force", container)
+    }
+
     private fun startIceServer(address: Int, kind: String) {
         val container = "$id-$kind-$address"
         podman(

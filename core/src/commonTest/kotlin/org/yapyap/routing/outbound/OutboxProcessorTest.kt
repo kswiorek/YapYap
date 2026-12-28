@@ -1,127 +1,64 @@
 package org.yapyap.routing.outbound
 
-
-import kotlinx.coroutines.runBlocking
-import org.yapyap.protocol.PacketType
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.outboxProcessorUnderTest
-import org.yapyap.testfixtures.FakeClock
+import org.yapyap.routing.router.KernelHarness
+import org.yapyap.routing.router.testEnvelope
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.ConcurrencyTrackingTorTransport
 import org.yapyap.transport.tor.RecordingTorTransport
+import org.yapyap.routing.router.RecordingPacketOutbox
+import org.yapyap.routing.router.RoutingKernel
+import org.yapyap.routing.router.testRoutingContext
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 class OutboxProcessorTest {
 
-    private val localPeer =
-        PeerId("outboxproclocalpeeraaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    private val remotePeer =
-        PeerId("outboxprocremotepeerbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    private val localPeer = PeerId("outboxproc-local")
+    private val remotePeer = PeerId("outboxproc-remote")
+    private val now = epochSeconds(10_000)
+
+    private val stores = TestStores()
+    private val identity = FakeIdentities(
+        localDeviceId = localPeer,
+        torEndpoints = mapOf(remotePeer to TorEndpoint("peer.onion", 443)),
+    )
+
+    @AfterTest
+    fun close() = stores.close()
 
     @Test
-    fun processDue_dispatchesDueEntriesInParallel() = runBlocking {
+    fun processDue_dispatchesDueEntriesInParallel() = runTest {
         val tor = ConcurrencyTrackingTorTransport(sendDelayMillis = 200)
-        val outbox = TrackingPacketOutbox()
-        val now = 10_000L
-        val packetId1 = Uuid.random()
-        val packetId2 = Uuid.random()
-
-        outbox.enqueue(
-            envelope = outboxMessageEnvelope(packetId1, source = localPeer, target = remotePeer, now = now),
-            nextRetryAt = epochSeconds(now),
-        )
-        outbox.enqueue(
-            envelope = outboxMessageEnvelope(packetId2, source = localPeer, target = remotePeer, now = now),
-            nextRetryAt = epochSeconds(now),
-        )
-
-        val processor = outboxProcessorUnderTest(
-            tor = tor,
-            outbox = outbox,
-            identity = identityFor(remoteTor = TorEndpoint("peer.onion", 443)),
-            clock = FakeClock(epochSeconds(now)),
-        )
+        val outbox = RecordingPacketOutbox(stores.outbox)
+        val processor =
+            RoutingKernel(testRoutingContext(identity, tor), outbox, stores.deduplicator).outboxProcessor
+        val envelopes = List(2) { testEnvelope(localPeer, remotePeer) }
+        envelopes.forEach { outbox.enqueue(it, now) }
 
         processor.processDue()
-        tor.awaitSendCount(2)
 
+        assertEquals(envelopes.map { it.packetId }.toSet(), tor.sends.map { it.second.packetId }.toSet())
         assertEquals(2, tor.sends.size)
-        assertEquals(
-            setOf(packetId1, packetId2),
-            tor.sends.map { it.second.packetId }.toSet(),
-        )
-        assertTrue(
-            tor.maxConcurrentSends >= 2,
-            "expected concurrent outbox dispatches but max was ${tor.maxConcurrentSends}",
-        )
+        assertEquals(2, tor.maxConcurrentSends)
     }
 
     @Test
-    fun processDue_dispatchFailure_stillRecordsAttempt() = runBlocking {
+    fun processDue_dispatchFailure_stillRecordsAttempt() = runTest {
         val tor = RecordingTorTransport()
         tor.failNextSend = true
-        val outbox = TrackingPacketOutbox()
-        val packetId = Uuid.random()
-        val now = 10_000L
+        val h = KernelHarness(identity, stores, tor)
+        val envelope = testEnvelope(localPeer, remotePeer)
+        h.outbox.enqueue(envelope, now)
 
-        outbox.enqueue(
-            envelope = outboxMessageEnvelope(packetId, source = localPeer, target = remotePeer, now = now),
-            nextRetryAt = epochSeconds(now),
-        )
+        h.processor.processDue()
 
-        val processor = outboxProcessorUnderTest(
-            tor = tor,
-            outbox = outbox,
-            identity = identityFor(),
-            clock = FakeClock(epochSeconds(now)),
-        )
-
-        processor.processDue()
-
-        assertEquals(1, outbox.recordAttemptCalls.size)
-        assertEquals(packetId, outbox.recordAttemptCalls.single().first)
-        assertEquals(1L, outbox.getAttempts(packetId))
+        assertEquals(listOf(envelope.packetId), h.outbox.recordAttemptCalls)
+        assertEquals(1L, h.outbox.row(envelope.packetId)?.attempts)
     }
-
-    private fun identityFor(remoteTor: TorEndpoint = TorEndpoint("peer.onion", 443)) =
-        FakeIdentityResolverForRouter(
-            localDevice = localDevice(),
-            torByPeer = mutableMapOf(remotePeer to remoteTor),
-        )
-
-    private fun localDevice(): DeviceIdentity =
-        DeviceIdentity(
-            deviceId = localPeer,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        )
-
-    private fun outboxMessageEnvelope(
-        packetId: Uuid,
-        source: PeerId,
-        target: PeerId,
-        now: Long,
-    ): BinaryEnvelope =
-        BinaryEnvelope(
-            packetId = packetId,
-            packetType = PacketType.MESSAGE,
-            dispositionRequested = true,
-            createdAt = epochSeconds(now),
-            expiresAt = epochSeconds(now + 3_600),
-            source = source,
-            target = target,
-            routingHeader = byteArrayOf(0x01, 0x02, 0x03),
-            content = ByteArray(0),
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
 }

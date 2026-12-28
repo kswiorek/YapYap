@@ -16,13 +16,14 @@ import kotlin.time.Instant
 /**
  * How a [FileAppLogger] writes: lines below [minLevel] are dropped; [toFile] and [toConsole] pick the outputs (a relay
  * under systemd writes to the console only, journald keeps it); the file rotates at [maxFileBytes], keeping
- * [fileCount] files (`yapyap.log`, `yapyap.log.1`, …), the oldest deleted. Local mechanics, chosen by the platform.
+ * [fileCount] files (`yapyap.log`, `yapyap.log.1`, …), the oldest deleted. Together they are what a user saves and sends
+ * ([AppLogger.copy]), so they stay small enough for that. Local mechanics, chosen by the platform.
  */
 internal data class LogConfig(
     val minLevel: LogLevel = LogLevel.INFO,
     val toFile: Boolean = true,
     val toConsole: Boolean = true,
-    val maxFileBytes: Long = 10L * 1024 * 1024,
+    val maxFileBytes: Long = 3L * 1024 * 1024,
     val fileCount: Int = 3,
 ) {
     init {
@@ -69,6 +70,22 @@ internal class FileAppLogger(
         fields: Map<String, Any?>,
     ) {
         log(LogLevel.ERROR, component, event, message, throwable, fields)
+    }
+
+    /** Under the lock: no line is written, and no file moves up a number, while they are read. */
+    override fun copy(): Path? {
+        if (!config.toFile) return null
+        val target = Path(logDirectory, COPY_NAME)
+        synchronized(writeLock) {
+            SystemFileSystem.createDirectories(logDirectory)
+            SystemFileSystem.sink(target).buffered().use { copy ->
+                for (n in config.fileCount - 1 downTo 0) {
+                    if (!SystemFileSystem.exists(numbered(n))) continue
+                    SystemFileSystem.source(numbered(n)).buffered().use { it.transferTo(copy) }
+                }
+            }
+        }
+        return target
     }
 
     override fun close() {
@@ -148,8 +165,9 @@ internal class FileAppLogger(
         return fields.entries.joinToString(", ") { (k, v) -> "$k=${v ?: "null"}" }
     }
 
-    private companion object {
+    companion object {
         const val FILE_NAME = "yapyap.log"
+        private const val COPY_NAME = "yapyap-copy.log"
     }
 }
 

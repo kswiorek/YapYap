@@ -35,6 +35,12 @@ internal interface Platform {
 
     fun logger(logDirectory: Path): AppLogger
 
+    /**
+     * How the app's earlier runs ended, oldest first, as far as the log in [logDirectory] cannot say yet: ends after its
+     * last line. Asked before this run logs one. Empty where the system keeps no such record: only Android does.
+     */
+    fun processEnds(logDirectory: Path): List<ProcessEnd>
+
     /** Watches [file], one of the data directory's text files that the user may edit. */
     fun configFileWatcher(file: Path): ConfigFileWatcher
 

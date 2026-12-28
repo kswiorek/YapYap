@@ -44,7 +44,7 @@ class SignalHeaderCodecTest {
     @Test
     fun decode_rejectsTruncatedBuffer() {
         val bytes = SignalHeader(WebRtcSignalKind.ANSWER, WebRtcSessionId.next(), WebRtcSessionId.next()).encode()
-        assertFailsWith<IllegalArgumentException> { SignalHeader.decode(bytes.copyOf(bytes.size - 1)) }
+        assertEveryTruncationRefused(bytes, SignalHeader::decode)
     }
 
     @Test

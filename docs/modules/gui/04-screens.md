@@ -404,7 +404,13 @@ never notifies.
   Content widths are tokens next to them: `FORM_DIALOG_WIDTH` (420 dp, the default), `WIDE_DIALOG_WIDTH` (480 dp, pick
   lists, invitations and the owner's leave dialog) and `PROFILE_DIALOG_WIDTH` (440 dp, profile cards). The user and
   space profile modals have no title row (a banner opens them), so they share `ProfileModalFrame` instead: scrim, card
-  and a scrolling column with the close button floating over the banner. Pages use `PAGE_CONTENT_WIDTH` (480 dp,
+  and a scrolling column whose banner reaches the card's edges, with the close button floating over it. A user's card
+  shows the avatar with an availability dot, the name, pronouns and availability on one line, one row of actions
+  (Message, the friend action as an icon but a labelled Accept for a waiting request, and a "..." menu ending in Block),
+  then about me, links and space roles, each only when filled in; the device count is in Settings → Members only. A
+  click on a member of a group room opens the same card, and for the room's admins its menu also holds Make room admin /
+  Remove room admin and Remove from room (`roomMemberItems`, also in the member's right-click menu); there is no
+  separate member dialog. Pages use `PAGE_CONTENT_WIDTH` (480 dp,
   next to `CenterColumn`) for setup, reset, the voice preview and stub pages. Clickable list rows of the side and right
   panels (pinned messages, threads, members) share `PanelRow`: a leading slot (avatar or fallback icon), a content
   column and a trailing slot; `PanelRowDensity` picks the compact member spacing or the comfortable message spacing.

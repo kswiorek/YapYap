@@ -11,8 +11,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 private val FuzzAlice = AccountId("dm-fuzz-alice")
 private val FuzzBob = AccountId("dm-fuzz-bob")
@@ -24,20 +22,16 @@ private fun otherOf(account: AccountId): AccountId = if (account == FuzzAlice) F
 /**
  * A random DM: a genesis per account (the second one only sometimes), then noise by two devices of each account. A
  * device builds on its own last node and on a random part of what the others wrote, so events are concurrent in every
- * shape. Emission order is the canonical order; [ancestors] are true closures.
+ * shape.
  */
 private class DirectFuzzWorld(private val r: Random) {
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, RoomFoldNode>()
-    val ancestors = HashMap<MessageId, Set<MessageId>>()
-    val genesis: RoomGenesisInfo
+    val world = RoomWorld()
     private val roots = ArrayList<MessageId>()
 
     init {
         val created = RoomEventPayload.RoomCreated(FuzzPair.sortedBy { it.id }, "", RoomType.DIRECT, null)
-        genesis = RoomGenesisInfo(emit(FuzzAlice, created, emptyList()))
-        roots += genesis.nodeId
-        if (r.nextBoolean()) roots += emit(FuzzBob, created, emptyList())
+        roots += world.emit(FuzzAlice, created, emptyList())
+        if (r.nextBoolean()) roots += world.emit(FuzzBob, created, emptyList())
     }
 
     /**
@@ -52,28 +46,19 @@ private class DirectFuzzWorld(private val r: Random) {
             val author = devices[device]
             val allowed = values(author)
             val event = if (allowed.isEmpty()) null else RoomEventPayload.RelationSet(allowed[r.nextInt(allowed.size)])
-            heads[device] = emit(author, event, (randomParents() + heads.getValue(device)).distinct())
+            heads[device] = world.emit(author, event, (randomParents() + heads.getValue(device)).distinct())
         }
     }
 
     /** A random part of everything emitted so far, never empty. */
     fun randomParents(): List<MessageId> =
-        order.filter { r.nextInt(3) == 0 }.ifEmpty { listOf(order[r.nextInt(order.size)]) }
+        world.order.filter { r.nextInt(3) == 0 }.ifEmpty { listOf(world.order[r.nextInt(world.order.size)]) }
 
     fun relation(author: AccountId, value: RelationValue, parents: List<MessageId>): MessageId =
-        emit(author, RoomEventPayload.RelationSet(value), parents)
+        world.emit(author, RoomEventPayload.RelationSet(value), parents)
 
-    private fun emit(author: AccountId, event: RoomEventPayload?, parents: List<MessageId>): MessageId {
-        val id = MessageId(Uuid.random())
-        order.add(id)
-        nodes[id] = RoomFoldNode(id, author, Instant.fromEpochSeconds(order.size.toLong()), event, pin = false)
-        ancestors[id] = parents.flatMapTo(HashSet()) { ancestors.getValue(it) + it }
-        return id
-    }
-
-    /** The fixpoint over the world [without] nodes no other node descends from. */
-    fun fold(without: Set<MessageId> = emptySet()): RoomReplayResult =
-        roomFoldToFixpoint(order.filter { it !in without }, nodes, ancestors, genesis)
+    /** The fixpoint over the history [without] nodes no other node descends from. */
+    fun fold(without: Set<MessageId> = emptySet()): RoomReplayResult = world.fold(without = without)
 }
 
 /**
@@ -101,7 +86,7 @@ class DirectRoomFoldFuzzTest {
                 if (member.status == RoomMemberStatus.ACTIVE) continue
                 assertEquals(RoomMemberStatus.REMOVED, member.status, "seed $seed")
                 val removal = checkNotNull(member.removalNodeId) { "seed $seed: removed without a boundary" }
-                val block = world.nodes.getValue(removal)
+                val block = world.world.nodes.getValue(removal)
                 assertEquals(RoomEventPayload.RelationSet(RelationValue.BLOCKED), block.event, "seed $seed")
                 assertTrue(block.authorAccountId != member.accountId, "seed $seed: removed by its own block")
             }

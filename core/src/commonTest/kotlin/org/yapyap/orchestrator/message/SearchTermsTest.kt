@@ -28,9 +28,11 @@ class SearchTermsTest {
 
     @Test
     fun find_decomposedInput_matchesComposedTextAndTheOtherWayAround() {
-        val decomposed = "Żółw"
+        // Escaped so the two spellings can be told apart: combining marks against precomposed letters.
+        val decomposed = "Z\u0307o\u0301\u0142w"
+        val composed = "\u017b\u00f3\u0142w"
 
-        assertEquals(listOf(0..3), SearchTerms.of(decomposed).find("Żółw"))
+        assertEquals(listOf(0..3), SearchTerms.of(decomposed).find(composed))
         assertEquals(listOf(0..5), SearchTerms.of("zolw").find(decomposed))
     }
 

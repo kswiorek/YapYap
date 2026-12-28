@@ -1,12 +1,33 @@
 package org.yapyap.gui.media
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.yapyap.media.Media
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import kotlin.concurrent.Volatile
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** A camera or screen to show: one of our sources, or a stream we receive. */
 sealed interface Video {
@@ -33,10 +54,74 @@ typealias ShowVideo = (Video, (VideoFrame) -> Unit) -> VideoSubscription?
  * until the first frame (or ever, for a video that is gone), and stops the frames when it leaves composition.
  */
 @Composable
-expect fun VideoView(
+fun VideoView(
     video: Video,
     show: ShowVideo,
     mirrored: Boolean,
     modifier: Modifier = Modifier,
     cropped: Boolean = true,
-)
+    /** Told the shape (width over height) of the picture each time it changes. */
+    onShape: (Float) -> Unit = {},
+) {
+    val picture = remember(video) { VideoPicture() }
+    DisposableEffect(video) {
+        val shown = show(video, picture::offer)
+        onDispose { shown?.close() }
+    }
+    val image by picture.latest.collectAsState()
+    image?.let { frame ->
+        val currentOnShape by rememberUpdatedState(onShape)
+        LaunchedEffect(frame.width, frame.height) { currentOnShape(frame.width / frame.height.toFloat()) }
+        // Drawn here rather than by Image, which keeps its picture in a layer of its own: a new frame would redraw only
+        // that layer, never this draw, which lets the next frame in, and the view would keep its first frame. The draw
+        // reads the frame, so each new one runs it again.
+        Spacer(
+            modifier.drawBehind {
+                val fit = size.width / frame.width to size.height / frame.height
+                val scale = if (cropped) max(fit.first, fit.second) else min(fit.first, fit.second)
+                val width = frame.width * scale
+                val height = frame.height * scale
+                clipRect {
+                    scale(scaleX = if (mirrored) -1f else 1f, scaleY = 1f) {
+                        drawImage(
+                            frame,
+                            dstOffset = IntOffset(
+                                ((size.width - width) / 2).roundToInt(),
+                                ((size.height - height) / 2).roundToInt()
+                            ),
+                            dstSize = IntSize(width.roundToInt(), height.roundToInt()),
+                            colorFilter = picture.filter,
+                        )
+                    }
+                }
+                picture.drawn()
+            },
+        )
+    }
+}
+
+/**
+ * The frame a view shows. Frames arrive on one of the media stack's threads; one is converted only once the last one was
+ * drawn, so a view that falls behind skips frames instead of converting them.
+ */
+private class VideoPicture {
+    private val pixels = videoPixels()
+    private val latestMutable = MutableStateFlow<ImageBitmap?>(null)
+
+    @Volatile
+    private var undrawn = false
+
+    val latest: StateFlow<ImageBitmap?> = latestMutable.asStateFlow()
+    val filter: ColorFilter? = pixels.filter
+
+    fun offer(frame: VideoFrame) {
+        if (undrawn) return
+        val image = pixels.picture(frame.width, frame.height, frame::writeBgra)
+        undrawn = true
+        latestMutable.value = image
+    }
+
+    fun drawn() {
+        undrawn = false
+    }
+}

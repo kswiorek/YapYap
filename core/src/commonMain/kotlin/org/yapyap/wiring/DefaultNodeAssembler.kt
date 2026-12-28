@@ -5,6 +5,9 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.logUncaughtExceptions
 import org.yapyap.orchestrator.DefaultOrchestrator
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.DATA_DIR_LOCK_FILE
@@ -28,6 +31,16 @@ internal class DefaultNodeAssembler(
         SystemFileSystem.createDirectories(layout.fileStoreDirectory)
         SystemFileSystem.createDirectories(layout.fileIncomingDirectory)
         AppLog.init(platform.logger(layout.logDirectory))
+        platform.processEnds(layout.logDirectory).forEach(::logProcessEnd)
+    }
+
+    private fun logProcessEnd(end: ProcessEnd) {
+        AppLog.warn(
+            component = LogComponent.ORCHESTRATOR,
+            event = LogEvent.PROCESS_ENDED,
+            message = "An earlier run ended: ${end.reason}" + end.trace?.let { "\n$it\n" }.orEmpty(),
+            fields = mapOf("at" to end.at) + end.details,
+        )
     }
 
     override suspend fun openVault(scope: CoroutineScope): Vault =
@@ -54,5 +67,11 @@ internal fun createOrchestrator(
     bootConfig: BootConfig,
     platform: Platform,
     loopback: LoopbackTransport = LoopbackTransport.NONE,
-): DefaultOrchestrator =
-    DefaultOrchestrator(dataDirectory, bootConfig, DefaultNodeAssembler(dataDirectory, bootConfig, platform, loopback))
+): DefaultOrchestrator {
+    logUncaughtExceptions()
+    return DefaultOrchestrator(
+        dataDirectory,
+        bootConfig,
+        DefaultNodeAssembler(dataDirectory, bootConfig, platform, loopback),
+    )
+}

@@ -9,7 +9,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CompletableDeferred
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
-import platform.AVFoundation.AVAuthorizationStatusNotDetermined
 import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceFormat
 import platform.AVFoundation.AVCaptureDevicePositionFront
@@ -17,7 +16,6 @@ import platform.AVFoundation.AVFrameRateRange
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.position
-import platform.AVFoundation.requestAccessForMediaType
 import platform.CoreMedia.CMFormatDescriptionGetMediaSubType
 import platform.CoreMedia.CMVideoFormatDescriptionGetDimensions
 import platform.Foundation.NSNumber
@@ -28,8 +26,8 @@ internal fun cameras(): List<MediaDevice> = captureDevices().map { camera ->
 }
 
 /**
- * Starts [device] sending its pictures to [frames], which the caller keeps: the capturer holds it weakly. Asks the user
- * for the camera the first time. The format is the smallest that covers [size]; the returned call stops the capture.
+ * Starts [device] sending its pictures to [frames], which the caller keeps: the capturer holds it weakly. The format
+ * is the smallest that covers [size]; the returned call stops the capture.
  */
 internal suspend fun startCamera(
     device: MediaDeviceId,
@@ -37,7 +35,9 @@ internal suspend fun startCamera(
     frameRate: Int,
     frames: RTCVideoCapturerDelegateProtocol,
 ): () -> Unit {
-    check(cameraAllowed()) { "No permission to use the camera" }
+    check(AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo) == AVAuthorizationStatusAuthorized) {
+        "No permission to use the camera"
+    }
     val camera = captureDevices().firstOrNull { cameraId(it) == device } ?: throw MediaDeviceGoneException(device)
     val readable = RTCCVPixelBuffer.supportedPixelFormats().mapNotNull { (it as? NSNumber)?.unsignedIntValue }.toSet()
     val formats = RTCCameraVideoCapturer.supportedFormatsForDevice(camera).filterIsInstance<AVCaptureDeviceFormat>()
@@ -67,14 +67,3 @@ private fun cameraId(camera: AVCaptureDevice) = MediaDeviceId("camera:${camera.u
 
 private fun sizeOf(format: AVCaptureDeviceFormat): VideoSize =
     CMVideoFormatDescriptionGetDimensions(format.formatDescription).useContents { VideoSize(width, height) }
-
-private suspend fun cameraAllowed(): Boolean = when (AVCaptureDevice.authorizationStatusForMediaType(AVMediaTypeVideo)) {
-    AVAuthorizationStatusAuthorized -> true
-    AVAuthorizationStatusNotDetermined -> {
-        val answer = CompletableDeferred<Boolean>()
-        AVCaptureDevice.requestAccessForMediaType(AVMediaTypeVideo) { answer.complete(it) }
-        answer.await()
-    }
-
-    else -> false
-}

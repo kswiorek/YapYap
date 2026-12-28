@@ -40,17 +40,6 @@ class CryptoProviderDefaultsTest {
         assertEquals(crypto.toHex(digest), crypto.peerIdFromPublicKey(SigningPublicKey(byteArrayOf(7))).id)
     }
 
-    @Test
-    fun accountIdAndPeerId_useSameFormulaForSameKeyMaterial() = runTest {
-        val digest = ByteArray(32) { 1 }
-        val crypto = sha256FixedStub(digest)
-        val key = byteArrayOf(11)
-        assertEquals(
-            crypto.accountIdFromPublicKey(SigningPublicKey(key)).id,
-            crypto.peerIdFromPublicKey(SigningPublicKey(key)).id,
-        )
-    }
-
     private fun sha256FixedStub(fixedDigest: ByteArray): CryptoProvider =
         object : ThrowingCryptoStub() {
             override suspend fun sha256(bytes: ByteArray): ByteArray = fixedDigest.copyOf()

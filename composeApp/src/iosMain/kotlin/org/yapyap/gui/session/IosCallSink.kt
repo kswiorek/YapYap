@@ -3,7 +3,6 @@ package org.yapyap.gui.session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.state.roomKey
 import platform.UserNotifications.UNMutableNotificationContent
@@ -33,23 +32,18 @@ class IosCallSink : CallSink {
     /** The call this device is in, as [inCall] last said. */
     val active: StateFlow<ActiveCall?> = _active.asStateFlow()
 
-    private val ringing = MutableStateFlow<RingingCall?>(null)
-
-    override fun ring(call: RingingCall?) {
-        ringing.value = call
-    }
+    override val ringsAloud: Boolean = true
 
     override fun inCall(call: ActiveCall?) {
         _active.value = call
     }
 
-    /** Shows the ringing call until cancelled. */
-    suspend fun showRinging(): Unit = ringing.collectLatest { call ->
+    override suspend fun ring(call: RingingCall?) {
         val center = UNUserNotificationCenter.currentNotificationCenter()
         if (call == null) {
             center.removePendingNotificationRequestsWithIdentifiers(listOf(CALL_NOTIFICATION))
             center.removeDeliveredNotificationsWithIdentifiers(listOf(CALL_NOTIFICATION))
-            return@collectLatest
+            return
         }
         val answers = listOf(
             UNNotificationAction.actionWithIdentifier(

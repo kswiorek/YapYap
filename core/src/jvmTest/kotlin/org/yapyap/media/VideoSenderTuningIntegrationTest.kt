@@ -3,51 +3,34 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.RTCDegradationPreference
 import dev.onvoid.webrtc.RTCRtpSender
-import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
 import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.port.MediaTracks
-import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
-import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -64,107 +47,70 @@ import kotlin.time.Duration.Companion.seconds
 class VideoSenderTuningIntegrationTest {
 
     @Test
-    fun attachTrack_vp9Preferred_negotiatesVp9() = runBlocking<Unit> {
-        withTimeout(180.seconds) {
-            assertCodecNegotiated(preferred = "video/VP9", expected = "VP9")
-        }
+    fun attachTrack_vp9Preferred_negotiatesVp9() = assertCodecNegotiated(preferred = "video/VP9", expected = "VP9")
+
+    @Test
+    fun attachTrack_h264Preferred_negotiatesH264() = assertCodecNegotiated(preferred = "video/H264", expected = "H264")
+
+    @Test
+    fun attachTrack_encoding_setsSenderParameters() = mediaCallTest(180.seconds) {
+        val encoding = SenderEncoding(
+            codecs = listOf("video/VP8"),
+            maxBitrateBps = 400_000,
+            maxFrameRate = 15,
+            keep = SenderDegradation.RESOLUTION,
+            budgetBps = null,
+        )
+        val alice = videoPeer(alicePeer, encoding)
+        val bob = videoPeer(bobPeer)
+        val camera = camera(alice)
+        connect(alice, bob)
+        alice.backend.attachTrack(bob.id, alice.media.addLocal(camera.track))
+
+        val parameters = nativeVideoSender(peerConnectionTo(alice.backend, bob.id)).parameters
+        val first = parameters.encodings.first()
+        assertEquals(400_000, first.maxBitrate, "sender max bitrate")
+        assertEquals(15.0, first.maxFramerate, "sender max frame rate")
+        assertEquals(
+            RTCDegradationPreference.MAINTAIN_RESOLUTION,
+            parameters.degradationPreference,
+            "sender degradation preference",
+        )
     }
 
     @Test
-    fun attachTrack_h264Preferred_negotiatesH264() = runBlocking<Unit> {
-        withTimeout(180.seconds) {
-            assertCodecNegotiated(preferred = "video/H264", expected = "H264")
-        }
-    }
+    fun attachTrack_budgetOverTwoConnections_splitsIt() = mediaCallTest(240.seconds) {
+        val encoding = SenderEncoding(
+            codecs = listOf("video/VP8"),
+            maxBitrateBps = 2_000_000,
+            maxFrameRate = 15,
+            keep = SenderDegradation.RESOLUTION,
+            budgetBps = 1_000_000,
+        )
+        val alice = videoPeer(alicePeer, encoding)
+        val bob = videoPeer(bobPeer)
+        val carol = videoPeer(carolPeer)
+        val camera = camera(alice)
+        connect(alice, bob)
+        connect(alice, carol)
+        val source = alice.media.addLocal(camera.track)
 
-    @Test
-    fun attachTrack_encoding_setsSenderParameters() = runBlocking<Unit> {
-        withTimeout(180.seconds) {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val encoding = SenderEncoding(
-                codecs = listOf("video/VP8"),
-                maxBitrateBps = 400_000,
-                maxFrameRate = 15,
-                keep = SenderDegradation.RESOLUTION,
-                budgetBps = null,
-            )
-            val alice = VideoPeer(alicePeer, scope, encoding)
-            val bob = VideoPeer(bobPeer, scope, encoding = null)
-            val mesh = VideoMesh(scope, listOf(alice, bob))
-            val camera = SyntheticCamera(alice.native.factory)
-            try {
-                mesh.start()
-                mesh.connect(alice, bob)
-                val source = alice.media.addLocal(camera.track)
-                alice.backend.attachTrack(bobPeer, source)
+        alice.backend.attachTrack(bob.id, source)
+        assertEquals(1_000_000, maxBitrateOf(alice.backend, bob.id), "one connection takes the whole budget")
 
-                val sender = nativeVideoSender(peerConnectionTo(alice.backend, bobPeer))
-                val parameters = sender.parameters
-                val first = parameters.encodings.first()
-                assertEquals(400_000, first.maxBitrate, "sender max bitrate")
-                assertEquals(15.0, first.maxFramerate, "sender max frame rate")
-                assertEquals(
-                    RTCDegradationPreference.MAINTAIN_RESOLUTION,
-                    parameters.degradationPreference,
-                    "sender degradation preference",
-                )
-            } finally {
-                withContext(NonCancellable) {
-                    mesh.close()
-                    camera.dispose()
-                    scope.cancel()
-                }
-            }
-        }
-    }
+        alice.backend.attachTrack(carol.id, source)
+        assertEquals(500_000, maxBitrateOf(alice.backend, bob.id), "bob's sender after carol joins")
+        assertEquals(500_000, maxBitrateOf(alice.backend, carol.id), "carol's sender after joining")
 
-    @Test
-    fun attachTrack_budgetOverTwoConnections_splitsIt() = runBlocking<Unit> {
-        withTimeout(240.seconds) {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val encoding = SenderEncoding(
-                codecs = listOf("video/VP8"),
-                maxBitrateBps = 2_000_000,
-                maxFrameRate = 15,
-                keep = SenderDegradation.RESOLUTION,
-                budgetBps = 1_000_000,
-            )
-            val alice = VideoPeer(alicePeer, scope, encoding)
-            val bob = VideoPeer(bobPeer, scope, encoding = null)
-            val carol = VideoPeer(carolPeer, scope, encoding = null)
-            val mesh = VideoMesh(scope, listOf(alice, bob, carol))
-            val camera = SyntheticCamera(alice.native.factory)
-            try {
-                mesh.start()
-                mesh.connect(alice, bob)
-                mesh.connect(alice, carol)
-                val source = alice.media.addLocal(camera.track)
-
-                alice.backend.attachTrack(bobPeer, source)
-                assertEquals(1_000_000, maxBitrateOf(alice.backend, bobPeer), "one connection takes the whole budget")
-
-                alice.backend.attachTrack(carolPeer, source)
-                assertEquals(500_000, maxBitrateOf(alice.backend, bobPeer), "bob's sender after carol joins")
-                assertEquals(500_000, maxBitrateOf(alice.backend, carolPeer), "carol's sender after joining")
-
-                alice.backend.detachTrack(carolPeer, source)
-                assertEquals(1_000_000, maxBitrateOf(alice.backend, bobPeer), "bob's sender after carol leaves")
-            } finally {
-                withContext(NonCancellable) {
-                    mesh.close()
-                    camera.dispose()
-                    scope.cancel()
-                }
-            }
-        }
+        alice.backend.detachTrack(carol.id, source)
+        assertEquals(1_000_000, maxBitrateOf(alice.backend, bob.id), "bob's sender after carol leaves")
     }
 
     /**
      * Connects alice to bob with a video source pinned to [preferred], attaches it, and checks the codec the offer
      * names first and the codec the sender's outbound stats report, both as [expected].
      */
-    private suspend fun assertCodecNegotiated(preferred: String, expected: String) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private fun assertCodecNegotiated(preferred: String, expected: String) = mediaCallTest(180.seconds) {
         val encoding = SenderEncoding(
             codecs = listOf(preferred),
             maxBitrateBps = 1_500_000,
@@ -172,47 +118,36 @@ class VideoSenderTuningIntegrationTest {
             keep = SenderDegradation.FRAME_RATE,
             budgetBps = null,
         )
-        val alice = VideoPeer(alicePeer, scope, encoding)
-        val bob = VideoPeer(bobPeer, scope, encoding = null)
-        val mesh = VideoMesh(scope, listOf(alice, bob))
-        val camera = SyntheticCamera(alice.native.factory)
-        try {
-            mesh.start()
-            mesh.connect(alice, bob)
-            val source = alice.media.addLocal(camera.track)
-            alice.backend.attachTrack(bobPeer, source)
+        val alice = videoPeer(alicePeer, encoding)
+        val bob = videoPeer(bobPeer)
+        val camera = camera(alice)
+        connect(alice, bob)
+        alice.backend.attachTrack(bob.id, alice.media.addLocal(camera.track))
 
-            val (receiver, event) = withTimeout(60.seconds) { mesh.remoteEvents.receive() }
-            assertEquals(bobPeer, receiver)
-            val added = assertIs<WebRtcRemoteStreamEvent.Added>(event)
-            assertEquals(WebRtcMediaKind.VIDEO, added.kind)
-            camera.startPushing(scope)
+        val added = assertIs<WebRtcRemoteStreamEvent.Added>(withTimeout(60.seconds) { bob.events.receive() })
+        assertEquals(WebRtcMediaKind.VIDEO, added.kind)
+        camera.startPushing(scope)
 
-            awaitUntil("alice's video reaches bob") {
-                alice.backend.stats(bobPeer)?.outbound?.any {
-                    it.kind == WebRtcMediaKind.VIDEO && it.packetsSent > 0
-                } == true
-            }
-
-            val offer = assertNotNull(peerConnectionTo(bob.backend, alicePeer).remoteDescription, "bob has no remote description")
-            assertEquals(expected, firstVideoCodecName(offer.sdp), "first video codec in bob's remote description")
-
-            val sentCodec = outboundVideoCodec(peerConnectionTo(alice.backend, bobPeer))
-            assertEquals("video/$expected".lowercase(), sentCodec.lowercase(), "alice's outbound-rtp codec")
-        } finally {
-            withContext(NonCancellable) {
-                camera.stopPushing()
-                mesh.close()
-                camera.dispose()
-                scope.cancel()
-            }
+        awaitUntil("alice's video reaches bob") {
+            alice.backend.stats(bob.id)?.outbound?.any { it.kind == WebRtcMediaKind.VIDEO && it.packetsSent > 0 } == true
         }
+
+        val offer = assertNotNull(peerConnectionTo(bob.backend, alice.id).remoteDescription, "bob has no remote description")
+        assertEquals(expected, firstVideoCodecName(offer.sdp), "first video codec in bob's remote description")
+
+        val sentCodec = outboundVideoCodec(peerConnectionTo(alice.backend, bob.id))
+        assertEquals("video/$expected".lowercase(), sentCodec.lowercase(), "alice's outbound-rtp codec")
+    }
+
+    /** A peer whose video sources are all pinned to [encoding] (null: none). */
+    private suspend fun MediaCall.videoPeer(id: PeerId, encoding: SenderEncoding? = null): MediaPeer =
+        peer(id) { PinnedEncodingTracks(it, encoding) }
+
+    private fun MediaCall.camera(peer: MediaPeer): SyntheticCamera = SyntheticCamera(peer.native.factory).also {
+        stopBeforePeersClose { it.stopPushing() }
+        closeAfterPeers { it.dispose() }
     }
 }
-
-private val alicePeer = PeerId("a".repeat(64))
-private val bobPeer = PeerId("b".repeat(64))
-private val carolPeer = PeerId("c".repeat(64))
 
 private const val FRAME_WIDTH = 320
 private const val FRAME_HEIGHT = 180
@@ -223,58 +158,6 @@ private class PinnedEncodingTracks(
     private val encoding: SenderEncoding?,
 ) : MediaTracks by media {
     override fun encoding(source: LocalSourceId): SenderEncoding? = encoding
-}
-
-/** One side of a call: its own native stack, media service, backend and transport. */
-private class VideoPeer(val id: PeerId, scope: CoroutineScope, encoding: SenderEncoding?) {
-    val native = JvmMediaNative(HeadlessAudioDeviceModule(), MediaConfig())
-    val media = DefaultMedia(native, scope)
-    private val config = MutableStateFlow(WebRtcBackendConfig())
-    val backend = DefaultWebRtcBackend(
-        config,
-        native.engine,
-        networkMonitor = null,
-        mediaTracks = PinnedEncodingTracks(media, encoding),
-        iceServerSource = NoOfferedIceServers,
-    )
-    val transport = DefaultWebRtcTransport(backend)
-}
-
-/**
- * Peers wired to each other in memory: every outgoing signal goes to the peer it targets. Remote stream events of
- * every peer land in [remoteEvents] as (receiving peer, event).
- */
-private class VideoMesh(private val scope: CoroutineScope, private val peers: List<VideoPeer>) {
-    private val jobs = mutableListOf<Job>()
-    val remoteEvents = Channel<Pair<PeerId, WebRtcRemoteStreamEvent>>(Channel.UNLIMITED)
-
-    suspend fun start() {
-        for (peer in peers) {
-            peer.transport.start(peer.id)
-            jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                peer.backend.remoteStreamEvents.collect { remoteEvents.send(peer.id to it) }
-            }
-            jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                peer.transport.outgoingSignals.map { it.signal }.collect { signal ->
-                    peers.first { it.id == signal.target }.transport.handleSignal(signal)
-                }
-            }
-        }
-    }
-
-    suspend fun connect(from: VideoPeer, to: VideoPeer) {
-        from.transport.openSession(to.id)
-        from.transport.sessionStates.first { it[to.id]?.phase == WebRtcSessionPhase.CONNECTED }
-        to.transport.sessionStates.first { it[from.id]?.phase == WebRtcSessionPhase.CONNECTED }
-    }
-
-    suspend fun close() {
-        jobs.forEach { it.cancelAndJoin() }
-        for (peer in peers) {
-            runCatching { peer.transport.stop() }
-            peer.media.stop()
-        }
-    }
 }
 
 /**
@@ -371,13 +254,4 @@ private suspend fun outboundVideoCodec(connection: WebRtcPeerConnection): String
     val mimeType = assertNotNull(codec.props["mimeType"] as? String, "codec stats have no mimeType")
     println("VideoSenderTuningIntegrationTest: outbound-rtp codec $codecId: $mimeType")
     return mimeType
-}
-
-/** Polls [check] every 100 ms; fails with [what] when it is still false after [timeout]. */
-private suspend fun awaitUntil(what: String, timeout: Duration = 60.seconds, check: suspend () -> Boolean) {
-    val settled = withTimeoutOrNull(timeout) {
-        while (!check()) delay(100.milliseconds)
-        true
-    }
-    assertTrue(settled == true, "timed out waiting for: $what")
 }

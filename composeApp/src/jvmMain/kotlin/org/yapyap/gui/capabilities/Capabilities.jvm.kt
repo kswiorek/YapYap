@@ -1,11 +1,13 @@
 package org.yapyap.gui.capabilities
 
-private val osName: String = System.getProperty("os.name").orEmpty().lowercase()
-private val isMacOs: Boolean = "mac" in osName || "darwin" in osName
+import org.yapyap.gui.platform.DesktopOs
+
+private val isMacOs: Boolean = DesktopOs.current == DesktopOs.MacOs
 
 /** The desktop's defaults, minus desktop sound capture where the OS cannot do it (macOS before 14.4). */
 actual fun platformCapabilities(): Capabilities = Capabilities(
-    desktopAudio = "linux" in osName || "windows" in osName || (isMacOs && macOsTapsSound(System.getProperty("os.version"))),
+    desktopAudio = DesktopOs.current == DesktopOs.Linux || DesktopOs.current == DesktopOs.Windows ||
+            (isMacOs && macOsTapsSound(System.getProperty("os.version"))),
     pushToTalkNeedsAccessibility = isMacOs,
     screenCaptureNeedsPermission = isMacOs,
 )

@@ -105,6 +105,8 @@ fun ChatView(
     title: String,
     /** The title is the members' names of an unnamed group room ([RoomTitle]). */
     memberTitled: Boolean,
+    /** The other account of a DM; null in every other room. */
+    directAccount: AccountId?,
     localId: AccountId?,
     names: Map<AccountId, String>,
     /** The name colours the roles of a space give their holders; empty outside a space. */
@@ -160,8 +162,10 @@ fun ChatView(
     mentionMembers: List<MentionCandidate> = emptyList(),
     roomRefs: List<RoomCandidate> = emptyList(),
     trailingOverlay: @Composable BoxScope.() -> Unit = {},
-    /** The room's call under the header (a live call, or a voice channel's view); null when there is none. */
-    callStrip: (@Composable () -> Unit)? = null,
+    /** The room's call as a slim bar under the header ([CallRoomBar]); null when there is none. */
+    callBar: (@Composable () -> Unit)? = null,
+    /** Whether the chat has the width of a phone's in a wider window (beside a call): its header is then short. */
+    narrow: Boolean = false,
     /** Starts or joins the room's call from the header; null hides the button. */
     onStartCall: (() -> Unit)? = null,
     /** Whether the timeline shows call log lines (DMs and group DMs; never voice channels). */
@@ -328,6 +332,9 @@ fun ChatView(
                     ChatHeader(
                         title,
                         memberTitled,
+                        directAccount?.let { id ->
+                            HeaderPerson(id, availability[id]?.let { it == AvailabilityLabel.ONLINE })
+                        },
                         activePanel,
                         onOpenThreads,
                         onOpenPinned,
@@ -337,8 +344,9 @@ fun ChatView(
                         onCloseView,
                         onStartCall = onStartCall,
                         onBack = onBack,
+                        narrow = narrow,
                     )
-                    callStrip?.invoke()
+                    callBar?.invoke()
                     if (newerContent) NewerContentNotice()
                 }
             },

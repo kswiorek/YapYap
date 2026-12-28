@@ -117,7 +117,16 @@ fun Lightbox(
             // Only the media itself swallows clicks: a click anywhere around it closes the lightbox.
             Box(
                 Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                    .then(if (zoomable) Modifier.zoomViewport(zoom, onTapBeside = onClose) else Modifier),
+                    .then(
+                        if (zoomable) {
+                            Modifier.zoomViewport(
+                                zoom,
+                                onTap = { if (!zoom.isZoomed && !zoom.isOnContent(it)) onClose() },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 LightboxContent(media, if (zoomable) Modifier.zoomed(zoom) else Modifier.swallowTaps())

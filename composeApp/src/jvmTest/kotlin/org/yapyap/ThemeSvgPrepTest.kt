@@ -2,6 +2,7 @@ package org.yapyap
 
 import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
@@ -14,12 +15,15 @@ class ThemeSvgPrepTest {
         val out = prepareThemeSvg(svg, "#aabbcc")
         assertEquals(-1, out.indexOf("currentColor"))
         assertEquals(-1, out.indexOf("#232629"))
+        assertContains(out, "#aabbcc")
     }
 
     @Test
     fun adwaitaHardcodedFill_replacedWithTint() {
         val svg = """<svg viewBox="0 0 16 16"><path d="m4 4h8" fill="#2e3436"/></svg>"""
-        assertEquals(-1, prepareThemeSvg(svg, "#aabbcc").indexOf("#2e3436", ignoreCase = true))
+        val out = prepareThemeSvg(svg, "#aabbcc")
+        assertEquals(-1, out.indexOf("#2e3436", ignoreCase = true))
+        assertContains(out, "#aabbcc")
     }
 
     @Test

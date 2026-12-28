@@ -13,6 +13,7 @@ import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.ResetReason
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.SetupResult
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
@@ -67,6 +68,9 @@ class RelayNodeTest {
             keptOwnerFiles = keepOwnerFiles
             state.value = OrchestratorState.Stopped
         }
+
+        override suspend fun exportLog(save: suspend (FileSource) -> Boolean): Boolean =
+            error("a relay's log goes to the console")
 
         override fun runtime(): OrchestratorRuntime = error("a relay has no runtime")
     }

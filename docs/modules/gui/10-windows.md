@@ -27,7 +27,7 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
   - Linux, Wayland session: the app runs on JBR's native Wayland toolkit (`WLToolkit`, picked in `main()`
     before AWT loads; `YAPYAP_X11=1` keeps XWayland). Compose's own `Window` cannot draw there (Skiko locks
     its surface through JAWT, which has no Wayland surface), so the window is a Swing `JFrame` holding a
-    `ComposePanel` that renders through Swing's graphics (`compose.swing.render.on.graphics`, CPU). Closing
+    `ComposePanel` that renders through Swing's graphics (`compose.swing.render.on.graphics`, CPU). Quitting
     disposes the frame on the event thread before exit; JBR's shutdown hook would otherwise detach it off that
     thread, which Compose rejects. JBR gives the floating window a native 5 px resize border; it is switched
     off while the pointer is over the caption buttons, so they own the window's top corners. The app id is
@@ -45,14 +45,32 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 - Double-click the bar = maximise.
 - Window minimum: 360 × 480 dp. Default: 1 280 × 800 dp, restored from prefs.
 
+### 0.1 Closing, the tray and a second start
+
+`DesktopShell` (`gui/desktop`) decides what the window does. Closing it hides it while the desktop shows the app's tray
+icon and *Keep running in the tray* is on (the default); the node goes on, and since nobody watches the window every
+message may notify. The first time, a notice says that the app is still running. Without an icon to bring the window
+back, closing quits. Quitting is in the icon's menu (*Open YapYap*, *Quit*), and on macOS Cmd+Q and the Dock's Quit
+also do it. A click on the icon opens the window.
+
+| System  | The icon                                                                                              |
+|---------|-------------------------------------------------------------------------------------------------------|
+| Linux   | a StatusNotifierItem over D-Bus (`StatusNotifierTray`), the same on Wayland and X11. AWT's own tray needs X11's old protocol. It registers again when the desktop's tray restarts. GNOME shows it only with an AppIndicator extension; without one, closing quits. |
+| Windows, macOS | AWT's tray (`AwtTray`), one icon shared with the notifications' balloons. The Dock icon opens the window too. |
+
+One app runs per data directory (`SingleInstance`): it listens on a Unix socket in the user's runtime directory (the
+temporary directory without one), and a second start asks it to show its window and ends. `--hidden` starts in the tray; a
+desktop that shows no icon within 15 seconds gets the window. `--standalone` leaves out the icon and the search for a
+running app, and closing quits: for several sessions side by side while debugging.
+
 **Mobile**
 
 - No custom title bar. Respect `safeDrawing` (notch, status bar) and `ime` insets.
 - The app draws its own 56 dp top app bar inside the safe area.
 - On a Compact window (< 600 dp; [`02`](02-layout-and-adaptive.md) §2) the dialogs built on `YapModal` fill the
   window instead of floating: the QR invite (W5), the quick switcher (W6), create room (W7), add members, the profile
-  editor and sponsor; settings (W8) too, pushing a section as W9. The recovery key (W4), confirm dialogs, a member's
-  actions, leaving a room, an incoming call and the screen picker stay cards. Back
+  editor and sponsor; settings (W8) too, pushing a section as W9. The recovery key (W4), confirm dialogs,
+  leaving a room, an incoming call and the screen picker stay cards. Back
   (Android's, and Esc on the desktop) closes what Esc closes; an overlay that Esc leaves open swallows it.
 - As built (mobile plan Phases 5–6): `AppRoot` is padded by `WindowInsets.safeDrawing` (the system bars, the display
   cutout and the soft keyboard), and the activity resizes for the keyboard (`adjustResize`). On Android the system

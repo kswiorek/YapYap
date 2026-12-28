@@ -9,7 +9,8 @@ bad luck, so that nobody has to collect logs from other people's devices.
 ```
 
 It needs podman (rootless) and about 7 GB of memory for the five groups that run at once; all of them take about 20
-minutes. Without `-Ptestnet=true` the tests are skipped, so neither a normal build nor CI runs them. The first run
+minutes. Without `-Ptestnet=true` the tests are skipped, so a normal build doesn't run them. CI runs `CallTests` and
+`HomeNetworkTests` every night (`nightly-tests.yml`); run the rest by hand before a release. The first run
 downloads base images. After that the containers have no way out of the computer: nothing touches the real Tor network,
 a
 real YapYap network or `~/.yapyap`.

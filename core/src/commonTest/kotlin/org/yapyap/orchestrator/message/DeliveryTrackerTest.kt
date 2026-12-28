@@ -1,81 +1,47 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 package org.yapyap.orchestrator.message
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.DeliveryTracker
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.PingFrontiers
-import org.yapyap.testfixtures.FakeIdentityResolver
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.InMemoryMessageDeliveryRepository
-import org.yapyap.testfixtures.NoopMessageCarrier
-import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.RecordingMessageCarrier
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 class DeliveryTrackerTest {
 
-    private val localAccount = AccountId("tracker-local")
+    private val world = ChatWorld()
+    private val localAccount = world.me
     private val remoteAccount = AccountId("tracker-remote")
-    private val localDevice = PeerId("tracker-local-device")
-    private val roomId = RoomId(Uuid.random())
+    private val roomId = world.room
 
-    private class DrivenRouter {
-        val deliveryFlow = MutableSharedFlow<MessageAck>(extraBufferCapacity = 16)
-        val pingFlow = MutableSharedFlow<PingFrontiers>(extraBufferCapacity = 16)
-        val messages = object : NoopMessageCarrier() {
-            override val deliveries: Flow<MessageAck> = deliveryFlow
-            override val frontiers: Flow<PingFrontiers> = pingFlow
-        }
-    }
-
-    private val router = DrivenRouter()
-    private val messages = FakeMessageRepository()
-    private val deliveries = InMemoryMessageDeliveryRepository(messages)
+    private val carrier = RecordingMessageCarrier()
     private val tracker = DeliveryTracker(
-        router.messages,
-        messages,
-        deliveries,
-        FakeIdentityResolver(localAccount, localDevice),
+        carrier,
+        world.messages,
+        world.deliveries,
+        FakeIdentities(localAccountId = localAccount),
         MutableStateFlow(OrchestratorConfig()),
     )
-    private var tick = 0L
 
-    private suspend fun message(sender: AccountId, prevIds: List<MessageId> = emptyList()): DagPayload.Text {
-        val msg = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = sender,
-            authorDeviceId = localDevice,
-            authorSignature = byteArrayOf(1),
-            prevIds = prevIds,
-            createdAt = epochSeconds(1_000L + tick++),
-            text = "m",
-        )
-        messages.insert(
-            msg,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-        return msg
-    }
+    @AfterTest
+    fun closeDb() = world.close()
+
+    private suspend fun message(sender: AccountId, prevIds: List<MessageId> = emptyList()): DagPayload.Text =
+        world.store(world.text(sender, prevIds))
 
     private fun TestScope.started(): MutableList<MessageDelivery> {
         val updates = mutableListOf<MessageDelivery>()
@@ -89,7 +55,7 @@ class DeliveryTrackerTest {
         val updates = started()
         val own = message(localAccount)
 
-        repeat(2) { router.deliveryFlow.emit(MessageAck(own.messageId, remoteAccount)) }
+        repeat(2) { carrier.deliveries.emit(MessageAck(own.messageId, remoteAccount)) }
 
         assertEquals(setOf(remoteAccount), tracker.deliveredTo(own.messageId))
         assertEquals(listOf(MessageDelivery(roomId, own.messageId, remoteAccount)), updates)
@@ -101,8 +67,8 @@ class DeliveryTrackerTest {
         val theirs = message(remoteAccount)
         val own = message(localAccount)
 
-        router.deliveryFlow.emit(MessageAck(theirs.messageId, AccountId("third")))
-        router.deliveryFlow.emit(MessageAck(own.messageId, localAccount))
+        carrier.deliveries.emit(MessageAck(theirs.messageId, AccountId("third")))
+        carrier.deliveries.emit(MessageAck(own.messageId, localAccount))
 
         assertTrue(updates.isEmpty())
     }
@@ -116,7 +82,7 @@ class DeliveryTrackerTest {
         val unseen = message(localAccount, prevIds = listOf(second.messageId))
 
         // The remote's tip is its reply: it holds everything below it, not the sibling it never saw.
-        router.pingFlow.emit(PingFrontiers(remoteAccount, listOf(roomId to listOf(reply.messageId))))
+        carrier.frontiers.emit(PingFrontiers(remoteAccount, listOf(roomId to listOf(reply.messageId))))
 
         assertEquals(setOf(first.messageId, second.messageId), updates.map { it.messageId }.toSet())
         assertTrue(tracker.deliveredTo(unseen.messageId).isEmpty())

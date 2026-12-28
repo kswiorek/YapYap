@@ -1,5 +1,6 @@
 package org.yapyap.gui.session
 
+import android.bluetooth.BluetoothDevice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.telecom.CallAudioState
 import android.telecom.Connection
 import android.telecom.ConnectionRequest
 import android.telecom.DisconnectCause
@@ -21,17 +23,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import org.yapyap.YapYapApplication
 import org.yapyap.composeapp.R
+import org.yapyap.media.AudioRoute
+import org.yapyap.media.CallAudioRouter
+import org.yapyap.media.CallOutput
 import org.yapyap.protocol.RoomId
 import kotlin.uuid.Uuid
 
 /**
  * The self-managed Telecom account: the ringing call and the active call go to Telecom, so a headset, car or
  * cellular call reaches the existing session operations (answer, decline, hang up, hold). The ringing notification
- * stays the app's own full-screen UI, as a self-managed calling app must provide; the audio mode, focus, routing and
- * proximity lock stay in [org.yapyap.media.AndroidMediaNative]. Telecom calls and state transitions run on the main
+ * stays the app's own full-screen UI, as a self-managed calling app must provide; the audio mode, focus and proximity
+ * lock stay in [org.yapyap.media.AndroidMediaNative], while the output the user picks reaches the call here
+ * ([CallAudioRouter]): Telecom's route wins over the app's own. Telecom calls and state transitions run on the main
  * thread; hold requests run one at a time in order on a single consumer.
  */
-internal object AndroidTelecom {
+internal object AndroidTelecom : CallAudioRouter {
     private const val TAG = "YapYapTelecom"
     private const val EXTRA_ROOM_ID = "org.yapyap.call.ROOM_ID"
     private const val ACCOUNT_ID = "yapyap"
@@ -45,6 +51,7 @@ internal object AndroidTelecom {
     private lateinit var telecom: TelecomManager
     private lateinit var handle: PhoneAccountHandle
     private var connection: YapCallConnection? = null
+    private var output: CallOutput? = null
     private var activeCall: ActiveCall? = null
     private var pendingRinging: RingingCall? = null
     private var holdConsumer: Job? = null
@@ -72,6 +79,11 @@ internal object AndroidTelecom {
             .build()
         runCatching { telecom.registerPhoneAccount(account) }
             .onFailure { Log.w(TAG, "Could not register the YapYap phone account", it) }
+    }
+
+    override fun play(output: CallOutput?) = onMain {
+        this.output = output
+        connection?.play(output)
     }
 
     fun ring(call: RingingCall?) = onMain {
@@ -148,7 +160,7 @@ internal object AndroidTelecom {
             return Connection.createFailedConnection(DisconnectCause(DisconnectCause.CANCELED))
         }
         pendingRinging = null
-        val call = YapCallConnection(roomId, ringing.roomTitle)
+        val call = YapCallConnection(roomId, ringing.roomTitle, output)
         connection = call
         synchronized(holdLock) { resetHoldLocked() }
         call.startRinging()
@@ -161,7 +173,7 @@ internal object AndroidTelecom {
         val roomId = extras?.let(::roomIdOf) ?: activeCall?.roomId
             ?: return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR))
         if (!initialized) return Connection.createFailedConnection(DisconnectCause(DisconnectCause.ERROR))
-        val call = YapCallConnection(roomId, activeCall?.takeIf { it.roomId == roomId }?.roomTitle)
+        val call = YapCallConnection(roomId, activeCall?.takeIf { it.roomId == roomId }?.roomTitle, output)
         connection = call
         synchronized(holdLock) { resetHoldLocked() }
         call.startActive()
@@ -283,10 +295,21 @@ internal object AndroidTelecom {
     }
 }
 
-/** One self-managed Telecom connection for a YapYap call, mapping Telecom's actions to the session's. */
-internal class YapCallConnection(val roomId: RoomId, title: String?) : Connection() {
+/**
+ * One self-managed Telecom connection for a YapYap call, mapping Telecom's actions to the session's. It plays on
+ * [output], null for the route Telecom picks.
+ */
+@Suppress("DEPRECATION") // The call endpoints that replace the audio routes exist only from Android 14.
+internal class YapCallConnection(
+    val roomId: RoomId,
+    title: String?,
+    private var output: CallOutput?,
+) : Connection() {
     var ringing = false
         private set
+
+    /** Whether [output] still has to be asked for: the call was not active, or Telecom had not said what there is. */
+    private var routePending = output != null
 
     init {
         setConnectionProperties(PROPERTY_SELF_MANAGED)
@@ -304,7 +327,47 @@ internal class YapCallConnection(val roomId: RoomId, title: String?) : Connectio
     fun startActive() {
         ringing = false
         setActive()
+        route()
     }
+
+    /** Moves the call to [output]; one still ringing goes there when answered. */
+    fun play(output: CallOutput?) {
+        this.output = output
+        routePending = true
+        route()
+    }
+
+    override fun onCallAudioStateChanged(state: CallAudioState) = route()
+
+    private fun route() {
+        val audio = callAudioState ?: return
+        if (!routePending || ringing) return
+        routePending = false
+        val output = output
+        val bluetooth = audio.supportedBluetoothDevices
+        fun offers(route: Int) = audio.supportedRouteMask and route != 0
+        when (output?.route) {
+            AudioRoute.EARPIECE -> setAudioRoute(CallAudioState.ROUTE_EARPIECE)
+            AudioRoute.LOUDSPEAKER -> setAudioRoute(CallAudioState.ROUTE_SPEAKER)
+            AudioRoute.HEADSET -> setAudioRoute(CallAudioState.ROUTE_WIRED_HEADSET)
+            AudioRoute.BLUETOOTH -> {
+                val device = bluetooth.firstOrNull { it.isAt(output.address) } ?: bluetooth.singleOrNull()
+                if (device != null) requestBluetoothAudio(device) else setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
+            }
+
+            null -> setAudioRoute(
+                when {
+                    offers(CallAudioState.ROUTE_BLUETOOTH) -> CallAudioState.ROUTE_BLUETOOTH
+                    offers(CallAudioState.ROUTE_WIRED_OR_EARPIECE) -> CallAudioState.ROUTE_WIRED_OR_EARPIECE
+                    else -> CallAudioState.ROUTE_SPEAKER
+                },
+            )
+        }
+    }
+
+    /** Android hides all but the last two bytes of an address from some callers. */
+    private fun BluetoothDevice.isAt(wanted: String?): Boolean =
+        wanted != null && address.takeLast(VISIBLE_ADDRESS).equals(wanted.takeLast(VISIBLE_ADDRESS), ignoreCase = true)
 
     fun stopFromApp(cause: Int) {
         if (state == STATE_DISCONNECTED) return
@@ -314,9 +377,8 @@ internal class YapCallConnection(val roomId: RoomId, title: String?) : Connectio
     }
 
     override fun onAnswer() {
-        ringing = false
         AndroidTelecom.answered(roomId)
-        setActive()
+        startActive()
     }
 
     override fun onReject() {
@@ -346,5 +408,10 @@ internal class YapCallConnection(val roomId: RoomId, title: String?) : Connectio
 
     override fun onShowIncomingCallUi() {
         // AndroidCallSink's full-screen ringing notification is the incoming-call UI a self-managed app provides.
+    }
+
+    private companion object {
+        /** The length of an address's last two bytes, as "AB:CD". */
+        const val VISIBLE_ADDRESS = 5
     }
 }

@@ -28,7 +28,7 @@ import org.yapyap.protocol.AccountId
 
 /**
  * An account's avatar: its profile image once that file is held on this device, otherwise a
- * deterministic gradient with initials. 40 dp default; status dot drawn by caller.
+ * deterministic gradient with initials. 40 dp default; [StatusAvatar] is the one with a status dot.
  */
 @Composable
 fun YapAvatar(
@@ -38,6 +38,22 @@ fun YapAvatar(
     size: Dp = 40.dp,
 ) {
     YapAvatarImage(accountId, displayName, rememberProfileView(accountId)?.avatar, modifier, size)
+}
+
+/** An account's avatar with its presence as a dot of [dotSize] on the corner; [online] is null while it is not known. */
+@Composable
+fun StatusAvatar(
+    accountId: AccountId,
+    displayName: String,
+    online: Boolean?,
+    size: Dp,
+    dotSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        YapAvatar(accountId, displayName, size = size)
+        StatusDot(online, Modifier.align(Alignment.BottomEnd), dotSize)
+    }
 }
 
 /** The avatar drawn from [image] (a local picture, decoded no larger than the avatar), or from initials when it is null. */

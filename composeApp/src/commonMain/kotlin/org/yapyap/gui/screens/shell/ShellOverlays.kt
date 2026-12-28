@@ -15,6 +15,7 @@ import org.yapyap.gui.screens.quickswitcher.QuickSwitcher
 import org.yapyap.gui.screens.settings.SettingsModal
 import org.yapyap.gui.screens.setup.SponsorDialog
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomPlacement
@@ -23,6 +24,7 @@ import org.yapyap.gui.state.pickerDefaults
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.state.SpaceRoomTree
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -55,18 +57,25 @@ sealed interface ShellDialog {
     data class SpaceProfile(val spaceId: SpaceId) : ShellDialog
     data class InviteToSpace(val spaceId: SpaceId) : ShellDialog
     data class LeaveSpace(val spaceId: SpaceId) : ShellDialog
+    data class MoveToCategory(val spaceId: SpaceId, val roomId: RoomId) : ShellDialog
+    data class RenameCategory(val spaceId: SpaceId, val category: String) : ShellDialog
     data object QuickSwitcher : ShellDialog
+
+    /** What to share in the call this device is in; closes when the call ends. */
+    data object ShareScreen : ShellDialog
 
     /** Which room the content another app shared goes to ([YapSession.incomingShare]). */
     data object ShareTo : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
 
-    /** [spaceId] is the space the profile was opened from; its roles of the account are shown. */
-    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId? = null) : ShellDialog
+    /**
+     * [spaceId] is the space the profile was opened from; its roles of the account are shown. [roomId] is the group
+     * room outside a space it was opened from; the room's admins manage the member there.
+     */
+    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId?, val roomId: RoomId?) : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
-    data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class RemoveMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class LeaveRoom(val roomId: RoomId) : ShellDialog
 
@@ -85,8 +94,10 @@ fun ShellOverlays(
     session: YapSession,
     runtime: OrchestratorRuntime,
     members: RoomMembersController,
+    memberActions: (RoomId) -> RoomMemberActions,
     friends: FriendsController,
     spacesController: SpacesController,
+    calls: CallController,
     items: List<RoomListItem>,
     spaces: List<SpaceListItem>,
     accounts: List<AccountView>,
@@ -217,6 +228,38 @@ fun ShellOverlays(
             }
         }
 
+        is ShellDialog.MoveToCategory -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                val tree = remember(space) { SpaceRoomTree.of(space) }
+                MoveToCategoryDialog(
+                    categories = tree.categoryNames,
+                    current = tree.categoryOf(dialog.roomId),
+                    busy = busy,
+                    onDismiss = close,
+                    onMove = { spacesController.moveRoomToCategory(space, dialog.roomId, it, onDone = close) },
+                )
+            }
+        }
+
+        is ShellDialog.RenameCategory -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                RenameCategoryDialog(
+                    current = dialog.category,
+                    busy = busy,
+                    onDismiss = close,
+                    onRename = { spacesController.renameCategory(space, dialog.category, it, onDone = close) },
+                )
+            }
+        }
+
         is ShellDialog.InviteToSpace -> {
             val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
             if (space == null || !space.canInvite) {
@@ -248,6 +291,25 @@ fun ShellOverlays(
             onClose = close,
         )
 
+        ShellDialog.ShareScreen -> {
+            val call by calls.current.collectAsState()
+            if (call == null) {
+                LaunchedEffect(Unit) { close() }
+            } else {
+                ScreenPickerDialog(
+                    load = calls::listScreens,
+                    loadAudioApps = if (calls.shareOneApp()) calls::listAudioApps else null,
+                    saved = calls.savedStreamQuality(),
+                    hardwareEncoding = calls.hardwareEncoding(),
+                    onPick = { device, app, quality ->
+                        close()
+                        calls.shareScreen(device, app, quality)
+                    },
+                    onDismiss = close,
+                )
+            }
+        }
+
         // Only a room the account may write in takes what is shared; a read-only device writes nowhere.
         ShellDialog.ShareTo -> QuickSwitcher(
             items = if (LocalReadOnly.current) emptyList() else items.filter { it.access.canWrite },
@@ -278,9 +340,13 @@ fun ShellOverlays(
                     val held = details?.members?.firstOrNull { it.accountId == dialog.accountId }?.roles.orEmpty()
                     details?.let { SpaceRoles.held(held, SpaceRoles.custom(it)) }.orEmpty()
                 }
+                val room = items.firstOrNull { it.details.roomId == dialog.roomId }?.details
                 UserProfileModal(
                     account = account,
                     roles = roles,
+                    roomItems = room?.let {
+                        roomMemberItems(it, account.accountId, local?.accountId, memberActions(it.roomId))
+                    }.orEmpty(),
                     isLocal = account.accountId == local?.accountId,
                     onEdit = { onDialog(ShellDialog.EditProfile) },
                     onDismiss = close,
@@ -334,36 +400,6 @@ fun ShellOverlays(
                         close()
                         members.addMembers(dialog.roomId, picked)
                     },
-                )
-            }
-        }
-
-        is ShellDialog.ManageMember -> {
-            val details = items.firstOrNull { it.details.roomId == dialog.roomId }?.details
-            val member = details?.members?.firstOrNull { it.accountId == dialog.accountId }
-            if (member == null || member.accountId == local?.accountId) {
-                LaunchedEffect(dialog) { close() }
-            } else {
-                val isOwnerTarget = member.role == RoomMemberRole.OWNER
-                val isActive = member.status == RoomMemberStatus.ACTIVE
-                MemberActionDialog(
-                    displayName = accounts.firstOrNull { it.accountId == dialog.accountId }?.displayName
-                        ?: stringResource(Res.string.room_unknown_user),
-                    isOwnerTarget = isOwnerTarget,
-                    isActiveTarget = isActive,
-                    showGrant = isActive && member.role == RoomMemberRole.MEMBER,
-                    showRevoke = isActive && member.role == RoomMemberRole.ADMIN,
-                    showRemove = isActive && !isOwnerTarget,
-                    onGrant = {
-                        close()
-                        members.grantAdmin(dialog.roomId, dialog.accountId)
-                    },
-                    onRevoke = {
-                        close()
-                        members.revokeAdmin(dialog.roomId, dialog.accountId)
-                    },
-                    onRemove = { onDialog(ShellDialog.RemoveMember(dialog.roomId, dialog.accountId)) },
-                    onDismiss = close,
                 )
             }
         }

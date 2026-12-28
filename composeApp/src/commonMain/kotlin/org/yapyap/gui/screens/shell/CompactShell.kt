@@ -53,9 +53,8 @@ import compose.icons.fontawesomeicons.solid.UserCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
-import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.YapActionMenuArea
-import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapCountBadge
 import org.yapyap.gui.components.YapCountBadgeSize
@@ -187,13 +186,13 @@ fun CompactNavBar(
                         CompactTab.You -> if (local == null) {
                             Icon(FontAwesomeIcons.Solid.UserCircle, null, Modifier.size(20.dp), tint)
                         } else {
-                            Box {
-                                YapAvatar(local.accountId, local.displayName, size = 24.dp)
-                                StatusDot(
-                                    local.availability.label == AvailabilityLabel.ONLINE,
-                                    Modifier.align(Alignment.BottomEnd).size(9.dp),
-                                )
-                            }
+                            StatusAvatar(
+                                local.accountId,
+                                local.displayName,
+                                local.availability.label == AvailabilityLabel.ONLINE,
+                                size = 24.dp,
+                                dotSize = 9.dp,
+                            )
                         }
                     }
                 }
@@ -440,13 +439,13 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    YapAvatar(local.accountId, local.displayName, size = 48.dp)
-                    StatusDot(
-                        local.availability.label == AvailabilityLabel.ONLINE,
-                        Modifier.align(Alignment.BottomEnd).size(14.dp),
-                    )
-                }
+                StatusAvatar(
+                    local.accountId,
+                    local.displayName,
+                    local.availability.label == AvailabilityLabel.ONLINE,
+                    size = 48.dp,
+                    dotSize = 14.dp,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     BasicText(

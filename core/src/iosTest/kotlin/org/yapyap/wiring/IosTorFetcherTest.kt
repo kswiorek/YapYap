@@ -8,7 +8,7 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
 import io.ktor.utils.io.readByte
 import io.ktor.utils.io.readByteArray
-import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.readLine
 import io.ktor.utils.io.writeByteArray
 import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CoroutineScope
@@ -75,7 +75,7 @@ class IosTorFetcherTest {
         val host = input.readByteArray(input.readByte().toInt()).decodeToString()
         input.readByteArray(2)
         output.writeByteArray(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-        while (!input.readUTF8Line().isNullOrEmpty()) Unit
+        while (!input.readLine().isNullOrEmpty()) Unit
         output.writeStringUtf8("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body")
         output.flushAndClose()
         return host

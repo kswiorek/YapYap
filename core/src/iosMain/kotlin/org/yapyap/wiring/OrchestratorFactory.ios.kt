@@ -60,6 +60,8 @@ internal class IosPlatform : Platform {
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory) { _, line -> systemLog(line) }
 
+    override fun processEnds(logDirectory: Path): List<ProcessEnd> = emptyList()
+
     // Nobody edits the settings file by hand on a phone; the GUI's changes apply without a watcher.
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 

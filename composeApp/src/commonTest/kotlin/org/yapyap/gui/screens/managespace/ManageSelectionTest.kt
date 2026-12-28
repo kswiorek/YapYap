@@ -1,38 +1,24 @@
 package org.yapyap.gui.screens.managespace
 
-import org.yapyap.gui.state.SpaceDraft
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceRoleView
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.JoinPolicy
-import org.yapyap.protocol.RoleId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
+import org.yapyap.gui.state.RoomFixtures.space
+import org.yapyap.gui.state.SpaceDraft
+import org.yapyap.orchestrator.runtime.space.SpaceRoleView
+import org.yapyap.protocol.RoleId
 
 class ManageSelectionTest {
     private val defaultId = RoleId(Uuid.random())
     private val modsId = RoleId(Uuid.random())
 
     private fun draft(): SpaceDraft = SpaceDraft.of(
-        SpaceDetails(
-            spaceId = SpaceId(RoomId(Uuid.random())),
-            name = "Club",
-            archived = false,
-            joinPolicy = JoinPolicy.OPEN,
-            localRole = RoomMemberRole.ADMIN,
+        space(
             defaultRoleId = defaultId,
             roles = listOf(
                 SpaceRoleView(defaultId, emptyMap(), emptyMap()),
                 SpaceRoleView(modsId, mapOf("order" to "5"), emptyMap()),
             ),
-            metadata = emptyMap(),
-            media = emptyMap(),
-            members = emptyList(),
-            rooms = emptyList(),
         ),
     )
 

@@ -26,28 +26,9 @@ internal class InMemoryOneTimePreKeyStore(private val crypto: CryptoProvider) : 
     private val rows = linkedMapOf<OneTimePreKeyId, Row>()
     private val privateHalves = mutableMapOf<OneTimePreKeyId, ByteArray>()
 
-    /** Ids whose private half is still held. */
-    val privateKeyIds: Set<OneTimePreKeyId> get() = privateHalves.keys.toSet()
-
-    fun statusOf(id: OneTimePreKeyId): OpkStatus? = rows[id]?.status
-
-    fun reservedIdFor(peerDeviceId: PeerId): OneTimePreKeyId? =
-        rows.values.singleOrNull { it.reservedFor == peerDeviceId && it.status == OpkStatus.RESERVED }?.id
-
     /** Marks [id] consumed, as the session store does in the transaction that saves the session. */
     fun markConsumed(id: OneTimePreKeyId) {
         rows[id]?.takeIf { it.status == OpkStatus.RESERVED }?.status = OpkStatus.CONSUMED
-    }
-
-    /** Drops only the private half, as a lost keyring entry would. */
-    fun loseKeyringHalf(id: OneTimePreKeyId) {
-        privateHalves.remove(id)
-    }
-
-    /** Drops the key entirely, as if the reservation never existed. */
-    fun lose(id: OneTimePreKeyId) {
-        privateHalves.remove(id)
-        rows.remove(id)
     }
 
     override suspend fun offerFor(peerDeviceId: PeerId): OpkOffer {

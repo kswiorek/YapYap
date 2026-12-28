@@ -1,12 +1,21 @@
 package org.yapyap.routing.message
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
@@ -17,20 +26,16 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.policy.SyncPeerPolicy
-import org.yapyap.routing.router.InMemorySyncAttemptStore
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.store.OutboxTag
+import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.session.SessionPhase
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 class SyncRetryProcessorTest {
 
@@ -41,18 +46,25 @@ class SyncRetryProcessorTest {
     private val roomId = RoomId(Uuid.random())
     private val now = epochSeconds(10_000L)
 
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
+
     private inner class Harness(
-        val stack: SyncRoutingStack,
+        val scope: TestScope,
+        val kernel: KernelHarness,
         val pending: FakePendingSyncRepository,
-        val attempts: InMemorySyncAttemptStore,
         val processor: MessagePullProcessor,
     ) {
-        suspend fun runFor(millis: Long = 500) {
-            val scope = CoroutineScope(SupervisorJob())
-            val job = processor.runIn(scope)
-            delay(millis)
+        val outbox get() = kernel.outbox
+
+        /** One run of the loop: what is due now is dealt with, then it is stopped. */
+        fun runOnce() {
+            val job = processor.runIn(scope.backgroundScope)
+            scope.runCurrent()
             job.cancel()
-            scope.cancel()
+            scope.runCurrent()
         }
 
         suspend fun pendingSync(): SyncId {
@@ -68,101 +80,106 @@ class SyncRetryProcessorTest {
         }
     }
 
+    /** The row of [syncId] in the real store, whenever it is due; null once dropped. */
+    private suspend fun attemptOf(syncId: SyncId): SyncAttempt? =
+        stores.syncAttempts.findDue(now + 3_650.days, limit = 100).firstOrNull { it.syncId == syncId }
+
+    private suspend fun attemptsOf(syncId: SyncId): Int = assertNotNull(attemptOf(syncId)).attempts
+
+    /** When the only tracked sync is next due. */
+    private suspend fun nextAttemptAt(): Instant? = stores.syncAttempts.earliestDueAt()
+
+    private suspend fun declinedDevices(syncId: SyncId) = stores.syncAttempts.declinedDevices(syncId)
+
     /** [policy] null: the real one, with every device in [devices] Tor-linked unless in [unlinked]. */
-    private suspend fun harness(
+    private fun TestScope.harness(
         policy: SyncPeerPolicy? = null,
         devices: List<PeerId> = listOf(remoteDevice),
         unlinked: Set<PeerId> = emptySet(),
     ): Harness {
-        val stack = buildSyncRoutingStack(
-            localDevice = testDeviceIdentity(localDevice),
-            peersByAccount = mapOf(remoteAccount to devices),
-            torByPeer = devices.associateWith { TorEndpoint("${it.id}.onion", 80) }.toMutableMap(),
+        val kernel = KernelHarness(
+            FakeIdentities(
+                localDevice,
+                devices = mapOf(remoteAccount to devices),
+                torEndpoints = devices.associateWith { endpointOf(it) },
+            ),
+            stores,
             clock = FakeClock(now),
         )
-        devices.forEach { device ->
-            val endpoint = TorEndpoint("${device.id}.onion", 80)
-            stack.ctx.torPeers.bind(device, endpoint)
-            if (device in unlinked) stack.tor.unlinkedEndpoints += endpoint
-        }
+        kernel.tor.unlinkedEndpoints += unlinked.map { endpointOf(it) }
         val pending = FakePendingSyncRepository()
-        val attempts = InMemorySyncAttemptStore()
-        val processor = MessagePullProcessor(
-            ctx = stack.ctx,
-            attempts = attempts,
+        val processor = kernel.pullProcessor(
             syncs = RecordingSyncPayloadProvider(pending = pending),
-            envelopes = stack.outboundMessenger,
-            outboxProcessor = stack.outboxProcessor,
-            peerPolicy = policy ?: DefaultSyncPeerPolicy(stack.ctx),
-            maxIdlePoll = MutableStateFlow(1.seconds),
-            linkKeeper = stack.torLinkKeeper,
+            peerPolicy = policy ?: DefaultSyncPeerPolicy(kernel.ctx),
         )
-        return Harness(stack, pending, attempts, processor)
+        return Harness(this, kernel, pending, processor)
     }
 
+    private fun endpointOf(device: PeerId) = TorEndpoint("${device.id}.onion", 80)
+
     @Test
-    fun dueSync_queuesOneTaggedRequestInTheOutbox() = runBlocking {
+    fun dueSync_queuesOneTaggedRequestInTheOutbox() = runTest {
         val h = harness(FixedSyncPeerPolicy(nextDevice = remoteDevice))
         val syncId = h.pendingSync()
 
-        h.runFor()
+        h.runOnce()
 
-        val queued = h.stack.outbox.enqueued.single()
+        val queued = h.outbox.enqueued.single()
         assertEquals(remoteDevice, queued.target)
         assertEquals(PacketType.MESSAGE, queued.packetType)
         assertTrue(queued.dispositionRequested, "the answer (ACK or NACK) is what moves the sync on")
-        assertEquals(OutboxTag.Sync(syncId), h.stack.outbox.tagOf(queued.packetId))
-        assertEquals(1, h.attempts.attemptsOf(syncId))
+        assertEquals(OutboxTag.Sync(syncId), h.outbox.row(queued.packetId)?.tag)
+        assertEquals(1, attemptsOf(syncId))
     }
 
     @Test
-    fun attemptStillInOutbox_isNotAskedAgain() = runBlocking {
+    fun attemptStillInOutbox_isNotAskedAgain() = runTest {
         val h = harness(FixedSyncPeerPolicy(nextDevice = remoteDevice))
         val syncId = h.pendingSync()
-        h.runFor()
-        h.attempts.advanceToNow(listOf(syncId), now)
+        h.runOnce()
+        stores.syncAttempts.advanceToNow(listOf(syncId), now)
 
-        h.runFor()
+        h.runOnce()
 
-        assertEquals(1, h.stack.outbox.enqueued.size)
-        assertEquals(1, h.attempts.attemptsOf(syncId), "waiting on an attempt doesn't count as one")
-        assertEquals(now + 60.seconds, h.attempts.nextAttemptAt(syncId))
+        assertEquals(1, h.outbox.enqueued.size)
+        assertEquals(1, attemptsOf(syncId), "waiting on an attempt doesn't count as one")
+        assertEquals(now + 60.seconds, nextAttemptAt())
     }
 
     @Test
-    fun satisfiedSync_isDroppedWithoutAsking() = runBlocking {
+    fun satisfiedSync_isDroppedWithoutAsking() = runTest {
         val h = harness(FixedSyncPeerPolicy(nextDevice = remoteDevice))
         val syncId = h.pendingSync()
         h.pending.deleteSync(syncId)
 
-        h.runFor()
+        h.runOnce()
 
-        assertTrue(h.stack.outbox.enqueued.isEmpty())
-        assertFalse(h.attempts.contains(syncId))
+        assertTrue(h.outbox.enqueued.isEmpty())
+        assertNull(attemptOf(syncId))
     }
 
     @Test
-    fun satisfiedSync_withOnlyUnlinkedCandidate_isDroppedOnNextDuePass() = runBlocking {
+    fun satisfiedSync_withOnlyUnlinkedCandidate_isDroppedOnNextDuePass() = runTest {
         val h = harness(devices = listOf(remoteDevice), unlinked = setOf(remoteDevice))
         val syncId = h.pendingSync()
         h.pending.deleteSync(syncId)
 
-        h.runFor()
+        h.runOnce()
 
-        assertFalse(
-            h.attempts.contains(syncId),
+        assertNull(
+            attemptOf(syncId),
             "a satisfied sync is dropped instead of waiting for a link that will never be used",
         )
-        assertTrue(h.stack.outbox.enqueued.isEmpty())
+        assertTrue(h.outbox.enqueued.isEmpty())
     }
 
     @Test
-    fun nack_declinesThatDevice_andAsksTheNextAtOnce() = runBlocking {
+    fun nack_declinesThatDevice_andAsksTheNextAtOnce() = runTest {
         val h = harness(devices = listOf(remoteDevice, otherDevice))
         val syncId = h.pendingSync()
-        h.runFor()
-        val first = h.stack.outbox.enqueued.single()
-        h.stack.outboxProcessor.onDisposition(first.packetId, PacketNackReason.DECLINED)
+        h.runOnce()
+        val first = h.outbox.enqueued.single()
+        h.kernel.processor.onDisposition(first.packetId, PacketNackReason.DECLINED)
         h.processor.onAttemptOutcome(
             OutboxOutcome.Nacked(
                 OutboxTag.Sync(syncId),
@@ -172,45 +189,45 @@ class SyncRetryProcessorTest {
             ),
         )
 
-        h.runFor()
+        h.runOnce()
 
-        assertEquals(setOf(remoteDevice), h.attempts.declinedDevices(syncId))
-        assertEquals(listOf(remoteDevice, otherDevice), h.stack.outbox.enqueued.map { it.target })
+        assertEquals(setOf(remoteDevice), declinedDevices(syncId))
+        assertEquals(listOf(remoteDevice, otherDevice), h.outbox.enqueued.map { it.target })
     }
 
     @Test
-    fun reopen_onlyWhenEveryCandidateDeclined() = runBlocking {
+    fun reopen_onlyWhenEveryCandidateDeclined() = runTest {
         val h = harness(devices = listOf(remoteDevice, otherDevice))
         val syncId = h.pendingSync()
-        h.attempts.addDeclined(syncId, remoteDevice)
+        stores.syncAttempts.addDeclined(syncId, remoteDevice)
 
         h.processor.reopen(syncId, remoteAccount)
-        assertEquals(setOf(remoteDevice), h.attempts.declinedDevices(syncId), "mid-round: another device is untried")
+        assertEquals(setOf(remoteDevice), declinedDevices(syncId), "mid-round: another device is untried")
 
-        h.attempts.addDeclined(syncId, otherDevice)
+        stores.syncAttempts.addDeclined(syncId, otherDevice)
         h.processor.reopen(syncId, remoteAccount)
-        assertEquals(emptySet(), h.attempts.declinedDevices(syncId))
+        assertEquals(emptySet(), declinedDevices(syncId))
     }
 
     @Test
-    fun attempt_expiresAfterTheSyncAttemptTimeout() = runBlocking {
+    fun attempt_expiresAfterTheSyncAttemptTimeout() = runTest {
         val h = harness()
         h.pendingSync()
 
-        h.runFor()
+        h.runOnce()
 
-        val queued = h.stack.outbox.enqueued.single()
+        val queued = h.outbox.enqueued.single()
         assertEquals(now + RouterConfig().syncAttemptTimeout, queued.expiresAt)
     }
 
     @Test
-    fun unansweredAttempt_movesToTheNextDevice_withoutDecliningIt() = runBlocking {
+    fun unansweredAttempt_movesToTheNextDevice_withoutDecliningIt() = runTest {
         val h = harness(devices = listOf(remoteDevice, otherDevice))
         val syncId = h.pendingSync()
-        h.runFor()
+        h.runOnce()
         val tag = OutboxTag.Sync(syncId)
-        val gone = h.stack.outbox.enqueued.single()
-        h.stack.outboxProcessor.onDisposition(gone.packetId)  // gone, like an expiry
+        val gone = h.outbox.enqueued.single()
+        h.kernel.processor.onDisposition(gone.packetId)  // gone, like an expiry
         h.processor.onAttemptOutcome(
             OutboxOutcome.Expired(
                 tag,
@@ -219,14 +236,14 @@ class SyncRetryProcessorTest {
             ),
         )
 
-        h.runFor()
+        h.runOnce()
 
-        assertEquals(listOf(remoteDevice, otherDevice), h.stack.outbox.enqueued.map { it.target })
-        assertEquals(emptySet(), h.attempts.declinedDevices(syncId), "a silent device isn't refusing")
+        assertEquals(listOf(remoteDevice, otherDevice), h.outbox.enqueued.map { it.target })
+        assertEquals(emptySet(), declinedDevices(syncId), "a silent device isn't refusing")
     }
 
     @Test
-    fun nonDeclineNack_isTreatedLikeExpiry() = runBlocking {
+    fun nonDeclineNack_isTreatedLikeExpiry() = runTest {
         val h = harness(devices = listOf(remoteDevice, otherDevice))
         val syncId = h.pendingSync()
         val tag = OutboxTag.Sync(syncId)
@@ -248,17 +265,17 @@ class SyncRetryProcessorTest {
             ),
         )
 
-        assertEquals(emptySet(), h.attempts.declinedDevices(syncId))
+        assertEquals(emptySet(), declinedDevices(syncId))
     }
 
     @Test
-    fun lastSilentDevice_waitsForTheBackoff() = runBlocking {
+    fun lastSilentDevice_waitsForTheBackoff() = runTest {
         val h = harness()
         val syncId = h.pendingSync()
-        h.runFor()
-        val backoff = h.attempts.nextAttemptAt(syncId)
-        val gone = h.stack.outbox.enqueued.single()
-        h.stack.outboxProcessor.onDisposition(gone.packetId)
+        h.runOnce()
+        val backoff = nextAttemptAt()
+        val gone = h.outbox.enqueued.single()
+        h.kernel.processor.onDisposition(gone.packetId)
 
         h.processor.onAttemptOutcome(
             OutboxOutcome.Expired(
@@ -268,85 +285,83 @@ class SyncRetryProcessorTest {
             ),
         )
 
-        assertEquals(backoff, h.attempts.nextAttemptAt(syncId), "nobody else to ask: not every timeout")
+        assertEquals(backoff, nextAttemptAt(), "nobody else to ask: not every timeout")
     }
 
     @Test
-    fun noLinkedCandidate_parksUntilALinkComesUp() = runBlocking {
+    fun noLinkedCandidate_parksUntilALinkComesUp() = runTest {
         val h = harness(unlinked = setOf(remoteDevice))
         val syncId = h.pendingSync()
-        val scope = CoroutineScope(SupervisorJob())
-        h.processor.runIn(scope)
-        delay(500.milliseconds)
-        assertTrue(h.stack.outbox.enqueued.isEmpty(), "nobody is asked without a link")
-        assertEquals(now + 30.seconds, h.attempts.nextAttemptAt(syncId))
+        h.processor.runIn(backgroundScope)
+        runCurrent()
+        assertTrue(h.outbox.enqueued.isEmpty(), "nobody is asked without a link")
+        assertEquals(now + 30.seconds, nextAttemptAt())
 
-        h.stack.tor.setSessionState(TorEndpoint("${remoteDevice.id}.onion", 80), SessionPhase.CONNECTED)
-        delay(500.milliseconds)
-        scope.cancel()
+        h.kernel.tor.setSessionState(endpointOf(remoteDevice), SessionPhase.CONNECTED)
+        runCurrent()
 
-        assertEquals(listOf(remoteDevice), h.stack.outbox.enqueued.map { it.target }, "asked as soon as linked")
+        assertEquals(listOf(remoteDevice), h.outbox.enqueued.map { it.target }, "asked as soon as linked")
     }
 
     @Test
-    fun noEligibleDevice_backsOffExponentially() = runBlocking {
+    fun noEligibleDevice_backsOffExponentially() = runTest {
         val h = harness(FixedSyncPeerPolicy(nextDevice = null))
         val syncId = h.pendingSync()
 
-        h.runFor()
+        h.runOnce()
 
         // No sendable candidate: the sync is inert, not dead — it backs off
         // exponentially (30s at attempts=0) instead of dying by age.
-        assertTrue(h.stack.outbox.enqueued.isEmpty())
-        assertEquals(now + 30L.seconds, h.attempts.nextAttemptAt(syncId))
-        assertEquals(1, h.attempts.attemptsOf(syncId))
+        assertTrue(h.outbox.enqueued.isEmpty())
+        assertEquals(now + 30L.seconds, nextAttemptAt())
+        assertEquals(1, attemptsOf(syncId))
     }
 
     @Test
-    fun noEligibleDevice_backoffGrowsWithAttempts() = runBlocking {
+    fun noEligibleDevice_backoffGrowsWithAttempts() = runTest {
         val h = harness(FixedSyncPeerPolicy(nextDevice = null))
         val syncId = h.pendingSync()
-        h.attempts.recordAttempt(syncId, now)
+        stores.syncAttempts.recordAttempt(syncId, now)
 
-        h.runFor()
+        h.runOnce()
 
         // attempts=1 → 30 * 2^1 = 60s; the inert sync gets cheaper per round,
         // capped at an hour by RouterConfig.candidateMaxRetryDelay.
-        assertTrue(h.stack.outbox.enqueued.isEmpty())
-        assertEquals(now + 60L.seconds, h.attempts.nextAttemptAt(syncId))
-        assertEquals(2, h.attempts.attemptsOf(syncId))
+        assertTrue(h.outbox.enqueued.isEmpty())
+        assertEquals(now + 60L.seconds, nextAttemptAt())
+        assertEquals(2, attemptsOf(syncId))
     }
 
     @Test
-    fun active_fromTheStartUntilTheRequestIsAnswered() = runBlocking {
+    fun active_fromTheStartUntilTheRequestIsAnswered() = runTest {
         val h = harness()
         assertFalse(h.processor.active.first())
         val syncId = h.pendingSync()
         assertTrue(h.processor.active.first(), "waits for its first attempt")
 
-        h.runFor()
+        h.runOnce()
         assertTrue(h.processor.active.first(), "the request is out")
-        val request = h.stack.outbox.enqueued.single()
+        val request = h.outbox.enqueued.single()
         h.processor.onAttemptOutcome(OutboxOutcome.Acked(OutboxTag.Sync(syncId), remoteDevice, request.packetId))
 
         assertFalse(h.processor.active.first())
     }
 
     @Test
-    fun active_noCandidateLinked_endsWithTheFirstAttempt() = runBlocking {
+    fun active_noCandidateLinked_endsWithTheFirstAttempt() = runTest {
         val h = harness(unlinked = setOf(remoteDevice))
         h.pendingSync()
 
-        h.runFor()
+        h.runOnce()
 
         assertFalse(h.processor.active.first())
     }
 
     @Test
-    fun active_syncStartedAgain_doesNotWaitForAFirstAttempt() = runBlocking {
+    fun active_syncStartedAgain_doesNotWaitForAFirstAttempt() = runTest {
         val h = harness(unlinked = setOf(remoteDevice))
         val syncId = h.pendingSync()
-        h.runFor()
+        h.runOnce()
 
         h.processor.start(syncId, firstAttemptAt = now)
 
@@ -354,13 +369,13 @@ class SyncRetryProcessorTest {
     }
 
     @Test
-    fun end_messageArrivedBeforeTheFirstAttempt_stopsAtOnce() = runBlocking {
+    fun end_messageArrivedBeforeTheFirstAttempt_stopsAtOnce() = runTest {
         val h = harness(unlinked = setOf(remoteDevice))
         val syncId = h.pendingSync()
 
         h.processor.end(syncId)
 
         assertFalse(h.processor.active.first())
-        assertFalse(h.attempts.contains(syncId))
+        assertNull(attemptOf(syncId))
     }
 }

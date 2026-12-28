@@ -1,6 +1,5 @@
-﻿package org.yapyap.orchestrator.dag
+package org.yapyap.orchestrator.dag
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -19,18 +18,11 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
 import org.yapyap.protocol.envelopes.encodeNode
-import org.yapyap.testfixtures.FakeCausalHoldRepository
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeLocalConfirmation
-import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRejectingSignatureProvider
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSignatureProvider
 import org.yapyap.testfixtures.FakeUnknownAuthorSignatureProvider
-import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.epochSeconds
-import kotlin.test.BeforeTest
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -43,49 +35,19 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
-/**
- * Pure-Kotlin contract tests for [DefaultDagEngine] backed by fake in-memory repositories.
- * Safe to move to commonTest.
- */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultDagEngineTest {
 
-    private lateinit var dagEngine: DefaultDagEngine
-    private lateinit var messageRepo: FakeMessageRepository
-    private lateinit var causalHoldRepo: FakeCausalHoldRepository
-    private lateinit var roomRepo: FakeRoomRepository
-    private lateinit var identityResolver: FakeIdentityResolver
-    private lateinit var signatureProvider: FakeSignatureProvider
-    private lateinit var clock: FakeClock
-    private lateinit var confirmation: FakeLocalConfirmation
+    private val confirmation = FakeLocalConfirmation()
+    private val dag = DagHarness(identityReader = confirmation)
+    private val dagEngine = dag.engine
+    private val clock = dag.clock
+    private val testAccount = dag.localAccount
+    private val remoteAccount = dag.remoteAccount
+    private val remoteDeviceId = dag.remoteDevice
+    private val roomId = dag.room
 
-    private val testAccount = AccountId("dag-sender-account")
-    private val remoteAccount = AccountId("dag-remote-account")
-    private val testDeviceId = PeerId("test-device-id")
-    private val remoteDeviceId = PeerId("remote-device-id")
-    private val roomId = RoomId(Uuid.random())
-
-    @BeforeTest
-    fun setup() {
-        messageRepo = FakeMessageRepository()
-        causalHoldRepo = FakeCausalHoldRepository(messageRepo)
-        roomRepo = FakeRoomRepository()
-        identityResolver = FakeIdentityResolver(testAccount, testDeviceId)
-        signatureProvider = FakeSignatureProvider()
-        clock = FakeClock(epochSeconds(1_000_000L))
-        confirmation = FakeLocalConfirmation()
-        dagEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = confirmation,
-            localIdentity = identityResolver,
-            signatureProvider = signatureProvider,
-            cryptoProvider = DefaultCryptoProvider(),
-            clock = clock,
-        )
-    }
+    @AfterTest
+    fun closeDb() = dag.close()
 
     @Test
     fun append_emptyRoom_assignsEmptyPrevIds() = runTest {
@@ -96,7 +58,7 @@ class DefaultDagEngineTest {
         assertEquals(testAccount, payload.senderAccountId)
         assertEquals("first", (payload as DagPayload.Text).text)
         assertEquals(clock.now(), payload.createdAt)
-        assertFalse(messageRepo.findById(payload.messageId)!!.isOrphaned)
+        assertFalse(dag.stored(payload.messageId)!!.isOrphaned)
     }
 
     @Test
@@ -104,64 +66,33 @@ class DefaultDagEngineTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         clock.advanceBy(1L.seconds)
         val second = dagEngine.append(roomId, MessageDraft.Text("second"))
+        val third = dagEngine.append(roomId, MessageDraft.Text("third"))
 
         assertEquals(listOf(first.messageId), second.prevIds)
-    }
-
-    @Test
-    fun append_concurrentMessagesFromSameSender_chainLinearly() = runTest {
-        val a = dagEngine.append(roomId, MessageDraft.Text("a"))
-        val b = dagEngine.append(roomId, MessageDraft.Text("b"))
-        val c = dagEngine.append(roomId, MessageDraft.Text("c"))
-
-        assertEquals(listOf(a.messageId), b.prevIds)
-        assertEquals(listOf(b.messageId), c.prevIds)
+        assertEquals(listOf(second.messageId), third.prevIds)
     }
 
     @Test
     fun append_parkedFrontier_throwsFrontierUnavailable_andWritesNothing() = runTest {
-        val orphan = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            text = "waiting for prev",
-        )
+        val orphan = dag.text(roomId, listOf(MessageId(Uuid.random())), "waiting for prev")
         assertTrue(dagEngine.ingest(orphan) is IngestResult.BecameOrphan)
-        assertEquals(1, messageRepo.byId.size)
+        assertEquals(1, dag.storedCount())
 
         val failure = assertFailsWith<DagException.FrontierUnavailable> {
             dagEngine.append(roomId, MessageDraft.Text("blocked"))
         }
         assertEquals(roomId, failure.roomId)
-        assertEquals(1, messageRepo.byId.size)
+        assertEquals(1, dag.storedCount())
     }
 
     @Test
     fun append_rejectedOnlyRoom_throwsFrontierUnavailable() = runTest {
-        messageRepo.insert(
-            payload = DagPayload.Text(
-                messageId = MessageId(Uuid.random()),
-                roomId = roomId,
-                senderAccountId = remoteAccount,
-                authorDeviceId = remoteDeviceId,
-                authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-                prevIds = emptyList(),
-                createdAt = clock.now(),
-                text = "forged",
-            ),
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.REJECTED,
-        )
+        store(dag.text(roomId, emptyList(), "forged"), VerificationState.REJECTED)
 
         assertFailsWith<DagException.FrontierUnavailable> {
             dagEngine.append(roomId, MessageDraft.Text("blocked"))
         }
-        assertEquals(1, messageRepo.byId.size)
+        assertEquals(1, dag.storedCount())
     }
 
     @Test
@@ -185,16 +116,7 @@ class DefaultDagEngineTest {
             ),
         ).withSignature(byteArrayOf(0x01, 0x02, 0x03))
         val genesisRoom = genesis.roomId
-        val orphan = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = genesisRoom,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(genesisId),
-            createdAt = clock.now(),
-            text = "waiting for prev",
-        )
+        val orphan = dag.text(genesisRoom, listOf(genesisId), "waiting for prev")
         assertTrue(dagEngine.ingest(orphan) is IngestResult.BecameOrphan)
         assertFailsWith<DagException.FrontierUnavailable> {
             dagEngine.append(genesisRoom, MessageDraft.Text("blocked"))
@@ -210,105 +132,45 @@ class DefaultDagEngineTest {
     fun ingest_newMessageWithExistingPrev_returnsInserted_noGaps() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
 
-        val remotePayload = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(first.messageId),
-            createdAt = clock.now(),
-            text = "from remote",
-        )
+        val remotePayload = dag.text(roomId, listOf(first.messageId), "from remote")
 
         val result = dagEngine.ingest(remotePayload)
 
         assertTrue(result is IngestResult.Inserted)
         assertEquals(remotePayload, result.payload)
         assertTrue(result.closedGapMissingPrevIds.isEmpty())
-        assertFalse(messageRepo.findById(remotePayload.messageId)!!.isOrphaned)
+        assertFalse(dag.stored(remotePayload.messageId)!!.isOrphaned)
     }
 
     @Test
     fun ingest_duplicateMessage_isDeduped_noNewRow() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
-        assertEquals(1, messageRepo.byId.size)
+        assertEquals(1, dag.storedCount())
 
         // Ingesting an appended message is a dedup case.
         val result = dagEngine.ingest(first)
         assertNull(result)
         // No new row inserted.
-        assertEquals(1, messageRepo.byId.size)
+        assertEquals(1, dag.storedCount())
     }
 
     @Test
     fun ingest_missingPrev_returnsBecameOrphan_andCreatesGap() = runTest {
         val prevUuid = MessageId(Uuid.random())
         val msgUuid = MessageId(Uuid.random())
-        val remotePayload = DagPayload.Text(
-            messageId = msgUuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prevUuid),
-            createdAt = clock.now(),
-            text = "i am orphaned",
-        )
+        val remotePayload = dag.text(roomId, listOf(prevUuid), "i am orphaned", id = msgUuid)
 
         val result = dagEngine.ingest(remotePayload)
 
         assertTrue(result is IngestResult.BecameOrphan)
         assertEquals(listOf(prevUuid), result.missingPrevIds)
         assertEquals(emptyList(), result.closedGapMissingPrevIds)
-        assertTrue(messageRepo.findById(remotePayload.messageId)!!.isOrphaned)
+        assertTrue(dag.stored(remotePayload.messageId)!!.isOrphaned)
 
-        val gaps = causalHoldRepo.findByRoom(roomId)
+        val gaps = dag.causalHolds.findByRoom(roomId)
         assertEquals(1, gaps.size)
         assertEquals(prevUuid, gaps[0].missingPrevId)
         assertEquals(msgUuid, gaps[0].orphanedMessageId)
-    }
-
-    @Test
-    fun ingest_closesGapWhenMissingMessageArrives() = runTest {
-        val prevUuid = MessageId(Uuid.random())
-        val msgUuid = MessageId(Uuid.random())
-        // 1. Ingest an orphan that references a missing prev.
-        val orphan = DagPayload.Text(
-            messageId = msgUuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prevUuid),
-            createdAt = clock.now(),
-            text = "waiting for prev",
-        )
-        assertTrue(dagEngine.ingest(orphan) is IngestResult.BecameOrphan)
-        assertEquals(1, causalHoldRepo.findByRoom(roomId).size)
-        assertTrue(messageRepo.findById(orphan.messageId)!!.isOrphaned)
-
-        // 2. Ingest the previously-missing message (prevId = null â†’ not orphaned).
-        val missing = DagPayload.Text(
-            messageId = prevUuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = emptyList(),
-            createdAt = clock.now(),
-            text = "i am the prev",
-        )
-        val missingResult = dagEngine.ingest(missing)
-
-        // 3. The arrived message is Inserted; it closed the gap pointing at it.
-        assertTrue(missingResult is IngestResult.Inserted)
-        assertEquals(1, missingResult.closedGapMissingPrevIds.size)
-        assertEquals(prevUuid, missingResult.closedGapMissingPrevIds[0])
-
-        // Gap closed; orphan no longer flagged.
-        assertEquals(0, causalHoldRepo.findByRoom(roomId).size)
-        assertFalse(messageRepo.findById(orphan.messageId)!!.isOrphaned)
     }
 
     @Test
@@ -317,49 +179,23 @@ class DefaultDagEngineTest {
         val msg1Uuid = MessageId(Uuid.random())
         val msg2Uuid = MessageId(Uuid.random())
         // Two orphans, both waiting for "missing-prev-id".
-        val orphan1 = DagPayload.Text(
-            messageId = msg1Uuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prevUuid),
-            createdAt = epochSeconds(10L),
-            text = "a",
-        )
-        val orphan2 = DagPayload.Text(
-            messageId = msg2Uuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prevUuid),
-            createdAt = epochSeconds(11L),
-            text = "b",
-        )
+        val orphan1 = dag.text(roomId, listOf(prevUuid), "a", id = msg1Uuid).copy(createdAt = epochSeconds(10L))
+        val orphan2 = dag.text(roomId, listOf(prevUuid), "b", id = msg2Uuid).copy(createdAt = epochSeconds(11L))
         dagEngine.ingest(orphan1)
         dagEngine.ingest(orphan2)
-        assertEquals(2, causalHoldRepo.findByRoom(roomId).size)
+        assertEquals(2, dag.causalHolds.findByRoom(roomId).size)
+        assertTrue(dag.stored(orphan1.messageId)!!.isOrphaned)
 
-        val missing = DagPayload.Text(
-            messageId = prevUuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = emptyList(),
-            createdAt = epochSeconds(9L),
-            text = "the prev",
-        )
+        val missing = dag.text(roomId, emptyList(), "the prev", id = prevUuid).copy(createdAt = epochSeconds(9L))
         val result = dagEngine.ingest(missing)
 
         assertTrue(result is IngestResult.Inserted)
         assertEquals(2, result.closedGapMissingPrevIds.size)
         assertTrue(result.closedGapMissingPrevIds.all { it == prevUuid })
 
-        assertEquals(0, causalHoldRepo.findByRoom(roomId).size)
-        assertFalse(messageRepo.findById(orphan1.messageId)!!.isOrphaned)
-        assertFalse(messageRepo.findById(orphan2.messageId)!!.isOrphaned)
+        assertEquals(0, dag.causalHolds.findByRoom(roomId).size)
+        assertFalse(dag.stored(orphan1.messageId)!!.isOrphaned)
+        assertFalse(dag.stored(orphan2.messageId)!!.isOrphaned)
     }
 
     @Test
@@ -369,41 +205,23 @@ class DefaultDagEngineTest {
         val msg1Uuid = MessageId(Uuid.random())
         val msg2Uuid = MessageId(Uuid.random())
         // Orphan in roomId.
-        val orphan1 = DagPayload.Text(
-            messageId = msg1Uuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prev1Uuid),
-            createdAt = epochSeconds(0L),
-            text = "x",
-        )
+        val orphan1 = dag.text(roomId, listOf(prev1Uuid), "x", id = msg1Uuid).copy(createdAt = epochSeconds(0L))
         dagEngine.ingest(orphan1)
 
         // Orphan in a second room.
         val otherRoom = RoomId(Uuid.random())
-        val orphan2 = DagPayload.Text(
-            messageId = msg2Uuid,
-            roomId = otherRoom,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(prev2Uuid),
-            createdAt = epochSeconds(0L),
-            text = "y",
-        )
+        val orphan2 = dag.text(otherRoom, listOf(prev2Uuid), "y", id = msg2Uuid).copy(createdAt = epochSeconds(0L))
         dagEngine.ingest(orphan2)
 
-        val gapsInRoom = causalHoldRepo.findByRoom(roomId)
+        val gapsInRoom = dag.causalHolds.findByRoom(roomId)
         assertEquals(1, gapsInRoom.size)
         assertEquals(msg1Uuid, gapsInRoom[0].orphanedMessageId)
 
-        val gapsInOther = causalHoldRepo.findByRoom(otherRoom)
+        val gapsInOther = dag.causalHolds.findByRoom(otherRoom)
         assertEquals(1, gapsInOther.size)
         assertEquals(msg2Uuid, gapsInOther[0].orphanedMessageId)
 
-        val allGaps = causalHoldRepo.findAll()
+        val allGaps = dag.causalHolds.findAll()
         assertEquals(2, allGaps.size)
     }
 
@@ -421,29 +239,10 @@ class DefaultDagEngineTest {
     @Test
     fun ingest_invalidSignature_storesMessageAsRejected() = runTest {
         val msgUuid = MessageId(Uuid.random())
-        val remotePayload = DagPayload.Text(
-            messageId = msgUuid,
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            text = "should be rejected",
-        )
+        val remotePayload = dag.text(roomId, listOf(MessageId(Uuid.random())), "should be rejected", id = msgUuid)
 
         // Replace with a rejecting signature provider
-        val rejectingEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = FakeLocalConfirmation(),
-            localIdentity = identityResolver,
-            signatureProvider = FakeRejectingSignatureProvider(),
-            cryptoProvider = DefaultCryptoProvider(),
-            clock = clock,
-        )
+        val rejectingEngine = dag.engine(FakeRejectingSignatureProvider())
 
         val result = rejectingEngine.ingest(remotePayload)
 
@@ -452,22 +251,14 @@ class DefaultDagEngineTest {
         val ingested = result as IngestResult.BecameOrphan
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
 
-        val stored = messageRepo.findById(msgUuid)
+        val stored = dag.stored(msgUuid)
         assertNotNull(stored)
         assertEquals(VerificationState.REJECTED, stored.verificationState)
     }
 
     @Test
     fun ingest_receivedNode_verifiesOverReceivedBytesNotReEncoding() = runTest {
-        val original = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            text = "hi",
+        val original = dag.text(roomId, listOf(MessageId(Uuid.random()))).copy(
             replyTo = MessageId(Uuid.random()),
             threadRoot = MessageId(Uuid.random()),
             threadName = "~~~",
@@ -477,17 +268,7 @@ class DefaultDagEngineTest {
         val nameAt = (0..received.size - 3).first { received[it] == '~'.code.toByte() && received[it + 1] == received[it] }
         repeat(3) { received[nameAt + it] = 0xFF.toByte() }
         val recording = RecordingSignatureProvider()
-        val recordingEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = FakeLocalConfirmation(),
-            localIdentity = identityResolver,
-            signatureProvider = recording,
-            cryptoProvider = DefaultCryptoProvider(),
-            clock = clock,
-        )
+        val recordingEngine = dag.engine(recording)
         val decoded = DagPayload.decode(received)
 
         recordingEngine.ingest(decoded)
@@ -495,35 +276,16 @@ class DefaultDagEngineTest {
         val signatureField = ByteWriter(16).also { it.writeNullableByteArray(decoded.authorSignature) }.toByteArray().size
         assertContentEquals(received.copyOfRange(0, received.size - signatureField), recording.signedBytes.single())
         assertFalse(recording.signedBytes.single().contentEquals((decoded as DagPayload.Text).copy().encodeForAuthorSigning()))
-        assertContentEquals(received, messageRepo.findById(decoded.messageId)!!.payload.encode())
+        assertContentEquals(received, dag.stored(decoded.messageId)!!.payload.encode())
     }
 
     @Test
     fun ingest_opaqueNode_isStoredVerifiedAndChainableLikeText() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
-        val newerWriter = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(first.messageId),
-            createdAt = clock.now(),
-            text = "unused",
-        )
+        val newerWriter = dag.text(roomId, listOf(first.messageId), "unused")
         val received = newerWriter.encodeNode(bodyVersion = 2, body = byteArrayOf(9, 8, 7))
         val recording = RecordingSignatureProvider()
-        val recordingEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = FakeLocalConfirmation(),
-            localIdentity = identityResolver,
-            signatureProvider = recording,
-            cryptoProvider = DefaultCryptoProvider(),
-            clock = clock,
-        )
+        val recordingEngine = dag.engine(recording)
         val decoded = DagPayload.decode(received)
         assertIs<DagPayload.Opaque>(decoded)
 
@@ -531,7 +293,7 @@ class DefaultDagEngineTest {
 
         assertTrue(result is IngestResult.Inserted)
         assertEquals(VerificationState.VERIFIED, result.verificationState)
-        val stored = messageRepo.findById(decoded.messageId)!!
+        val stored = dag.stored(decoded.messageId)!!
         assertEquals(VerificationState.VERIFIED, stored.verificationState)
         assertFalse(stored.isOrphaned)
         assertIs<DagPayload.Opaque>(stored.payload)
@@ -546,30 +308,14 @@ class DefaultDagEngineTest {
     fun append_setsAuthorDeviceIdAndSignature() = runTest {
         val payload = dagEngine.append(roomId, MessageDraft.Text("hello"))
 
-        assertEquals(testDeviceId, payload.authorDeviceId)
-        assertContentEquals(byteArrayOf(0x01, 0x02, 0x03), payload.authorSignature)
+        assertEquals(dag.localDevice, payload.authorDeviceId)
+        assertContentEquals(DagHarness.SIGNATURE, payload.authorSignature)
     }
-
-    private fun textPayload(text: String = "pending") = DagPayload.Text(
-        messageId = MessageId(Uuid.random()),
-        roomId = roomId,
-        senderAccountId = remoteAccount,
-        authorDeviceId = remoteDeviceId,
-        authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-        prevIds = listOf(MessageId(Uuid.random())),
-        createdAt = clock.now(),
-        text = text,
-    )
 
     @Test
     fun reverifyPendingFor_knownAuthor_transitionsPendingToVerified() = runTest {
-        val payload = textPayload()
-        messageRepo.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.PENDING
-        )
+        val payload = dag.text(roomId, listOf(MessageId(Uuid.random())), "pending")
+        store(payload, VerificationState.PENDING)
 
         val results = dagEngine.reverifyPendingFor(remoteDeviceId)
 
@@ -577,34 +323,19 @@ class DefaultDagEngineTest {
         assertEquals(payload.messageId, resolved.messageId)
         assertEquals(VerificationState.PENDING, resolved.fromState)
         assertEquals(VerificationState.VERIFIED, resolved.toState)
-        assertEquals(VerificationState.VERIFIED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.VERIFIED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
     fun reverifyPendingFor_unknownAuthor_keepsPending_emitsNothing() = runTest {
-        val unknownEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = FakeLocalConfirmation(),
-            localIdentity = identityResolver,
-            signatureProvider = FakeUnknownAuthorSignatureProvider(),
-            cryptoProvider = DefaultCryptoProvider(),
-            clock = clock,
-        )
-        val payload = textPayload()
-        messageRepo.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.PENDING
-        )
+        val unknownEngine = dag.engine(FakeUnknownAuthorSignatureProvider())
+        val payload = dag.text(roomId, listOf(MessageId(Uuid.random())), "pending")
+        store(payload, VerificationState.PENDING)
 
         val results = unknownEngine.reverifyPendingFor(remoteDeviceId)
 
         assertTrue(results.isEmpty())
-        assertEquals(VerificationState.PENDING, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.PENDING, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
@@ -612,22 +343,8 @@ class DefaultDagEngineTest {
         // Regression (docs/modules/room events.md §9): the reverify hooks cover
         // RoomEvent uniformly with Text — unchanged behavior, and the room
         // projector writes no verdicts (no reverify ping-pong).
-        val payload = DagPayload.RoomEvent(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            eventBytes = RoomEventPayload.MemberAdd(remoteAccount).encode(),
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-        )
-        messageRepo.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.PENDING
-        )
+        val payload = dag.roomEvent(roomId, listOf(MessageId(Uuid.random())), RoomEventPayload.MemberAdd(remoteAccount).encode())
+        store(payload, VerificationState.PENDING)
 
         val results = dagEngine.reverifyPendingFor(remoteDeviceId)
 
@@ -635,7 +352,7 @@ class DefaultDagEngineTest {
         assertEquals(payload.messageId, resolved.messageId)
         assertEquals(VerificationState.PENDING, resolved.fromState)
         assertEquals(VerificationState.VERIFIED, resolved.toState)
-        assertEquals(VerificationState.VERIFIED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.VERIFIED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
@@ -646,35 +363,12 @@ class DefaultDagEngineTest {
     private fun roomEventNode(
         prevIds: List<MessageId>,
         eventBytes: ByteArray = RoomEventPayload.MemberAdd(remoteAccount).encode(),
-    ) = DagPayload.RoomEvent(
-        messageId = MessageId(Uuid.random()),
-        roomId = roomId,
-        senderAccountId = remoteAccount,
-        authorDeviceId = remoteDeviceId,
-        prevIds = prevIds,
-        createdAt = clock.now(),
-        eventBytes = eventBytes,
-        authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-    )
+    ) = dag.roomEvent(roomId, prevIds, eventBytes)
 
-    private fun remoteText(prevIds: List<MessageId>) = DagPayload.Text(
-        messageId = MessageId(Uuid.random()),
-        roomId = roomId,
-        senderAccountId = remoteAccount,
-        authorDeviceId = remoteDeviceId,
-        authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-        prevIds = prevIds,
-        createdAt = clock.now(),
-        text = "child",
-    )
+    private fun remoteText(prevIds: List<MessageId>) = dag.text(roomId, prevIds, "child")
 
-    private suspend fun storeUnsupported(payload: DagPayload) {
-        messageRepo.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.UNSUPPORTED,
-        )
+    private suspend fun store(payload: DagPayload, state: VerificationState) {
+        dag.messages.insert(payload, isOrphaned = false, ancestryComplete = true, verificationState = state)
     }
 
     @Test
@@ -685,7 +379,7 @@ class DefaultDagEngineTest {
         val result = dagEngine.ingest(payload)
 
         assertEquals(VerificationState.UNSUPPORTED, (result as IngestResult.Inserted).verificationState)
-        assertEquals(VerificationState.UNSUPPORTED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.UNSUPPORTED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
@@ -698,7 +392,7 @@ class DefaultDagEngineTest {
         val result = dagEngine.ingest(decoded)
 
         assertEquals(VerificationState.UNSUPPORTED, (result as IngestResult.Inserted).verificationState)
-        assertEquals(VerificationState.UNSUPPORTED, messageRepo.findById(decoded.messageId)!!.verificationState)
+        assertEquals(VerificationState.UNSUPPORTED, dag.stored(decoded.messageId)!!.verificationState)
     }
 
     @Test
@@ -711,30 +405,18 @@ class DefaultDagEngineTest {
         val result = dagEngine.ingest(decoded)
 
         assertEquals(VerificationState.UNSUPPORTED, (result as IngestResult.Inserted).verificationState)
-        assertEquals(VerificationState.UNSUPPORTED, messageRepo.findById(decoded.messageId)!!.verificationState)
+        assertEquals(VerificationState.UNSUPPORTED, dag.stored(decoded.messageId)!!.verificationState)
     }
-
-    private fun engineWith(signatureProvider: SignatureProvider) = DefaultDagEngine(
-        messageRepository = messageRepo,
-        causalHoldRepository = causalHoldRepo,
-        roomRepository = roomRepo,
-        directRooms = NoDirectRooms,
-        identityReader = FakeLocalConfirmation(),
-        localIdentity = identityResolver,
-        signatureProvider = signatureProvider,
-        cryptoProvider = DefaultCryptoProvider(),
-        clock = clock,
-    )
 
     @Test
     fun ingest_roomEventOfUnknownKindWithInvalidSignature_isRejected() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         val payload = roomEventNode(listOf(first.messageId), eventBytes = byteArrayOf(0x7F, 1, 2))
 
-        val result = engineWith(FakeRejectingSignatureProvider()).ingest(payload)
+        val result = dag.engine(FakeRejectingSignatureProvider()).ingest(payload)
 
         assertEquals(VerificationState.REJECTED, (result as IngestResult.Inserted).verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
@@ -742,7 +424,7 @@ class DefaultDagEngineTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         val payload = roomEventNode(listOf(first.messageId), eventBytes = byteArrayOf(0x7F, 1, 2))
 
-        val result = engineWith(FakeUnknownAuthorSignatureProvider()).ingest(payload)
+        val result = dag.engine(FakeUnknownAuthorSignatureProvider()).ingest(payload)
 
         assertEquals(VerificationState.PENDING, (result as IngestResult.Inserted).verificationState)
     }
@@ -754,7 +436,7 @@ class DefaultDagEngineTest {
         val decoded = DagPayload.decode(received)
         assertIs<DagPayload.Opaque>(decoded)
 
-        val result = engineWith(FakeRejectingSignatureProvider()).ingest(decoded)
+        val result = dag.engine(FakeRejectingSignatureProvider()).ingest(decoded)
 
         assertEquals(VerificationState.REJECTED, (result as IngestResult.Inserted).verificationState)
     }
@@ -812,22 +494,22 @@ class DefaultDagEngineTest {
         val result = dagEngine.ingest(child)
 
         assertIs<IngestResult.Inserted>(result)
-        val stored = messageRepo.findById(child.messageId)!!
+        val stored = dag.stored(child.messageId)!!
         assertEquals(VerificationState.VERIFIED, stored.verificationState)
         assertFalse(stored.ancestryComplete)
         assertFalse(stored.isOrphaned)
-        assertEquals(listOf(first.messageId), messageRepo.findRoomFrontier(roomId).map { it.payload.messageId })
-        assertTrue(causalHoldRepo.findAll().isEmpty())
+        assertEquals(listOf(first.messageId), dag.messages.findRoomFrontier(roomId).map { it.payload.messageId })
+        assertTrue(dag.causalHolds.findAll().isEmpty())
     }
 
     @Test
     fun reverifyAllUnsupported_nodeNowReadable_becomesVerifiedAndReleasesDescendants() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         val readable = roomEventNode(listOf(first.messageId))
-        storeUnsupported(readable)
+        store(readable, VerificationState.UNSUPPORTED)
         val child = remoteText(listOf(readable.messageId))
         dagEngine.ingest(child)
-        assertFalse(messageRepo.findById(child.messageId)!!.ancestryComplete)
+        assertFalse(dag.stored(child.messageId)!!.ancestryComplete)
         val emitted = mutableListOf<VerificationStateChange>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             dagEngine.verificationStateChanges.collect { emitted.add(it) }
@@ -840,30 +522,25 @@ class DefaultDagEngineTest {
         assertEquals(VerificationState.UNSUPPORTED, change.fromState)
         assertEquals(VerificationState.VERIFIED, change.toState)
         assertEquals(changes, emitted)
-        assertEquals(VerificationState.VERIFIED, messageRepo.findById(readable.messageId)!!.verificationState)
-        assertTrue(messageRepo.findById(child.messageId)!!.ancestryComplete)
-        assertEquals(listOf(child.messageId), messageRepo.findRoomFrontier(roomId).map { it.payload.messageId })
+        assertEquals(VerificationState.VERIFIED, dag.stored(readable.messageId)!!.verificationState)
+        assertTrue(dag.stored(child.messageId)!!.ancestryComplete)
+        assertEquals(listOf(child.messageId), dag.messages.findRoomFrontier(roomId).map { it.payload.messageId })
     }
 
     @Test
     fun reverifyPendingFor_parentBecomesVerified_releasesChildren() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         val parent = remoteText(listOf(first.messageId))
-        messageRepo.insert(
-            parent,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.PENDING,
-        )
+        store(parent, VerificationState.PENDING)
         val child = remoteText(listOf(parent.messageId))
         dagEngine.ingest(child)
-        assertFalse(messageRepo.findById(child.messageId)!!.ancestryComplete)
+        assertFalse(dag.stored(child.messageId)!!.ancestryComplete)
 
         dagEngine.reverifyPendingFor(remoteDeviceId)
 
-        assertEquals(VerificationState.VERIFIED, messageRepo.findById(parent.messageId)!!.verificationState)
-        assertTrue(messageRepo.findById(child.messageId)!!.ancestryComplete)
-        assertEquals(listOf(child.messageId), messageRepo.findRoomFrontier(roomId).map { it.payload.messageId })
+        assertEquals(VerificationState.VERIFIED, dag.stored(parent.messageId)!!.verificationState)
+        assertTrue(dag.stored(child.messageId)!!.ancestryComplete)
+        assertEquals(listOf(child.messageId), dag.messages.findRoomFrontier(roomId).map { it.payload.messageId })
     }
 
     @Test
@@ -877,19 +554,19 @@ class DefaultDagEngineTest {
             eventBytes = byteArrayOf(0x7F),
             authorSignature = byteArrayOf(0x01, 0x02, 0x03),
         )
-        storeUnsupported(global)
+        store(global, VerificationState.UNSUPPORTED)
 
         val changes = dagEngine.reverifyAllUnsupported()
 
         assertTrue(changes.isEmpty())
-        assertEquals(VerificationState.UNSUPPORTED, messageRepo.findById(global.messageId)!!.verificationState)
+        assertEquals(VerificationState.UNSUPPORTED, dag.stored(global.messageId)!!.verificationState)
     }
 
     @Test
     fun reverifyAllUnsupported_stillUnreadable_staysUnsupportedAndEmitsNothing() = runTest {
         val first = dagEngine.append(roomId, MessageDraft.Text("first"))
         val unreadable = roomEventNode(listOf(first.messageId), eventBytes = byteArrayOf(0x7F))
-        storeUnsupported(unreadable)
+        store(unreadable, VerificationState.UNSUPPORTED)
         val emitted = mutableListOf<VerificationStateChange>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             dagEngine.verificationStateChanges.collect { emitted.add(it) }
@@ -899,83 +576,46 @@ class DefaultDagEngineTest {
 
         assertTrue(changes.isEmpty())
         assertTrue(emitted.isEmpty())
-        assertEquals(VerificationState.UNSUPPORTED, messageRepo.findById(unreadable.messageId)!!.verificationState)
+        assertEquals(VerificationState.UNSUPPORTED, dag.stored(unreadable.messageId)!!.verificationState)
     }
 
     @Test
     fun ingest_textWithEmptyPrevIdsInChatRoom_storesAsRejected() = runTest {
-        val payload = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = emptyList(),
-            createdAt = clock.now(),
-            text = "forged genesis",
-        )
+        val payload = dag.text(roomId, emptyList(), "forged genesis")
 
         val result = dagEngine.ingest(payload)
 
         val ingested = result as IngestResult.Inserted
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
     fun ingest_roomEventNonGenesisWithEmptyPrevIds_storesAsRejected() = runTest {
-        val payload = DagPayload.RoomEvent(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            prevIds = emptyList(),
-            createdAt = clock.now(),
-            eventBytes = RoomEventPayload.MemberAdd(remoteAccount).encode(),
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-        )
+        val payload = dag.roomEvent(roomId, emptyList(), RoomEventPayload.MemberAdd(remoteAccount).encode())
 
         val result = dagEngine.ingest(payload)
 
         val ingested = result as IngestResult.Inserted
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
     fun ingest_roomEventUndecodableBytes_storesAsRejected() = runTest {
-        val payload = DagPayload.RoomEvent(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            prevIds = emptyList(),
-            createdAt = clock.now(),
-            eventBytes = byteArrayOf(0x02),
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-        )
+        val payload = dag.roomEvent(roomId, emptyList(), byteArrayOf(0x02))
 
         val result = dagEngine.ingest(payload)
 
         val ingested = result as IngestResult.Inserted
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(payload.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(payload.messageId)!!.verificationState)
     }
 
     @Test
     fun ingest_honestRoomCreatedGenesisFromUnknownAuthor_staysPending() = runTest {
         val crypto = DefaultCryptoProvider()
-        val unknownEngine = DefaultDagEngine(
-            messageRepository = messageRepo,
-            causalHoldRepository = causalHoldRepo,
-            roomRepository = roomRepo,
-            directRooms = NoDirectRooms,
-            identityReader = FakeLocalConfirmation(),
-            localIdentity = identityResolver,
-            signatureProvider = FakeUnknownAuthorSignatureProvider(),
-            cryptoProvider = crypto,
-            clock = clock,
-        )
+        val unknownEngine = dag.engine(FakeUnknownAuthorSignatureProvider())
         val genesis = RoomIds.createGenesis(
             crypto = crypto,
             genesisMessageId = MessageId(Uuid.random()),
@@ -994,7 +634,7 @@ class DefaultDagEngineTest {
 
         val ingested = result as IngestResult.Inserted
         assertEquals(VerificationState.PENDING, ingested.verificationState)
-        assertEquals(VerificationState.PENDING, messageRepo.findById(genesis.messageId)!!.verificationState)
+        assertEquals(VerificationState.PENDING, dag.stored(genesis.messageId)!!.verificationState)
     }
 
     @Test
@@ -1018,7 +658,7 @@ class DefaultDagEngineTest {
 
         val ingested = result as IngestResult.Inserted
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(genesis.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(genesis.messageId)!!.verificationState)
     }
 
     @Test
@@ -1042,62 +682,47 @@ class DefaultDagEngineTest {
 
         val ingested = result as IngestResult.BecameOrphan
         assertEquals(VerificationState.REJECTED, ingested.verificationState)
-        assertEquals(VerificationState.REJECTED, messageRepo.findById(genesis.messageId)!!.verificationState)
+        assertEquals(VerificationState.REJECTED, dag.stored(genesis.messageId)!!.verificationState)
     }
 
     @Test
     fun ingest_unknownRoom_seedsRoomRow() = runTest {
         val freshRoom = RoomId(Uuid.random())
-        val orphan = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = freshRoom,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            text = "pre-genesis",
-        )
+        val orphan = dag.text(freshRoom, listOf(MessageId(Uuid.random())), "pre-genesis")
 
         assertTrue(dagEngine.ingest(orphan) is IngestResult.BecameOrphan)
-        assertTrue(freshRoom in roomRepo.roomsOfPeer(testDeviceId))
+        assertNotNull(dag.rooms.roomOf(freshRoom))
     }
 
     @Test
     fun ingest_globalRoom_doesNotSeedRoomRow() = runTest {
-        val payload = DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = RoomId.GLOBAL,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDeviceId,
-            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
-            prevIds = listOf(MessageId(Uuid.random())),
-            createdAt = clock.now(),
-            text = "global",
-        )
+        val payload = dag.text(RoomId.GLOBAL, listOf(MessageId(Uuid.random())), "global")
+
+        val before = dag.rooms.roomOf(RoomId.GLOBAL)
 
         dagEngine.ingest(payload)
 
-        assertTrue(RoomId.GLOBAL !in roomRepo.roomsOfPeer(testDeviceId))
+        assertEquals(before, dag.rooms.roomOf(RoomId.GLOBAL))
     }
 
     @Test
     fun appendJoin_unheldParents_storesOrphanWithHoldsAndProvisionalRoom() = runTest {
+        val unheld = RoomId(Uuid.random())
         val parents = listOf(MessageId(Uuid.random()), MessageId(Uuid.random()))
 
-        val join = dagEngine.appendJoin(roomId, parents)
+        val join = dagEngine.appendJoin(unheld, parents)
 
         assertEquals(parents, join.prevIds)
         assertEquals(testAccount, join.senderAccountId)
         assertIs<RoomEventPayload.MemberJoin>(join.decodeEvent())
-        val stored = messageRepo.findById(join.messageId)!!
+        val stored = dag.stored(join.messageId)!!
         assertTrue(stored.isOrphaned)
         assertFalse(stored.ancestryComplete)
         assertEquals(VerificationState.VERIFIED, stored.verificationState)
-        assertEquals(RoomType.UNKNOWN, roomRepo.roomOf(roomId)?.type)
+        assertEquals(RoomType.UNKNOWN, dag.rooms.roomOf(unheld)?.type)
         assertEquals(
             parents.toSet(),
-            causalHoldRepo.findAll().filter { it.orphanedMessageId == join.messageId }.map { it.missingPrevId }.toSet(),
+            dag.causalHolds.findAll().filter { it.orphanedMessageId == join.messageId }.map { it.missingPrevId }.toSet(),
         )
     }
 
@@ -1107,16 +732,16 @@ class DefaultDagEngineTest {
 
         val join = dagEngine.appendJoin(roomId, listOf(first.messageId))
 
-        val stored = messageRepo.findById(join.messageId)!!
+        val stored = dag.stored(join.messageId)!!
         assertFalse(stored.isOrphaned)
         assertTrue(stored.ancestryComplete)
-        assertTrue(causalHoldRepo.findAll().isEmpty())
+        assertTrue(dag.causalHolds.findAll().isEmpty())
     }
 
     @Test
     fun appendJoin_noParents_isRefused() = runTest {
         assertFailsWith<IllegalArgumentException> { dagEngine.appendJoin(roomId, emptyList()) }
-        assertTrue(messageRepo.byId.isEmpty())
+        assertEquals(0, dag.storedCount())
     }
 
     @Test
@@ -1124,7 +749,7 @@ class DefaultDagEngineTest {
         assertFailsWith<IllegalArgumentException> {
             dagEngine.appendJoin(RoomId.GLOBAL, listOf(MessageId(Uuid.random())))
         }
-        assertTrue(messageRepo.byId.isEmpty())
+        assertEquals(0, dag.storedCount())
     }
 
     @Test
@@ -1154,7 +779,7 @@ class DefaultDagEngineTest {
 
         assertEquals(RoomIds.derive(DefaultCryptoProvider(), genesis), genesis.roomId)
         assertEquals(RoomType.SPACE_CONTROL, (genesis.decodeEvent() as RoomEventPayload.RoomCreated).roomType)
-        assertEquals(RoomType.SPACE_CONTROL, roomRepo.roomOf(genesis.roomId)?.type)
+        assertEquals(RoomType.SPACE_CONTROL, dag.rooms.roomOf(genesis.roomId)?.type)
     }
 
     @Test
@@ -1162,7 +787,7 @@ class DefaultDagEngineTest {
         confirmation.provisional = true
 
         assertFailsWith<DagException.LocalDeviceUnconfirmed> { dagEngine.append(roomId, MessageDraft.Text("early")) }
-        assertTrue(messageRepo.byId.isEmpty())
+        assertEquals(0, dag.storedCount())
     }
 
     @Test
@@ -1172,7 +797,7 @@ class DefaultDagEngineTest {
         assertFailsWith<DagException.LocalDeviceUnconfirmed> {
             dagEngine.createRoom(RoomCreatedDraft(setOf(testAccount, remoteAccount), "r", RoomType.TEXT_CHANNEL))
         }
-        assertTrue(messageRepo.byId.isEmpty())
+        assertEquals(0, dag.storedCount())
     }
 
     @Test
@@ -1182,7 +807,7 @@ class DefaultDagEngineTest {
         assertFailsWith<DagException.LocalDeviceUnconfirmed> {
             dagEngine.appendJoin(roomId, listOf(MessageId(Uuid.random())))
         }
-        assertTrue(messageRepo.byId.isEmpty())
+        assertEquals(0, dag.storedCount())
     }
 
     @Test
@@ -1192,7 +817,7 @@ class DefaultDagEngineTest {
         val draft = MessageDraft.GlobalEvent(GlobalEventPayload.RemoveDevice(remoteDeviceId))
         val payload = dagEngine.append(RoomId.GLOBAL, draft)
 
-        assertNotNull(messageRepo.findById(payload.messageId))
+        assertNotNull(dag.stored(payload.messageId))
     }
 }
 

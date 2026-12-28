@@ -1,5 +1,3 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-
 package org.yapyap.media
 
 import io.ktor.client.webrtc.WebRtcMedia
@@ -182,20 +180,6 @@ class DefaultMediaTest {
         val second = media.addLocal(FakeTrack("mic"))
 
         assertNotEquals(first, second)
-    }
-
-    @Test
-    fun closeSource_knownSource_closesTrackAndLocalBecomesNull() = runTest {
-        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        val track = FakeTrack("mic")
-        val source = media.addLocal(track)
-
-        media.closeSource(source)
-
-        runCurrent()
-
-        assertTrue(track.closed)
-        assertNull(media.local(source))
     }
 
     @Test
@@ -529,6 +513,18 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun setDialingTone_onAndOff_playsAndStopsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        media.setDialingTone(true)
+        media.setDialingTone(false)
+        runCurrent()
+
+        assertEquals(listOf(true, false), native.tones)
+    }
+
+    @Test
     fun close_closesEveryLocalTrackAndTheNative() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
@@ -559,6 +555,42 @@ class DefaultMediaTest {
         val opened = assertIs<OpenResult.Opened>(result)
         assertSame(native.openedCameras.single(), media.local(opened.source))
         assertEquals(listOf(device to VideoFormat.CAMERA_720P), native.cameraOpens)
+    }
+
+    @Test
+    fun open_videoTheSystemEndsAgainOrOnceClosed_isNotReportedAgain() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val screen = MediaDeviceId("screen-1")
+
+        val endedTwice = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat.CAMERA_720P))
+        native.endVideo()
+        native.endVideo()
+        testScheduler.runCurrent()
+        val closedFirst = assertIs<OpenResult.Opened>(media.open(screen, VideoFormat.CAMERA_720P))
+        media.closeSource(closedFirst.source)
+        native.endVideo()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(endedTwice.source), ended)
+    }
+
+    @Test
+    fun open_videoTheSystemEnds_closesItsSourceAndReportsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen-1"), VideoFormat.CAMERA_720P))
+
+        native.endVideo()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(opened.source), ended)
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedCameras.single().closed)
     }
 
     @Test
@@ -680,50 +712,6 @@ class DefaultMediaTest {
     }
 
     @Test
-    fun endedSources_captureEndsByItself_closesTheSourceAndReportsIt() = runTest {
-        val native = FakeMediaNative()
-        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val ended = mutableListOf<LocalSourceId>()
-        backgroundScope.launch { media.endedSources.collect { ended += it } }
-        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
-        runCurrent()
-
-        native.endCapture.single()()
-        runCurrent()
-
-        assertEquals(listOf(opened.source), ended)
-        assertFalse(media.isOpen(opened.source))
-        assertTrue(native.openedCameras.single().closed)
-    }
-
-    @Test
-    fun endedSources_captureEndsAfterClose_isNotReported() = runTest {
-        val native = FakeMediaNative()
-        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val ended = mutableListOf<LocalSourceId>()
-        backgroundScope.launch { media.endedSources.collect { ended += it } }
-        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
-        media.closeSource(opened.source)
-
-        native.endCapture.single()()
-        runCurrent()
-
-        assertTrue(ended.isEmpty())
-    }
-
-    @Test
-    fun open_captureEndsWhileOpening_theSourceIsClosed() = runTest {
-        val native = FakeMediaNative().apply { captureEndsAtOnce = true }
-        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-
-        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
-        runCurrent()
-
-        assertFalse(media.isOpen(opened.source))
-        assertTrue(native.openedCameras.single().closed)
-    }
-
-    @Test
     fun openDesktopAudio_opensASourceForTheTarget() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
@@ -733,6 +721,39 @@ class DefaultMediaTest {
 
         assertEquals(listOf<DesktopAudio>(app), native.desktopAudioOpens)
         assertTrue(media.isOpen(opened.source))
+    }
+
+    @Test
+    fun openDesktopAudio_captureStops_closesItsSourceAndReportsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.openDesktopAudio(DesktopAudio.AllButOurs))
+
+        native.endDesktopAudio()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(opened.source), ended)
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedDesktopAudio.single().closed)
+    }
+
+    @Test
+    fun openMic_microphoneStops_closesItsSourceAndReportsItOnce() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val source = assertNotNull(media.openMic(AudioOptions()))
+
+        native.endMic()
+        native.endMic()
+        testScheduler.runCurrent()
+
+        assertEquals(listOf(source), ended)
+        assertFalse(media.isOpen(source))
+        assertTrue(native.openedMics.single().closed)
     }
 
     @Test
@@ -776,6 +797,16 @@ class DefaultMediaTest {
 
         assertTrue(track.closed)
         assertNull(media.local(source))
+
+        // The call service closes a source through CallMedia instead.
+        val mic = FakeTrack("mic")
+        val micSource = media.addLocal(mic)
+
+        media.closeSource(micSource)
+        runCurrent()
+
+        assertTrue(mic.closed)
+        assertNull(media.local(micSource))
     }
 
     @Test

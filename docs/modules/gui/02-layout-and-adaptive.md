@@ -129,7 +129,8 @@ gesture navigation takes back from both screen edges, so a drawer swipe would fi
 
 **As built, touch** (mobile plan Phase 6). Sizes follow the width class: on Compact the room rows are 64 dp with
 40 dp avatars, the chat header is 56 dp with 48 dp icon targets (back, call, search, members, and a More sheet for
-threads, pinned and leaving), and the settings nav rows are 48 dp. Behaviour follows the input (`touchInput()`,
+threads, pinned and leaving), and the settings nav rows are 48 dp. In a direct message the header shows the person's
+picture with their presence, at every width. Behaviour follows the input (`touchInput()`,
 `gui/platform/TouchInput.kt`: Android and iOS):
 
 - A long-press on a message opens its actions as a bottom sheet (`components/YapActionList.kt`, opened through the

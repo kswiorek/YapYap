@@ -137,14 +137,24 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
 - A device **rings** when all of these hold:
     - the room is a text room (DM or group DM), not a voice channel;
     - every participant in the call joined less than the ring window ago (`joinedAgo`, ~30–60 s);
-    - this account is not in the call.
+    - this account is not in the call, nor joining it: ringing stops before the microphone opens.
 - A device whose link comes up mid-ring rings from the snapshot; one that comes up later just sees an ongoing
   call it can join.
 - Declining stops the ringing on all the account's devices that are linked or link within the window. The caller is not
   told.
 - Leaving counts as declining on that device: a call we just left does not ring us back while it is young; the
   room's next call rings again.
-- Caller side: the GUI shows "calling…" from its own state while the window lasts.
+- **Caller side:** `CurrentCall.ringOut` says how it goes, until somebody answers. `CONNECTING`: nobody has confirmed the
+  call yet. `RINGING`: a device of another member has. `UNANSWERED`: the ring window ended; the call goes on. Only
+  `RINGING` plays the dialing tone. While a call rings, its presence asks the receiving device for the ordinary
+  `PACKET_ACK` until that device gave one (`CallPresenceService`). A link that merely looks open proves nothing, since
+  it may lead to a phone asleep; a phone woken by push gets the snapshot when it links, and confirms that. The ACK says
+  the device knows of the call, not that it makes a sound.
+- **Sounds** (`CallNotifier`): the ringtone follows *Ring here* and *Notification sound*, and is a single short sound
+  during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
+  through `CallRinger` and raises a silent notification while its window is not focused. Android rings with the phone's
+  own ringtone: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
+  (`Media.setDialingTone`), so it plays where the call does.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
   phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
 
@@ -178,9 +188,9 @@ A new DAG node type, `Call`, with two variants and one flag each:
   for an unknown time when none was logged. The reading is the GUI's `CallLogReader`: the core hands over the
   nodes as they are (§13 item 7).
 - The GUI renders one line per call, on its opening `Joined`: "A started a call", "…that lasted 14 minutes" once
-  it ended, or "You missed a call from A". Joins and leaves get no lines of their own; who is in a live call shows
-  in the call strip. Durations are differences of `createdAt`; skew between devices does not matter at minute
-  precision.
+  it ended, or "You missed a call from A". Joins and leaves get no lines of their own; who is in a live call shows in
+  the call view, or the bar above the chat. Durations are differences of `createdAt`; skew between devices does not
+  matter at minute precision.
 - A device switch from the single-device rule (§7.2) is an ordinary join and leave inside the call: it neither
   ends nor lengthens it.
 - **Missed call:** a call in which this account wrote no `Joined`. This is exact even on a device that was
@@ -352,9 +362,19 @@ by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-clien
   "Screen or window…" entry whose `openTrack` opens the portal. A direct-capture provider (kmsgrab, §8.4) adds
   its screens beside it.
 - **Consent** happens inside `openTrack` on every platform: the Wayland portal and macOS already work that way;
-  on Android, `MediaNative` launches the `MediaProjection` consent itself through an activity hook that the
-  Android `Platform` receives as an input (an app input, like `Context`).
+  on Android, `MediaNative` asks for the `MediaProjection` consent itself through `ScreenCaptureAccess`, an app input
+  of the Android `Platform` like `Context`: the app shows the dialog from its activity and has its foreground service
+  running with the `mediaProjection` type before the grant is used, as Android requires.
 - Cameras and microphones come from the library on every platform; `VideoFormat` picks the capture format.
+- **Android** (`AndroidVideoCapture`): the cameras are listed with the way they look (`CameraFacing`), the front one
+  first; one switches by closing the camera in use and opening the other, since many phones cannot open both. The
+  screen is one `systemPicker` entry, recorded at the display's size within the format's and following it when the
+  phone turns; it goes out without sound.
+- **The turn of a frame:** a camera hands its frames out as its sensor lies, with the turn they need noted beside them, and
+  WebRTC carries the note to the receiver. `VideoFrame` is upright on every platform: whoever reads a frame turns it.
+- **A capture the system ends** (its own "stop sharing", a shared window closed, a camera unplugged or taken away as
+  the app leaves the screen) closes its source, and `CallMedia.endedSources` tells `CallService`, which unpublishes it.
+  Desktop sound that stops (the sound server went away) ends the same way, and the screen goes on without it.
 
 ### 8.3 Audio
 
@@ -365,8 +385,29 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   on mobile). The audio module has one input and one output, so the microphone is chosen for every microphone
   track at once (`CallService.setInput`, which switches a running capture over), not per `open`. On Android the
   outputs are the phone's communication devices, each with an `AudioRoute` (earpiece, loudspeaker, headset,
-  Bluetooth), and no input is listed: the microphone follows the output. The chosen one is routed while playout
-  runs (the audio module's playout start and stop) and handed back to the system after it.
+  Bluetooth); the microphone follows the output, unless the phone's own, the one input listed, is chosen (the
+  recording's preferred device). The chosen one is routed from the
+  first microphone or playout start to the last stop, and handed back to the system after it. While Telecom has the
+  call, its own route wins over what the app asks `AudioManager` for, so the choice goes to the call too
+  (`CallAudioRouter`, which the app's `AndroidTelecom` implements); `AudioManager` alone routes what is no call (the
+  mic test).
+- **Device choice on Linux:** libwebrtc's audio module there cannot tell webrtc-java which device is which, so it opens
+  the system's defaults whatever it is given. `PulseCallRouting` moves its streams to the chosen devices through the
+  sound server instead, each once the server has connected it (which puts it where our last one was) and all of them
+  when the choice changes, so the call, the mic test and the dialing tone follow. On the system's default they follow
+  it as it changes.
+- **The audio module stays up on the desktop:** libwebrtc shuts its media engine down with the last peer connection and
+  the audio module with it. Every call to the module then fails ("Stop recording failed"), so joining a call with no
+  open link left it without a microphone, and the next connection put it back on the default devices. `JvmMediaNative`
+  holds one idle connection, which never negotiates, for as long as it lives.
+- **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
+  so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
+  `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,
+  or when the new one ends within `OrchestratorConfig.callMicrophoneRetryAfter` too, the call goes on listening only
+  (`SelfCallState.microphone` is false): the mute button shows it and a toast says so, and a new input choice tries
+  again. The router pauses the old source on every session before it attaches the new one, since libwebrtc starts
+  recording afresh only once nothing sends the microphone. Android silencing our recording for another app is not an
+  error, so it is not noticed.
 - Per-user volume: `setVolume` on the remote track, the mixer's gain for that stream, so echo cancellation still
   hears what plays; per-user mute and gating: `enable` on the remote track. Mute, push-to-talk and voice activity:
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
@@ -397,8 +438,8 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `AndroidMediaNative` owns the call audio mode, audio focus, routing and proximity lock, entered from the first
   microphone or playout start until the last stops; `AndroidCallSink` rings with a call notification and hands the
   ringing/active call to a self-managed Telecom `ConnectionService`/`PhoneAccount` (`AndroidTelecom`,
-  `YapTelecomService`); the node service records as a `microphone` foreground service during a call. iOS CallKit and
-  `AVAudioSession` come later.
+  `YapTelecomService`); the node service records as a `microphone` foreground service during a call, and as a
+  `mediaProjection` one while the screen is shared. iOS CallKit and `AVAudioSession` come later.
 
 ### 8.4 Pushed video source
 
@@ -412,8 +453,9 @@ library's capturer; the library still encodes and sends it. Every library has on
 - A provider wraps its own capture and feeds a pushed source; its devices appear in `devices()` like any other.
 - Users: the Tablet project's direct capture on desktop (kmsgrab, x11grab, NvFBC; no portal dialog, lower
   latency, but needs `setcap` on ffmpeg), and iOS screen share (ReplayKit), where libwebrtc has no capturer.
-  Android has no user yet: the library's `MediaProjection` capturer hands GPU textures to the encoder, which our
-  own capture through an `ImageReader` could not beat.
+  Android has no user: its screen recorder is a library `VideoCapturer` of our own (`ScreenRecorder`), which hands GPU
+  textures to the encoder. The library's own `ScreenCapturerAndroid` is not used: it makes a second virtual display
+  when the size changes, for which Android 14 ends the recording.
 - Built when its first user arrives, on all three platforms at once.
 
 ### 8.5 Rendering
@@ -425,8 +467,8 @@ itself first when the source closes or the stream ends, so no native object reac
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
 drawn, into a buffer it keeps, and skips the rest. Received tracks stay their connection's: webrtc-java hands them
 out without a reference of ours, so the core never disposes one (that would free the connection's), and closing
-the connection ends them without freeing them. Android and iOS implement the same callback when mobile media is
-built; their usual surface renderers would need a different path, decided then.
+the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written
+while the renderer may still read the other. iOS implements the callback when its media is built.
 
 ### 8.6 The flow
 
@@ -529,7 +571,7 @@ state, ids instead of objects.
 | Discord feature                                                                      | API                                                                                                               |
 |--------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
 | Call shown in a room's sidebar or DM header, with avatars and mute/camera/live icons | `calls.calls`                                                                                                     |
-| Incoming call popup with accept/decline; "calling…"                                  | `calls.ringing`, `join`, `decline`                                                                                |
+| Incoming call popup with accept/decline; "Ringing…"                                  | `calls.ringing`, `join`, `decline`, `current.ringOut`                                                              |
 | Join, leave; one voice connection at a time                                          | `join(room)` leaves the current call first; `leave()`                                                             |
 | "You're in this call on another device · Join here"                                  | the own account as a participant in `calls`; joining here makes the other device leave (§7.2)                     |
 | Self mute and deafen, kept across calls                                              | `setMuted`, `setDeafened`                                                                                         |
@@ -544,7 +586,7 @@ state, ids instead of objects.
 | Voice activity with automatic or manual sensitivity                                  | `setInput(…, gate)`; `AudioLevels.selfSpeaking`; `MicTest.speaking`                                               |
 | Stream volume                                                                        | `setStreamVolume`                                                                                                 |
 | Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` on `media.open`                                                                                     |
-| Focus a stream or camera, full view, pop out to its own window                       | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
+| Focus a stream or camera, whole window, pop out to its own window                    | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
 | Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
 ### 12.2 `CallService`
@@ -601,7 +643,10 @@ public data class CallParticipant(
 )
 
 /** The call this device is in: one peer per participant device, since media is per device. */
-public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>)
+public data class CurrentCall(
+    val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>,
+    val ringOut: RingOut?,                            // CONNECTING | RINGING | UNANSWERED; null once answered (§5)
+)
 
 public data class CallPeer(
     val account: AccountId, val device: PeerId,       // identity, for display and per-device settings (§4.3)
@@ -626,7 +671,7 @@ public sealed interface VoiceGate {
 ```
 
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
-- `SelfCallState` holds muted, deafened, transmitting and the published source per kind.
+- `SelfCallState` holds muted, deafened, transmitting, the published source per kind and whether a microphone is open.
 - Volumes are 0 to 2, 1 as received; mute stays apart from them, so unmuting restores the volume.
 - `join` and `publish` share the runtime `Outcome` vocabulary; `publish` refuses when not in a call or the
   source is closed.
@@ -678,10 +723,11 @@ public interface MicTest : AutoCloseable {
 3. **Id lifetimes.** A `LocalSourceId` lives from `open` until it is closed. A `RemoteStreamId` lives as long as one
    inbound track: a reconnect or a new track gives a new id in `current`, and the GUI's renderer, keyed by the id,
    re-attaches. Leaving removes it. Ids are never reused.
-4. **Cameras are watched while the call view is visible.** As in Discord, cameras show without asking: the GUI's
-   call view calls `watch(account, CAMERA)` for every camera while it is on screen and stops when it is not,
-   which also saves upload while the user is in the call but looking elsewhere. Screens stay an explicit "Watch
-   stream".
+4. **Cameras are watched while they show.** As in Discord, cameras show without asking: the GUI calls
+   `watch(account, CAMERA)` for every camera while its call view is on screen, split, full or over the whole window,
+   and for the one in the small window elsewhere ([`gui/12-call-screen.md`](../gui/12-call-screen.md)). It stops for
+   the rest, and for all while the app is off screen, which saves the senders' upload. Screens stay an explicit "Watch
+   stream", which closing the small window ends, together with their sound: the two are watched as one.
 5. **Speaking** is the GUI's call for others: the core reports levels, the GUI picks the threshold. Our own ring
    follows voice activity (`AudioLevels.selfSpeaking`) while the mode is voice activity, and the key while it is
    push-to-talk (its key heard anywhere on the desktop while in a call: the portal's global shortcuts on Wayland, a
@@ -719,10 +765,12 @@ public interface MicTest : AutoCloseable {
    stream is registered like a call's, so a playout switch during the test restarts playout. Unchecked: libwebrtc
    ignores the loopback interface
    by default, so a machine with no network interface up may not connect the two.
-10. **Stream viewer** is the GUI's, as Discord's: a watched stream or camera can be focused (large, the others in a
-    row below), shown over the whole window, or popped out to its own OS window with fullscreen. Watching is held by
+10. **Stream viewer** is the GUI's, as Discord's: a watched stream or camera can be focused (large, the others
+    beside or below it), the whole call view shown over the window, or a stream popped out to its own OS window with
+    fullscreen ([`gui/12-call-screen.md`](../gui/12-call-screen.md)). Watching is held by
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
-    window closes when the stream ends or the call is left. Mobile has no windows and no pop-out.
+    window closes when the stream ends or the call is left. Mobile has no windows of its own and no pop-out; the small
+    window over the rest of the app is on every platform, and Android's own takes over off screen.
 11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the
     next share's default), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's,
     §9) and the upload budget. They reach `media` through `Media.setVideoSettings` and apply to the next attached track.

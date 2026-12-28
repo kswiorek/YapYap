@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,11 +83,16 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     /** Every detachTrack call as (target, source), in call order. */
     val detachedTracks = mutableListOf<Pair<PeerId, LocalSourceId>>()
 
+    /** The source of every attachTrack and detachTrack call, in call order. */
+    val trackCalls = mutableListOf<LocalSourceId>()
+
     override suspend fun attachTrack(target: PeerId, source: LocalSourceId) {
+        trackCalls += source
         attachedTracks += target to source
     }
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
+        trackCalls += source
         detachedTracks += target to source
     }
 
@@ -103,8 +109,16 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         stopCalls.add(Unit)
     }
 
+    private val openCount = MutableStateFlow(0)
+
     override suspend fun openSession(key: PeerId) {
         openSessionCalls.add(key)
+        openCount.update { it + 1 }
+    }
+
+    /** Waits until [openSession] was asked for [peer]. */
+    suspend fun awaitOpenSession(peer: PeerId) {
+        openCount.first { peer in openSessionCalls }
     }
 
     /**

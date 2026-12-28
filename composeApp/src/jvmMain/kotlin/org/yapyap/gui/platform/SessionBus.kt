@@ -28,7 +28,7 @@ interface PortalRegistry : DBusInterface {
  * without the registry (older than 1.19) goes without.
  */
 val sessionBus: DBusConnection? by lazy {
-    if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) return@lazy null
+    if (DesktopOs.current != DesktopOs.Linux) return@lazy null
     runGuarded { DBusConnectionBuilder.forSessionBus().build() }.getOrNull()?.also { bus ->
         if (bus.hasService(PORTAL_BUS)) {
             runGuarded {

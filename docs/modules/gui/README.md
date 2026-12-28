@@ -38,6 +38,7 @@ If you are the one building this, go in this order:
 | [`08-feature-readiness.md`](08-feature-readiness.md)     | **Ready / stub / out** for every Discord feature, the capability model, and the stub-page inventory. |
 | [`09-component-states.md`](09-component-states.md)       | Hover / active / focus / disabled values, motion timings, scrollbar spec.                            |
 | [`10-windows.md`](10-windows.md)                         | Every window and overlay: type, size, scrim, contents, wireframe. §17 lists the stub pages.          |
+| [`12-call-screen.md`](12-call-screen.md)                 | The call: its tiles, buttons and tray, where it shows, and how the tiles are arranged.               |
 | [`reference/YapTheme.kt`](reference/YapTheme.kt)         | Generated, copy-pasteable Compose theme (colours, type scale, dimensions).                           |
 | [`data/`](data)                                          | Raw capture output: resolved tokens, element specs, icon paths, CSS excerpts.                        |
 | [`assets/screens/`](assets/screens)                      | Reference screenshots from the live web app.                                                         |

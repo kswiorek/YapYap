@@ -10,7 +10,6 @@ internal class CallAudioTracker {
     private var playing = false
     private var active = false
 
-    val isPlaying: Boolean get() = playing
     val inCall: Boolean get() = active
 
     fun openMicrophone(): Boolean {

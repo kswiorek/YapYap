@@ -1,16 +1,9 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
-
 package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
@@ -20,12 +13,10 @@ import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.SelfCallState
-import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
@@ -38,22 +29,17 @@ import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSpaceRepository
-import org.yapyap.testfixtures.NoopRoomEventProjector
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -78,43 +64,6 @@ class DefaultCallServiceTest {
     private val handleA = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000a"))
     private val handleB = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000b"))
     private val handleC = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000c"))
-
-    private class Harness(
-        val scope: TestScope,
-        val clock: FakeClock,
-        val carrier: RecordingCallCarrier,
-        val media: RecordingCallMedia,
-        val log: RecordingCallLog,
-        val rooms: FakeRoomRepository,
-        val roomChanges: MutableSharedFlow<RoomStateChange>,
-        val config: MutableStateFlow<OrchestratorConfig>,
-        val service: DefaultCallService,
-        val ownDevices: FakeOwnDevices,
-    ) {
-        /** Moves the fake clock and the test scheduler together, one second at a time, so the tick sees both. */
-        fun advanceSeconds(seconds: Int) {
-            repeat(seconds) {
-                clock.advanceBy(1.seconds)
-                scope.advanceTimeBy(1.seconds)
-                scope.runCurrent()
-            }
-        }
-
-        suspend fun inbound(event: CallInbound) {
-            carrier.emit(event)
-            scope.runCurrent()
-        }
-
-        fun settle() = scope.runCurrent()
-
-        /** Replaces the received streams the carrier reports, as the router would after a stream event. */
-        fun setStreams(vararg byHandle: Pair<CallHandle, Map<RemoteStreamId, SourceKind>>) {
-            carrier.inboundStreams.value = byHandle.toMap()
-            settle()
-        }
-
-        fun openSource(): LocalSourceId = LocalSourceId(Uuid.random()).also { media.openSources += it }
-    }
 
     /** Text room with local and peer, voice room with local and peer, and a text room where local is not a member. */
     private suspend fun standardRooms(): FakeRoomRepository {
@@ -146,60 +95,7 @@ class DefaultCallServiceTest {
     private fun TestScope.harness(
         rooms: FakeRoomRepository,
         config: OrchestratorConfig = OrchestratorConfig(),
-    ): Harness {
-        val clock = FakeClock()
-        val carrier = RecordingCallCarrier()
-        val media = RecordingCallMedia()
-        val log = RecordingCallLog()
-        val configFlow = MutableStateFlow(config)
-        val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
-        val ownDevices = FakeOwnDevices()
-        val service = DefaultCallService(
-            callCarrier = carrier,
-            ownDevices = ownDevices,
-            media = media,
-            log = log,
-            localCallState = LocalCallState(rooms, clock, configFlow),
-            roomRepository = rooms,
-            roomChanges = roomChanges,
-            localIdentity = FakeLocalIdentity(local),
-            config = configFlow,
-            clock = clock,
-            spaceViews = SpaceViewReader(rooms, FakeSpaceRepository(), DefaultCryptoProvider()),
-            roomEvents = NoopRoomEventProjector(),
-        )
-        service.start(backgroundScope)
-        runCurrent()
-        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service, ownDevices)
-    }
-
-    private fun presence(
-        account: AccountId,
-        handle: CallHandle,
-        roomId: RoomId,
-        receivedAt: Instant,
-        state: CallPresenceState = CallPresenceState.JOINED,
-        joinedAgoMillis: Long = 0,
-        flags: CallFlags = CallFlags(),
-        intervalMillis: Int = 15_000,
-        device: Int = 1,
-        watching: List<CallWatch> = emptyList(),
-        sentAt: Instant = receivedAt,
-    ): CallInbound.Presence = CallInbound.Presence(
-        account = account,
-        handle = handle,
-        device = deviceIdOf(device),
-        presence = SystemPayload.CallPresence(
-            roomId = roomId,
-            state = state,
-            joinedAgoMillis = joinedAgoMillis,
-            flags = flags,
-            watching = watching,
-            intervalMillis = intervalMillis,
-            sentAt = sentAt,
-        ),
-        receivedAt = receivedAt,
-    )
+    ) = CallHarness(this, local, rooms, config)
 
     // --- joining and leaving -------------------------------------------------------------------------------
 
@@ -219,7 +115,12 @@ class DefaultCallServiceTest {
             assertEquals(CallPresenceState.JOINED, sent.presence.state)
         }
         assertEquals(
-            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), emptyList()),
+            CurrentCall(
+                textRoom,
+                SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true),
+                emptyList(),
+                RingOut.CONNECTING,
+            ),
             h.service.current.value
         )
     }
@@ -258,6 +159,72 @@ class DefaultCallServiceTest {
 
         assertEquals(listOf(setOf(local, peer)), h.carrier.sends.map { it.targets })
         assertTrue(h.carrier.sends.none { it.ringingFor != null })
+    }
+
+    @Test
+    fun ringOut_confirmedByADeviceOfTheirs_ringsUntilTheWindowEnds() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        assertEquals(RingOut.CONNECTING, h.service.current.value?.ringOut)
+
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+        assertEquals(RingOut.RINGING, h.service.current.value?.ringOut)
+
+        h.advanceSeconds(46)
+        assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_neverConfirmed_endsUnanswered() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+
+        h.advanceSeconds(46)
+
+        assertEquals(RingOut.UNANSWERED, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_answered_isOver_alsoOnceTheyLeft() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertNull(h.service.current.value?.ringOut)
+
+        h.advanceSeconds(1)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        assertNotNull(h.service.current.value)
+        assertNull(h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_confirmationOfAnotherRoomsCall_changesNothing() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.service.join(otherTextRoom)
+        h.settle()
+
+        h.inbound(CallInbound.RingReceived(peer, handleA, textRoom))
+
+        assertEquals(RingOut.CONNECTING, h.service.current.value?.ringOut)
+    }
+
+    @Test
+    fun ringOut_voiceChannelOrACallInProgress_isNone() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(voiceRoom)
+        h.settle()
+        assertNull(h.service.current.value?.ringOut)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.join(textRoom)
+        h.settle()
+        assertNull(h.service.current.value?.ringOut)
     }
 
     @Test
@@ -383,13 +350,13 @@ class DefaultCallServiceTest {
     @Test
     fun inboundLeft_removesThatDeviceOnly() = runTest {
         val h = harness(standardRooms())
+        h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
         h.inbound(presence(peer, handleB, textRoom, h.clock.now(), device = 2))
 
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT, device = 1))
 
-        val call = h.service.calls.value[textRoom]
-        assertEquals(listOf(peer), call?.participants?.map { it.account })
+        assertEquals(listOf(deviceIdOf(2)), h.service.current.value?.peers?.map { it.device })
     }
 
     @Test
@@ -436,6 +403,46 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 46_000))
         assertTrue(h.service.ringing.value.isEmpty())
         assertTrue(h.service.calls.value.containsKey(textRoom))
+    }
+
+    @Test
+    fun ringing_answered_stopsBeforeTheMicrophoneOpens() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now()))
+        assertEquals(setOf(textRoom, otherTextRoom), h.service.ringing.value)
+        val opened = CompletableDeferred<Unit>()
+        h.media.beforeMic = { opened.await() }
+
+        val join = launch { h.service.join(textRoom) }
+        h.settle()
+        assertEquals(1, h.media.micOptions.size)
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+
+        opened.complete(Unit)
+        join.join()
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun ringing_secondCallAnswered_staysOverWhileTheFirstIsLeft() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, otherTextRoom, h.clock.now()))
+        assertEquals(setOf(otherTextRoom), h.service.ringing.value)
+        val opened = CompletableDeferred<Unit>()
+        h.media.beforeMic = { opened.await() }
+
+        val join = launch { h.service.join(otherTextRoom) }
+        h.settle()
+        assertTrue(h.service.ringing.value.isEmpty())
+        h.advanceSeconds(2)
+        assertTrue(h.service.ringing.value.isEmpty())
+
+        opened.complete(Unit)
+        join.join()
+        assertEquals(otherTextRoom, h.service.current.value?.roomId)
     }
 
     @Test
@@ -672,7 +679,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         h.settle()
 
-        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), h.service.current.value?.self)
         val deafenedSend = h.carrier.sends.last()
         assertEquals(CallPresenceState.JOINED, deafenedSend.presence.state)
         assertEquals(CallFlags(muted = true, deafened = true), deafenedSend.presence.flags)
@@ -680,7 +687,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(false)
         h.settle()
 
-        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap(), microphone = true), h.service.current.value?.self)
         assertEquals(CallFlags(muted = false, deafened = false), h.carrier.sends.last().presence.flags)
     }
 
@@ -1050,8 +1057,6 @@ class DefaultCallServiceTest {
         val stream = RemoteStreamId(Uuid.random())
 
         h.setStreams(handleA to mapOf(stream to SourceKind.CAMERA))
-        h.service.setDeafened(true)
-        h.settle()
 
         assertEquals(false, h.media.enabledByStream[stream])
     }
@@ -1548,6 +1553,134 @@ class DefaultCallServiceTest {
         assertEquals(CallPresenceState.JOINED, sent.state)
         assertEquals(CallFlags(camera = true), sent.flags)
         assertEquals(mapOf(SourceKind.CAMERA to camera), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_screenTheSystemEnds_isUnpublishedAndSaidSo() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.settle()
+
+        h.media.endedSources.emit(screen)
+        h.settle()
+
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+        assertEquals(CallFlags(), h.carrier.sends.last().presence.flags)
+    }
+
+    @Test
+    fun publish_screenSoundTheSystemEnds_theScreenGoesOn() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        val sound = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.service.publish(SourceKind.SCREEN_AUDIO, sound)
+        h.settle()
+
+        h.media.endedSources.emit(sound)
+        h.settle()
+
+        assertEquals(mapOf(SourceKind.SCREEN to screen), h.service.current.value?.self?.published)
+        assertFalse(screen in h.media.closedSources)
+    }
+
+    // --- a microphone that ends by itself ------------------------------------------------------------------
+
+    @Test
+    fun microphoneEnds_anotherOneIsOpenedAndRouted() = runTest {
+        val h = harness(standardRooms())
+        val options = AudioOptions(noiseSuppression = false)
+        h.service.setInput(null, options, VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(2, h.media.openedMics.size)
+        val next = h.media.openedMics.last()
+        assertEquals(options, h.media.micOptions.last())
+        assertEquals(mapOf(next to setOf(handleA)), h.carrier.lastRoutes)
+        assertEquals(true, h.media.enabledBySource[next])
+        assertEquals(true, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun microphoneEnds_whileMuted_theNextOneStaysOff() = runTest {
+        val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.service.setMuted(true)
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(false, h.media.enabledBySource[h.media.openedMics.last()])
+    }
+
+    @Test
+    fun microphoneEnds_noOtherOne_theCallGoesOnListeningOnly() = runTest {
+        val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertTrue(h.service.audioLevels.value.selfSpeaking)
+        h.media.noMic = true
+
+        h.media.endedSources.emit(h.media.openedMics.single())
+        h.settle()
+
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+        assertFalse(h.service.audioLevels.value.selfSpeaking)
+        assertEquals(emptyMap(), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun microphoneEnds_theNextOneAtOnceToo_isNotReplacedAgain() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        repeat(2) {
+            h.media.endedSources.emit(h.media.openedMics.last())
+            h.settle()
+        }
+
+        assertEquals(2, h.media.openedMics.size)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun microphoneEnds_theNextOneMuchLater_isReplacedToo() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        repeat(2) {
+            h.media.endedSources.emit(h.media.openedMics.last())
+            h.settle()
+            h.advanceSeconds(6)
+        }
+
+        assertEquals(3, h.media.openedMics.size)
+        assertEquals(true, h.service.current.value?.self?.microphone)
+    }
+
+    @Test
+    fun setInput_inACallWithoutAMicrophone_triesTheChoice() = runTest {
+        val h = harness(standardRooms())
+        h.media.noMic = true
+        h.service.join(textRoom)
+        assertEquals(false, h.service.current.value?.self?.microphone)
+        h.media.noMic = false
+
+        h.service.setInput(MediaDeviceId("mic:test"), AudioOptions(), VoiceGate.PushToTalk)
+        h.settle()
+
+        assertEquals(1, h.media.openedMics.size)
+        assertEquals(true, h.service.current.value?.self?.microphone)
     }
 
     @Test

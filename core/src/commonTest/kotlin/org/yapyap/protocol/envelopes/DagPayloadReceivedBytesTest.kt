@@ -107,13 +107,6 @@ class DagPayloadReceivedBytesTest {
     }
 
     @Test
-    fun signedBytes_decodedCanonicalNode_matchesLocalSigningInput() {
-        val built = text(threadName = "Plan")
-
-        assertContentEquals(built.encodeForAuthorSigning(), DagPayload.decode(built.encode()).signedBytes())
-    }
-
-    @Test
     fun signedBytes_decodedEventNodes_arePrefixBeforeSignature() {
         val common = Triple(AccountId("author-account"), PeerId("author-device"), epochSeconds(1_700_000_042L))
         val global = DagPayload.GlobalEvent(

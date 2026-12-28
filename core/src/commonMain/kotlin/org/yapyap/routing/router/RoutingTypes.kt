@@ -95,6 +95,13 @@ internal sealed interface CallInbound {
         val receivedAt: Instant,
     ) : CallInbound
 
+    /** The device confirmed that it knows of our call in [roomId], which rings for its account. */
+    data class RingReceived(
+        override val account: AccountId,
+        override val handle: CallHandle,
+        val roomId: RoomId,
+    ) : CallInbound
+
     /** The device logged off (`LOG_OFF`): it left every call it was in. */
     data class LoggedOff(
         override val account: AccountId,
@@ -360,7 +367,7 @@ internal class RoutingContext(
     /**
      * A new envelope from this device to [target], signed as its hop (every envelope we send,
      * relay forwards included, is signed by us). [expiresAt] is the content's: a forward copies
-     * the one it received and never extends it.
+     * the one it received and never extends it. [packetId] is what a confirmation names, for a sender that waits for one.
      */
     suspend fun envelope(
         packetType: PacketType,
@@ -369,9 +376,10 @@ internal class RoutingContext(
         content: ByteArray = NO_CONTENT,
         expiresAt: Instant,
         dispositionRequested: Boolean,
+        packetId: Uuid = Uuid.random(),
     ): BinaryEnvelope = envelopeProtections.hop.sign(
         UnsignedEnvelope(
-            packetId = Uuid.random(),
+            packetId = packetId,
             packetType = packetType,
             dispositionRequested = dispositionRequested,
             createdAt = minOf(clock.now(), expiresAt),

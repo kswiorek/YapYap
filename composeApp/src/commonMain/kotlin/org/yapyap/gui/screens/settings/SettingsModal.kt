@@ -21,6 +21,7 @@ import compose.icons.fontawesomeicons.solid.CommentDots
 import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Keyboard
+import compose.icons.fontawesomeicons.solid.Laptop
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.Palette
 import compose.icons.fontawesomeicons.solid.Server
@@ -37,6 +38,7 @@ import org.yapyap.gui.components.NavPane
 import org.yapyap.gui.components.NavPanel
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.files.FilesPane
+import org.yapyap.gui.platform.LocalDesktopIntegration
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.session.YapSession
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -50,6 +52,7 @@ import yapyap.composeapp.generated.resources.settings_nav_advanced
 import yapyap.composeapp.generated.resources.settings_nav_app
 import yapyap.composeapp.generated.resources.settings_nav_appearance
 import yapyap.composeapp.generated.resources.settings_nav_chat
+import yapyap.composeapp.generated.resources.settings_nav_desktop
 import yapyap.composeapp.generated.resources.settings_nav_devices
 import yapyap.composeapp.generated.resources.settings_nav_files
 import yapyap.composeapp.generated.resources.settings_nav_keybinds
@@ -76,6 +79,7 @@ private enum class Section(val group: SectionGroup, val label: StringResource, v
     Voice(SectionGroup.App, Res.string.settings_nav_voice, FontAwesomeIcons.Solid.Microphone),
     Files(SectionGroup.App, Res.string.settings_nav_files, FontAwesomeIcons.Solid.FolderOpen),
     Notifications(SectionGroup.App, Res.string.settings_nav_notifications, FontAwesomeIcons.Solid.Bell),
+    Desktop(SectionGroup.App, Res.string.settings_nav_desktop, FontAwesomeIcons.Solid.Laptop),
     Keybinds(SectionGroup.App, Res.string.settings_nav_keybinds, FontAwesomeIcons.Solid.Keyboard),
     Members(SectionGroup.Network, Res.string.settings_nav_members, FontAwesomeIcons.Solid.Users),
     Services(SectionGroup.Network, Res.string.settings_nav_services, FontAwesomeIcons.Solid.Server),
@@ -165,10 +169,12 @@ private fun SettingsNav(selected: Section, onSelect: (Section) -> Unit, modifier
         val capabilities = LocalCapabilities.current
         // Touch has no keyboard shortcuts.
         val touch = touchInput()
+        val desktop = LocalDesktopIntegration.current
         Section.entries.filter {
             when (it) {
                 Section.Voice -> capabilities.voice
                 Section.Keybinds -> !touch
+                Section.Desktop -> desktop != null
                 Section.Services -> capabilities.hostsServices
                 Section.Account, Section.Devices, Section.Appearance, Section.Chat, Section.Files,
                 Section.Notifications, Section.Members, Section.Advanced -> true
@@ -200,6 +206,7 @@ private fun SettingsPane(
             Section.Voice -> VoicePane(session, runtime)
             Section.Files -> FilesPane(session, runtime, onOpenMessage)
             Section.Notifications -> NotificationsPane(session, runtime)
+            Section.Desktop -> LocalDesktopIntegration.current?.let { DesktopPane(session, it) }
             Section.Keybinds -> KeybindsPane()
             Section.Members -> MembersPane(session, runtime)
             Section.Services -> ServicesPane(session, runtime)

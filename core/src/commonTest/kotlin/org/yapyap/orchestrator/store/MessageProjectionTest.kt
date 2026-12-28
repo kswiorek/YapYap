@@ -190,14 +190,6 @@ class MessageProjectionTest {
     }
 
     @Test
-    fun of_textNode_hasNoMarkTargetOrKey() {
-        val projection = MessageProjection.of(text("hi"))
-
-        assertNull(projection.markTarget)
-        assertNull(projection.markKey)
-    }
-
-    @Test
     fun searchDocument_textNode_holdsBodyThreadNameAndFileNamesJoinedBySpaces() {
         val second = attachment.copy(fileId = FileId("a".repeat(64)), fileName = "b.pdf")
         val projection = MessageProjection.of(

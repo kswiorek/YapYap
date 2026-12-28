@@ -1,9 +1,8 @@
 package org.yapyap
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.yapyap.gui.platform.PickedFiles
 import org.yapyap.gui.platform.PrefsFile
+import org.yapyap.gui.session.IosCallRinger
 import org.yapyap.gui.session.IosCallSink
 import org.yapyap.gui.session.IosNotifications
 import org.yapyap.gui.session.YapSession
@@ -26,6 +25,7 @@ object IosApp {
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = callSink,
+            callRinger = IosCallRinger(),
             readPrefs = prefs::read,
             writePrefs = prefs::write,
         ).also {
@@ -39,7 +39,6 @@ object IosApp {
     fun launch() {
         PickedFiles.deleteLeftovers()
         IosNotifications.listen(session)
-        session.scope.launch(Dispatchers.Main) { callSink.showRinging() }
         lifecycle.start()
     }
 }

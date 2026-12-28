@@ -1,6 +1,5 @@
 package org.yapyap.gui.platform.input
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -21,7 +20,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DesktopInputMonitorTest {
     private class Source(private val works: Boolean, private val states: Flow<Boolean>) : IdleSource {
         override suspend fun available() = works

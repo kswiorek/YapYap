@@ -156,10 +156,10 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
     }
 
     /**
-     * Has the picked screen sent to [frames] at [format]; the returned call ends the share. [onEnded] runs when the user
+     * Has the picked screen sent to [frames] at [format]; the returned call ends the share. [ended] runs when the user
      * ends it from the system's controls.
      */
-    fun start(format: VideoFormat, frames: RTCVideoCapturerDelegateProtocol, onEnded: () -> Unit): () -> Unit {
+    fun start(format: VideoFormat, frames: RTCVideoCapturerDelegateProtocol, ended: () -> Unit): () -> Unit {
         val connected = synchronized(lock) { connection.also { connection = null } } ?: throw ScreenPickCancelledException()
         val size = format.maxSize
         val request = intArrayOf(
@@ -183,7 +183,7 @@ internal class ScreenBroadcast(private val config: MediaConfig) : AutoCloseable 
                 logBroken(e)
             } finally {
                 close(connected)
-                onEnded()
+                ended()
             }
         }
         return { shutdown(connected, SHUT_RDWR) }

@@ -70,7 +70,8 @@ fun ResetScreen(session: YapSession, reason: ResetReason, details: String) {
             style = yapType.bodySm.copy(color = colors.textMuted),
             modifier = Modifier.padding(top = 8.dp),
         )
-        Spacer(Modifier.height(12.dp))
+        SaveLogButton(session)
+        Spacer(Modifier.height(4.dp))
         YapTextField(typed, { typed = it }, placeholder = stringResource(Res.string.reset_type_to_confirm))
         Spacer(Modifier.height(12.dp))
         YapButton(

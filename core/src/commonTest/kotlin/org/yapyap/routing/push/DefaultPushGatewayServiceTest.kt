@@ -1,7 +1,6 @@
 package org.yapyap.routing.push
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -25,7 +24,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultPushGatewayServiceTest {
 
     private class Gateway(
@@ -69,62 +67,73 @@ class DefaultPushGatewayServiceTest {
         assertEquals(PushGatewayStats(forwarded = 1), g.stats)
     }
 
+    /** One reason to refuse a request, set up on a gateway that would otherwise push. */
+    private class Refusal(
+        val case: String,
+        val arrange: (Gateway) -> Unit = {},
+        val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
+        val routerConfig: RouterConfig = RouterConfig(),
+        val source: PeerId = SENDER_DEVICE,
+        val phone: PeerId = PHONE_DEVICE,
+    )
+
     @Test
-    fun forward_projectThisDeviceDoesNotOffer_declines() = runTest {
+    fun forward_eachReasonToRefuse_declinesAndPushesNothing() = runTest {
+        val alert = PushTarget.Alert("https://push.example/KEY")
+        val refusals = listOf(
+            Refusal("project not offered here", { it.world.identity.fcmProviders[PROJECT] = listOf(OTHER_GATEWAY_DEVICE) }),
+            Refusal("no push target", phone = SECOND_PHONE_DEVICE),
+            Refusal("unknown source", source = STRANGER_DEVICE),
+            Refusal("banned source", deviceStatuses = mapOf(SENDER_DEVICE to IdentityStatus.BANNED)),
+            Refusal("banned target", deviceStatuses = mapOf(PHONE_DEVICE to IdentityStatus.BANNED)),
+            Refusal(
+                "UnifiedPush with forwarding off",
+                { it.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget() },
+                routerConfig = RouterConfig(forwardUnifiedPush = false),
+            ),
+            Refusal(
+                "alert with forwarding off",
+                { it.world.identity.pushTargets[PHONE_DEVICE] = alert },
+                routerConfig = RouterConfig(forwardUnifiedPush = false),
+            ),
+        )
+        for (refusal in refusals) {
+            val g = gateway(deviceStatuses = refusal.deviceStatuses, routerConfig = refusal.routerConfig)
+            refusal.arrange(g)
+
+            assertEquals(WakeAnswer.DECLINED, g.ask(refusal.phone, refusal.source), refusal.case)
+            assertTrue(g.fcm.wakes.isEmpty() && g.webPush.wakes.isEmpty() && g.webPush.alerts.isEmpty(), refusal.case)
+        }
+    }
+
+    @Test
+    fun serves_projectThisDeviceDoesNotOffer_isFalse() = runTest {
         val g = gateway()
         g.world.identity.fcmProviders[PROJECT] = listOf(OTHER_GATEWAY_DEVICE)
 
         assertFalse(g.service.serves(PHONE_DEVICE))
-        assertEquals(WakeAnswer.DECLINED, g.ask())
-        assertTrue(g.fcm.wakes.isEmpty())
     }
 
     @Test
     fun forward_unifiedPush_postsWhileForwardingIsOn() = runTest {
-        val on = gateway()
-        on.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget()
-        val off = gateway(routerConfig = RouterConfig(forwardUnifiedPush = false))
-        off.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget()
+        val g = gateway()
+        g.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget()
 
-        assertEquals(WakeAnswer.ACCEPTED, on.ask())
-        assertEquals(WakeAnswer.DECLINED, off.ask())
+        assertEquals(WakeAnswer.ACCEPTED, g.ask())
 
-        assertEquals(unifiedPushTarget(), on.webPush.wakes.single().target)
-        assertTrue(off.webPush.wakes.isEmpty())
+        assertEquals(unifiedPushTarget(), g.webPush.wakes.single().target)
     }
 
     @Test
     fun forward_alertTarget_isPostedToWhileForwardingIsOn() = runTest {
         val target = PushTarget.Alert("https://push.example/KEY")
-        val on = gateway()
-        on.world.identity.pushTargets[PHONE_DEVICE] = target
-        val off = gateway(routerConfig = RouterConfig(forwardUnifiedPush = false))
-        off.world.identity.pushTargets[PHONE_DEVICE] = target
-
-        assertEquals(WakeAnswer.ACCEPTED, on.ask())
-        assertEquals(WakeAnswer.DECLINED, off.ask())
-
-        assertEquals(listOf(target), on.webPush.alerts)
-        assertTrue(on.webPush.wakes.isEmpty())
-        assertTrue(off.webPush.alerts.isEmpty())
-    }
-
-    @Test
-    fun forward_targetWithoutPushTarget_declines() = runTest {
         val g = gateway()
+        g.world.identity.pushTargets[PHONE_DEVICE] = target
 
-        assertEquals(WakeAnswer.DECLINED, g.ask(SECOND_PHONE_DEVICE))
-    }
+        assertEquals(WakeAnswer.ACCEPTED, g.ask())
 
-    @Test
-    fun forward_unknownOrBannedSourceOrTarget_declines() = runTest {
-        val bannedSource = gateway(deviceStatuses = mapOf(SENDER_DEVICE to IdentityStatus.BANNED))
-        val bannedTarget = gateway(deviceStatuses = mapOf(PHONE_DEVICE to IdentityStatus.BANNED))
-
-        assertEquals(WakeAnswer.DECLINED, bannedSource.ask())
-        assertEquals(WakeAnswer.DECLINED, bannedSource.ask(source = STRANGER_DEVICE))
-        assertEquals(WakeAnswer.DECLINED, bannedTarget.ask())
-        assertTrue(bannedSource.fcm.wakes.isEmpty() && bannedTarget.fcm.wakes.isEmpty())
+        assertEquals(listOf(target), g.webPush.alerts)
+        assertTrue(g.webPush.wakes.isEmpty())
     }
 
     @Test
@@ -170,7 +179,8 @@ class DefaultPushGatewayServiceTest {
         val g = gateway(fcm = RecordingFcmClient(answer = { first.await() }))
 
         val answers = List(2) { async { g.ask() } }
-        settleUntil { g.fcm.wakes.isNotEmpty() }
+        runCurrent()
+        assertEquals(1, g.fcm.wakes.size)
         first.complete(PushSendResult.Delivered)
 
         assertEquals(listOf(WakeAnswer.ACCEPTED, WakeAnswer.ACCEPTED), answers.awaitAll())
@@ -185,7 +195,8 @@ class DefaultPushGatewayServiceTest {
 
         // A call that arrives while a message's push is failing.
         val message = async { g.ask() }
-        settleUntil { g.fcm.wakes.isNotEmpty() }
+        runCurrent()
+        assertEquals(1, g.fcm.wakes.size)
         val call = async { g.ask() }
         runCurrent()
         first.complete(PushSendResult.TransientFailure(503, null))
@@ -201,7 +212,8 @@ class DefaultPushGatewayServiceTest {
         val g = gateway(fcm = RecordingFcmClient(answer = { first.await() }))
 
         val sent = async { g.ask() }
-        settleUntil { g.fcm.wakes.isNotEmpty() }
+        runCurrent()
+        assertEquals(1, g.fcm.wakes.size)
         val inLine = async { g.ask() }
         runCurrent()
         g.world.clock.advanceBy(g.world.config.pushWakeMessageAttemptTimeout)
@@ -225,18 +237,20 @@ class DefaultPushGatewayServiceTest {
     }
 
     @Test
-    fun forward_eachFailureForNow_isUnavailable_andRecorded() = runTest {
-        val kinds = mapOf(
-            PushSendResult.AuthFailed to PushGatewayFailure.AUTH_FAILED,
-            PushSendResult.QuotaExceeded to PushGatewayFailure.QUOTA_EXCEEDED,
-            PushSendResult.Rejected(400, null) to PushGatewayFailure.REJECTED,
-            PushSendResult.TransientFailure(503, null) to PushGatewayFailure.TRANSIENT_FAILURE,
+    fun forward_eachRefusalByThePushService_answersAndIsRecorded() = runTest {
+        val unavailable = WakeAnswer.UNAVAILABLE
+        val cases = listOf(
+            Triple(PushSendResult.AuthFailed, unavailable, PushGatewayFailure.AUTH_FAILED),
+            Triple(PushSendResult.QuotaExceeded, unavailable, PushGatewayFailure.QUOTA_EXCEEDED),
+            Triple(PushSendResult.Rejected(400, null), unavailable, PushGatewayFailure.REJECTED),
+            Triple(PushSendResult.TransientFailure(503, null), unavailable, PushGatewayFailure.TRANSIENT_FAILURE),
+            Triple(PushSendResult.TokenUnregistered, WakeAnswer.DECLINED, PushGatewayFailure.TOKEN_UNREGISTERED),
         )
-        for ((result, failure) in kinds) {
+        for ((result, answer, failure) in cases) {
             val g = gateway(fcm = RecordingFcmClient(answer = { result }))
 
-            assertEquals(WakeAnswer.UNAVAILABLE, g.ask(), "$result")
-            assertEquals(PushGatewayStats(0, failure, g.world.clock.now()), g.stats)
+            assertEquals(answer, g.ask(), "$result")
+            assertEquals(PushGatewayStats(0, failure, g.world.clock.now()), g.stats, "$result")
         }
     }
 
@@ -259,7 +273,6 @@ class DefaultPushGatewayServiceTest {
         phones.forEach { g.world.identity.pushTargets[it] = PushTarget.Fcm(PROJECT, it.id) }
 
         val answers = phones.map { async { g.ask(it) } }
-        settleUntil { g.fcm.wakes.size == 2 }
         runCurrent()
         assertEquals(2, g.fcm.wakes.size)
         release.complete(Unit)

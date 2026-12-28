@@ -16,17 +16,14 @@ internal interface CallMedia {
     /** Turns [source] on or off without closing it: mute sends silence. Unknown or closed sources are ignored. */
     fun setSourceEnabled(source: LocalSourceId, enabled: Boolean)
 
-    /**
-     * The sources whose capture ended without us, already closed: a screen share stopped from the system's own
-     * controls. Only what ends while it is collected.
-     */
-    val endedSources: Flow<LocalSourceId>
-
     /** Whether [source] is open: opened here and not closed since. */
     fun isOpen(source: LocalSourceId): Boolean
 
     /** Closes [source]; senders still holding it go silent. */
     fun closeSource(source: LocalSourceId)
+
+    /** The sources the system ended by itself, closed here already: whoever sends one stops saying so. */
+    val endedSources: Flow<LocalSourceId>
 
     /**
      * Whether received [stream] plays (audio) or is shown (video). A received stream starts off, so nothing plays
@@ -47,7 +44,7 @@ internal interface CallMedia {
 
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.
-     * A device that is gone leaves the input as it was.
+     * A device that is gone leaves the input as it was, and is used from the next [openMic] with it connected.
      */
     fun setCaptureDevice(device: MediaDeviceId?)
 }

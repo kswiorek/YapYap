@@ -78,6 +78,11 @@ internal data class OrchestratorConfig(
     /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
     val callExpiryTick: Duration = 1.seconds,
     /**
+     * A microphone that ends by itself in a call is replaced with the next one, unless it is itself a replacement opened
+     * less than this long ago: then recording doesn't work here, and the call goes on listening only.
+     */
+    val callMicrophoneRetryAfter: Duration = 5.seconds,
+    /**
      * Single device per call (docs/modules/av/design.md §7.2): this device leaves a call when another device of
      * its account joins it later. On by default, since two devices in one physical room feed back.
      */

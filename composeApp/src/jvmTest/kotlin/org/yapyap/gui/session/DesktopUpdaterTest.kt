@@ -1,6 +1,7 @@
 package org.yapyap.gui.session
 
 import org.yapyap.config.ReleaseAsset
+import org.yapyap.gui.platform.DesktopOs
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,13 +33,13 @@ class DesktopUpdaterTest {
     @Test
     fun method_followsHowTheAppWasInstalled() {
         val localAppData = dir.resolve("Local")
-        fun method(os: String, launcher: Path) = DesktopUpdater.methodFor(os, launcher, localAppData)
+        fun method(os: DesktopOs, launcher: Path) = DesktopUpdater.methodFor(os, launcher, localAppData)
 
-        assertEquals(UpdateMethod.PACKAGE_MANAGER, method("Linux", Path.of("/opt/yapyap/bin/YapYap")))
-        assertEquals(UpdateMethod.RELEASE_PAGE, method("Linux", Path.of("/home/a/YapYap/bin/YapYap")))
-        assertEquals(UpdateMethod.INSTALLER, method("Windows 11", localAppData.resolve("YapYap/YapYap.exe")))
-        assertEquals(UpdateMethod.RELEASE_PAGE, method("Windows 11", dir.resolve("Program Files/YapYap/YapYap.exe")))
-        assertEquals(UpdateMethod.DOWNLOAD, method("Mac OS X", Path.of("/Applications/YapYap.app/Contents/MacOS/YapYap")))
+        assertEquals(UpdateMethod.PACKAGE_MANAGER, method(DesktopOs.Linux, Path.of("/opt/yapyap/bin/YapYap")))
+        assertEquals(UpdateMethod.RELEASE_PAGE, method(DesktopOs.Linux, Path.of("/home/a/YapYap/bin/YapYap")))
+        assertEquals(UpdateMethod.INSTALLER, method(DesktopOs.Windows, localAppData.resolve("YapYap/YapYap.exe")))
+        assertEquals(UpdateMethod.RELEASE_PAGE, method(DesktopOs.Windows, dir.resolve("Program Files/YapYap/YapYap.exe")))
+        assertEquals(UpdateMethod.DOWNLOAD, method(DesktopOs.MacOs, Path.of("/Applications/YapYap.app/Contents/MacOS/YapYap")))
     }
 
     @Test
@@ -59,12 +60,13 @@ class DesktopUpdaterTest {
         val launcher = dir.resolve("My App")
         launcher.writeText("#!/bin/sh\nprintf '%s|' \"\$@\" > '$result'\n")
         launcher.toFile().setExecutable(true)
-        val old = ProcessBuilder("sleep", "1").start()
+        val old = ProcessBuilder("cat").start() // runs until its input is closed
 
         val started = ProcessBuilder(
             DesktopUpdater.restartCommand(old.pid(), launcher, listOf("--data-dir", "/tmp/a b")),
         ).start()
         assertFalse(started.waitFor(500, TimeUnit.MILLISECONDS))
+        old.outputStream.close()
 
         assertTrue(started.waitFor(10, TimeUnit.SECONDS))
         assertEquals("--data-dir|/tmp/a b|", result.readText())

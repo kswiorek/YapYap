@@ -14,7 +14,7 @@ import kotlin.test.assertNull
  * Exercises [org.yapyap.crypto.store.DefaultKeyStore] with [desktopKeyringSessionFactory] against the host OS credential store
  * (Windows Credential Manager, macOS Keychain, Freedesktop Secret Service, …).
  *
- * Opt-in: `./gradlew :composeApp:jvmTest -PintegrationTests=true`
+ * Opt-in: `./gradlew :core:jvmTest -PintegrationTests=true`
  */
 class DefaultKeyStoreJavaKeyringIntegrationTest {
 

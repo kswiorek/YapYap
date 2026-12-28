@@ -53,16 +53,22 @@ class AccountActions(
 
 val LocalAccountActions = staticCompositionLocalOf<AccountActions?> { null }
 
+/** What [relationItem] offers for [account] now; null for a blocked account. */
+@Composable
+fun currentRelationOption(account: AccountId, actions: AccountActions): RelationOption? {
+    val relations by actions.friends.relations.collectAsState()
+    return relationOption(relations, account, remember { Clock.System.now() }, actions.friends.requestCooldown)
+}
+
 /**
  * The one mapping of the relation with [account] to a control: Add friend, Accept, Withdraw or Remove friend; null for a blocked account, which only offers [blockItem]'s Unblock. Menus show
  * the item as a row, [ItemButton] renders it as a button.
  */
 @Composable
 fun relationItem(account: AccountId, actions: AccountActions): ContextMenuItem? {
-    val relations by actions.friends.relations.collectAsState()
     val readOnly = LocalReadOnly.current
     val friends = actions.friends
-    return when (relationOption(relations, account, remember { Clock.System.now() }, friends.requestCooldown)) {
+    return when (currentRelationOption(account, actions)) {
         null -> null
         RelationOption.AddFriend -> ContextMenuItem(
             FontAwesomeIcons.Solid.UserPlus, stringResource(Res.string.account_add_friend), enabled = !readOnly,

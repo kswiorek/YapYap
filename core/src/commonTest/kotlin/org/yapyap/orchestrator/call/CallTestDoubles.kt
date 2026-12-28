@@ -87,6 +87,9 @@ internal class RecordingCallCarrier : CallCarrier {
 internal class RecordingCallMedia : CallMedia {
     var noMic: Boolean = false
 
+    /** Runs before a microphone opens; one that suspends is slow to open. */
+    var beforeMic: suspend () -> Unit = {}
+
     /** Every [openMic] call, with the options it got; a call that found no microphone is still recorded. */
     val micOptions = mutableListOf<AudioOptions>()
 
@@ -104,6 +107,7 @@ internal class RecordingCallMedia : CallMedia {
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         micOptions += options
+        beforeMic()
         if (noMic) return null
         return LocalSourceId(Uuid.random()).also {
             openedMics += it
@@ -118,15 +122,15 @@ internal class RecordingCallMedia : CallMedia {
     /** Sources a test opened as the GUI would through `Media.open` (a camera, a screen); closing removes them. */
     val openSources = mutableSetOf<LocalSourceId>()
 
-    /** Captures that ended by themselves, as the test emits them. */
-    override val endedSources = MutableSharedFlow<LocalSourceId>()
-
     override fun isOpen(source: LocalSourceId): Boolean = source in openSources || source in openedMics
 
     override fun closeSource(source: LocalSourceId) {
         closedSources += source
         openSources -= source
     }
+
+    /** A test emits the source the system ended. */
+    override val endedSources = MutableSharedFlow<LocalSourceId>()
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
         enabledByStream[stream] = enabled

@@ -1,6 +1,5 @@
 package org.yapyap.routing.presence
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -12,19 +11,20 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.virtualClock
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class PeerAvailabilityRegistryTest {
 
     private fun peer(suffix: String) = PeerId("avail-$suffix")
@@ -34,6 +34,7 @@ class PeerAvailabilityRegistryTest {
         pingIntervalSeconds: Duration = 300.seconds,
         sweepInterval: Duration = 300.seconds,
         halfLife: Duration = 86_400.seconds,
+        store: FakePeerAvailabilityStore = FakePeerAvailabilityStore(),
     ) = PeerAvailabilityRegistry(
         clock = clock,
         routerConfig = MutableStateFlow(
@@ -43,7 +44,7 @@ class PeerAvailabilityRegistryTest {
                 reliabilityHalfLife = halfLife,
             )
         ),
-        store = FakePeerAvailabilityStore(),
+        store = store,
     )
 
     @Test
@@ -96,30 +97,28 @@ class PeerAvailabilityRegistryTest {
     fun onlineEvents_emitsOncePerOfflineToOnlineTransition() = runTest {
         val registry = registry(FakeClock(epochSeconds(1_000L)))
         val events = mutableListOf<PeerId>()
-        val job = launch { registry.onlineEvents.collect { events.add(it) } }
-        testScheduler.runCurrent()
+        backgroundScope.launch { registry.onlineEvents.collect { events.add(it) } }
+        runCurrent()
 
         registry.markReachable(peer("a"), epochSeconds(1_000L))
         registry.markReachable(peer("a"), epochSeconds(1_010L))
-        testScheduler.runCurrent()
+        runCurrent()
 
         assertEquals(listOf(peer("a")), events)
-        job.cancel()
     }
 
     @Test
     fun onlineEvents_emitsForDistinctNewPeers() = runTest {
         val registry = registry(FakeClock(epochSeconds(1_000L)))
         val events = mutableListOf<PeerId>()
-        val job = launch { registry.onlineEvents.collect { events.add(it) } }
-        testScheduler.runCurrent()
+        backgroundScope.launch { registry.onlineEvents.collect { events.add(it) } }
+        runCurrent()
 
         registry.markReachable(peer("a"), epochSeconds(1_000L))
         registry.markReachable(peer("b"), epochSeconds(1_000L))
-        testScheduler.runCurrent()
+        runCurrent()
 
         assertEquals(setOf(peer("a"), peer("b")), events.toSet())
-        job.cancel()
     }
 
     @Test
@@ -168,23 +167,16 @@ class PeerAvailabilityRegistryTest {
 
     @Test
     fun silentPeer_leavesOnlineDevicesAfterTwoPingIntervals_withoutASweep() = runTest {
-        val time = FakeClock(epochSeconds(1_000L))
-        val registry = registry(time, pingIntervalSeconds = 60.seconds, sweepInterval = 900.seconds)
+        val clock = virtualClock(epochSeconds(1_000L))
+        val registry = registry(clock, pingIntervalSeconds = 60.seconds, sweepInterval = 900.seconds)
         registry.start(backgroundScope, peer("self"))
-        runCurrent()
-        fun passTo(seconds: Long) {
-            val passed = epochSeconds(seconds) - time.now()
-            time.advanceTo(epochSeconds(seconds))
-            advanceTimeBy(passed)
-            runCurrent()
-        }
-        passTo(1_050L)
-        registry.markReachable(peer("a"), time.now())
-        passTo(1_120L)
-        passTo(1_169L)
+        advanceTimeBy(50.seconds)
+        registry.markReachable(peer("a"), clock.now())
+
+        advanceTimeBy(120.seconds)
         assertEquals(setOf(peer("a")), registry.onlineDevices.first())
 
-        passTo(1_170L)
+        advanceTimeBy(1.seconds)
         assertTrue(registry.onlineDevices.first().isEmpty())
     }
 
@@ -200,8 +192,7 @@ class PeerAvailabilityRegistryTest {
         registry.markReachable(peer("a"), epochSeconds(1_000L))
         registry.sweep()
 
-        val stored = fake.reliability[peer("a")]
-        assertTrue(stored != null && stored > 0.0 && stored <= 1.0)
+        assertEquals(registry.reliabilityScore(peer("a")), fake.reliability[peer("a")])
     }
 
     @Test
@@ -305,13 +296,14 @@ class PeerAvailabilityRegistryTest {
     @Test
     fun reliabilityScore_geometricMeanOfMeasuredAndReported() = runTest {
         val time = FakeClock(epochSeconds(1_000L))
-        val registry = registry(time, sweepInterval = 60.seconds, halfLife = 3_600.seconds)
+        val fake = FakePeerAvailabilityStore()
+        val registry = registry(time, sweepInterval = 60.seconds, halfLife = 3_600.seconds, store = fake)
         registry.markReachable(peer("a"), epochSeconds(1_000L))
         registry.sweep()
 
         // No report yet → effective == measured.
-        val measured = registry.reliabilityScore(peer("a"))!!
-        assertEquals(sqrt(measured * measured), measured, absoluteTolerance = 1e-9)
+        val measured = assertNotNull(fake.reliability[peer("a")])
+        assertEquals(measured, registry.reliabilityScore(peer("a")))
 
         registry.noteSelfReported(peer("a"), 0.25)
         assertEquals(sqrt(measured * 0.25), registry.reliabilityScore(peer("a"))!!, absoluteTolerance = 1e-9)

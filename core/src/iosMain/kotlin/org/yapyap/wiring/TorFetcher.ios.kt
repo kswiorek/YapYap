@@ -1,5 +1,8 @@
+@file:OptIn(BetaInteropApi::class)
+
 package org.yapyap.wiring
 
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSData
 import platform.Foundation.NSError

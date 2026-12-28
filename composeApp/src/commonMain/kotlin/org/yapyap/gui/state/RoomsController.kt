@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.mentions.MentionMatcher
@@ -29,7 +30,6 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 /**
@@ -153,7 +153,7 @@ class RoomsController(
             }.collect { _items.value = it }
         }
         scope.launch {
-            runtime.messaging.incomingMessageEvents.collect { refreshPreviews() }
+            runtime.messaging.messageEvents.collect { refreshPreviews() }
         }
     }
 
@@ -176,7 +176,7 @@ class RoomsController(
     }
 
     fun refreshPreviews() {
-        previewTick.value = Clock.System.now().toEpochMilliseconds()
+        previewTick.update { it + 1 }
     }
 
     /** The row of one room the list does not hold, such as a DM nothing is stored of yet. */

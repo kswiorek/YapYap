@@ -143,6 +143,8 @@ kotlin {
 
     sourceSets.all {
         languageSettings.optIn("kotlin.uuid.ExperimentalUuidApi")
+        // Virtual time: runCurrent, advanceTimeBy, UnconfinedTestDispatcher.
+        if (name.endsWith("Test")) languageSettings.optIn("kotlinx.coroutines.ExperimentalCoroutinesApi")
     }
 
     sourceSets {
@@ -262,6 +264,8 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*MediaTrackIntegrationTest")
             excludeTestsMatching("*CallAudioLiveIntegrationTest")
             excludeTestsMatching("*MicTestIntegrationTest")
+            excludeTestsMatching("*ChosenAudioDeviceIntegrationTest")
+            excludeTestsMatching("*TurnedFrameIntegrationTest")
             excludeTestsMatching("*VideoSenderTuningIntegrationTest")
         }
     }

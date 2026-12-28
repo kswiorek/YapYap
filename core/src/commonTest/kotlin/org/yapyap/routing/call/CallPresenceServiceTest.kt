@@ -1,17 +1,11 @@
 package org.yapyap.routing.call
 
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
-import org.yapyap.crypto.e2ee.testTransportLimits
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -19,33 +13,17 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
-import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.outbound.EnvelopeDispatcher
-import org.yapyap.routing.outbound.SystemSender
-import org.yapyap.routing.policy.LinkPreferencePolicy
+import org.yapyap.routing.presence.PeerPacketHarness
+import org.yapyap.routing.presence.PeerPacketHarness.Companion.LOCAL_ACCOUNT
+import org.yapyap.routing.presence.PeerPacketHarness.Companion.LOCAL_DEVICE
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
-import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RouterLifecycle
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.UserTraffic
-import org.yapyap.routing.router.testTorPeers
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.RecordingPushWakes
-import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
-import org.yapyap.transport.webrtc.types.WebRtcSessionState
+import org.yapyap.testfixtures.TestStores
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -54,16 +32,18 @@ import kotlin.uuid.Uuid
 
 class CallPresenceServiceTest {
 
-    private val localDevice = PeerId("callpresencelocaldevice")
     private val ownOtherDevice = PeerId("callpresenceownotherdevice")
     private val peerDevice = PeerId("callpresencepeerdevice")
     private val silentDevice = PeerId("callpresencesilentdevice")
-    private val localAccount = AccountId("callpresence-local-account")
     private val peerAccount = AccountId("callpresence-peer-account")
     private val roomId = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-000000000001"))
+    private val stores = TestStores()
+
+    @AfterTest
+    fun close() = stores.close()
 
     private class RecordingSnapshots(
-        private val presence: List<SystemPayload.CallPresence> = emptyList(),
+        private val presence: List<SystemPayload.CallPresence>,
     ) : CallPresenceSnapshotProvider {
         val requestedAccounts = mutableListOf<AccountId>()
 
@@ -73,68 +53,32 @@ class CallPresenceServiceTest {
         }
     }
 
-    private class Setup(
-        val webRtc: RecordingWebRtcTransport,
-        val service: CallPresenceService,
-        val snapshots: RecordingSnapshots,
-        val pushWakes: RecordingPushWakes,
-        val userTraffic: UserTraffic,
-        val clock: FakeClock,
-    )
-
-    private fun setup(
-        peersByAccount: Map<AccountId, List<PeerId>> = mapOf(
-            localAccount to listOf(localDevice, ownOtherDevice),
-            peerAccount to listOf(peerDevice, silentDevice),
-        ),
-        snapshots: RecordingSnapshots = RecordingSnapshots(),
-    ): Setup {
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = localDevice,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
+    private inner class Setup(scope: TestScope, val snapshots: RecordingSnapshots) {
+        val h = PeerPacketHarness(
+            scope,
+            stores,
+            devices = mapOf(
+                LOCAL_ACCOUNT to listOf(LOCAL_DEVICE, ownOtherDevice),
+                peerAccount to listOf(peerDevice, silentDevice),
             ),
-            peersByAccount = peersByAccount,
         )
-        val routerConfig = RouterConfig()
-        val clock = FakeClock(epochSeconds(10_000L))
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = localDevice,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = MutableStateFlow(routerConfig),
-        )
-        val sender = SystemSender(
-            ctx,
-            LinkPreferencePolicy(ctx.routerConfig),
-            EnvelopeDispatcher(ctx),
-            InMemoryPacketDeduplicator(),
-        )
-        val lifecycle = RouterLifecycle().apply { markStarted() }
-        val handles = CallHandles()
-        val linkKeeper = LinkKeeper(
-            name = "test-webrtc",
-            sessions = webRtc,
-            targets = { emptyList() },
-            ready = MutableStateFlow(true),
-            config = MutableStateFlow(routerConfig.webrtcLinkKeeperConfig),
-            clock = ctx.clock,
-        )
-        val media = CallMediaRouter(ctx, handles, linkKeeper)
-        val pushWakes = RecordingPushWakes()
-        val service = CallPresenceService(ctx, lifecycle, sender, snapshots, handles, media, pushWakes)
-        return Setup(webRtc, service, snapshots, pushWakes, ctx.userTraffic, clock)
+        val service = h.callPresence(snapshots)
+        val sends get() = h.webRtc.sendEnvelopeCalls
+
+        /** Everything the service passed up so far. */
+        val inbound = mutableListOf<CallInbound>()
+
+        init {
+            scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) {
+                service.inbound.collect { inbound += it }
+            }
+        }
+
+        fun openLink(peer: PeerId) = h.openLink(peer)
     }
+
+    private fun TestScope.setup(snapshot: List<SystemPayload.CallPresence> = emptyList()) =
+        Setup(this, RecordingSnapshots(snapshot))
 
     private fun presence(joinedAgoMillis: Long = 0): SystemPayload.CallPresence = SystemPayload.CallPresence(
         roomId = roomId,
@@ -149,183 +93,216 @@ class CallPresenceServiceTest {
     private fun decodedPresence(envelope: BinaryEnvelope): SystemPayload.CallPresence =
         SystemPayload.decode(envelope.routingHeader) as SystemPayload.CallPresence
 
-    /** Brings the WebRTC link to [peer] up the way the real transport does: channel open, then CONNECTED. */
-    private fun openWebRtcLink(webRtc: RecordingWebRtcTransport, peer: PeerId) {
-        webRtc.simulateEnvelopeChannelOpen(peer)
-        webRtc.setSessionState(WebRtcSessionState(peer, WebRtcSessionPhase.CONNECTED))
-    }
+    @Test
+    fun sendPresence_targetsIncludeOwnAccount_sendsToOtherOwnDevicesAndPeers_neverToSelf() = runTest {
+        val s = setup()
+        listOf(LOCAL_DEVICE, ownOtherDevice, peerDevice).forEach(s::openLink)
 
-    private suspend fun awaitUntil(condition: () -> Boolean) {
-        withTimeout(5.seconds) {
-            while (!condition()) yield()
-        }
+        s.service.sendPresence(listOf(LOCAL_ACCOUNT, peerAccount), presence())
+
+        assertEquals(setOf(ownOtherDevice, peerDevice), s.sends.map { it.first }.toSet())
+        assertEquals(2, s.sends.size)
+        s.sends.forEach { (_, envelope) -> assertEquals(presence(), decodedPresence(envelope)) }
     }
 
     @Test
-    fun sendPresence_targetsIncludeOwnAccount_sendsToOtherOwnDevicesAndPeers_neverToSelf() = runBlocking {
+    fun sendPresence_deviceWithoutOpenLink_isSkipped() = runTest {
         val s = setup()
-        listOf(localDevice, ownOtherDevice, peerDevice).forEach { openWebRtcLink(s.webRtc, it) }
-
-        s.service.sendPresence(listOf(localAccount, peerAccount), presence())
-
-        assertEquals(setOf(ownOtherDevice, peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first }.toSet())
-        assertEquals(2, s.webRtc.sendEnvelopeCalls.size)
-        s.webRtc.sendEnvelopeCalls.forEach { (_, envelope) -> assertEquals(presence(), decodedPresence(envelope)) }
-    }
-
-    @Test
-    fun sendPresence_deviceWithoutOpenLink_isSkipped() = runBlocking {
-        val s = setup()
-        openWebRtcLink(s.webRtc, peerDevice)
+        s.openLink(peerDevice)
 
         s.service.sendPresence(listOf(peerAccount), presence())
 
-        assertEquals(listOf(peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first })
+        assertEquals(listOf(peerDevice), s.sends.map { it.first })
     }
 
     @Test
-    fun sendPresence_ringing_asksToWakeEveryDeviceOfTheTargets() = runBlocking {
+    fun sendPresence_ringing_asksToWakeEveryDeviceOfTheTargets() = runTest {
         val s = setup()
-        openWebRtcLink(s.webRtc, peerDevice)
+        s.openLink(peerDevice)
 
         s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
 
         // A link that looks open may be dead, so its device is asked about too.
-        assertEquals(listOf("ringing ${peerDevice.id}, ${silentDevice.id}"), s.pushWakes.calls)
-        assertEquals(listOf(peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first })
+        assertEquals(listOf("ringing ${peerDevice.id}, ${silentDevice.id}"), s.h.pushWakes.calls)
+        assertEquals(listOf(peerDevice), s.sends.map { it.first })
     }
 
     @Test
-    fun sendPresence_left_stopsWakingForTheCall() = runBlocking {
+    fun sendPresence_left_stopsWakingForTheCall() = runTest {
         val s = setup()
 
         s.service.sendPresence(listOf(peerAccount), presence().copy(state = CallPresenceState.LEFT))
 
-        assertEquals(listOf("ended ${peerDevice.id}, ${silentDevice.id}"), s.pushWakes.calls)
+        assertEquals(listOf("ended ${peerDevice.id}, ${silentDevice.id}"), s.h.pushWakes.calls)
     }
 
     @Test
-    fun sendPresence_withoutWake_wakesNobody() = runBlocking {
+    fun sendPresence_withoutWake_wakesNobody() = runTest {
         val s = setup()
 
-        s.service.sendPresence(listOf(localAccount, peerAccount), presence())
+        s.service.sendPresence(listOf(LOCAL_ACCOUNT, peerAccount), presence())
 
-        assertTrue(s.pushWakes.calls.isEmpty())
+        assertTrue(s.h.pushWakes.calls.isEmpty())
     }
 
     @Test
-    fun onCallPresence_sameDeviceTwice_keepsOneHandle_andDifferentDevicesGetDifferentHandles() = runBlocking {
+    fun onCallPresence_sameDeviceTwice_keepsOneHandle_andDifferentDevicesGetDifferentHandles() = runTest {
         val s = setup()
-        val events = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.take(3).toList() }
 
         s.service.onCallPresence(peerDevice, presence(joinedAgoMillis = 1))
         s.service.onCallPresence(peerDevice, presence(joinedAgoMillis = 2))
         s.service.onCallPresence(ownOtherDevice, presence(joinedAgoMillis = 3))
 
-        val received = events.await().map { it as CallInbound.Presence }
+        val received = s.inbound.map { assertIs<CallInbound.Presence>(it) }
+        assertEquals(3, received.size)
         assertEquals(received[0].handle, received[1].handle)
         assertNotEquals(received[0].handle, received[2].handle)
         assertEquals(peerAccount, received[0].account)
-        assertEquals(localAccount, received[2].account)
+        assertEquals(LOCAL_ACCOUNT, received[2].account)
     }
 
     @Test
-    fun onCallPresence_unknownDevice_emitsNothing() = runBlocking {
+    fun onCallPresence_unknownDevice_emitsNothing() = runTest {
         val s = setup()
-        val first = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.first() }
 
         s.service.onCallPresence(PeerId("callpresenceunknowndevice"), presence())
-        s.service.onCallPresence(peerDevice, presence())
 
-        // The unknown device was dropped, so the first thing emitted is the known device.
-        assertEquals(peerDevice, (first.await() as CallInbound.Presence).device)
+        assertTrue(s.inbound.isEmpty())
     }
 
     @Test
-    fun onLogOff_deviceThatSentPresence_emitsLoggedOffWithItsHandle() = runBlocking {
+    fun onLogOff_deviceThatSentPresence_emitsLoggedOffWithItsHandle() = runTest {
         val s = setup()
-        val events = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.take(2).toList() }
 
         s.service.onCallPresence(peerDevice, presence())
         s.service.onLogOff(peerDevice)
 
-        val (presenceEvent, loggedOff) = events.await()
-        presenceEvent as CallInbound.Presence
-        loggedOff as CallInbound.LoggedOff
+        assertEquals(2, s.inbound.size)
+        val presenceEvent = assertIs<CallInbound.Presence>(s.inbound[0])
+        val loggedOff = assertIs<CallInbound.LoggedOff>(s.inbound[1])
         assertEquals(presenceEvent.handle, loggedOff.handle)
         assertEquals(peerAccount, loggedOff.account)
     }
 
     @Test
-    fun onLogOff_deviceThatNeverSentPresence_emitsNothing() = runBlocking {
+    fun onLogOff_deviceThatNeverSentPresence_emitsNothing() = runTest {
         val s = setup()
-        val first = async(start = CoroutineStart.UNDISPATCHED) { s.service.inbound.first() }
 
         s.service.onLogOff(peerDevice)
-        s.service.onCallPresence(ownOtherDevice, presence())
 
-        // Nothing was emitted for the log-off, so the first event is the presence.
-        assertTrue(first.await() is CallInbound.Presence)
+        assertTrue(s.inbound.isEmpty())
     }
 
     @Test
-    fun linkUp_sendsTheSnapshotForThePeersAccount() = runBlocking {
+    fun linkUp_sendsTheSnapshotForThePeersAccount() = runTest {
         val snapshot = presence(joinedAgoMillis = 5)
-        val s = setup(snapshots = RecordingSnapshots(listOf(snapshot)))
-        val jobs: List<Job> = s.service.runIn(this)
-        try {
-            openWebRtcLink(s.webRtc, peerDevice)
+        val s = setup(listOf(snapshot))
+        s.service.runIn(backgroundScope)
 
-            awaitUntil { s.webRtc.sendEnvelopeCalls.isNotEmpty() }
+        s.openLink(peerDevice)
+        runCurrent()
 
-            assertEquals(listOf(peerAccount), s.snapshots.requestedAccounts)
-            assertEquals(listOf(peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first })
-            assertEquals(snapshot, decodedPresence(s.webRtc.sendEnvelopeCalls.single().second))
-        } finally {
-            jobs.forEach { it.cancelAndJoin() }
-        }
+        assertEquals(listOf(peerAccount), s.snapshots.requestedAccounts)
+        assertEquals(listOf(peerDevice), s.sends.map { it.first })
+        assertEquals(snapshot, decodedPresence(s.sends.single().second))
     }
 
     @Test
-    fun linkUp_emptySnapshot_sendsNothing() = runBlocking {
-        val s = setup(snapshots = RecordingSnapshots(emptyList()))
-        val jobs: List<Job> = s.service.runIn(this)
-        try {
-            openWebRtcLink(s.webRtc, peerDevice)
+    fun linkUp_emptySnapshot_sendsNothing() = runTest {
+        val s = setup()
+        s.service.runIn(backgroundScope)
 
-            awaitUntil { s.snapshots.requestedAccounts.isNotEmpty() }
-            repeat(5) { yield() }
+        s.openLink(peerDevice)
+        runCurrent()
 
-            assertTrue(s.webRtc.sendEnvelopeCalls.isEmpty())
-        } finally {
-            jobs.forEach { it.cancelAndJoin() }
-        }
+        assertEquals(listOf(peerAccount), s.snapshots.requestedAccounts)
+        assertTrue(s.sends.isEmpty())
     }
 
     @Test
-    fun onCallPresence_onlyAChangedStateCountsAsTraffic() = runBlocking {
+    fun onAck_ofARingingCall_reportsTheAccountOnce() = runTest {
+        val s = setup()
+        s.openLink(peerDevice)
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        val sent = s.sends.single().second
+        assertTrue(sent.dispositionRequested)
+        s.service.onAck(peerDevice, sent.packetId)
+        s.service.onAck(peerDevice, sent.packetId)
+
+        val ring = assertIs<CallInbound.RingReceived>(s.inbound.single())
+        assertEquals(peerAccount to roomId, ring.account to ring.roomId)
+    }
+
+    @Test
+    fun onAck_fromAnotherDeviceOrForAnotherPacket_reportsNothing() = runTest {
+        val s = setup()
+        s.openLink(peerDevice)
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        s.service.onAck(silentDevice, s.sends.single().second.packetId)
+        s.service.onAck(peerDevice, Uuid.random())
+
+        assertTrue(s.inbound.isEmpty())
+    }
+
+    @Test
+    fun sendPresence_repeatedWhileRinging_asksUntilTheDeviceConfirmedOrTheRingingEnds() = runTest {
+        val s = setup()
+        s.openLink(peerDevice)
+        suspend fun asks(): Boolean {
+            s.service.sendPresence(listOf(peerAccount), presence())
+            return s.sends.last().second.dispositionRequested
+        }
+        assertFalse(asks(), "nothing rings yet")
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        assertTrue(asks(), "not confirmed yet")
+        s.service.onAck(peerDevice, s.sends.last().second.packetId)
+        assertFalse(asks(), "confirmed")
+
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        assertTrue(asks(), "the next call asks again")
+        advanceTimeBy(45.seconds)
+        assertFalse(asks(), "the ringing is over")
+    }
+
+    @Test
+    fun linkUp_whileRinging_asksTheWokenDeviceToConfirm() = runTest {
+        val s = setup(listOf(presence()))
+        s.service.sendPresence(listOf(peerAccount), presence(), ringingFor = 45.seconds)
+        s.service.runIn(backgroundScope)
+
+        s.openLink(peerDevice)
+        runCurrent()
+
+        assertTrue(s.sends.single().second.dispositionRequested)
+    }
+
+    @Test
+    fun onCallPresence_onlyAChangedStateCountsAsTraffic() = runTest {
         val s = setup()
         s.service.onCallPresence(peerDevice, presence())
-        val joinedAt = s.clock.now()
-        assertEquals(joinedAt, s.userTraffic.lastAt.value)
+        val joinedAt = s.h.clock.now()
+        assertEquals(joinedAt, s.h.ctx.userTraffic.lastAt.value)
 
-        s.clock.advanceBy(15.seconds)
+        advanceTimeBy(15.seconds)
         s.service.onCallPresence(peerDevice, presence(joinedAgoMillis = 15_000))
-        assertEquals(joinedAt, s.userTraffic.lastAt.value, "the same presence again")
+        assertEquals(joinedAt, s.h.ctx.userTraffic.lastAt.value, "the same presence again")
 
         s.service.onCallPresence(peerDevice, presence().copy(state = CallPresenceState.LEFT))
-        assertEquals(s.clock.now(), s.userTraffic.lastAt.value)
+        assertEquals(s.h.clock.now(), s.h.ctx.userTraffic.lastAt.value)
     }
 
     @Test
-    fun onCallPresence_joinedAgainAfterALogOff_countsAsTraffic() = runBlocking {
+    fun onCallPresence_joinedAgainAfterALogOff_countsAsTraffic() = runTest {
         val s = setup()
         s.service.onCallPresence(peerDevice, presence())
         s.service.onLogOff(peerDevice)
 
-        s.clock.advanceBy(15.seconds)
+        advanceTimeBy(15.seconds)
         s.service.onCallPresence(peerDevice, presence())
 
-        assertEquals(s.clock.now(), s.userTraffic.lastAt.value)
+        assertEquals(s.h.clock.now(), s.h.ctx.userTraffic.lastAt.value)
     }
 }

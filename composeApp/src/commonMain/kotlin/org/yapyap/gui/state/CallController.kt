@@ -1,6 +1,7 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,11 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.prefs.StreamAudio
@@ -27,7 +26,6 @@ import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
@@ -42,11 +40,9 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_camera_failed
-import yapyap.composeapp.generated.resources.call_camera_gone
-import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_media_stalled
+import yapyap.composeapp.generated.resources.call_microphone_lost
 import yapyap.composeapp.generated.resources.call_no_microphone
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
@@ -71,6 +67,9 @@ data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
     }
 }
 
+/** How long somebody speaks before a small window turns to their camera. */
+private val TALKER_HOLD = 1.5.seconds
+
 /**
  * The shell's calls: the live calls, the one this device is in and the rooms ringing here, straight from
  * `runtime.calls`, plus the user's call actions. Refusals and failures become toasts; nothing is thrown
@@ -89,6 +88,8 @@ class CallController(
     private val clock: () -> Duration = monotonicClock(),
     /** Asks for what a call needs (the platform's `askCallPermissions`); false when the microphone may not be used. */
     private val askPermissions: suspend () -> Boolean = { true },
+    /** Asks for the camera (the platform's `askCameraPermission`); false when it may not be used. */
+    askCamera: suspend () -> Boolean = { true },
     /** The platform has a native voice detector; without one our own ring follows the microphone's level. */
     private val voiceDetector: Boolean = true,
     /** The platform can capture desktop sound; where it cannot, a screen share simply goes out silent. */
@@ -125,6 +126,12 @@ class CallController(
             prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
         )
 
+    private val cameras = CameraOpener(media, askCamera, onError)
+    private val cameraMutable = MutableStateFlow<OpenedCamera?>(null)
+
+    /** The camera last turned on in a call; null before the first. */
+    val camera: StateFlow<OpenedCamera?> = cameraMutable.asStateFlow()
+
     private val pushToTalkMutable = MutableStateFlow(false)
 
     /** Push-to-talk is on (and has a key): the microphone transmits only while the key is held. */
@@ -133,21 +140,27 @@ class CallController(
     // What this device should transmit; one collector applies it, so presses apply in order.
     private val transmit = MutableStateFlow(true)
 
-    // The accounts whose cameras the call view shows; one collector watches exactly those.
+    // The accounts whose cameras show in a call view or the small window; one collector watches exactly those.
     private val shownCameras = MutableStateFlow(emptySet<AccountId>())
+
+    // Whether the app is on screen at all; off it no camera shows.
+    private val onScreen = MutableStateFlow(true)
 
     private val speakingMutable = MutableStateFlow(Speaking.NONE)
     val speaking: StateFlow<Speaking> = speakingMutable.asStateFlow()
+
+    private val talkerMutable = MutableStateFlow<AccountId?>(null)
+
+    /**
+     * Whose camera follows the talk: of those with one on, who last spoke for [TALKER_HOLD]. They keep it while they
+     * speak and until somebody else does.
+     */
+    val talker: StateFlow<AccountId?> = talkerMutable.asStateFlow()
 
     private val focusedMutable = MutableStateFlow<CallVideoKey?>(null)
 
     /** The video the call view shows as its stage. */
     val focused: StateFlow<CallVideoKey?> = focusedMutable.asStateFlow()
-
-    private val fullViewMutable = MutableStateFlow<CallVideoKey?>(null)
-
-    /** The video shown over the whole window. */
-    val fullView: StateFlow<CallVideoKey?> = fullViewMutable.asStateFlow()
 
     private val poppedOutMutable = MutableStateFlow<Set<CallVideoKey>>(emptySet())
 
@@ -194,8 +207,21 @@ class CallController(
         }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
+        launch { trackTalker() }
         launch { pruneVideos() }
+        launch { tellMicrophoneLost() }
         launch { mediaStalled.collect { stalled -> if (stalled) onError(getString(Res.string.call_media_stalled)) } }
+    }
+
+    /** Says so when the call goes on without its microphone; one joined without any says it by the mute button. */
+    private suspend fun tellMicrophoneLost() {
+        var before: CurrentCall? = null
+        calls.current.collect { call ->
+            val lost = call != null && !call.self.microphone &&
+                    before?.roomId == call.roomId && before?.self?.microphone == true
+            before = call
+            if (lost) onError(getString(Res.string.call_microphone_lost))
+        }
     }
 
     /** The push-to-talk key went down or up; ignored unless push-to-talk is on. */
@@ -241,6 +267,11 @@ class CallController(
         prefs.update { p -> p.copy(voice = p.voice.copy(outputDevice = device?.value)) }
     }
 
+    /** Records calls with [device] (null: the system's choice, on a phone the output's own microphone); saved. */
+    fun setInputDevice(device: MediaDeviceId?) {
+        prefs.update { p -> p.copy(voice = p.voice.copy(inputDevice = device?.value)) }
+    }
+
     /** Sets how loud [account]'s screen share sound plays for this user, 0 to 2 (1 as received); saved. */
     fun setStreamVolume(account: AccountId, volume: Double) {
         prefs.update { p ->
@@ -251,20 +282,23 @@ class CallController(
     /**
      * Starts the room's call, or joins it when it is live; the current call is left first. The permissions a call needs
      * are asked for first; without the microphone's, the call is joined listening only, and a toast says why.
+     * The returned job ends once it joined or was refused.
      */
-    fun join(roomId: RoomId) = act {
-        if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
-        when (val result = calls.join(roomId)) {
-            Outcome.Published -> Unit
-            is Outcome.Refused -> onError(
-                getString(
-                    when (result.reason) {
-                        JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
-                        JoinRefusal.ROOM_GONE -> Res.string.call_refused_room_gone
-                        JoinRefusal.NOT_READY -> Res.string.refusal_not_ready
-                    },
-                ),
-            )
+    fun join(roomId: RoomId): Job = scope.launch {
+        guarded {
+            if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
+            when (val result = calls.join(roomId)) {
+                Outcome.Published -> Unit
+                is Outcome.Refused -> onError(
+                    getString(
+                        when (result.reason) {
+                            JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
+                            JoinRefusal.ROOM_GONE -> Res.string.call_refused_room_gone
+                            JoinRefusal.NOT_READY -> Res.string.refusal_not_ready
+                        },
+                    ),
+                )
+            }
         }
     }
 
@@ -287,38 +321,45 @@ class CallController(
             return@act
         }
         val voice = prefs.prefs.value.voice
-        val device = chosenCamera(voice.cameraDevice) ?: return@act onError(getString(Res.string.call_camera_none))
-        when (val opened = media.open(device, voice.cameraQuality.format)) {
-            is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is Outcome.Refused) {
-                media.close(opened.source)
-            }
-
-            OpenResult.DeviceGone -> onError(getString(Res.string.call_camera_gone))
-            OpenResult.Failed -> onError(getString(Res.string.call_camera_failed))
-            OpenResult.Cancelled -> Unit
-        }
-    }
-
-    /** The saved camera while connected, else the first one; null without any. Lists devices for a moment if needed. */
-    private suspend fun chosenCamera(saved: String?): MediaDeviceId? {
-        val devices = media.devices.value.ifEmpty {
-            withTimeoutOrNull(DEVICE_LISTING) { media.devices.first { it.isNotEmpty() } }.orEmpty()
-        }
-        val cameras = devices.filter { it.kind == MediaDeviceKind.CAMERA }.map { it.id }
-        return cameras.firstOrNull { it.value == saved } ?: cameras.firstOrNull()
+        turnOn { cameras.open(voice.cameraDevice, voice.cameraQuality.format) }
     }
 
     /**
-     * Watches the cameras of exactly [accounts] in the current call, and stops watching the rest: the call view
-     * calls it with the cameras it shows, and with none when it goes away (docs/modules/av/design.md §12.4.4).
+     * Changes a phone's camera that is on for the one looking the other way. The one in use closes first: many phones
+     * cannot open both.
+     */
+    fun switchCamera() = act {
+        val call = current.value ?: return@act
+        val other = camera.value?.other ?: return@act
+        if (SourceKind.CAMERA !in call.self.published) return@act
+        calls.unpublish(SourceKind.CAMERA)
+        turnOn { cameras.open(other, prefs.prefs.value.voice.cameraQuality.format) }
+    }
+
+    private suspend fun turnOn(open: suspend () -> OpenedCamera?) {
+        val opened = open() ?: return
+        cameraMutable.value = opened
+        if (calls.publish(SourceKind.CAMERA, opened.source) is Outcome.Refused) media.close(opened.source)
+    }
+
+    /**
+     * Watches the cameras of exactly [accounts] in the current call, and stops watching the rest: the shell calls it
+     * with the cameras it shows (docs/modules/av/design.md §12.4.4).
      */
     fun showCameras(accounts: Set<AccountId>) {
         shownCameras.value = accounts
     }
 
+    /** Whether the app is on screen, in its window or the system's small one; off it no camera is watched. */
+    fun setOnScreen(on: Boolean) {
+        onScreen.value = on
+    }
+
     /** Brings the call's watched cameras to the shown ones, from the call's own state, one change at a time. */
     private suspend fun watchShownCameras() {
-        combine(shownCameras, calls.current) { shown, call -> call?.let { shown to it.self.watching } }
+        combine(shownCameras, onScreen, calls.current) { shown, on, call ->
+            call?.let { (if (on) shown else emptySet()) to it.self.watching }
+        }
             .distinctUntilChanged()
             .collect { pair ->
                 val (shown, watching) = pair ?: return@collect
@@ -401,12 +442,23 @@ class CallController(
 
     fun stopSharing() = act { calls.unpublish(SourceKind.SCREEN) }
 
-    /** "Watch stream": [account]'s screen is sent here and shown until [stopWatchingStream]. */
-    fun watchStream(account: AccountId) = act { calls.watch(account, SourceKind.SCREEN) }
+    /** "Watch stream": [account]'s screen is sent here until [stopWatchingStream], large when no other video is. */
+    fun watchStream(account: AccountId) = act {
+        calls.watch(account, SourceKind.SCREEN)
+        if (focusedMutable.value == null) focusedMutable.value = CallVideoKey(account, SourceKind.SCREEN)
+    }
 
     fun stopWatchingStream(account: AccountId) {
         dropVideo(CallVideoKey(account, SourceKind.SCREEN))
         act { calls.stopWatching(account, SourceKind.SCREEN) }
+    }
+
+    /** Stops watching every screen that has no window of its own: the user closed the small window. */
+    fun stopWatchingStreams() {
+        val call = current.value ?: return
+        call.self.watching.filterValues { SourceKind.SCREEN in it }.keys
+            .filter { CallVideoKey(it, SourceKind.SCREEN) !in poppedOut.value }
+            .forEach(::stopWatchingStream)
     }
 
     /** Focuses [key] in the call view, or clears the focus when [key] is already focused. */
@@ -414,21 +466,10 @@ class CallController(
         focusedMutable.value = if (focusedMutable.value == key) null else key
     }
 
-    /** Shows [key] over the whole window. */
-    fun showFull(key: CallVideoKey) {
-        fullViewMutable.value = key
-    }
-
-    /** Stops showing the video over the whole window. */
-    fun closeFull() {
-        fullViewMutable.value = null
-    }
-
-    /** Shows [key], a screen, in its own OS window, and takes it off the stage and the whole window. */
+    /** Shows [key], a screen, in its own OS window, and takes it off the stage. */
     fun popOut(key: CallVideoKey) {
         require(key.kind == SourceKind.SCREEN) { "Only a screen is popped out: ${key.kind}" }
         poppedOutMutable.value += key
-        if (fullViewMutable.value == key) fullViewMutable.value = null
         if (focusedMutable.value == key) focusedMutable.value = null
     }
 
@@ -481,20 +522,31 @@ class CallController(
         }
     }
 
+    /** Keeps [talker]: a new one has to speak for a while first, so the picture does not flicker between people. */
+    private suspend fun trackTalker() {
+        combine(speaking, calls.current, calls.calls) { speaking, call, rooms ->
+            val cameras = rooms[call?.roomId]?.participants.orEmpty().filter { it.camera }.map { it.account }
+            val talking = cameras.filter { it in speaking.accounts }
+            talking.firstOrNull { it == talker.value } ?: talking.firstOrNull()
+        }.distinctUntilChanged().collectLatest { next ->
+            if (next == null || next == talker.value) return@collectLatest
+            delay(TALKER_HOLD)
+            talkerMutable.value = next
+        }
+    }
+
     /** Keeps the video state to what the current call still shows: a camera or screen that is still sent and watched. */
     private suspend fun pruneVideos() {
         combine(calls.current, calls.calls) { call, rooms -> call to rooms }.collect { (call, rooms) ->
             val stillShown = { key: CallVideoKey -> call != null && isShown(call, rooms, key) }
             focusedMutable.value = focusedMutable.value?.takeIf(stillShown)
-            fullViewMutable.value = fullViewMutable.value?.takeIf(stillShown)
             poppedOutMutable.value = poppedOutMutable.value.filter(stillShown).toSet()
         }
     }
 
-    /** Takes [key] off the stage, the whole window and its own window, wherever it is shown. */
+    /** Takes [key] off the stage and out of its own window, wherever it is shown. */
     private fun dropVideo(key: CallVideoKey) {
         if (focusedMutable.value == key) focusedMutable.value = null
-        if (fullViewMutable.value == key) fullViewMutable.value = null
         poppedOutMutable.value -= key
     }
 
@@ -524,6 +576,3 @@ private fun isShown(call: CurrentCall, rooms: Map<RoomId, RoomCall>, key: CallVi
         SourceKind.MIC, SourceKind.SCREEN_AUDIO -> false
     }
 }
-
-/** How long [CallController.toggleCamera] waits for a first device listing. */
-private val DEVICE_LISTING = 2.seconds

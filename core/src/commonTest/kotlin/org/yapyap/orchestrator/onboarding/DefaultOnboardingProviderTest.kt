@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.onboarding
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,11 +11,7 @@ import org.yapyap.crypto.store.BootstrapSessionStore
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.identity.IdentityStore
-import org.yapyap.orchestrator.sync.SyncCoordinator
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapPacketEvent
 import org.yapyap.testfixtures.FakeClock
@@ -24,6 +19,7 @@ import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.NoopBootstrapCarrier
 import org.yapyap.testfixtures.NoopGlobalEventProjector
+import org.yapyap.testfixtures.RecordingSyncCoordinator
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,20 +36,6 @@ private class FakeOnboardingRouter(
     }
 }
 
-private class NoopSyncCoordinator : SyncCoordinator {
-    override fun start(scope: CoroutineScope) = Unit
-    override suspend fun stop() = Unit
-    override suspend fun requestFrontierSync(
-        roomId: RoomId,
-        tips: List<MessageId>,
-        senderAccount: AccountId?,
-        candidates: Set<AccountId>,
-    ) = Unit
-
-    override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
-}
-
-@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DefaultOnboardingProviderTest {
 
     private val start = epochSeconds(10_000L)
@@ -70,7 +52,7 @@ class DefaultOnboardingProviderTest {
         return DefaultOnboardingProvider(
             bootstrapCarrier = router.bootstrap,
             sessionStore = sessionStore,
-            syncCoordinator = NoopSyncCoordinator(),
+            syncCoordinator = RecordingSyncCoordinator(),
             identityReader = identityKeyRepository,
             provisionalSeeder = identityKeyRepository,
             projector = NoopGlobalEventProjector(),
@@ -148,6 +130,7 @@ class DefaultOnboardingProviderTest {
 
         provider.cancelOnboarding()
         assertEquals(OnboardingState.IDLE, provider.state.value)
+        assertNull(sessionStore.session(), "the session secret is burned")
 
         clock.advanceBy(10.minutes)
         advanceTimeBy(10.minutes.inWholeMilliseconds)

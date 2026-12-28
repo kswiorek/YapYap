@@ -19,7 +19,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -28,9 +27,10 @@ import kotlin.uuid.Uuid
  * planted attacker out, the owner slot filled, and honestly-removed accounts removed.
  * No crypto stub exists — the fold reads no oracle, so synthetic rows suffice.
  *
- * Mirrors [org.yapyap.orchestrator.globalevent] `AbstractFoldDynamicsFuzzTest`: `ancestors`
- * are the emitted reference sets (not transitive closures — the dynamics stress, not the
- * seal-definition precision, which [RoomFoldTest] pins with real closures).
+ * Mirrors [org.yapyap.orchestrator.globalevent] `AbstractFoldDynamicsFuzzTest`: the first
+ * world's ancestries are the emitted reference sets ([RoomWorld] with `transitive = false`:
+ * the dynamics stress, not the seal-definition precision, which [RoomFoldTest] pins with
+ * real closures).
  *
  * Worlds are ancestor-closed by construction (every emitted ancestry ⊆ order), so
  * `order` doubles as the fold set per the core contract — there is no separate set.
@@ -40,10 +40,7 @@ import kotlin.uuid.Uuid
 private fun roomFuzzAccount(i: Int) = AccountId("room-fuzz-acct-$i")
 
 private data class RoomFuzzWorld(
-    val order: List<MessageId>,
-    val nodes: Map<MessageId, RoomFoldNode>,
-    val ancestors: Map<MessageId, Set<MessageId>>,
-    val genesis: RoomGenesisInfo,
+    val world: RoomWorld,
     /** The planted forger: honestly removed mid-world, forges backdated counter-events. */
     val attacker: AccountId,
     /** Owner after the world's honest ops (handover seeds move it). */
@@ -66,27 +63,15 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     val nAccounts = 3 + r.nextInt(3) // 3..5; account 0 = genesis owner.
     val owner0 = roomFuzzAccount(0)
 
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, RoomFoldNode>()
-    val ancestors = HashMap<MessageId, Set<MessageId>>()
-    fun emit(author: AccountId, event: RoomEventPayload?, anc: Set<MessageId>, pin: Boolean = false): MessageId {
-        val id = MessageId(Uuid.random())
-        order.add(id)
-        nodes[id] = RoomFoldNode(
-            id = id,
-            authorAccountId = author,
-            createdAt = Instant.fromEpochMilliseconds(0),
-            event = event,
-            pin = pin
-        )
-        ancestors[id] = anc
-        return id
-    }
+    val world = RoomWorld(transitive = false)
+    val order = world.order
+    fun emit(author: AccountId, event: RoomEventPayload?, anc: Set<MessageId>, pin: Boolean = false): MessageId =
+        world.emit(author, event, anc, pin)
 
     fun frontier(): Set<MessageId> = order.toSet()
 
     // Genesis: every account an initial member; account 0 owns by definition.
-    val genesisId = emit(
+    emit(
         owner0,
         RoomEventPayload.RoomCreated(
             initialMemberIds = (0 until nAccounts).map { roomFuzzAccount(it) },
@@ -96,7 +81,6 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
         ),
         emptySet(),
     )
-    val genesis = RoomGenesisInfo(genesisId)
 
     // Honest setup: owner grants one admin (never the attacker — picked below).
     val admin = roomFuzzAccount(1 + r.nextInt(nAccounts - 1))
@@ -232,10 +216,7 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     )
 
     return RoomFuzzWorld(
-        order = order,
-        nodes = nodes,
-        ancestors = ancestors,
-        genesis = genesis,
+        world = world,
         attacker = attacker,
         expectedOwner = expectedOwner,
         expectedRemoved = expectedRemoved,
@@ -257,27 +238,12 @@ class RoomFoldDynamicsFuzzTest {
             val world = genRoomWorld(seed)
             if (world.expectedOwner != roomFuzzAccount(0)) handovers++
             var walks = 0
-            val result = roomFoldToFixpoint(
-                order = world.order,
-                nodes = world.nodes,
-                ancestors = world.ancestors,
-                genesis = world.genesis,
-                onOscillation = { oscillations++ },
-                onWalk = { _, _ -> walks++ },
-            )
+            val result = world.world.fold(onOscillation = { oscillations++ }, onWalk = { _, _ -> walks++ })
             if (walks > maxWalks) maxWalks = walks
             // Content-row invariance: the same world with the no-op rows scrubbed
             // (from the order, the nodes, and every reference set) must fold
             // identically — content perturbs neither shadow state nor seals.
-            val noOps = world.textIds + world.pinIds
-            val scrubbed = roomFoldToFixpoint(
-                order = world.order.filter { it !in noOps },
-                nodes = world.nodes.filterKeys { it !in noOps },
-                ancestors = world.ancestors
-                    .filterKeys { it !in noOps }
-                    .mapValues { (_, anc) -> anc - noOps },
-                genesis = world.genesis,
-            )
+            val scrubbed = world.world.fold(without = world.textIds + world.pinIds)
             assertEquals(scrubbed.output, result.output, "seed $seed: content or pin rows perturbed the members")
             assertEquals(scrubbed.seals, result.seals, "seed $seed: content or pin rows perturbed the seals")
             assertEquals(world.expectedValidPins, result.validPins, "seed $seed: wrong valid pin set")
@@ -331,13 +297,7 @@ class RoomFoldDynamicsFuzzTest {
         repeat(seeds) { seed ->
             val world = genAccessWorld(seed)
             if (world.finalUnban) finalUnbans++
-            val result = roomFoldToFixpoint(
-                order = world.order,
-                nodes = world.nodes,
-                ancestors = world.ancestors,
-                genesis = world.genesis,
-                onOscillation = { oscillations++ },
-            )
+            val result = world.world.fold(onOscillation = { oscillations++ })
             val members = result.output.members
             val victim = members[world.victim]
             if (world.finalUnban) {
@@ -360,18 +320,12 @@ class RoomFoldDynamicsFuzzTest {
                 "seed $seed: PIN narrowing undone by a concurrent widening",
             )
 
-            val again = roomFoldToFixpoint(world.order, world.nodes, world.ancestors, world.genesis)
+            val again = world.world.fold()
             assertEquals(result.output, again.output, "seed $seed: fold not deterministic")
             assertEquals(result.seals, again.seals, "seed $seed: seals not deterministic")
             assertEquals(result.narrowings, again.narrowings, "seed $seed: narrowings not deterministic")
 
-            val noOps = world.noOpIds
-            val scrubbed = roomFoldToFixpoint(
-                order = world.order.filter { it !in noOps },
-                nodes = world.nodes.filterKeys { it !in noOps },
-                ancestors = world.ancestors.filterKeys { it !in noOps }.mapValues { (_, anc) -> anc - noOps },
-                genesis = world.genesis,
-            )
+            val scrubbed = world.world.fold(without = world.noOpIds)
             assertEquals(scrubbed.output, result.output, "seed $seed: content or pin rows perturbed the output")
             assertEquals(scrubbed.seals, result.seals, "seed $seed: content or pin rows perturbed the seals")
             assertEquals(
@@ -391,9 +345,7 @@ class RoomFoldDynamicsFuzzTest {
         var unassignWins = 0
         repeat(seeds) { seed ->
             val world = genRoleWorld(seed)
-            val result = roomFoldToFixpoint(
-                world.order, world.nodes, world.ancestors, world.genesis, world.defaultRoleId,
-            )
+            val result = world.world.fold(world.defaultRoleId)
             val space = checkNotNull(result.output.space) { "seed $seed: control room has no space state" }
             val active = result.output.members.filterValues { it.status == RoomMemberStatus.ACTIVE }.keys
 
@@ -404,7 +356,7 @@ class RoomFoldDynamicsFuzzTest {
                     val assigns = world.assignsOf(account, role)
                     assertTrue(
                         assigns.any { assign ->
-                            world.unassignsOf(account, role).all { it in world.ancestors.getValue(assign) }
+                            world.unassignsOf(account, role).all { it in world.world.ancestors.getValue(assign) }
                         },
                         "seed $seed: $account holds $role though every assign is concurrent with an unassign",
                     )
@@ -425,17 +377,12 @@ class RoomFoldDynamicsFuzzTest {
             if (space.assignments.isNotEmpty()) assignedSeeds++
             unassignWins += world.concurrentAssignUnassignPairs
 
-            val again = roomFoldToFixpoint(
-                world.order, world.nodes, world.ancestors, world.genesis, world.defaultRoleId,
-            )
+            val again = world.world.fold(world.defaultRoleId)
             assertEquals(result.output, again.output, "seed $seed: fold not deterministic")
 
-            val reordered = roomFoldToFixpoint(
-                world.randomTopologicalOrder(Random(seed)),
-                world.nodes,
-                world.ancestors,
-                world.genesis,
+            val reordered = world.world.fold(
                 world.defaultRoleId,
+                order = world.world.randomTopologicalOrder(Random(seed)),
             ).output.space
             assertEquals(space.assignments, reordered?.assignments, "seed $seed: assignments depend on the order")
             assertEquals(space.roles.toSet(), reordered?.roles?.toSet(), "seed $seed: live roles depend on the order")
@@ -447,10 +394,7 @@ class RoomFoldDynamicsFuzzTest {
 }
 
 private data class AccessFuzzWorld(
-    val order: List<MessageId>,
-    val nodes: Map<MessageId, RoomFoldNode>,
-    val ancestors: Map<MessageId, Set<MessageId>>,
-    val genesis: RoomGenesisInfo,
+    val world: RoomWorld,
     val owner: AccountId,
     /** Honestly banned by the owner; noise never descends from that ban. */
     val victim: AccountId,
@@ -477,32 +421,15 @@ private fun genAccessWorld(seed: Int): AccessFuzzWorld {
     val authors = listOf(owner) + admins
     val victimInitiallyMember = r.nextBoolean()
 
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, RoomFoldNode>()
-    val ancestors = HashMap<MessageId, Set<MessageId>>()
+    val world = RoomWorld()
+    val order = world.order
+    val ancestors = world.ancestors
     fun emit(
         author: AccountId,
         event: RoomEventPayload?,
         parents: Collection<MessageId>,
-        pin: Boolean = false
-    ): MessageId {
-        val id = MessageId(Uuid.random())
-        val closure = HashSet<MessageId>()
-        for (parent in parents) {
-            closure.add(parent)
-            closure.addAll(ancestors.getValue(parent))
-        }
-        order.add(id)
-        nodes[id] = RoomFoldNode(
-            id = id,
-            authorAccountId = author,
-            createdAt = Instant.fromEpochMilliseconds(0),
-            event = event,
-            pin = pin
-        )
-        ancestors[id] = closure
-        return id
-    }
+        pin: Boolean = false,
+    ): MessageId = world.emit(author, event, parents, pin)
 
     val members = accounts.filter { it != victim || victimInitiallyMember }
     val genesisId = emit(
@@ -601,10 +528,7 @@ private fun genAccessWorld(seed: Int): AccessFuzzWorld {
     if (finalUnban) emit(owner, RoomEventPayload.MemberUnban(victim), order.toList())
 
     return AccessFuzzWorld(
-        order = order,
-        nodes = nodes,
-        ancestors = ancestors,
-        genesis = RoomGenesisInfo(genesisId),
+        world = world,
         owner = owner,
         victim = victim,
         finalUnban = finalUnban,
@@ -613,34 +537,19 @@ private fun genAccessWorld(seed: Int): AccessFuzzWorld {
 }
 
 private data class RoleFuzzWorld(
-    val order: List<MessageId>,
-    val nodes: Map<MessageId, RoomFoldNode>,
-    val ancestors: Map<MessageId, Set<MessageId>>,
-    val genesis: RoomGenesisInfo,
+    val world: RoomWorld,
     val defaultRoleId: RoleId,
     val deletedRoles: Set<RoleId>,
     val concurrentAssignUnassignPairs: Int,
 ) {
-    fun assignsOf(account: AccountId, role: RoleId): List<MessageId> = nodes.values
+    fun assignsOf(account: AccountId, role: RoleId): List<MessageId> = world.nodes.values
         .filter { (it.event as? RoomEventPayload.RoleAssign)?.let { e -> e.account == account && e.roleId == role } == true }
         .map { it.id }
 
-    fun unassignsOf(account: AccountId, role: RoleId): List<MessageId> = nodes.values
+    fun unassignsOf(account: AccountId, role: RoleId): List<MessageId> = world.nodes.values
         .filter { (it.event as? RoomEventPayload.RoleUnassign)?.let { e -> e.account == account && e.roleId == role } == true }
         .map { it.id }
 
-    /** Another canonical order: a random linear extension of the ancestry. */
-    fun randomTopologicalOrder(random: Random): List<MessageId> {
-        val placed = LinkedHashSet<MessageId>()
-        val remaining = order.toMutableList()
-        while (remaining.isNotEmpty()) {
-            val ready = remaining.filter { ancestors.getValue(it).all { ancestor -> ancestor in placed } }
-            val next = ready.random(random)
-            placed.add(next)
-            remaining.remove(next)
-        }
-        return placed.toList()
-    }
 }
 
 /**
@@ -658,27 +567,12 @@ private fun genRoleWorld(seed: Int): RoleFuzzWorld {
     val spaceId = SpaceId(RoomId(Uuid.random()))
     val defaultRole = RoleId(Uuid.random())
 
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, RoomFoldNode>()
-    val ancestors = HashMap<MessageId, Set<MessageId>>()
-    fun emit(author: AccountId, event: RoomEventPayload, parents: Collection<MessageId>): MessageId {
-        val id = MessageId(Uuid.random())
-        val closure = HashSet<MessageId>()
-        for (parent in parents) {
-            closure.add(parent)
-            closure.addAll(ancestors.getValue(parent))
-        }
-        order.add(id)
-        nodes[id] = RoomFoldNode(
-            id = id,
-            authorAccountId = author,
-            createdAt = Instant.fromEpochMilliseconds(0),
-            event = event,
-            pin = false
-        )
-        ancestors[id] = closure
-        return id
-    }
+    val world = RoomWorld()
+    val order = world.order
+    val nodes = world.nodes
+    val ancestors = world.ancestors
+    fun emit(author: AccountId, event: RoomEventPayload, parents: Collection<MessageId>): MessageId =
+        world.emit(author, event, parents)
 
     val genesisId = emit(
         owner,
@@ -746,5 +640,5 @@ private fun genRoleWorld(seed: Int): RoleFuzzWorld {
             if (concurrent && a.account == u.account && a.roleId == u.roleId) pairs++
         }
     }
-    return RoleFuzzWorld(order, nodes, ancestors, RoomGenesisInfo(genesisId), defaultRole, deleted, pairs)
+    return RoleFuzzWorld(world, defaultRole, deleted, pairs)
 }

@@ -95,34 +95,49 @@ class PushTypesCodecTest {
     @Test
     fun setDeviceServices_twoEntriesOfOneKind_refused() {
         val body = DeviceService.PushGateway(fcmConfig).encodeBody()
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(gatewayKind to body, gatewayKind to body))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(
-                rawDeviceServices(unknownKind to byteArrayOf(1), unknownKind to byteArrayOf(2)),
-            )
-        }
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.SetDeviceServices(
-                listOf(DeviceService.PushGateway(fcmConfig), DeviceService.PushGateway(fcmConfig.copy(projectId = "other"))),
-            )
-        }
+        fun ice(url: String) = DeviceService.IceServer(listOf(url), null, null)
+
+        assertEveryRefused(
+            "two gateways on the wire" to {
+                GlobalEventPayload.decode(rawDeviceServices(gatewayKind to body, gatewayKind to body))
+            },
+            "two of an unknown kind on the wire" to {
+                GlobalEventPayload.decode(
+                    rawDeviceServices(unknownKind to byteArrayOf(1), unknownKind to byteArrayOf(2)),
+                )
+            },
+            "two gateways" to {
+                GlobalEventPayload.SetDeviceServices(
+                    listOf(DeviceService.PushGateway(fcmConfig), DeviceService.PushGateway(fcmConfig.copy(projectId = "other"))),
+                )
+            },
+            "two ICE servers" to {
+                GlobalEventPayload.SetDeviceServices(
+                    listOf(ice("stun:relay.example:3478"), ice("stun:other.example:3478")),
+                )
+            },
+        )
     }
 
     @Test
     fun setDeviceServices_overBoundCountOrBody_refused() {
         val entries = Array(DeviceService.MAX_SERVICES + 1) { (it + 10).toByte() to byteArrayOf() }
-        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.decode(rawDeviceServices(*entries)) }
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(gatewayKind to byteArrayOf(), count = 255))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.decode(rawDeviceServices(unknownKind to ByteArray(DeviceService.MAX_BODY_BYTES + 1)))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            GlobalEventPayload.SetDeviceServices(entries.map { (kind, body) -> DeviceService.Unknown(kind, body) })
-        }
+
+        assertEveryRefused(
+            "one entry too many" to { GlobalEventPayload.decode(rawDeviceServices(*entries)) },
+            "a count past the bound, no entries" to {
+                GlobalEventPayload.decode(rawDeviceServices(count = DeviceService.MAX_SERVICES + 1))
+            },
+            "count 255" to {
+                GlobalEventPayload.decode(rawDeviceServices(gatewayKind to byteArrayOf(), count = 255))
+            },
+            "over-bound body" to {
+                GlobalEventPayload.decode(rawDeviceServices(unknownKind to ByteArray(DeviceService.MAX_BODY_BYTES + 1)))
+            },
+            "one service too many at construction" to {
+                GlobalEventPayload.SetDeviceServices(entries.map { (kind, body) -> DeviceService.Unknown(kind, body) })
+            },
+        )
     }
 
     // --- PushGateway

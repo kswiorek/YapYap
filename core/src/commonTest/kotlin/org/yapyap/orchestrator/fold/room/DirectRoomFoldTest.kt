@@ -16,7 +16,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 private val Alice = AccountId("dm-alice")
 private val Bob = AccountId("dm-bob")
@@ -24,43 +23,20 @@ private val Carol = AccountId("dm-carol")
 
 private val EVERY_BIT = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
 
-/** A DM world with true transitive closures: emission order is the canonical order unless a test reorders it. */
-private class DirectWorld {
-    val order = ArrayList<MessageId>()
-    val nodes = HashMap<MessageId, RoomFoldNode>()
-    private val prev = HashMap<MessageId, List<MessageId>>()
-    private var clock = 0L
+private val Members = listOf(Alice, Bob).sortedBy { it.id }
 
-    fun emit(author: AccountId, event: RoomEventPayload?, parents: List<MessageId> = order.toList()): MessageId {
-        val id = MessageId(Uuid.random())
-        order.add(id)
-        nodes[id] = RoomFoldNode(id, author, Instant.fromEpochSeconds(++clock), event, pin = false)
-        prev[id] = parents
-        return id
-    }
+/** A room of the two accounts with its genesis by Alice. */
+private fun dm(type: RoomType = RoomType.DIRECT): RoomWorld =
+    RoomWorld().also { it.genesis(Alice, Members, roomType = type, name = "") }
 
-    fun relation(author: AccountId, value: RelationValue, parents: List<MessageId> = order.toList()): MessageId =
-        emit(author, RoomEventPayload.RelationSet(value), parents)
+private fun relation(
+    w: RoomWorld,
+    author: AccountId,
+    value: RelationValue,
+    parents: List<MessageId> = w.frontier(),
+): MessageId = w.emit(author, RoomEventPayload.RelationSet(value), parents)
 
-    fun genesis(author: AccountId = Alice, type: RoomType = RoomType.DIRECT): MessageId = emit(
-        author,
-        RoomEventPayload.RoomCreated(listOf(Alice, Bob).sortedBy { it.id }, "", type, null),
-        emptyList(),
-    )
-
-    fun createdAt(id: MessageId): Instant = nodes.getValue(id).createdAt
-
-    fun fold(order: List<MessageId> = this.order): RoomReplayResult {
-        val memo = HashMap<MessageId, Set<MessageId>>()
-        fun closure(id: MessageId): Set<MessageId> = memo.getOrPut(id) {
-            prev.getValue(id).flatMapTo(HashSet()) { closure(it) + it }
-        }
-
-        val genesis =
-            order.first { prev.getValue(it).isEmpty() && nodes.getValue(it).event is RoomEventPayload.RoomCreated }
-        return roomFoldToFixpoint(order, nodes, order.associateWith { closure(it) }, RoomGenesisInfo(genesis))
-    }
-}
+private fun createdAt(w: RoomWorld, id: MessageId): Instant = w.nodes.getValue(id).createdAt
 
 private fun statusOf(result: RoomReplayResult, account: AccountId): RoomMemberStatus? =
     result.output.members[account]?.status
@@ -69,8 +45,8 @@ class DirectRoomFoldTest {
 
     @Test
     fun genesis_directRoom_bothAccountsActiveMembersWithEveryBit() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
+        val w = dm()
+        val genesis = w.genesisId
 
         val output = w.fold().output
 
@@ -86,159 +62,115 @@ class DirectRoomFoldTest {
     }
 
     @Test
-    fun run_directRoom_ignoresEveryEventButRelations() {
-        val w = DirectWorld()
-        w.genesis()
-        w.emit(Alice, RoomEventPayload.MemberAdd(Carol))
-        w.emit(Alice, RoomEventPayload.MemberRemove(Bob, null))
-        w.emit(Bob, RoomEventPayload.MemberBan(Alice))
-        w.emit(Alice, RoomEventPayload.AddAdmin(Bob))
-        w.emit(Alice, RoomEventPayload.SetAccess(Bob, AccessBits.of(emptySet())))
-        w.emit(Alice, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, SettingKeys.ARCHIVED_TRUE))
-        w.emit(Bob, RoomEventPayload.MemberJoin())
+    fun event_withoutEffectInItsRoom_changesNothing() {
+        val requested = { dm().also { relation(it, Alice, RelationValue.FRIEND) } }
+        val declined = { requested().also { relation(it, Bob, RelationValue.DECLINED) } }
+        val blocked = { dm().also { relation(it, Alice, RelationValue.BLOCKED) } }
 
-        val output = w.fold().output
+        class Ignored(val name: String, val author: AccountId, val event: RoomEventPayload, val world: () -> RoomWorld)
 
-        assertEquals(setOf(Alice, Bob), output.members.keys)
-        for (account in listOf(Alice, Bob)) {
-            assertEquals(RoomMemberRole.MEMBER, output.members.getValue(account).role)
-            assertEquals(EVERY_BIT, output.members.getValue(account).accessBits)
+        fun set(name: String, author: AccountId, value: RelationValue, world: () -> RoomWorld) =
+            Ignored(name, author, RoomEventPayload.RelationSet(value), world)
+
+        fun inDm(name: String, author: AccountId, event: RoomEventPayload) = Ignored(name, author, event) { dm() }
+
+        val cases = listOf(
+            inDm("member add", Alice, RoomEventPayload.MemberAdd(Carol)),
+            inDm("member removal", Alice, RoomEventPayload.MemberRemove(Bob, null)),
+            inDm("member ban", Bob, RoomEventPayload.MemberBan(Alice)),
+            inDm("admin grant", Alice, RoomEventPayload.AddAdmin(Bob)),
+            inDm("access set", Alice, RoomEventPayload.SetAccess(Bob, AccessBits.of(emptySet()))),
+            inDm("archive", Alice, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, SettingKeys.ARCHIVED_TRUE)),
+            inDm("join", Bob, RoomEventPayload.MemberJoin()),
+            set("relation outside a DM", Alice, RelationValue.BLOCKED) { dm(RoomType.TEXT_CHANNEL) },
+            set("request repeated by the requester", Alice, RelationValue.FRIEND, requested),
+            set("none by the requested account", Bob, RelationValue.NONE, requested),
+            set("decline by the requester", Alice, RelationValue.DECLINED, requested),
+            set("none by the requester after a decline", Alice, RelationValue.NONE, declined),
+            set("request by the blocked account", Bob, RelationValue.FRIEND, blocked),
+            set("none by the blocked account", Bob, RelationValue.NONE, blocked),
+            set("request while blocking", Alice, RelationValue.FRIEND, blocked),
+        )
+        for (case in cases) {
+            val w = case.world()
+            val before = w.fold().output
+            w.emit(case.author, case.event)
+
+            assertEquals(before, w.fold().output, case.name)
         }
-        assertEquals(false, output.settings.archived)
-    }
-
-    @Test
-    fun relationSet_outsideDirectRoom_isIgnored() {
-        val w = DirectWorld()
-        w.genesis(type = RoomType.TEXT_CHANNEL)
-        w.relation(Alice, RelationValue.BLOCKED)
-
-        val result = w.fold()
-
-        assertNull(result.output.relation)
-        assertEquals(RoomMemberStatus.ACTIVE, statusOf(result, Bob))
     }
 
     @Test
     fun relationSet_friendFromNone_isRequestByAuthor() {
-        val w = DirectWorld()
-        w.genesis()
-        val request = w.relation(Alice, RelationValue.FRIEND)
+        val w = dm()
+        val request = relation(w, Alice, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(request), request),
+            PairRelation(RelationState.REQUESTED, Alice, createdAt(w, request), request),
             w.fold().output.relation,
         )
     }
 
     @Test
     fun relationSet_friendAnsweringRequest_makesFriends() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        val accept = w.relation(Bob, RelationValue.FRIEND)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        val accept = relation(w, Bob, RelationValue.FRIEND)
 
         assertEquals(PairRelation(RelationState.FRIENDS, null, null, accept), w.fold().output.relation)
     }
 
     @Test
-    fun relationSet_requestRepeatedByRequester_keepsFirstRequest() {
-        val w = DirectWorld()
-        w.genesis()
-        val request = w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Alice, RelationValue.FRIEND)
-
-        assertEquals(request, w.fold().output.relation?.cause)
-    }
-
-    @Test
     fun relationSet_noneByRequester_withdrawsRequest() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        val withdraw = w.relation(Alice, RelationValue.NONE)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        val withdraw = relation(w, Alice, RelationValue.NONE)
 
         assertEquals(PairRelation.NONE.copy(cause = withdraw), w.fold().output.relation)
     }
 
     @Test
-    fun relationSet_noneByRequested_leavesRequest() {
-        val w = DirectWorld()
-        w.genesis()
-        val request = w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.NONE)
-
-        assertEquals(RelationState.REQUESTED, w.fold().output.relation?.state)
-        assertEquals(request, w.fold().output.relation?.cause)
-    }
-
-    @Test
     fun relationSet_declinedAnsweringRequest_returnsToNone() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        val decline = w.relation(Bob, RelationValue.DECLINED)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        val decline = relation(w, Bob, RelationValue.DECLINED)
 
         assertEquals(PairRelation.NONE.copy(cause = decline), w.fold().output.relation)
     }
 
     @Test
-    fun relationSet_declinedByRequester_isIgnored() {
-        val w = DirectWorld()
-        w.genesis()
-        val request = w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Alice, RelationValue.DECLINED)
-
-        assertEquals(request, w.fold().output.relation?.cause)
-    }
-
-    @Test
     fun relationSet_requestAfterDecline_isFreshRequest() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.DECLINED)
-        val again = w.relation(Alice, RelationValue.FRIEND)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        relation(w, Bob, RelationValue.DECLINED)
+        val again = relation(w, Alice, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(again), again),
+            PairRelation(RelationState.REQUESTED, Alice, createdAt(w, again), again),
             w.fold().output.relation,
         )
     }
 
     @Test
     fun relationSet_requestByDecliningAccount_startsFreshRequest() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.DECLINED)
-        val request = w.relation(Bob, RelationValue.FRIEND)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        relation(w, Bob, RelationValue.DECLINED)
+        val request = relation(w, Bob, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Bob, w.createdAt(request), request),
+            PairRelation(RelationState.REQUESTED, Bob, createdAt(w, request), request),
             w.fold().output.relation,
         )
     }
 
     @Test
-    fun relationSet_noneByRequesterAfterDecline_staysNone() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.DECLINED)
-        w.relation(Alice, RelationValue.NONE)
-
-        assertEquals(RelationState.NONE, w.fold().output.relation?.state)
-    }
-
-    @Test
     fun relationSet_noneOrDeclinedWhileFriends_endsFriendship() {
         for (value in listOf(RelationValue.NONE, RelationValue.DECLINED)) {
-            val w = DirectWorld()
-            w.genesis()
-            w.relation(Alice, RelationValue.FRIEND)
-            w.relation(Bob, RelationValue.FRIEND)
-            val end = w.relation(Bob, value)
+            val w = dm()
+            relation(w, Alice, RelationValue.FRIEND)
+            relation(w, Bob, RelationValue.FRIEND)
+            val end = relation(w, Bob, value)
 
             assertEquals(PairRelation.NONE.copy(cause = end), w.fold().output.relation, "$value")
         }
@@ -246,50 +178,48 @@ class DirectRoomFoldTest {
 
     @Test
     fun relationSet_acceptConcurrentWithWithdraw_isVoidInEitherOrder() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
-        val request = w.relation(Alice, RelationValue.FRIEND)
-        val withdraw = w.relation(Alice, RelationValue.NONE, listOf(genesis, request))
-        val accept = w.relation(Bob, RelationValue.FRIEND, listOf(genesis, request))
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        val base = w.frontier()
+        val withdraw = relation(w, Alice, RelationValue.NONE, base)
+        val accept = relation(w, Bob, RelationValue.FRIEND, base)
 
-        for (order in listOf(listOf(genesis, request, withdraw, accept), listOf(genesis, request, accept, withdraw))) {
-            assertEquals(RelationState.NONE, w.fold(order).output.relation?.state, "$order")
+        for ((order, result) in w.foldBothOrders(withdraw, accept)) {
+            assertEquals(RelationState.NONE, result.output.relation?.state, order)
         }
     }
 
     @Test
     fun relationSet_requestConcurrentWithBlock_isVoidInEitherOrder() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
-        val block = w.relation(Bob, RelationValue.BLOCKED, listOf(genesis))
-        val request = w.relation(Alice, RelationValue.FRIEND, listOf(genesis))
+        val w = dm()
+        val base = w.frontier()
+        val block = relation(w, Bob, RelationValue.BLOCKED, base)
+        val request = relation(w, Alice, RelationValue.FRIEND, base)
 
-        for (order in listOf(listOf(genesis, block, request), listOf(genesis, request, block))) {
-            val result = w.fold(order)
-            assertEquals(RelationState.NONE, result.output.relation?.state, "$order")
-            assertEquals(RoomMemberStatus.REMOVED, statusOf(result, Alice), "$order")
+        for ((order, result) in w.foldBothOrders(block, request)) {
+            assertEquals(RelationState.NONE, result.output.relation?.state, order)
+            assertEquals(RoomMemberStatus.REMOVED, statusOf(result, Alice), order)
         }
     }
 
     @Test
     fun relationSet_concurrentRequestsFromBoth_makeFriendsInEitherOrder() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
-        val fromAlice = w.relation(Alice, RelationValue.FRIEND, listOf(genesis))
-        val fromBob = w.relation(Bob, RelationValue.FRIEND, listOf(genesis))
+        val w = dm()
+        val base = w.frontier()
+        val fromAlice = relation(w, Alice, RelationValue.FRIEND, base)
+        val fromBob = relation(w, Bob, RelationValue.FRIEND, base)
 
-        for (order in listOf(listOf(genesis, fromAlice, fromBob), listOf(genesis, fromBob, fromAlice))) {
-            assertEquals(RelationState.FRIENDS, w.fold(order).output.relation?.state, "$order")
+        for ((order, result) in w.foldBothOrders(fromAlice, fromBob)) {
+            assertEquals(RelationState.FRIENDS, result.output.relation?.state, order)
         }
     }
 
     @Test
     fun relationSet_block_removesOtherAtBlockAndEndsFriendship() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.FRIEND)
-        val block = w.relation(Alice, RelationValue.BLOCKED)
+        val w = dm()
+        relation(w, Alice, RelationValue.FRIEND)
+        relation(w, Bob, RelationValue.FRIEND)
+        val block = relation(w, Alice, RelationValue.BLOCKED)
 
         val output = w.fold().output
 
@@ -301,10 +231,9 @@ class DirectRoomFoldTest {
 
     @Test
     fun relationSet_unblock_restoresOtherWithAdmission() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.BLOCKED)
-        val unblock = w.relation(Alice, RelationValue.NONE)
+        val w = dm()
+        relation(w, Alice, RelationValue.BLOCKED)
+        val unblock = relation(w, Alice, RelationValue.NONE)
 
         val bob = w.fold().output.members.getValue(Bob)
 
@@ -315,59 +244,34 @@ class DirectRoomFoldTest {
 
     @Test
     fun relationSet_unblock_leavesRelationAlone() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Bob, RelationValue.FRIEND)
-        val block = w.relation(Alice, RelationValue.BLOCKED)
-        w.relation(Alice, RelationValue.NONE)
-
-        assertEquals(PairRelation.NONE.copy(cause = block), w.fold().output.relation)
-    }
-
-    @Test
-    fun relationSet_byBlockedAccount_isIgnored() {
-        val w = DirectWorld()
-        w.genesis()
-        w.relation(Alice, RelationValue.BLOCKED)
-        w.relation(Bob, RelationValue.FRIEND)
-        w.relation(Bob, RelationValue.NONE)
-
-        val result = w.fold()
-
-        assertEquals(RelationState.NONE, result.output.relation?.state)
-        assertEquals(RoomMemberStatus.REMOVED, statusOf(result, Bob))
-    }
-
-    @Test
-    fun relationSet_requestWhileBlocking_isIgnored() {
-        val w = DirectWorld()
-        w.genesis()
-        val block = w.relation(Alice, RelationValue.BLOCKED)
-        w.relation(Alice, RelationValue.FRIEND)
+        val w = dm()
+        relation(w, Bob, RelationValue.FRIEND)
+        val block = relation(w, Alice, RelationValue.BLOCKED)
+        relation(w, Alice, RelationValue.NONE)
 
         assertEquals(PairRelation.NONE.copy(cause = block), w.fold().output.relation)
     }
 
     @Test
     fun relationSet_unblockConcurrentWithRepeatedBlock_isVoidInEitherOrder() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
-        val block = w.relation(Alice, RelationValue.BLOCKED)
-        val unblock = w.relation(Alice, RelationValue.NONE, listOf(genesis, block))
-        val again = w.relation(Alice, RelationValue.BLOCKED, listOf(genesis, block))
+        val w = dm()
+        relation(w, Alice, RelationValue.BLOCKED)
+        val base = w.frontier()
+        val unblock = relation(w, Alice, RelationValue.NONE, base)
+        val again = relation(w, Alice, RelationValue.BLOCKED, base)
 
-        for (order in listOf(listOf(genesis, block, unblock, again), listOf(genesis, block, again, unblock))) {
-            assertEquals(RoomMemberStatus.REMOVED, statusOf(w.fold(order), Bob), "$order")
+        for ((order, result) in w.foldBothOrders(unblock, again)) {
+            assertEquals(RoomMemberStatus.REMOVED, statusOf(result, Bob), order)
         }
     }
 
     @Test
     fun relationSet_blocksByBoth_eachUnblockRestoresOnlyTheOther() {
-        val w = DirectWorld()
-        val genesis = w.genesis()
-        w.relation(Alice, RelationValue.BLOCKED, listOf(genesis))
-        w.relation(Bob, RelationValue.BLOCKED, listOf(genesis))
-        w.relation(Alice, RelationValue.NONE)
+        val w = dm()
+        val base = w.frontier()
+        relation(w, Alice, RelationValue.BLOCKED, base)
+        relation(w, Bob, RelationValue.BLOCKED, base)
+        relation(w, Alice, RelationValue.NONE)
 
         val result = w.fold()
 
@@ -377,25 +281,22 @@ class DirectRoomFoldTest {
 
     @Test
     fun fold_twoGeneses_sameMembersAndRelationInEitherOrder() {
-        val w = DirectWorld()
-        val fromAlice = w.genesis(Alice)
-        val fromBob = w.genesis(Bob)
-        val request = w.relation(Alice, RelationValue.FRIEND, listOf(fromAlice))
-        val accept = w.relation(Bob, RelationValue.FRIEND, listOf(fromBob, request))
+        val w = dm()
+        val fromAlice = w.genesisId
+        val fromBob = w.genesis(Bob, Members, roomType = RoomType.DIRECT, name = "")
+        val request = relation(w, Alice, RelationValue.FRIEND, listOf(fromAlice))
+        val accept = relation(w, Bob, RelationValue.FRIEND, listOf(fromBob, request))
 
-        val outputs = listOf(
-            listOf(fromAlice, fromBob, request, accept),
-            listOf(fromBob, fromAlice, request, accept),
-        ).map { w.fold(it).output }
-
-        for (output in outputs) {
-            assertEquals(PairRelation(RelationState.FRIENDS, null, null, accept), output.relation)
-            assertEquals(setOf(Alice, Bob), output.members.keys)
+        for ((order, result) in w.foldBothOrders(fromAlice, fromBob)) {
+            val output = result.output
+            assertEquals(PairRelation(RelationState.FRIENDS, null, null, accept), output.relation, order)
+            assertEquals(setOf(Alice, Bob), output.members.keys, order)
             for (member in output.members.values) {
-                assertEquals(RoomMemberRole.MEMBER, member.role)
-                assertEquals(RoomMemberStatus.ACTIVE, member.status)
-                assertEquals(EVERY_BIT, member.accessBits)
+                assertEquals(RoomMemberRole.MEMBER, member.role, order)
+                assertEquals(RoomMemberStatus.ACTIVE, member.status, order)
+                assertEquals(EVERY_BIT, member.accessBits, order)
             }
         }
     }
+
 }
