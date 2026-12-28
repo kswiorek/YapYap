@@ -434,8 +434,9 @@ private fun SectionHeader(label: String, folded: Boolean, onToggle: () -> Unit) 
     }
 }
 
+/** The name of a room list's section with the arrow that says whether it is [folded]. */
 @Composable
-private fun SectionLabel(label: String, folded: Boolean, modifier: Modifier = Modifier) {
+fun SectionLabel(label: String, folded: Boolean, modifier: Modifier = Modifier) {
     val colors = yapColors
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         BasicText(

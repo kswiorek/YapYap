@@ -16,9 +16,12 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.internal.SynchronizedObject
+import kotlinx.coroutines.internal.synchronized
 import org.yapyap.media.Media
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
@@ -74,8 +77,8 @@ fun VideoView(
         val shown = show(video, picture::offer)
         onDispose { shown?.close() }
     }
-    val image by picture.latest.collectAsState()
-    image?.let { frame ->
+    val latest by picture.latest.collectAsState()
+    latest?.let { frame ->
         val currentOnShape by rememberUpdatedState(onShape)
         LaunchedEffect(frame.width, frame.height, turn) {
             val shape = frame.width / frame.height.toFloat()
@@ -83,7 +86,7 @@ fun VideoView(
         }
         // Drawn here rather than by Image, which keeps its picture in a layer of its own: a new frame would redraw only
         // that layer, never this draw, which lets the next frame in, and the view would keep its first frame. The draw
-        // reads the frame, so each new one runs it again.
+        // reads the frame's size, a new object for each frame, so each new one runs it again.
         Spacer(
             modifier.turned(turn).drawBehind {
                 val fit = size.width / frame.width to size.height / frame.height
@@ -92,18 +95,19 @@ fun VideoView(
                 val height = frame.height * scale
                 clipRect {
                     scale(scaleX = if (mirrored) -1f else 1f, scaleY = 1f) {
-                        drawImage(
-                            frame,
-                            dstOffset = IntOffset(
-                                ((size.width - width) / 2).roundToInt(),
-                                ((size.height - height) / 2).roundToInt()
-                            ),
-                            dstSize = IntSize(width.roundToInt(), height.roundToInt()),
-                            colorFilter = picture.filter,
-                        )
+                        picture.draw { image ->
+                            drawImage(
+                                image,
+                                dstOffset = IntOffset(
+                                    ((size.width - width) / 2).roundToInt(),
+                                    ((size.height - height) / 2).roundToInt()
+                                ),
+                                dstSize = IntSize(width.roundToInt(), height.roundToInt()),
+                                colorFilter = picture.filter,
+                            )
+                        }
                     }
                 }
-                picture.drawn()
             },
         )
     }
@@ -114,27 +118,43 @@ fun VideoView(
  * drawn, so a view that falls behind skips frames instead of converting them. A view nobody draws (its window is
  * minimized) still takes one every [UNDRAWN_REFRESH]: a screen that stands still stops sending, and the view would
  * come back with an old picture and nothing to replace it.
+ *
+ * Each frame's picture is released as soon as the next one is there. Only [draw] hands it out, and no picture is released
+ * while it runs, so composition, which may be a frame behind, never holds one.
  */
+@OptIn(InternalCoroutinesApi::class)
 internal class VideoPicture(private val timeSource: TimeSource = TimeSource.Monotonic) {
     private val pixels = videoPixels()
-    private val latestMutable = MutableStateFlow<ImageBitmap?>(null)
+    private val latestMutable = MutableStateFlow<FrameSize?>(null)
+    private val lock = SynchronizedObject()
+    private var image: ImageBitmap? = null
 
     @Volatile
     private var undrawn = false
     private var taken = timeSource.markNow()
 
-    val latest: StateFlow<ImageBitmap?> = latestMutable.asStateFlow()
+    /** The size of the frame [draw] draws, a new object for each frame. */
+    val latest: StateFlow<FrameSize?> = latestMutable.asStateFlow()
     val filter: ColorFilter? = pixels.filter
 
     fun offer(frame: VideoFrame) {
         if (undrawn && taken.elapsedNow() < UNDRAWN_REFRESH) return
         taken = timeSource.markNow()
-        val image = pixels.picture(frame.width, frame.height, frame::writeBgra)
-        undrawn = true
-        latestMutable.value = image
+        val next = pixels.picture(frame.width, frame.height, frame::writeBgra)
+        synchronized(lock) {
+            image?.let(pixels::release)
+            image = next
+            undrawn = true
+        }
+        latestMutable.value = FrameSize(frame.width, frame.height)
     }
 
-    fun drawn() {
+    /** Has [onto] draw the newest frame, if there is one, and lets the next one in. */
+    fun draw(onto: (ImageBitmap) -> Unit): Unit = synchronized(lock) {
+        image?.let(onto)
         undrawn = false
     }
 }
+
+/** Compared by identity: two frames of one size are two frames. */
+internal class FrameSize(val width: Int, val height: Int)

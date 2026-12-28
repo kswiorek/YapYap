@@ -124,4 +124,7 @@
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>
     </plurals>
+    <string name="settings_icons">Icons</string>
+    <string name="settings_icons_desc">Font Awesome Free 5 by @fontawesome (https://fontawesome.com), licensed under CC BY 4.0. Converted to Compose vectors by compose-icons, recoloured and resized here.</string>
+    <string name="settings_icons_licence">Licence</string>
 </resources>

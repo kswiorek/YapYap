@@ -40,4 +40,7 @@ private class BitmapVideoPixels : VideoPixels {
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
         return bitmap.asImageBitmap()
     }
+
+    /** Its bitmap is written again. */
+    override fun release(picture: ImageBitmap) = Unit
 }

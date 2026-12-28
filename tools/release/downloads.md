@@ -2,7 +2,7 @@
 
 | For | File |
 |---|---|
-| **Windows** | `.msi`, which updates itself, or `.exe`; `YapYap-portable-Windows.zip` runs without installing |
+| **Windows** | `.msi` or `.exe`, one of them: both install the same app, which then updates itself. Start it from the desktop icon; `YapYap-portable-Windows.zip` runs without installing |
 | **Linux** | `yapyap-….x86_64.rpm` for Fedora; `YapYap-portable-Linux.zip` for other systems |
 | **macOS** | `…-macOS-x64.dmg`, for Intel Macs only |
 | **Android 12 or newer** | `…-play-arm64-v8a.apk` for most phones, `…-foss-arm64-v8a.apk` for a phone without Google services |

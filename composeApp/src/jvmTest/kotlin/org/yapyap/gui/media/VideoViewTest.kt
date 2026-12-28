@@ -3,6 +3,7 @@ package org.yapyap.gui.media
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asSkiaBitmap
 import org.jetbrains.skia.Bitmap
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
@@ -128,8 +129,20 @@ class VideoViewTest {
         time += 1.seconds
         assertTrue(taken(3))
         assertFalse(taken(4))
-        picture.drawn()
+        picture.draw {}
         assertTrue(taken(5))
+    }
+
+    @Test
+    fun offer_nextFrame_freesThePictureBefore() {
+        val picture = VideoPicture()
+        val drawn = mutableListOf<Bitmap>()
+        repeat(5) { n ->
+            picture.offer(Shade(n))
+            picture.draw { drawn += it.asSkiaBitmap() }
+        }
+
+        assertEquals(listOf(true, true, true, true, false), drawn.map { it.isClosed })
     }
 
     @Test

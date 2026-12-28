@@ -149,8 +149,6 @@
     <string name="room_self_title">Notes to self</string>
     <string name="room_self_hint">Only yours, on all your devices</string>
     <string name="roomlist_archived">Archived</string>
-    <string name="roomlist_archived_empty">Nothing is archived.</string>
-    <string name="roomlist_archived_hint">Rooms you put away. They stay here and stay silent, whatever happens in them.</string>
     <string name="room_menu_pin">Pin to the top</string>
     <string name="room_menu_unpin">Unpin</string>
     <string name="room_menu_mute">Mute</string>

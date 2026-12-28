@@ -26,7 +26,7 @@ jobs:
       # The Gradle daemon runs on the JetBrains Runtime 25 that gradle/gradle-daemon-jvm.properties names; Gradle
       # downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
           # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
@@ -78,7 +78,7 @@ jobs:
           ls -l dist
 
       - name: Upload APKs
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: YapYap-android
           path: dist/*
@@ -102,14 +102,14 @@ jobs:
           tools/release/notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
 
       - name: Download APKs
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: YapYap-android
           path: dist
 
       # Adds to the tag's release when the desktop release made it first, else makes it.
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           # A tag with a suffix (v1.2.3-beta4) must not become the repository's latest release.
           prerelease: ${{ contains(github.ref_name, '-') }}

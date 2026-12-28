@@ -53,8 +53,8 @@ class CallTests {
         alice.command("call", "@bob")
         await("bob ringing", 15.seconds) { bob.command("ringing") == "@alice" }
 
-        // callRingWindow is 45 seconds.
-        await("bob quiet", 60.seconds) { bob.command("ringing").isEmpty() }
+        // callRingWindow is 90 seconds.
+        await("bob quiet", 105.seconds) { bob.command("ringing").isEmpty() }
     }
 
     @Test

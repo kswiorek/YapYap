@@ -254,10 +254,14 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   `dragAndDropTarget`. `Modifier.fileDropTarget` is `@Composable` and keeps one drop target for the element's
   lifetime. Showing the overlay recomposes the chat mid-drag; a target rebuilt then is not the one the drag entered,
   so the first drop was lost and the overlay stayed until a second drag. Mobile has no drop target.
+- **Pasted (desktop).** Ctrl+V in the chat's composer attaches a picture or files copied in a file manager
+  (`platform/ClipboardFiles.kt`); text is pasted as before, also when a picture of it is on the clipboard beside it. A
+  picture is written to a temporary PNG that is deleted when the app closes, so it is copy-only. Files are attached from
+  where they are. A thread's composer takes text only, as it has no attachments.
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
-  while the receiving activity lives, so the tray hides its "Keep a copy" switch (`LocalFile.copyOnly`). The activity
+  while the receiving activity lives, so the tray shows its "Keep a copy" switch on and disabled (`LocalFile.copyOnly`). The activity
   is `singleTask`, so a share reaches the running app through `onNewIntent`; a share replayed from recents is ignored,
   as its grant is gone.
 - **Sending.** `sendMessage(roomId, Message(text, pickedFiles))`. `Preparing(sendId)` clears the tray

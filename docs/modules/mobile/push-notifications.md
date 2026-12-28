@@ -873,7 +873,7 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushGatewayCoalesce`                    | 5 s                              | router        |
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
-| `ownDeviceDeclinesKept`                  | 45 s, at least `callRingWindow`  | router        |
+| `ownDeviceDeclinesKept`                  | 90 s, at least `callRingWindow`  | router        |
 | `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
 | `unwakeableAfter`, `unwakeableRecheck`   | 1 min, 1 min                     | router        |
 | `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
@@ -1211,7 +1211,10 @@ Keep the sender's, provider's and desktop's `yapyap.log` (UTC). Points to time: 
 `CALL_PRESENCE_RECEIVED`, `notification_enqueue` (alerted). Within one device the times are exact; across devices they
 rest on network time.
 
-When no wake comes: `PUSH_WAKE_DROPPED` in the provider's log says why it declined, `PUSH_WAKE_FAILED` in the sender's
+When no wake comes: `PHONE_HANDOVER` in the desktop's log says when the user went away or came back and whether messages
+were handed over. `PUSH_WAKE_WANTED` in the sender's (the desktop's after a handover) says a phone is to be woken and how
+many providers there are and can be reached; `PUSH_WAKE_DROPPED` there says why no push was wanted, and
+in the provider's why it declined, `PUSH_WAKE_FAILED` in the sender's
 that a provider declined or didn't take it, and `PUSH_TARGET_PUBLISHED` in the phone's when its target was set or cleared.
 
 | Case                                                   | Phone and path    | Wake → ingested   | Wake → alert | End to end |

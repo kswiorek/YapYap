@@ -3,6 +3,7 @@
 <resources>
     <string name="chat_open_failed">Couldn't open this room.</string>
     <string name="chat_send_failed">Couldn't send.</string>
+    <string name="chat_paste_failed">Couldn't paste that.</string>
     <string name="chat_picker_failed">Couldn't open the file picker.</string>
     <string name="chat_load_older_failed">Couldn't load older messages.</string>
     <string name="chat_load_newer_failed">Couldn't load newer messages.</string>

@@ -259,7 +259,8 @@ never notifies.
   target's folder; over a closed folder: into it). Folders move between top-level entries only. A click without a
   drag selects. The target is resolved by the plain function `resolveRailDrop` over the icons' extents.
 - **Room list.** The rooms outside spaces, pinned ones first, are listed under one `RoomListView`: the main list, whose
-  entries open Message requests, Blocked and Archived. A right click or long press on a room opens its menu
+  entries open Message requests and Blocked. The archived rooms are a section at the main list's end, folded each time a
+  window opens; its header counts the unread ones while folded. A right click or long press on a room opens its menu
   (`roomMenuOptions`): Pin, Mute, Archive, Leave. Notes to self is always in the main list. What archiving means is in
   [`self-room.md`](../self-room.md) §5.
 - **Space pane.** Opening a space replaces the Home room list with `SpacePane` (same width, call bar and user panel

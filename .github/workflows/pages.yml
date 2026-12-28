@@ -27,11 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
 
@@ -46,9 +43,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tools/pages/build-site.sh "$RUNNER_TEMP/site"
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ runner.temp }}/site
 
+  # A job of its own, so that "Re-run failed jobs" deploys the site already uploaded: a run that uploads it a second
+  # time has two of them, which deploy-pages refuses.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

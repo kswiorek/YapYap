@@ -538,6 +538,15 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.callPresenceInterval },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(callPresenceInterval = v)) },
     ),
+    PeriodField(
+        id = "callRingWindow",
+        title = "Call ring time",
+        description = "How long a call rings for those who haven't answered. Not longer than declined calls are kept.",
+        group = "Calls",
+        source = FieldSource.NETWORK,
+        readValue = { it.orchestrator.callRingWindow },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(callRingWindow = v)) },
+    ),
     NumberField(
         id = "smallFileMaxBytes",
         title = "Small file limit",

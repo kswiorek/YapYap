@@ -143,7 +143,7 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
   ring).
 - A device **rings** when all of these hold:
     - the room is a text room (DM or group DM), not a voice channel;
-    - every participant in the call joined less than the ring window ago (`joinedAgo`, ~30–60 s);
+    - every participant in the call joined less than the ring window ago (`joinedAgo`, `callRingWindow`: 90 s, a network setting);
     - this account is not in the call, nor joining it: ringing stops before the microphone opens.
 - A device whose link comes up mid-ring rings from the snapshot; one that comes up later just sees an ongoing
   call it can join.
@@ -160,7 +160,7 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
 - **Sounds** (`CallNotifier`): the ringtone follows *Ring here* and *Notification sound*, and is a single short sound
   during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
   through `CallRinger` and raises a silent notification while its window is not focused. Android rings with the phone's
-  own ringtone: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
+  own ringtone and vibrates: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
   (`Media.setDialingTone`), so it plays where the call does.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
   phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
@@ -472,7 +472,8 @@ The GUI asks `Media.showVideo(id, frames)` for a `LocalSourceId` (a preview) or 
 the renderer on the native track, on the media queue, in order with the track's other native calls, and removes it
 itself first when the source closes or the stream ends, so no native object reaches composition. A frame is valid
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
-drawn, into a buffer it keeps, and skips the rest, but for one a second while nobody draws it (a minimized window), as a
+drawn, into a buffer it keeps and one native picture, which it frees when the next replaces it (the garbage collector
+would leave gigabytes of them), and skips the rest, but for one a second while nobody draws it (a minimized window), as a
 screen that stands still sends no newer one to come back to (§9). Received tracks stay their connection's:
 webrtc-java hands them out without a reference of ours, so the core never disposes one (that would free the
 connection's), and closing the connection ends them without freeing them. Android's view does the same with two bitmaps in turn, one written

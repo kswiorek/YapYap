@@ -20,6 +20,7 @@ import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.identity.DeviceNames
+import org.yapyap.gui.screens.shell.openUrl
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -27,6 +28,9 @@ import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.log_save
 import yapyap.composeapp.generated.resources.settings_data_dir
+import yapyap.composeapp.generated.resources.settings_icons
+import yapyap.composeapp.generated.resources.settings_icons_desc
+import yapyap.composeapp.generated.resources.settings_icons_licence
 import yapyap.composeapp.generated.resources.settings_log
 import yapyap.composeapp.generated.resources.settings_log_desc
 import yapyap.composeapp.generated.resources.settings_nav_advanced
@@ -35,6 +39,8 @@ import yapyap.composeapp.generated.resources.settings_no_offered_ice_servers
 import yapyap.composeapp.generated.resources.settings_offered_ice_server_by
 import yapyap.composeapp.generated.resources.settings_offered_ice_servers
 import yapyap.composeapp.generated.resources.settings_reset_app
+
+private const val ICONS_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
 
 @Composable
 fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetRequest: () -> Unit) {
@@ -61,6 +67,9 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     }
     NetworkPolicySection(session, runtime)
     OfferedIceServers(runtime)
+    SettingsRow(stringResource(Res.string.settings_icons), stringResource(Res.string.settings_icons_desc)) {
+        YapButton(stringResource(Res.string.settings_icons_licence), onClick = { openUrl(ICONS_LICENCE_URL) }, compact = true)
+    }
     Spacer(Modifier.height(16.dp))
     YapButton(
         stringResource(Res.string.settings_reset_app),

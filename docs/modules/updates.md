@@ -173,9 +173,10 @@ Two rules shape the N list beyond tuning:
 | `typingIndicatorInterval`, `callPresenceInterval`                                                                                                                                                                                                                        | —   | **N**  | traffic per typing user and per call; receivers derive their expiry from their own value, so one source keeps them in step |
 | `autoDownloadMaxBytes`                                                                                                                                                                                                                                                   | U   | U      | the user's attention and disk                                                                                              |
 | `singleDevicePerCall`                                                                                                                                                                                                                                                    | —   | **U**  | a real preference (two devices in one room feed back; on by default)                                                       |
+| `callRingWindow` | — | **N** | caller and receivers each end the ringing by their own value, so one source keeps them in step; at most `ownDeviceDeclinesKept` (`ConfigInvariants`) |
 | `syncMaxKnownIds`                                                                                                                                                                                                                                                        | —   | I      | a DoS bound on forged requests, not a tuning                                                                               |
 | `onboardingSessionLifetime`                                                                                                                                                                                                                                              | —   | I      | tied to `bootstrapIntroLifetime`                                                                                           |
-| `callRingWindow`, `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
+| `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
 | `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
 | `notifyMyPhone`, `handOverOnQuit` | **U** (new) | U | when this desktop gets the user's own phones woken ([push-notifications.md](mobile/push-notifications.md) §5.3); shown in Notifications on a desktop |
@@ -320,6 +321,10 @@ follow from the invariants.
   per-user install, so no admin prompt. Changing the install scope needs one manual reinstall by existing users.
 - On an update the GUI downloads the MSI, checks its SHA-256 against `release.json`, runs `msiexec /i <msi> /passive`
   detached, and exits. The installer is unsigned, so SmartScreen warns on each update.
+- The installer ends without starting the app, so it puts an icon on the desktop and a "YapYap" folder in the Start menu
+  (jpackage names that folder after the vendor, "Unknown" until one was set). Opening the installer of the installed
+  version again shows Windows' "Change, repair, or remove" screen: the app is installed. The `.exe` only unpacks and runs
+  an MSI of the same product, so after the `.msi` it is refused as already installed.
 
 ### 4.4 Relays: packages and a timer
 
@@ -418,7 +423,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   notices on every platform, the Linux restart prompt.
   *As built:*
     - **The site:** `.github/workflows/pages.yml` builds it whole on master (`tools/pages/build-site.sh`) when
-      `network.toml` changes and after each release workflow. `release-feed.jq` publishes the newest release only once
+      `network.toml` changes and after each release workflow. Its deploy is a job of its own: "Re-run failed jobs"
+      deploys the site already uploaded, while re-running all of it uploads a second one, which is refused. `release-feed.jq` publishes the newest release only once
       every expected file is uploaded, so a release whose Windows build failed is offered to nobody until that is
       rerun. A tag with a suffix (`v1.2.3-beta4`) is never offered.
     - **Core:** `ReleaseFeedLoader` (wiring) reads `RELEASE_FEED_URL` through the policy's Tor fetcher (now

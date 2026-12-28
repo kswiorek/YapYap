@@ -59,7 +59,10 @@ private fun groupPlacement(details: RoomDetails, relations: Relations, localId: 
     }
 }
 
-/** A list of standalone rooms the Home pane shows: [MAIN], with an entry for each of the others that holds rooms. */
+/**
+ * A list of standalone rooms the Home pane shows: [MAIN], with [ARCHIVED] folded at its end and an entry for each of the
+ * others that holds rooms.
+ */
 enum class RoomListView { MAIN, REQUESTS, BLOCKED, ARCHIVED }
 
 /**

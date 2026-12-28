@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
@@ -37,7 +38,9 @@ internal class PhoneHandover(
     private val readTracker: ReadTracker,
     private val config: StateFlow<OrchestratorConfig>,
 ) {
-    private class Situation(val active: Boolean, val activeElsewhere: Boolean, val setting: NotifyMyPhone)
+    private data class Situation(val active: Boolean, val activeElsewhere: Boolean, val setting: NotifyMyPhone) {
+        fun logFields() = mapOf("active" to active, "activeElsewhere" to activeElsewhere, "setting" to setting)
+    }
 
     /** Whether the user is active here; null until the app has said so. */
     private val userActive = MutableStateFlow<Boolean?>(null)
@@ -58,6 +61,7 @@ internal class PhoneHandover(
                     ownDevices.activeElsewhere,
                     config,
                 ) { active, elsewhere, config -> Situation(active, elsewhere, config.notifyMyPhone) }
+                    .distinctUntilChanged()
                     .collect { follow(it) }
             },
             scope.launch {
@@ -89,7 +93,14 @@ internal class PhoneHandover(
             if (new.isNotEmpty()) waiting.getOrPut(roomId) { mutableSetOf() } += new
             guard("Forgetting messages read since") { forgetRead(roomId) }
         }
-        if (wanted(situation())) handOver()
+        val now = situation()
+        if (wanted(now)) return handOver()
+        AppLog.info(
+            LogComponent.ORCHESTRATOR,
+            LogEvent.PHONE_HANDOVER,
+            "Messages stay on this desktop for now",
+            now.logFields() + ("messages" to messages.size),
+        )
     }
 
     /**
@@ -107,6 +118,12 @@ internal class PhoneHandover(
         Situation(userActive.value != false, ownDevices.activeElsewhere.value, config.value.notifyMyPhone)
 
     private suspend fun follow(now: Situation) {
+        AppLog.info(
+            LogComponent.ORCHESTRATOR,
+            LogEvent.PHONE_HANDOVER,
+            if (now.active) "The user is active on this desktop" else "The user is away from this desktop",
+            now.logFields(),
+        )
         // With "always" the phones alert whatever the user does here, so nobody is to keep quiet on this account.
         ownDevices.setActive(now.active && now.setting != NotifyMyPhone.ALWAYS)
         if (wanted(now)) handOver()
@@ -124,6 +141,12 @@ internal class PhoneHandover(
             waiting.clear()
             if (unread.isEmpty()) return@withLock
             handedOver += unread
+            AppLog.info(
+                LogComponent.ORCHESTRATOR,
+                LogEvent.PHONE_HANDOVER,
+                "Handing messages over to the user's phones",
+                mapOf("messages" to unread.size),
+            )
             push.wakePhones(unread)
         }
     }

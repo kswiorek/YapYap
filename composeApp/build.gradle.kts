@@ -53,6 +53,10 @@ val macFullScreenJvmArgs = if (isMacOsHost) {
     emptyList()
 }
 
+// The JVM's own limit is a quarter of the machine's memory, and what waits for the garbage collector grows with it: on
+// 64 GB, small handles to large native buffers could hold more than the machine has.
+val desktopHeapJvmArgs = listOf("-Xmx2g")
+
 if (enableAndroid) {
     apply(plugin = "com.android.kotlin.multiplatform.library")
 }
@@ -364,6 +368,7 @@ tasks.withType<AbstractProguardTask>().configureEach {
 // workaround described above (TODO [Finishing Touches]).
 tasks.withType<JavaExec>().configureEach {
     if (name.startsWith("hotRun") || name.startsWith("hotDev")) {
+        jvmArgs(*desktopHeapJvmArgs.toTypedArray())
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
         jvmArgs(*macFullScreenJvmArgs.toTypedArray())
     }
@@ -399,6 +404,7 @@ fun macosPackageVersion(version: String): String {
 compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
+        jvmArgs(*desktopHeapJvmArgs.toTypedArray())
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
         jvmArgs(*macFullScreenJvmArgs.toTypedArray())
         // The version as the app compares it (DesktopUpdater): a package's own can be written differently.
@@ -431,6 +437,8 @@ compose.desktop {
             }
             packageName = "YapYap"
             packageVersion = appReleaseNumbers
+            // The publisher Windows shows for the installed app; "Unknown" without it.
+            vendor = "YapYap"
             // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
             // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
             // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
@@ -486,7 +494,10 @@ compose.desktop {
                 upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
                 // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
                 perUserInstall = true
+                // The installer ends without starting the app, so the icon on the desktop is what shows it is installed.
+                shortcut = true
                 menu = true
+                menuGroup = "YapYap"
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))

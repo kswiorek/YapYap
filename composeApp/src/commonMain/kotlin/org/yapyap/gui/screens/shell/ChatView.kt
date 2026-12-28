@@ -57,6 +57,7 @@ import org.yapyap.gui.files.AttachTray
 import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
+import org.yapyap.gui.platform.clipboardHasFiles
 import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
@@ -429,6 +430,9 @@ fun ChatView(
                         members = mentionMembers,
                         rooms = roomRefs,
                         hasAttachments = ui.tray.isNotEmpty(),
+                        onPasteFiles = {
+                            clipboardHasFiles().also { if (it) controller.attachFromClipboard(keepCopyMaxBytes) }
+                        },
                         modifier = Modifier.fillMaxWidth().then(bottomPadding),
                     )
                 } else {
