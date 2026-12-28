@@ -153,7 +153,7 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
 - **Sounds** (`CallNotifier`): the ringtone follows *Ring here* and *Notification sound*, and is a single short sound
   during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
   through `CallRinger` and raises a silent notification while its window is not focused. Android rings with the phone's
-  own ringtone: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
+  own ringtone and vibrates: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
   (`Media.setDialingTone`), so it plays where the call does.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
   phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
