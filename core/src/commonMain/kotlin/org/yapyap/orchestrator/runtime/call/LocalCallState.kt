@@ -50,9 +50,9 @@ internal class LocalCallState(
             joinedAgoMillis = (clock.now() - own.joinedAt).inWholeMilliseconds.coerceAtLeast(0),
             flags = own.flags,
             watching = own.watching,
-            receiving = own.receiving,
             intervalMillis = config.value.callPresenceInterval.inWholeMilliseconds.toInt(),
             sentAt = clock.now(),
+            receiving = own.receiving,
         )
 
     override suspend fun callPresenceFor(account: AccountId): List<SystemPayload.CallPresence> {

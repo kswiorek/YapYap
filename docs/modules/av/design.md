@@ -76,13 +76,19 @@ stored):
 | `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                                                                                                                                                                                                                |
 | `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                                                                                                                                                                                                                 |
 | `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free                                                                                                                                                                                             |
-| `receiving`      | the most each video sent to this device may have (`CallVideoLimit`): frame size (two `Int`s), frame rate, bitrate (an `Int` each), each behind a marker byte, or absent for no limit. The sender keeps within it (§9)                                                                                                                                             |
 | `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                                                                                                                                                                                                            |
 | `sentAt`         | the sender's clock at sending (an `Instant` on the type, epoch millis on the wire): presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds); one older by more than its lifetime (2.5 intervals) means the sender's clock went back, and counts |
+| `receiving`      | the most each video sent to this device may have (`CallVideoLimit`): frame size (two `Int`s), frame rate, bitrate (an `Int` each), each behind a marker byte, or absent for no limit. The sender keeps within it (§9). Last, and left out for devices that did not say they read it |
 
 `watching` names accounts, not handles: handles are minted by each receiving router (§4.3) and mean nothing to a
 third device. When an account is in the call from several devices, a watch applies to all of them; with the
 single-device rule on by default (§7.2) that rarely matters.
+
+**Older versions.** Up to v0.4.2-beta3 a presence has no `receiving`, and a packet with more bytes than expected is refused
+whole, so the two sides would not see each other in a call. A device therefore says with a bit of the flags byte (0x10, which
+older versions ignore) that it reads the limits, and the router sends them only to devices whose last presence said so. Nothing
+is late for it: a limit matters only to somebody whose video we watch, and we know of that video by their presence. An older
+version sends us its full quality. kswiorek/YapYap#75 removes this once everybody has updated.
 
 Deliberately left out:
 

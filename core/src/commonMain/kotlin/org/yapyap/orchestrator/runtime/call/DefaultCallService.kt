@@ -799,7 +799,7 @@ internal class DefaultCallService(
             joinedAt = event.receivedAt - presence.joinedAgoMillis.milliseconds,
             flags = presence.flags,
             watching = presence.watching,
-            receiving = videoLimit(presence.receiving),
+            receiving = presence.receiving?.let(::videoLimit) ?: VideoLimit(),
             expiresAt = event.receivedAt + lifetime,
         )
         mutex.withLock {

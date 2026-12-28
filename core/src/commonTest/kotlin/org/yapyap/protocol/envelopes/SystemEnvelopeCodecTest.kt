@@ -155,7 +155,7 @@ class SystemEnvelopeCodecTest {
         )
         val encoded = original.encode().copyOf()
         // layout: kind(1) + roomId(16) + state(1) + joinedAgo(8) + flags(1) + ...
-        encoded[1 + 16 + 1 + 8] = 0xF1.toByte()
+        encoded[1 + 16 + 1 + 8] = 0xE1.toByte()
         val decoded = SystemPayload.CallPresence.decode(encoded)
         assertEquals(CallFlags(muted = true), decoded.flags)
     }
@@ -212,6 +212,38 @@ class SystemEnvelopeCodecTest {
             )
             assertEquals(original, SystemPayload.decode(original.encode()))
         }
+    }
+
+    /** The layout of the versions up to v0.4.2-beta3, which read no byte more and ignore the flags they don't know. */
+    @Test
+    fun systemPayload_callPresence_withoutLimits_isWhatOlderVersionsReadAndSend() {
+        val room = Uuid.random()
+        fun older(flags: Int) = ByteWriter(64).apply {
+            writeByte(8)
+            writeUuid(room)
+            writeByte(CallPresenceState.JOINED.wireValue)
+            writeLong(5)
+            writeByte(flags.toByte())
+            writeInt(1)
+            writeString("alice")
+            writeByte(1)
+            writeInt(15_000)
+            writeLong(1_000)
+        }.toByteArray()
+        val presence = SystemPayload.CallPresence(
+            roomId = RoomId(room),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 5,
+            flags = CallFlags(camera = true),
+            watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
+            intervalMillis = 15_000,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
+            receiving = null,
+        )
+
+        assertContentEquals(older(flags = 0x14), presence.encode())
+        assertEquals(presence, SystemPayload.decode(presence.encode()))
+        assertEquals(presence.copy(readsLimits = false), SystemPayload.decode(older(flags = 0x04)))
     }
 
     @Test

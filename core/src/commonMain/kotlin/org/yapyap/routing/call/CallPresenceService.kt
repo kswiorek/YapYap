@@ -65,6 +65,12 @@ internal class CallPresenceService(
     private val lastStates = MutableStateFlow<Map<Pair<PeerId, RoomId>, CallPresenceState>>(emptyMap())
 
     /**
+     * The devices whose last presence said that they read video limits; the others get theirs without, as an older version
+     * refuses it whole. A limit matters only to a device whose video we watch, and we know of that video by its presence.
+     */
+    private val limitReaders = MutableStateFlow<Set<PeerId>>(emptySet())
+
+    /**
      * Our call that rings for others until [until] on [devices], and who has [confirmed] knowing of it. A link that
      * looks open may be dead, so its presence is sent with an ACK asked for until the device gave one; [asked] holds
      * those packets by id.
@@ -122,7 +128,8 @@ internal class CallPresenceService(
         }
         val confirmAs = call?.let { Uuid.random() }
         if (confirmAs != null) ringing.update { it?.copy(asked = it.asked + (confirmAs to device)) }
-        systemSender.sendCallPresence(device, presence, confirmAs)
+        val readable = if (device in limitReaders.value) presence else presence.copy(receiving = null)
+        systemSender.sendCallPresence(device, readable, confirmAs)
     }
 
     override suspend fun onAck(source: PeerId, packetId: Uuid) {
@@ -144,6 +151,7 @@ internal class CallPresenceService(
 
     override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) {
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
+        limitReaders.update { if (presence.readsLimits) it + source else it - source }
         // Repeated every few seconds for as long as the call lasts, so only a change counts as traffic.
         val call = source to presence.roomId
         if (lastStates.getAndUpdate { it + (call to presence.state) }[call] != presence.state) ctx.userTraffic.mark()

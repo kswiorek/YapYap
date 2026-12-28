@@ -148,10 +148,15 @@ internal sealed interface SystemPayload {
         val joinedAgoMillis: Long,
         val flags: CallFlags,
         val watching: List<CallWatch>,
-        /** The most the sender of this takes of each video sent to it. */
-        val receiving: CallVideoLimit,
         val intervalMillis: Int,
         val sentAt: Instant,
+        /** The most the sender of this takes of each video sent to it; null when it did not say (see [readsLimits]). */
+        val receiving: CallVideoLimit?,
+        /**
+         * Whether the sender of this can read [receiving]. Versions up to v0.4.2-beta3 refuse a packet that has it, so it
+         * goes only to devices that said this (kswiorek/YapYap#75 removes both once everybody has updated).
+         */
+        val readsLimits: Boolean = true,
     ) : SystemPayload {
         init {
             require(joinedAgoMillis >= 0) { "joinedAgoMillis must be >= 0" }
@@ -163,24 +168,27 @@ internal sealed interface SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.CALL_PRESENCE
 
         override fun encode(): ByteArray {
-            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4 * 5 + 4 + 8)
+            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4 + 8 + 4 * 5)
             writer.writeByte(kind.wireValue)
             writer.writeUuid(roomId.value)
             writer.writeByte(state.wireValue)
             writer.writeLong(joinedAgoMillis)
-            writer.writeByte(flags.toWire())
+            writer.writeByte(if (readsLimits) (flags.toWire().toInt() or READS_LIMITS).toByte() else flags.toWire())
             writer.writeInt(watching.size)
             watching.forEach {
                 writer.writeString(it.account.id)
                 writer.writeByte(it.toWire())
             }
-            receiving.writeTo(writer)
             writer.writeInt(intervalMillis)
             writer.writeLong(sentAt.toEpochMilliseconds())
+            receiving?.writeTo(writer)
             return writer.toByteArray()
         }
 
         companion object {
+            /** The bit of the flags byte that says [readsLimits]; older versions ignore it. */
+            private const val READS_LIMITS = 0x10
+
             fun decode(bytes: ByteArray): CallPresence {
                 val reader = ByteReader(bytes)
                 require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.CALL_PRESENCE) {
@@ -189,7 +197,7 @@ internal sealed interface SystemPayload {
                 val roomId = RoomId(reader.readUuid())
                 val state = CallPresenceState.fromWireValue(reader.readByte())
                 val joinedAgoMillis = reader.readLong()
-                val flags = CallFlags.fromWire(reader.readByte())
+                val flagsByte = reader.readByte()
                 val count = reader.readCount(MAX_CALL_WATCHING, 4)
                 val watching = List(
                     count,
@@ -199,19 +207,20 @@ internal sealed interface SystemPayload {
                         CallWatch.fromWire(account, sources)
                     },
                 )
-                val receiving = CallVideoLimit.readFrom(reader)
                 val intervalMillis = reader.readInt()
                 val sentAt = Instant.fromEpochMilliseconds(reader.readLong())
+                val receiving = if (reader.remaining > 0) CallVideoLimit.readFrom(reader) else null
                 reader.requireFullyRead()
                 return CallPresence(
                     roomId = roomId,
                     state = state,
                     joinedAgoMillis = joinedAgoMillis,
-                    flags = flags,
+                    flags = CallFlags.fromWire(flagsByte),
                     watching = watching,
-                    receiving = receiving,
                     intervalMillis = intervalMillis,
                     sentAt = sentAt,
+                    receiving = receiving,
+                    readsLimits = flagsByte.toInt() and READS_LIMITS != 0,
                 )
             }
         }

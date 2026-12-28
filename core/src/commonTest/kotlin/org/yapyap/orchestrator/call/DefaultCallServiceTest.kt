@@ -1843,7 +1843,7 @@ class DefaultCallServiceTest {
             h.advanceSeconds(1)
             h.inbound(presence(account, handle, textRoom, h.clock.now(), device = device, flags = flags))
         }
-        fun asked() = h.carrier.sends.last().presence.receiving.maxBitrateBps
+        fun asked() = h.carrier.sends.last().presence.receiving?.maxBitrateBps
         sending(peer, handleA, device = 1, CallFlags(streaming = true))
         sending(other, handleB, device = 2, CallFlags())
         h.service.watch(peer, SourceKind.SCREEN)
