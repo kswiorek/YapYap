@@ -5,6 +5,7 @@ import org.yapyap.crypto.e2ee.manager.CryptoSessionManager
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.protection.ProtectionDisposition
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protocol.PeerId
 import kotlin.coroutines.cancellation.CancellationException
@@ -40,15 +41,23 @@ internal class RatchetSealer(private val sessions: CryptoSessionManager) {
         throw e
     } catch (e: Exception) {
         val mapped = ProtectionException.mapEncryptDecryptFailure(e)
-        if (mapped is ProtectionException.Duplicate) {
-            AppLog.debug(
+        when {
+            mapped is ProtectionException.Duplicate -> AppLog.debug(
                 component = LogComponent.CRYPTO,
                 event = LogEvent.DECRYPTION_FAILED,
                 message = "Duplicate $what: opened before",
                 fields = mapOf("origin" to origin),
             )
-        } else {
-            AppLog.error(
+
+            // Repeats until the session is ready; routing warns of it, with the cause.
+            mapped.disposition == ProtectionDisposition.DEFER -> AppLog.debug(
+                component = LogComponent.CRYPTO,
+                event = LogEvent.DECRYPTION_FAILED,
+                message = "Cannot decrypt $what yet",
+                fields = mapOf("origin" to origin, "error" to e.toString()),
+            )
+
+            else -> AppLog.error(
                 component = LogComponent.CRYPTO,
                 event = LogEvent.DECRYPTION_FAILED,
                 message = "Failed to decrypt $what",
