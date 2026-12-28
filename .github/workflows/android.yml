@@ -3,8 +3,15 @@ name: Android
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore: [ "docs/**", ".maister/**", "**.md" ]
   push:
     branches: [ master ]
+    paths-ignore: [ "docs/**", ".maister/**", "**.md" ]
+
+# A newer push to a pull request replaces the run of the one before it, which would keep holding its machines.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
