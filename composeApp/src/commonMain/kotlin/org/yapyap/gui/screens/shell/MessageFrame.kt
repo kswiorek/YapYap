@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
@@ -25,9 +24,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.StatusAvatar
 import org.yapyap.gui.components.YapTooltip
-import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.prefs.MessageDisplay
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -119,10 +117,7 @@ internal fun MessageFrame(
 private fun AuthorAvatar(accountId: AccountId, name: String, context: MessageContext) {
     val online = context.availability[accountId]?.let { it == AvailabilityLabel.ONLINE }
     AccountMenuArea(accountId) {
-        Box(Modifier.padding(top = AVATAR_INSET - HEADER_TOP)) {
-            YapAvatar(accountId, name, size = AVATAR)
-            StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
-        }
+        StatusAvatar(accountId, name, online, AVATAR, 12.dp, Modifier.padding(top = AVATAR_INSET - HEADER_TOP))
     }
 }
 

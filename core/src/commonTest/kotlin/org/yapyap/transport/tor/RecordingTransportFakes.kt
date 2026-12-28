@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
@@ -18,12 +19,8 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.SystemPayload
-import org.yapyap.transport.TransportException
 import org.yapyap.transport.session.SessionPhase
-import org.yapyap.transport.tor.backend.TorBackend
-import org.yapyap.transport.tor.backend.TorDuplex
 import org.yapyap.transport.tor.backend.TorHealth
-import org.yapyap.transport.tor.backend.TorInboundStream
 import org.yapyap.transport.tor.backend.TorPublishState
 import org.yapyap.transport.tor.backend.TorRecoveryStep
 import org.yapyap.transport.tor.transport.TorTransport
@@ -76,6 +73,20 @@ internal class RecordingTorTransport(
 
     override suspend fun openSession(key: TorEndpoint) {
         openSessionCalls.add(key)
+        openCount.update { it + 1 }
+    }
+
+    private val openCount = MutableStateFlow(0)
+    private val adoptCount = MutableStateFlow(0)
+
+    /** Waits until [openSession] was asked for [endpoint] at least [count] times. */
+    suspend fun awaitOpenSessions(endpoint: TorEndpoint, count: Int = 1) {
+        openCount.first { openSessionCalls.count { it == endpoint } >= count }
+    }
+
+    /** Waits until at least [count] inbound streams were adopted. */
+    suspend fun awaitAdoptions(count: Int = 1) {
+        adoptCount.first { it >= count }
     }
 
     override suspend fun closeSession(key: TorEndpoint) {
@@ -84,6 +95,7 @@ internal class RecordingTorTransport(
 
     override fun adoptInbound(link: TorLinkId, endpoint: TorEndpoint): Boolean {
         adoptCalls.add(link to endpoint)
+        adoptCount.update { it + 1 }
         return true
     }
 
@@ -153,6 +165,22 @@ internal class RecordingTorTransport(
             throw it
         }
         synchronized(sendsGuard) { sends.add(target to envelope) }
+        sendCount.update { it + 1 }
+    }
+
+    private val sendCount = MutableStateFlow(0)
+
+    /**
+     * Waits, without spinning, until at least [count] non-heartbeat sends went out that match [predicate], and returns
+     * those there are by then. For sends from real threads, under a `withTimeout` of the caller's.
+     */
+    suspend fun awaitSends(
+        count: Int = 1,
+        predicate: (BinaryEnvelope) -> Boolean = { true },
+    ): List<Pair<TorEndpoint, BinaryEnvelope>> {
+        fun matching() = sendsExcludingHeartbeat().filter { predicate(it.second) }
+        sendCount.first { matching().size >= count }
+        return matching()
     }
 
     /** [sends] excluding heartbeat envelopes (ping / log-off), for assertions on message traffic. */
@@ -273,50 +301,3 @@ internal class ConcurrencyTrackingTorTransport(
 }
 
 /** Recording lower-level Tor backend (byte payloads). */
-internal class RecordingTorBackend : TorBackend {
-
-    private val framesMutable = MutableSharedFlow<TorIncomingFrame>(extraBufferCapacity = 64)
-    override val incomingFrames = framesMutable.asSharedFlow()
-
-    override val incomingStreams: Flow<TorInboundStream> = emptyFlow()
-
-    val openStreamCalls = mutableListOf<TorEndpoint>()
-
-    override suspend fun openStream(target: TorEndpoint, budget: Duration?): TorDuplex {
-        openStreamCalls.add(target)
-        throw TransportException.TorException.SocksError("recording backend opens no streams")
-    }
-
-    override val publishState: StateFlow<TorPublishState> =
-        MutableStateFlow(TorPublishState.PUBLISHING).asStateFlow()
-
-    override val health: StateFlow<TorHealth> =
-        MutableStateFlow<TorHealth>(TorHealth.Ready).asStateFlow()
-
-    override val recovery: StateFlow<TorRecoveryStep?> =
-        MutableStateFlow<TorRecoveryStep?>(null).asStateFlow()
-
-    var refreshOnionLookupsCalls = 0
-        private set
-    var refreshOnionLookupsResult = true
-
-    override suspend fun refreshOnionLookups(): Boolean {
-        refreshOnionLookupsCalls++
-        return refreshOnionLookupsResult
-    }
-
-    val startCalls = mutableListOf<Int?>()
-    val stopCalls = mutableListOf<Unit>()
-    var nextEndpoint: TorEndpoint = TorEndpoint("backend.onion", 9050)
-
-    override suspend fun start(): TorEndpoint {
-        startCalls.add(80)
-        return nextEndpoint
-    }
-
-    override suspend fun socksPort(): Int? = null
-
-    override suspend fun stop() {
-        stopCalls.add(Unit)
-    }
-}

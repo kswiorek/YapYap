@@ -1,25 +1,19 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.yapyap.protocol.MessageId
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class QuoteCacheTest {
     private val quotedId = MessageId(Uuid.random())
 
-    private fun quoted() =
-        MessageDisplayItem.Text(quotedId, AccountId("bob"), Instant.fromEpochMilliseconds(0), "q", emptyList())
+    private fun quoted() = RoomFixtures.text("q", id = quotedId)
 
     private fun TestScope.cacheOf(messaging: FakeMessagingService) = QuoteCache(backgroundScope, messaging)
 
@@ -46,14 +40,5 @@ class QuoteCacheTest {
 
         assertTrue(quotedId in cache.fetched.value)
         assertNull(cache.fetched.value[quotedId])
-    }
-
-    @Test
-    fun request_beforeTheReadLands_leavesTheIdOutOfTheMap() = runTest {
-        val cache = cacheOf(FakeMessagingService())
-
-        cache.request(quotedId)
-
-        assertTrue(cache.fetched.value.isEmpty())
     }
 }

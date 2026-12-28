@@ -1,12 +1,9 @@
 package org.yapyap.protection.envelope
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
-import org.yapyap.crypto.e2ee.buildTestPeerIdentity
-import org.yapyap.crypto.e2ee.managerForPeer
 import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionStatus
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.e2ee.CryptoPeers
 import org.yapyap.protection.ProtectionDisposition
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protection.ProtectionReason
@@ -15,7 +12,7 @@ import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.envelopes.ByteRange
 import org.yapyap.protocol.envelopes.FileRequest
-import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -25,7 +22,11 @@ import kotlin.test.assertTrue
 
 class FileProtectionTest {
 
-    private val crypto = DefaultCryptoProvider()
+    private val peers = CryptoPeers()
+    private val crypto = peers.crypto
+
+    @AfterTest
+    fun closePeers() = peers.close()
 
     private fun sampleRequest(): FileRequest =
         FileRequest(
@@ -39,7 +40,7 @@ class FileProtectionTest {
 
     @Test
     fun seal_openSeal_roundTrip() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val key = pair.sender.generateSealKey()
         val seal = org.yapyap.protection.sampleFileSeal(key)
         val sealed = pair.sender.seal(seal, pair.targetPeer)
@@ -52,7 +53,7 @@ class FileProtectionTest {
 
     @Test
     fun openSeal_sameContentTwice_secondIsDuplicate() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val sealed = pair.sender.seal(
             org.yapyap.protection.sampleFileSeal(pair.sender.generateSealKey()),
             pair.targetPeer,
@@ -67,7 +68,7 @@ class FileProtectionTest {
 
     @Test
     fun openSeal_tamperedContent_fails() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val sealed = pair.sender.seal(
             org.yapyap.protection.sampleFileSeal(pair.sender.generateSealKey()),
             pair.targetPeer,
@@ -82,7 +83,7 @@ class FileProtectionTest {
 
     @Test
     fun request_sealOpen_roundTrip() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val request = sampleRequest()
         val sealed = pair.sender.sealRequest(request, pair.targetPeer)
         // The fileId never travels in clear: the sealed REQUEST is a ratchet frame.
@@ -92,7 +93,7 @@ class FileProtectionTest {
 
     @Test
     fun request_openTwice_secondIsDuplicate() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val sealed = pair.sender.sealRequest(sampleRequest(), pair.targetPeer)
         assertEquals(sampleRequest(), pair.receiver.openRequest(sealed, pair.sourcePeer))
         assertFailsWith<ProtectionException.Duplicate> {
@@ -102,7 +103,7 @@ class FileProtectionTest {
 
     @Test
     fun request_tamperedContent_fails() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val sealed = pair.sender.sealRequest(sampleRequest(), pair.targetPeer)
         val tampered = sealed.copyOf().also {
             it[0] = (it[0].toInt() xor 0xff).toByte()
@@ -114,7 +115,7 @@ class FileProtectionTest {
 
     @Test
     fun chunk_encryptDecrypt_roundTrip() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val key = pair.sender.generateSealKey()
         val sealId = sampleSealId()
         val plaintext = "chunk-bytes".encodeToByteArray()
@@ -127,7 +128,7 @@ class FileProtectionTest {
 
     @Test
     fun chunk_aadBinding_wrongSealOffsetOrLengthFails() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val key = pair.sender.generateSealKey()
         val sealId = sampleSealId("seal-a")
         val otherSealId = sampleSealId("seal-b")
@@ -148,7 +149,7 @@ class FileProtectionTest {
 
     @Test
     fun chunk_samePlaintextSameSealTwice_givesDifferentCiphertext() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val key = pair.sender.generateSealKey()
         val sealId = sampleSealId()
         val plaintext = "same-bytes".encodeToByteArray()
@@ -159,7 +160,7 @@ class FileProtectionTest {
 
     @Test
     fun seal_invalidFileName_throws() = runTest {
-        val pair = sampleFileProtectionPair(crypto)
+        val pair = sampleFileProtectionPair(peers)
         val key = pair.sender.generateSealKey()
         assertFailsWith<IllegalArgumentException> {
             val valid = org.yapyap.protection.sampleFileSeal(key)
@@ -169,60 +170,19 @@ class FileProtectionTest {
 
     @Test
     fun sealedOffer_decryptsAfterSessionSupersedeWithinRetention() = runTest {
-        val senderPeer = buildTestPeerIdentity(crypto, "saf-late-sender")
-        val receiverPeer = buildTestPeerIdentity(crypto, "saf-late-receiver")
-        val receiverStore = MapBackedCryptoSessionStore()
-        val senderSession = managerForPeer(
-            crypto = crypto,
-            local = senderPeer,
-            peer = receiverPeer,
-            sessionStore = MapBackedCryptoSessionStore(),
-        )
-        val receiverSession = managerForPeer(
-            crypto = crypto,
-            local = receiverPeer,
-            peer = senderPeer,
-            sessionStore = receiverStore,
-        )
-        val senderProtection = RatchetFileProtection(RatchetSealer(senderSession), crypto)
-        val receiverProtection = RatchetFileProtection(RatchetSealer(receiverSession), crypto)
+        val (sender, receiver) = peers.pair()
+        val senderProtection = RatchetFileProtection(RatchetSealer(sender.manager), crypto)
+        val receiverProtection = RatchetFileProtection(RatchetSealer(receiver.manager), crypto)
         // Session alive both ways, then seal under it.
-        receiverSession.decryptMessage(
-            senderPeer.device.deviceId,
-            senderSession.encryptMessage(receiverPeer.device.deviceId, byteArrayOf(1)),
-        )
-        senderSession.decryptMessage(
-            receiverPeer.device.deviceId,
-            receiverSession.encryptMessage(senderPeer.device.deviceId, byteArrayOf(2)),
-        )
+        receiver.receive(sender, sender.send(receiver))
+        sender.receive(receiver, receiver.send(sender))
         val seal = org.yapyap.protection.sampleFileSeal(senderProtection.generateSealKey())
-        val sealed = senderProtection.seal(seal, receiverPeer.device.deviceId)
+        val sealed = senderProtection.seal(seal, receiver.id)
         // The receiver's session is superseded, like a seal held past a rotation.
-        receiverStore.markSuperseded(
-            senderPeer.device.deviceId,
-            SessionRole.RESPONDER,
-            sessionGeneration = 1,
-            updatedAt = epochSeconds(0),
-        )
-        val superseded = receiverStore.loadSessions(senderPeer.device.deviceId).single()
-        assertEquals(SessionStatus.SUPERSEDED, superseded.meta.status)
+        receiver.supersede(sender, SessionRole.RESPONDER, generation = 1, at = 0)
+        assertEquals(SessionStatus.SUPERSEDED, receiver.sessions(sender).single().meta.status)
         // Still decryptable within retention.
-        val opened = receiverProtection.openSeal(sealed, senderPeer.device.deviceId)
+        val opened = receiverProtection.openSeal(sealed, sender.id)
         assertContentEquals(seal.encode(), opened.encode())
-    }
-
-    @Test
-    fun openSeal_afterSupersedeWithoutRetention_stillDuplicateOnRedelivery() = runTest {
-        // A seal opened before is a Duplicate however often it is redelivered,
-        // even after the session moved on: the same bytes can never open again.
-        val pair = sampleFileProtectionPair(crypto)
-        val sealed = pair.sender.seal(
-            org.yapyap.protection.sampleFileSeal(pair.sender.generateSealKey()),
-            pair.targetPeer,
-        )
-        pair.receiver.openSeal(sealed, pair.sourcePeer)
-        assertFailsWith<ProtectionException.Duplicate> {
-            pair.receiver.openSeal(sealed, pair.sourcePeer)
-        }
     }
 }

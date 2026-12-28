@@ -1,6 +1,11 @@
 package org.yapyap.routing.message
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -20,37 +25,33 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.hours
 
 /** Message content over real ratchets, reaching its target by more than one route (docs/modules/envelope-redesign.md §3.3). */
-@OptIn(ExperimentalCoroutinesApi::class)
 class MessageInboundHandlerTest {
     private val clock = FakeClock(epochSeconds(10_000L))
     private val relay = PeerId("relay")
 
+    private val opened = mutableListOf<TestStores>()
+
+    @AfterTest
+    fun close() = opened.forEach { it.close() }
+
     private inner class Receiver(scope: TestScope, private val pair: MessageProtectionPair) {
-        val packets = InMemoryPacketDeduplicator()
+        private val stores = TestStores().also { opened += it }
+        val packets = stores.deduplicator
         val delivered = mutableListOf<DagPayload>()
         private val incoming = MutableSharedFlow<DagPayload>(extraBufferCapacity = 64)
         private val passthrough = PassthroughFakeEnvelopeProtectionService()
         private val ctx = testRoutingContext(
-            identity = FakeIdentityResolverForRouter(testDeviceIdentity(pair.targetPeer)),
-            tor = RecordingTorTransport(),
-            webRtc = RecordingWebRtcTransport(),
+            identity = FakeIdentities(pair.targetPeer),
             clock = clock,
             routerConfig = RouterConfig(),
             protections = EnvelopeProtections(
@@ -69,7 +70,7 @@ class MessageInboundHandlerTest {
 
         /** [content] as a packet of its own from [hop], handled as the inbound processor does. */
         suspend fun receive(content: ByteArray, hop: PeerId): InboundHandleResult {
-            val envelope = buildSyncRoutingStack(testDeviceIdentity(hop)).ctx.envelope(
+            val envelope = testRoutingContext(FakeIdentities(hop)).envelope(
                 packetType = PacketType.MESSAGE,
                 target = pair.targetPeer,
                 routingHeader = MessageHeader(origin = pair.sourcePeer, finalTarget = pair.targetPeer).encode(),

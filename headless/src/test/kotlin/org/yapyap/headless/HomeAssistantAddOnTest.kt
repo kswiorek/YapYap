@@ -6,8 +6,9 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
 
-/** The add-on's `run.sh` on options as an owner fills them in. Needs `sh` and `jq`, and passes without them. */
+/** The add-on's `run.sh` on options as an owner fills them in. Needs `sh` and `jq`, and is skipped without them. */
 class HomeAssistantAddOnTest {
     private val data = Files.createTempDirectory("yapyap-addon").toFile()
     private val runnable = System.getenv("PATH").orEmpty().split(File.pathSeparator)
@@ -54,7 +55,7 @@ class HomeAssistantAddOnTest {
 
     @Test
     fun options_complete_writeBothServices() {
-        if (!runnable) return
+        assumeTrue("needs sh and jq", runnable)
         val (printed, services) = run(turn, firebase())
 
         assertEquals("", printed)
@@ -76,14 +77,14 @@ class HomeAssistantAddOnTest {
 
     @Test
     fun options_none_offerNothingAndSayNothing() {
-        if (!runnable) return
+        assumeTrue("needs sh and jq", runnable)
         assertEquals("" to "", run())
         assertEquals("" to "", run(""""turn_address":"","firebase_google_services":null"""))
     }
 
     @Test
     fun options_wrongFirebase_isSaid_andLeavesTheTurnServer() {
-        if (!runnable) return
+        assumeTrue("needs sh and jq", runnable)
         val wrong = mapOf(
             firebase(services = """{"project_info":"x"}""") to "firebase_google_services",
             firebase(services = """{"client":["x"]}""") to "firebase_google_services",
@@ -103,7 +104,7 @@ class HomeAssistantAddOnTest {
 
     @Test
     fun options_wrongTurnServer_isSaid_andLeavesFirebase() {
-        if (!runnable) return
+        assumeTrue("needs sh and jq", runnable)
         val wrong = mapOf(
             turn.replace("relay.example", "relay.example:99999") to "the port in turn_address",
             turn.replace("relay.example", "relay.example:0") to "the port in turn_address",

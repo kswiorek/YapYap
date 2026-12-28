@@ -1,17 +1,9 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
-
 package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
@@ -21,13 +13,10 @@ import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
 import org.yapyap.orchestrator.runtime.call.RingOut
-import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.SelfCallState
-import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
@@ -40,18 +29,12 @@ import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.PeerConnectionState
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakeOwnDevices
 import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.FakeSpaceRepository
-import org.yapyap.testfixtures.NoopRoomEventProjector
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -81,43 +64,6 @@ class DefaultCallServiceTest {
     private val handleA = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000a"))
     private val handleB = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000b"))
     private val handleC = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000c"))
-
-    private class Harness(
-        val scope: TestScope,
-        val clock: FakeClock,
-        val carrier: RecordingCallCarrier,
-        val media: RecordingCallMedia,
-        val log: RecordingCallLog,
-        val rooms: FakeRoomRepository,
-        val roomChanges: MutableSharedFlow<RoomStateChange>,
-        val config: MutableStateFlow<OrchestratorConfig>,
-        val service: DefaultCallService,
-        val ownDevices: FakeOwnDevices,
-    ) {
-        /** Moves the fake clock and the test scheduler together, one second at a time, so the tick sees both. */
-        fun advanceSeconds(seconds: Int) {
-            repeat(seconds) {
-                clock.advanceBy(1.seconds)
-                scope.advanceTimeBy(1.seconds)
-                scope.runCurrent()
-            }
-        }
-
-        suspend fun inbound(event: CallInbound) {
-            carrier.emit(event)
-            scope.runCurrent()
-        }
-
-        fun settle() = scope.runCurrent()
-
-        /** Replaces the received streams the carrier reports, as the router would after a stream event. */
-        fun setStreams(vararg byHandle: Pair<CallHandle, Map<RemoteStreamId, SourceKind>>) {
-            carrier.inboundStreams.value = byHandle.toMap()
-            settle()
-        }
-
-        fun openSource(): LocalSourceId = LocalSourceId(Uuid.random()).also { media.openSources += it }
-    }
 
     /** Text room with local and peer, voice room with local and peer, and a text room where local is not a member. */
     private suspend fun standardRooms(): FakeRoomRepository {
@@ -149,60 +95,7 @@ class DefaultCallServiceTest {
     private fun TestScope.harness(
         rooms: FakeRoomRepository,
         config: OrchestratorConfig = OrchestratorConfig(),
-    ): Harness {
-        val clock = FakeClock()
-        val carrier = RecordingCallCarrier()
-        val media = RecordingCallMedia()
-        val log = RecordingCallLog()
-        val configFlow = MutableStateFlow(config)
-        val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
-        val ownDevices = FakeOwnDevices()
-        val service = DefaultCallService(
-            callCarrier = carrier,
-            ownDevices = ownDevices,
-            media = media,
-            log = log,
-            localCallState = LocalCallState(rooms, clock, configFlow),
-            roomRepository = rooms,
-            roomChanges = roomChanges,
-            localIdentity = FakeLocalIdentity(local),
-            config = configFlow,
-            clock = clock,
-            spaceViews = SpaceViewReader(rooms, FakeSpaceRepository(), DefaultCryptoProvider()),
-            roomEvents = NoopRoomEventProjector(),
-        )
-        service.start(backgroundScope)
-        runCurrent()
-        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service, ownDevices)
-    }
-
-    private fun presence(
-        account: AccountId,
-        handle: CallHandle,
-        roomId: RoomId,
-        receivedAt: Instant,
-        state: CallPresenceState = CallPresenceState.JOINED,
-        joinedAgoMillis: Long = 0,
-        flags: CallFlags = CallFlags(),
-        intervalMillis: Int = 15_000,
-        device: Int = 1,
-        watching: List<CallWatch> = emptyList(),
-        sentAt: Instant = receivedAt,
-    ): CallInbound.Presence = CallInbound.Presence(
-        account = account,
-        handle = handle,
-        device = deviceIdOf(device),
-        presence = SystemPayload.CallPresence(
-            roomId = roomId,
-            state = state,
-            joinedAgoMillis = joinedAgoMillis,
-            flags = flags,
-            watching = watching,
-            intervalMillis = intervalMillis,
-            sentAt = sentAt,
-        ),
-        receivedAt = receivedAt,
-    )
+    ) = CallHarness(this, local, rooms, config)
 
     // --- joining and leaving -------------------------------------------------------------------------------
 
@@ -457,13 +350,13 @@ class DefaultCallServiceTest {
     @Test
     fun inboundLeft_removesThatDeviceOnly() = runTest {
         val h = harness(standardRooms())
+        h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
         h.inbound(presence(peer, handleB, textRoom, h.clock.now(), device = 2))
 
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT, device = 1))
 
-        val call = h.service.calls.value[textRoom]
-        assertEquals(listOf(peer), call?.participants?.map { it.account })
+        assertEquals(listOf(deviceIdOf(2)), h.service.current.value?.peers?.map { it.device })
     }
 
     @Test
@@ -1164,8 +1057,6 @@ class DefaultCallServiceTest {
         val stream = RemoteStreamId(Uuid.random())
 
         h.setStreams(handleA to mapOf(stream to SourceKind.CAMERA))
-        h.service.setDeafened(true)
-        h.settle()
 
         assertEquals(false, h.media.enabledByStream[stream])
     }

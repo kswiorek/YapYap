@@ -1,13 +1,12 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.testfixtures.TempDirs
+import kotlin.test.AfterTest
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.files.Path
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.crypto.store.MapBackedKeyringSessionFactory
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -17,9 +16,14 @@ import kotlin.test.assertEquals
  */
 class LeftoverKeyringBootTest {
 
+    private val dirs = TempDirs()
+
+    @AfterTest
+    fun cleanUp() = dirs.deleteAll()
+
     @Test
     fun deletedDataDirectory_withKeysLeftInTheKeyring_bootsIntoSetup() = runBlocking {
-        val dir = Files.createTempDirectory("yapyap-leftover").toFile()
+        val dir = dirs.create("yapyap-leftover")
         val keyring = MapBackedKeyringSessionFactory()
         val crypto = DefaultCryptoProvider()
         DefaultKeyStore(keyring).apply {
@@ -29,16 +33,12 @@ class LeftoverKeyringBootTest {
             putKey(KeySlot.AccountSigningPrivate, account.privateKey.bytes)
             putKey(KeySlot.AccountSigningPublic, account.publicKey.bytes)
         }
-        val orchestrator = orchestrator(dir, keyring)
+        val orchestrator = testOrchestrator(dir, TestPlatform(keyring))
         try {
             orchestrator.start()
             assertEquals(OrchestratorState.SetupRequired, orchestrator.state.value)
         } finally {
             runCatching { orchestrator.resetApp() }
-            dir.deleteRecursively()
         }
     }
-
-    private fun orchestrator(dir: File, keyring: MapBackedKeyringSessionFactory): DefaultOrchestrator =
-        testOrchestrator(Path(dir.absolutePath), TestPlatform(keyring))
 }

@@ -1,18 +1,17 @@
 package org.yapyap.transport.webrtc
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.PeerId
-import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
+import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Backend events land in a per-peer last-known-state map: one peer's transitions never
@@ -25,132 +24,73 @@ class DefaultWebRtcTransportTest {
     private val peerA = PeerId("transport-peer-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     private val peerB = PeerId("transport-peer-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
+    private suspend fun awaitPhase(
+        transport: WebRtcTransport,
+        peer: PeerId,
+        phase: WebRtcSessionPhase,
+    ): Map<PeerId, WebRtcSessionState> = transport.sessionStates.first { it[peer]?.phase == phase }
+
     @Test
-    fun sessionEvents_mapToPerPeerStates() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(transport.sessionStates.value.isEmpty())
+    fun sessionEvents_mapToPerPeerStates() = webRtcTransportTest(self) { transport, backend ->
+        assertTrue(transport.sessionStates.value.isEmpty())
 
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connecting(peerA)))
-            val negotiating = withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.NEGOTIATING }
-            }
-            assertEquals(WebRtcSessionPhase.NEGOTIATING, negotiating[peerA]?.phase)
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connecting(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.NEGOTIATING)
 
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
-            val connected = withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            assertEquals(WebRtcSessionPhase.CONNECTED, connected[peerA]?.phase)
-        } finally {
-            transport.stop()
-        }
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CONNECTED)
     }
 
     @Test
-    fun peerBEvents_doNotClobberPeerAState() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
-            withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
+    fun peerBEvents_doNotClobberPeerAState() = webRtcTransportTest(self) { transport, backend ->
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CONNECTED)
 
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Failed(peerB, "ice boom")))
-            withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.FAILED }
-            }
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Failed(peerB, "ice boom")))
+        val states = awaitPhase(transport, peerB, WebRtcSessionPhase.FAILED)
 
-            val states = transport.sessionStates.value
-            assertEquals(WebRtcSessionPhase.CONNECTED, states[peerA]?.phase)
-            assertEquals(WebRtcSessionPhase.FAILED, states[peerB]?.phase)
-            assertEquals("ice boom", states[peerB]?.reason)
-        } finally {
-            transport.stop()
-        }
+        assertEquals(WebRtcSessionPhase.CONNECTED, states[peerA]?.phase)
+        assertEquals("ice boom", states[peerB]?.reason)
     }
 
     @Test
-    fun closed_isStoredAsTerminalState() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
-            val connected = withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            assertEquals(WebRtcSessionPhase.CONNECTED, connected[peerA]?.phase)
+    fun closed_isStoredAsTerminalState() = webRtcTransportTest(self) { transport, backend ->
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CONNECTED)
 
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Closed(peerA)))
-            val closed = withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CLOSED }
-            }
-            assertEquals(WebRtcSessionPhase.CLOSED, closed[peerA]?.phase)
-        } finally {
-            transport.stop()
-        }
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Closed(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CLOSED)
     }
 
     @Test
-    fun lateSubscriber_replaysAccurateCurrentState() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
-            withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
+    fun lateSubscriber_replaysAccurateCurrentState() = webRtcTransportTest(self) { transport, backend ->
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CONNECTED)
 
-            // A brand-new collection with no fresh emission in flight must still see it:
-            // replay is ground truth, not a stale hazard.
-            val replayed = withTimeout(5.seconds) {
-                transport.sessionStatesOf(peerA).first { it.phase == WebRtcSessionPhase.CONNECTED }
-            }
-            assertEquals(WebRtcSessionPhase.CONNECTED, replayed.phase)
-        } finally {
-            transport.stop()
-        }
+        // A brand-new collection with no fresh emission in flight must still see it:
+        // replay is ground truth, not a stale hazard.
+        val replayed = transport.sessionStatesOf(peerA).first()
+        assertEquals(WebRtcSessionPhase.CONNECTED, replayed.phase)
     }
 
     @Test
-    fun sessionStatesOf_waitsForFreshTransition() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertNull(transport.sessionStates.value[peerB])
+    fun sessionStatesOf_waitsForFreshTransition() = webRtcTransportTest(self) { transport, backend ->
+        assertNull(transport.sessionStates.value[peerB])
 
-            val waiter = async {
-                withTimeout(5.seconds) {
-                    transport.sessionStatesOf(peerB).first { it.phase == WebRtcSessionPhase.CONNECTED }
-                }
-            }
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerB)))
-            assertEquals(WebRtcSessionPhase.CONNECTED, waiter.await().phase)
-        } finally {
-            transport.stop()
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+            transport.sessionStatesOf(peerB).first { it.phase == WebRtcSessionPhase.CONNECTED }
         }
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerB)))
+        assertEquals(WebRtcSessionPhase.CONNECTED, waiter.await().phase)
     }
 
     @Test
-    fun stop_clearsSessionStates() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
-            withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
-            }
-        } finally {
-            transport.stop()
-        }
+    fun stop_clearsSessionStates() = webRtcTransportTest(self) { transport, backend ->
+        assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Connected(peerA)))
+        awaitPhase(transport, peerA, WebRtcSessionPhase.CONNECTED)
+
+        transport.stop()
+
         assertTrue(transport.sessionStates.value.isEmpty())
     }
 }

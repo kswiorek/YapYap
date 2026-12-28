@@ -164,7 +164,7 @@ fun MessageBody(item: MessageDisplayItem) = when (item) {
 |------------------------|-------------------------------|------------------------------------|
 | Room list              | `rooms.rooms`                 | yes (StateFlow)                    |
 | Room name/members      | same `RoomDetails`            | yes                                |
-| Last message + time    | `messaging.roomPreview`       | re-pull on `incomingMessageEvents` |
+| Last message + time    | `messaging.roomPreview`       | re-pull on `messageEvents` |
 | Message list           | `openRoom()` → `displayItems` | yes                                |
 | Older messages         | `RoomMessageWindow.loadOlder` | paged                              |
 | Typing                 | `messaging.typingState`       | yes                                |

@@ -2,7 +2,6 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,10 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -25,7 +22,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -77,7 +73,7 @@ internal fun PoppedOutStreams(calls: ShellCalls, appearance: AppearancePrefs) {
 
 /**
  * A screen in a window of its own: the video whole on black, and under it its settings with the fullscreen button. F11
- * and a double-click on the video change fullscreen too.
+ * and a double-click on the video change fullscreen too, and the scroll wheel zooms.
  */
 @Composable
 private fun StreamWindowContent(
@@ -91,7 +87,6 @@ private fun StreamWindowContent(
     val colors = yapColors
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val currentToggle by rememberUpdatedState(onToggleFullscreen)
     Column(
         Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { event ->
@@ -105,11 +100,12 @@ private fun StreamWindowContent(
             .focusRequester(focus)
             .focusable(),
     ) {
-        BareVideo(
+        ZoomableVideo(
             video,
             show,
             mirrored = false,
-            Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) { detectTapGestures(onDoubleTap = { currentToggle() }) },
+            Modifier.weight(1f).fillMaxWidth(),
+            onDoubleTap = onToggleFullscreen,
         )
         Row(
             Modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 12.dp),

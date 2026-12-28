@@ -1,51 +1,27 @@
 package org.yapyap.orchestrator.sync
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.MemberAdmission
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
-import org.yapyap.routing.router.AccountPushReport
-import org.yapyap.routing.router.Audience
-import org.yapyap.testfixtures.FakeLocalIdentity
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.NoopMessageCarrier
-import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.RecordingMessageCarrier
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
-
-private class RecordingPushCarrier : NoopMessageCarrier() {
-    val sent = mutableListOf<Pair<AccountId, MessageId>>()
-
-    override suspend fun sendMessage(
-        target: AccountId,
-        payload: DagPayload,
-        audience: Audience,
-        wakePhones: Boolean,
-    ): AccountPushReport {
-        sent += target to payload.messageId
-        return super.sendMessage(target, payload, audience, wakePhones)
-    }
-}
 
 private class ClosureCountingMessages(private val inner: MessageRepository) : MessageRepository by inner {
     var closureQueries = 0
@@ -61,29 +37,32 @@ private val PushAdmin = AccountId("admin")
 private val PushJoiner = AccountId("joiner")
 
 /** A room with an owner, an admin and a just-added member, and the push as [local]'s device runs it. */
-private class PushHarness(local: AccountId, pushMax: Int, private val roomType: RoomType) {
-    val room = RoomId(Uuid.random())
+private class PushHarness(local: AccountId, pushMax: Int, roomType: RoomType) : AutoCloseable {
+    private val world = ChatWorld()
+    val room = world.addRoom(roomType)
     val changes = MutableSharedFlow<RoomStateChange>()
-    val rooms = FakeRoomRepository()
-    val stored = FakeMessageRepository()
-    val messages = ClosureCountingMessages(stored)
-    val carrier = RecordingPushCarrier()
+    val messages = ClosureCountingMessages(world.messages)
+    val carrier = RecordingMessageCarrier()
     val push = DefaultRoomHistoryPush(
         roomChanges = changes,
-        roomRepository = rooms,
+        roomRepository = world.rooms,
         messageRepository = messages,
         messageCarrier = carrier,
-        localIdentity = FakeLocalIdentity(local),
+        localIdentity = FakeIdentities(localAccountId = local),
         config = MutableStateFlow(OrchestratorConfig(historyPushMax = pushMax)),
     )
     private var second = 0L
 
     suspend fun seed(joinerStatus: RoomMemberStatus = RoomMemberStatus.ACTIVE) {
-        rooms.ensureRoomExists(room, roomType, "Club")
-        rooms.upsertMember(room, PushOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE, null)
-        rooms.upsertMember(room, PushAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE, null)
-        rooms.upsertMember(room, PushJoiner, RoomMemberRole.MEMBER, joinerStatus, null)
+        world.join(PushOwner, room, role = RoomMemberRole.OWNER)
+        world.join(PushAdmin, room, role = RoomMemberRole.ADMIN)
+        world.join(PushJoiner, room, status = joinerStatus)
     }
+
+    override fun close() = world.close()
+
+    /** What was pushed, to whom. */
+    fun sent(): List<Pair<AccountId, MessageId>> = carrier.sent.map { it.target to it.payload.messageId }
 
     suspend fun genesis(): MessageId = node(
         PushOwner,
@@ -94,43 +73,16 @@ private class PushHarness(local: AccountId, pushMax: Int, private val roomType: 
     suspend fun event(author: AccountId, event: RoomEventPayload, parent: MessageId): MessageId =
         node(author, event, listOf(parent))
 
-    suspend fun text(parent: MessageId): MessageId = store(
-        DagPayload.Text(MessageId(Uuid.random()), room, PushOwner, device(PushOwner), listOf(parent), tick(), "hi"),
-    )
+    suspend fun text(parent: MessageId): MessageId =
+        world.store(world.text(PushOwner, listOf(parent), room, at = tick())).messageId
 
-    suspend fun reaction(target: MessageId, parent: MessageId): MessageId = store(
-        DagPayload.Reaction(
-            MessageId(Uuid.random()),
-            room,
-            PushAdmin,
-            device(PushAdmin),
-            listOf(parent),
-            tick(),
-            target,
-            "+",
-            MarkOp.ADD,
-        ),
-    )
+    suspend fun reaction(target: MessageId, parent: MessageId): MessageId =
+        world.store(world.reaction(target, PushAdmin, listOf(parent), at = tick()).copy(roomId = room)).messageId
 
-    private suspend fun node(author: AccountId, event: RoomEventPayload, parents: List<MessageId>): MessageId = store(
-        DagPayload.RoomEvent(
-            MessageId(Uuid.random()), room, author, device(author), parents, tick(), event.encode(),
-        ),
-    )
+    private suspend fun node(author: AccountId, event: RoomEventPayload, parents: List<MessageId>): MessageId =
+        world.store(world.roomEvent(author, parents, room, event.encode(), at = tick())).messageId
 
-    private suspend fun store(payload: DagPayload): MessageId {
-        stored.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
-        return payload.messageId
-    }
-
-    private fun device(account: AccountId) = PeerId("device-of-${account.id}")
-
-    private fun tick() = epochSeconds(++second)
+    private fun tick() = ++second
 
     /** The change the fold emits when [admittedAt] (authorised by [authorisers]) made the joiner `ACTIVE`. */
     fun added(admittedAt: MessageId, vararg authorisers: AccountId, removal: MessageId? = null) =
@@ -139,14 +91,18 @@ private class PushHarness(local: AccountId, pushMax: Int, private val roomType: 
     fun pushedToJoiner(ids: List<MessageId>) = ids.map { PushJoiner to it }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultRoomHistoryPushTest {
+    private val harnesses = mutableListOf<PushHarness>()
+
     private suspend fun harness(
         local: AccountId,
         pushMax: Int = 500,
         roomType: RoomType = RoomType.TEXT_CHANNEL,
         joinerStatus: RoomMemberStatus = RoomMemberStatus.ACTIVE,
-    ) = PushHarness(local, pushMax, roomType).also { it.seed(joinerStatus) }
+    ) = PushHarness(local, pushMax, roomType).also { harnesses += it; it.seed(joinerStatus) }
+
+    @AfterTest
+    fun closeDb() = harnesses.forEach { it.close() }
 
     @Test
     fun memberAdded_localIsTheAdderInAChatRoom_pushesTheClosureOfTheAddOldestFirst() =
@@ -160,7 +116,7 @@ class DefaultRoomHistoryPushTest {
 
             h.changes.emit(h.added(add, PushAdmin))
 
-            assertEquals(h.pushedToJoiner(listOf(genesis, first, add)), h.carrier.sent)
+            assertEquals(h.pushedToJoiner(listOf(genesis, first, add)), h.sent())
         }
 
     @Test
@@ -185,7 +141,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(join, PushAdmin))
 
-        assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.sent())
     }
 
     @Test
@@ -210,7 +166,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(join, PushOwner))
 
-        assertEquals(h.pushedToJoiner(listOf(genesis, join)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(genesis, join)), h.sent())
     }
 
     @Test
@@ -251,7 +207,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(reAdd, PushAdmin, removal = removal))
 
-        assertEquals(h.pushedToJoiner(listOf(after, reAdd)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(after, reAdd)), h.sent())
     }
 
     @Test
@@ -265,7 +221,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(add, PushAdmin))
 
-        assertEquals(h.pushedToJoiner(listOf(genesis, text, reaction, add)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(genesis, text, reaction, add)), h.sent())
     }
 
     @Test
@@ -279,7 +235,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(add, PushAdmin))
 
-        assertEquals(h.pushedToJoiner(listOf(second, add)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(second, add)), h.sent())
     }
 
     @Test
@@ -292,7 +248,7 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(join, PushAdmin))
 
-        assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.sent())
     }
 
     @Test
@@ -355,6 +311,6 @@ class DefaultRoomHistoryPushTest {
 
         h.changes.emit(h.added(reAdd, PushAdmin, removal = removal))
 
-        assertEquals(h.pushedToJoiner(listOf(side, reAdd)), h.carrier.sent)
+        assertEquals(h.pushedToJoiner(listOf(side, reAdd)), h.sent())
     }
 }

@@ -1,13 +1,11 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.testfixtures.TempDirs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.files.Path
-import kotlinx.io.files.SystemFileSystem
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.desktopKeyringSessionFactory
 import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.wiring.LoopbackTransport
@@ -30,9 +28,9 @@ class OrchestratorLoopbackBootTest {
     @Test
     fun loopbackBoot_genesis_reachesRunning(): Unit = runBlocking {
         val suffix = Uuid.random().toString().replace("-", "").take(12)
-        val dir = Path(SystemTemporaryDirectory, "yapyap-orch-boot-$suffix")
+        val dirs = TempDirs()
+        val dir = dirs.create("yapyap-orch-boot")
         val ns = "boottest-$suffix"
-        SystemFileSystem.createDirectories(dir)
         val mark = TimeSource.Monotonic.markNow()
         fun at(): String = "[+${mark.elapsedNow().inWholeMilliseconds}ms]"
 
@@ -59,14 +57,7 @@ class OrchestratorLoopbackBootTest {
             watcher.cancel()
             runCatching { orch.stop() }
             runCatching { DefaultKeyStore(desktopKeyringSessionFactory(ns)).deleteAll() }
-            runCatching { deleteRecursively(dir) }
+            runCatching { dirs.deleteAll() }
         }
-    }
-
-    private fun deleteRecursively(path: Path) {
-        if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
-            SystemFileSystem.list(path).forEach { deleteRecursively(it) }
-        }
-        SystemFileSystem.delete(path, mustExist = false)
     }
 }

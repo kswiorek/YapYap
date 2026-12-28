@@ -1,36 +1,19 @@
 package org.yapyap.routing.call
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
-import org.yapyap.crypto.e2ee.testTransportLimits
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SourceKind
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
-import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.presence.PeerPacketHarness
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallHandle
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
-import org.yapyap.routing.router.FileLimits
-import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.PeerConnectionState
-import org.yapyap.routing.router.RouterConfig
-import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.testTorPeers
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
-import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcInboundRtpStats
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
@@ -38,379 +21,263 @@ import org.yapyap.transport.webrtc.types.WebRtcMediaSourceStats
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class CallMediaRouterTest {
 
-    private val localDevice = PeerId("callmedia-local-device")
     private val peerDevice = PeerId("callmedia-peer-device")
     private val otherDevice = PeerId("callmedia-other-device")
-    private val localAccount = AccountId("callmedia-local-account")
-    private val peerAccount = AccountId("callmedia-peer-account")
     private val source = LocalSourceId(Uuid.random())
+    private val stores = TestStores()
 
-    private class Setup(
-        val webRtc: RecordingWebRtcTransport,
-        val handles: CallHandles,
-        val router: CallMediaRouter,
-    )
+    @AfterTest
+    fun close() = stores.close()
 
-    private fun setup(
-        clock: Clock = FakeClock(epochSeconds(10_000L)),
-        routerConfig: RouterConfig = RouterConfig()
-    ): Setup {
-        val tor = RecordingTorTransport()
-        val webRtc = RecordingWebRtcTransport()
-        val identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = localDevice,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-            ),
-            peersByAccount = mapOf(
-                localAccount to listOf(localDevice),
-                peerAccount to listOf(peerDevice),
-            ),
-        )
-        val ctx = RoutingContext(
-            localIdentity = identity,
-            localDeviceId = localDevice,
-            devices = identity,
-            torTransport = tor,
-            webRtcTransport = webRtc,
-            torPeers = testTorPeers(identity, tor),
-            transportLimits = testTransportLimits(),
-            fileLimits = FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024),
-            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = clock,
-            routerConfig = MutableStateFlow(routerConfig),
-        )
-        val handles = CallHandles()
-        val linkKeeper = LinkKeeper(
-            name = "test-webrtc",
-            sessions = webRtc,
-            targets = { emptyList() },
-            ready = MutableStateFlow(true),
-            config = MutableStateFlow(routerConfig.webrtcLinkKeeperConfig),
-            clock = ctx.clock,
-        )
-        return Setup(webRtc, handles, CallMediaRouter(ctx, handles, linkKeeper))
+    /** A started router over a harness; `run` lets its collectors take in what the test just did. */
+    private inner class Setup(private val scope: TestScope) {
+        val h = PeerPacketHarness(scope, stores, devices = mapOf(AccountId("callmedia-peer-account") to listOf(peerDevice)))
+        val webRtc get() = h.webRtc
+        val handles get() = h.handles
+        val router get() = h.media
+
+        init {
+            router.runIn(scope.backgroundScope)
+        }
+
+        fun run() = scope.runCurrent()
+
+        fun routeTo(vararg devices: PeerId, from: LocalSourceId = source) {
+            router.setRoutes(mapOf(from to devices.map(handles::handleOf).toSet()))
+            run()
+        }
+
+        fun session(state: WebRtcSessionState) {
+            webRtc.setSessionState(state)
+            run()
+        }
+
+        suspend fun stream(event: WebRtcRemoteStreamEvent) {
+            webRtc.emitRemoteStream(event)
+            run()
+        }
     }
 
     private fun connected(device: PeerId) = WebRtcSessionState(device, WebRtcSessionPhase.CONNECTED)
 
-    private suspend fun awaitUntil(condition: () -> Boolean) {
-        withTimeout(5.seconds) {
-            while (!condition()) yield()
-        }
-    }
-
-    /** Lets the router's collector run through pending state changes. */
-    private suspend fun settle() = repeat(5) { yield() }
-
-    /**
-     * Runs [block] with a fresh router scope on the test's own dispatcher. The scope is its own job, not a child of
-     * the test's runBlocking, so a session opening it started is cancelled here rather than holding the test open.
-     */
-    private fun routerTest(block: suspend (Setup, CoroutineScope) -> Unit) = routerTestWith(setup(), block)
-
-    private fun routerTestWith(s: Setup, block: suspend (Setup, CoroutineScope) -> Unit) = runBlocking {
-        val scope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
-        try {
-            block(s, scope)
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    /** Reads one second later on every call, so a link await reaches its deadline without waiting in real time. */
-    private class TickingClock : Clock {
-        private var reads = 0L
-
-        override fun now(): Instant = epochSeconds(10_000L + reads++)
-    }
-
     @Test
-    fun setRoutes_deviceConnected_attachesTheSourceOnce() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(s.handles.handleOf(peerDevice))))
+    fun setRoutes_deviceConnected_attachesTheSourceOnce() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice))
 
-        awaitUntil { s.webRtc.attachedTracks.isNotEmpty() }
-        settle()
+        s.routeTo(peerDevice)
 
         assertEquals(listOf(peerDevice to source), s.webRtc.attachedTracks)
         assertTrue(s.webRtc.detachedTracks.isEmpty())
     }
 
     @Test
-    fun setRoutes_emptied_detachesTheSource() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(s.handles.handleOf(peerDevice))))
-        awaitUntil { s.webRtc.attachedTracks.isNotEmpty() }
+    fun setRoutes_emptied_detachesTheSource() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice))
+        s.routeTo(peerDevice)
 
         s.router.setRoutes(emptyMap())
+        s.run()
 
-        awaitUntil { s.webRtc.detachedTracks.isNotEmpty() }
         assertEquals(listOf(peerDevice to source), s.webRtc.detachedTracks)
     }
 
     @Test
-    fun setRoutes_sourceReplaced_pausesTheOldOneEverywhereBeforeTheNewOneStarts() = routerTest { s, scope ->
-        val devices = listOf(peerDevice, otherDevice)
-        devices.forEach { s.webRtc.setSessionState(connected(it)) }
-        val handles = devices.map(s.handles::handleOf).toSet()
+    fun setRoutes_sourceReplaced_pausesTheOldOneEverywhereBeforeTheNewOneStarts() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice))
+        s.session(connected(otherDevice))
         val next = LocalSourceId(Uuid.random())
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to handles))
-        awaitUntil { s.webRtc.attachedTracks.size == 2 }
+        s.routeTo(peerDevice, otherDevice)
         s.webRtc.trackCalls.clear()
 
-        s.router.setRoutes(mapOf(next to handles))
+        s.routeTo(peerDevice, otherDevice, from = next)
 
-        awaitUntil { s.webRtc.trackCalls.size == 4 }
         assertEquals(listOf(source, source, next, next), s.webRtc.trackCalls)
     }
 
     @Test
-    fun sessionClosedThenConnectedAgain_reattachesTheSource() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(s.handles.handleOf(peerDevice))))
-        awaitUntil { s.webRtc.attachedTracks.size == 1 }
+    fun sessionClosedThenConnectedAgain_reattachesTheSource() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice))
+        s.routeTo(peerDevice)
 
-        s.webRtc.setSessionState(WebRtcSessionState(peerDevice, WebRtcSessionPhase.CLOSED))
-        settle()
-        s.webRtc.setSessionState(connected(peerDevice))
+        s.session(WebRtcSessionState(peerDevice, WebRtcSessionPhase.CLOSED))
+        s.session(connected(peerDevice))
 
-        awaitUntil { s.webRtc.attachedTracks.size == 2 }
         assertEquals(listOf(peerDevice to source, peerDevice to source), s.webRtc.attachedTracks)
     }
 
     @Test
-    fun sessionReplacedUnseen_newConnectionNumber_reattachesTheSource() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice).copy(connection = 1))
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(s.handles.handleOf(peerDevice))))
-        awaitUntil { s.webRtc.attachedTracks.size == 1 }
+    fun sessionReplacedUnseen_newConnectionNumber_reattachesTheSource() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice).copy(connection = 1))
+        s.routeTo(peerDevice)
 
         // The close and reopen were merged away: only the connection number tells the sessions apart.
-        s.webRtc.setSessionState(connected(peerDevice).copy(connection = 2))
+        s.session(connected(peerDevice).copy(connection = 2))
 
-        awaitUntil { s.webRtc.attachedTracks.size == 2 }
         assertEquals(listOf(peerDevice to source, peerDevice to source), s.webRtc.attachedTracks)
     }
 
     @Test
-    fun setRoutes_handleWithoutDevice_isIgnored() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        val neverMinted = CallHandle(Uuid.random())
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(neverMinted, s.handles.handleOf(peerDevice))))
+    fun setRoutes_handleWithoutDevice_isIgnored() = runTest {
+        val s = Setup(this)
+        s.session(connected(peerDevice))
 
-        awaitUntil { s.webRtc.attachedTracks.isNotEmpty() }
-        settle()
+        s.router.setRoutes(mapOf(source to setOf(CallHandle(Uuid.random()), s.handles.handleOf(peerDevice))))
+        s.run()
 
         assertEquals(listOf(peerDevice to source), s.webRtc.attachedTracks)
     }
 
     // --- inbound streams -----------------------------------------------------------------------------------
 
+    private fun added(stream: RemoteStreamId, kind: WebRtcMediaKind, trackId: String) =
+        WebRtcRemoteStreamEvent.Added(peerDevice, stream, kind, trackId)
+
     @Test
-    fun remoteStreamAdded_audio_tagsTheStreamWithThePeersHandle() = routerTest { s, scope ->
-        s.router.runIn(scope)
-        val stream = RemoteStreamId(Uuid.random())
+    fun remoteStreamAdded_taggedByItsTrackId() = runTest {
+        val s = Setup(this)
+        val cases = listOf(
+            Triple(WebRtcMediaKind.AUDIO, "mic", SourceKind.MIC),
+            Triple(WebRtcMediaKind.VIDEO, SourceKind.CAMERA.trackId, SourceKind.CAMERA),
+            Triple(WebRtcMediaKind.VIDEO, SourceKind.SCREEN.trackId, SourceKind.SCREEN),
+            Triple(WebRtcMediaKind.AUDIO, "unknown-track", SourceKind.MIC),
+        )
+        for ((kind, trackId, role) in cases) {
+            val stream = RemoteStreamId(Uuid.random())
 
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "mic"))
+            s.stream(added(stream, kind, trackId))
 
-        val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to SourceKind.MIC)), s.router.inboundStreams.value)
+            val handle = s.handles.handleOf(peerDevice)
+            assertEquals(mapOf(handle to mapOf(stream to role)), s.router.inboundStreams.value, "$kind $trackId")
+            s.stream(WebRtcRemoteStreamEvent.Ended(peerDevice, stream))
+        }
     }
 
     @Test
-    fun remoteStreamEnded_removesTheHandleWhenNoStreamsRemain() = routerTest { s, scope ->
-        s.router.runIn(scope)
+    fun remoteStreamEnded_removesTheHandleWhenNoStreamsRemain() = runTest {
+        val s = Setup(this)
         val stream = RemoteStreamId(Uuid.random())
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "mic"))
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+        s.stream(added(stream, WebRtcMediaKind.AUDIO, "mic"))
+        assertEquals(1, s.router.inboundStreams.value.size)
 
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, stream))
+        s.stream(WebRtcRemoteStreamEvent.Ended(peerDevice, stream))
 
-        awaitUntil { s.router.inboundStreams.value.isEmpty() }
         assertEquals(emptyMap(), s.router.inboundStreams.value)
     }
 
     @Test
-    fun remoteStreamEnded_oneOfTwoStreamsFromOnePeer_keepsTheOther() = routerTest { s, scope ->
-        s.router.runIn(scope)
+    fun remoteStreamEnded_oneOfTwoStreamsFromOnePeer_keepsTheOther() = runTest {
+        val s = Setup(this)
         val audio = RemoteStreamId(Uuid.random())
         val video = RemoteStreamId(Uuid.random())
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, audio, WebRtcMediaKind.AUDIO, "mic"))
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, video, WebRtcMediaKind.VIDEO, "camera"))
+        s.stream(added(audio, WebRtcMediaKind.AUDIO, "mic"))
+        s.stream(added(video, WebRtcMediaKind.VIDEO, "camera"))
         val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value[handle]?.size == 2 }
+        assertEquals(2, s.router.inboundStreams.value[handle]?.size)
 
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, video))
+        s.stream(WebRtcRemoteStreamEvent.Ended(peerDevice, video))
 
-        awaitUntil { s.router.inboundStreams.value[handle]?.size == 1 }
         assertEquals(mapOf(handle to mapOf(audio to SourceKind.MIC)), s.router.inboundStreams.value)
     }
 
     @Test
-    fun remoteStreamAdded_cameraTrackId_tagsCamera() = routerTest { s, scope ->
-        s.router.runIn(scope)
-        val stream = RemoteStreamId(Uuid.random())
+    fun remoteStreamAdded_videoWithUnknownId_isIgnored() = runTest {
+        val s = Setup(this)
 
-        s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, SourceKind.CAMERA.trackId),
-        )
+        s.stream(added(RemoteStreamId(Uuid.random()), WebRtcMediaKind.VIDEO, "unknown-track"))
 
-        val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to SourceKind.CAMERA)), s.router.inboundStreams.value)
-    }
-
-    @Test
-    fun remoteStreamAdded_screenTrackId_tagsScreen() = routerTest { s, scope ->
-        s.router.runIn(scope)
-        val stream = RemoteStreamId(Uuid.random())
-
-        s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, SourceKind.SCREEN.trackId),
-        )
-
-        val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to SourceKind.SCREEN)), s.router.inboundStreams.value)
-    }
-
-    @Test
-    fun remoteStreamAdded_audioWithUnknownId_tagsMic() = routerTest { s, scope ->
-        s.router.runIn(scope)
-        val stream = RemoteStreamId(Uuid.random())
-
-        s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "unknown-track"),
-        )
-
-        val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to SourceKind.MIC)), s.router.inboundStreams.value)
-    }
-
-    @Test
-    fun remoteStreamAdded_videoWithUnknownId_isIgnored() = routerTest { s, scope ->
-        s.router.runIn(scope)
-        val stream = RemoteStreamId(Uuid.random())
-
-        val audio = RemoteStreamId(Uuid.random())
-
-        s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, "unknown-track"),
-        )
-        // Events are handled in order: once the later audio is in, the video was seen and dropped.
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, audio, WebRtcMediaKind.AUDIO, "mic"))
-        val handle = s.handles.handleOf(peerDevice)
-        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-
-        assertEquals(mapOf(handle to mapOf(audio to SourceKind.MIC)), s.router.inboundStreams.value)
+        assertEquals(emptyMap(), s.router.inboundStreams.value)
     }
 
     // --- connections and audio levels ----------------------------------------------------------------------
 
     @Test
-    fun connections_routedDeviceWithoutSession_isConnectingThenConnected() = routerTest { s, scope ->
-        s.router.runIn(scope)
+    fun connections_routedDeviceWithoutSession_isConnectingThenConnected() = runTest {
+        val s = Setup(this)
         val handle = s.handles.handleOf(peerDevice)
-        s.router.setRoutes(mapOf(source to setOf(handle)))
-        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.CONNECTING }
+        s.routeTo(peerDevice)
+        assertEquals(PeerConnectionState.CONNECTING, s.router.connections.value[handle])
 
-        s.webRtc.setSessionState(connected(peerDevice))
+        s.session(connected(peerDevice))
 
-        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.CONNECTED }
+        assertEquals(PeerConnectionState.CONNECTED, s.router.connections.value[handle])
     }
 
     @Test
-    fun connections_openTimesOut_isFailed() = routerTestWith(
-        setup(clock = TickingClock(), routerConfig = RouterConfig(sessionAwaitTimeout = 1.seconds)),
-    ) { s, scope ->
-        s.router.runIn(scope)
+    fun connections_openTimesOut_isFailed() = runTest {
+        val s = Setup(this)
         val handle = s.handles.handleOf(peerDevice)
-        s.router.setRoutes(mapOf(source to setOf(handle)))
+        s.routeTo(peerDevice)
 
-        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.FAILED }
+        advanceTimeBy(s.h.ctx.routerConfig.value.sessionAwaitTimeout)
+        s.run()
+
+        assertEquals(PeerConnectionState.FAILED, s.router.connections.value[handle])
+    }
+
+    private fun inboundAudio(level: Double, stream: RemoteStreamId? = null) = WebRtcInboundRtpStats(
+        kind = WebRtcMediaKind.AUDIO,
+        trackId = null,
+        mid = null,
+        packetsReceived = 1,
+        packetsLost = 0,
+        audioLevel = level,
+        stream = stream,
+    )
+
+    private fun stats(inbound: List<WebRtcInboundRtpStats>, sources: List<WebRtcMediaSourceStats> = emptyList()) =
+        WebRtcConnectionStats(selectedPair = null, inbound = inbound, outbound = emptyList(), sources = sources)
+
+    private val ownMic = WebRtcMediaSourceStats(WebRtcMediaKind.AUDIO, trackId = null, audioLevel = 0.7)
+
+    @Test
+    fun audioLevels_connectedDeviceWithStats_reportsLoudestInboundAndOwnSource() = runTest {
+        val s = Setup(this)
+        s.webRtc.statsByPeer[peerDevice] = stats(listOf(inboundAudio(0.4)), listOf(ownMic))
+        s.session(connected(peerDevice))
+
+        s.routeTo(peerDevice)
+
+        assertEquals(CallAudioLevels(0.7, mapOf(s.handles.handleOf(peerDevice) to 0.4)), s.router.audioLevels.value)
     }
 
     @Test
-    fun audioLevels_connectedDeviceWithStats_reportsLoudestInboundAndOwnSource() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        s.webRtc.statsByPeer[peerDevice] = WebRtcConnectionStats(
-            selectedPair = null,
-            inbound = listOf(
-                WebRtcInboundRtpStats(
-                    kind = WebRtcMediaKind.AUDIO,
-                    trackId = null,
-                    mid = null,
-                    packetsReceived = 1,
-                    packetsLost = 0,
-                    audioLevel = 0.4,
-                ),
-            ),
-            outbound = emptyList(),
-            sources = listOf(WebRtcMediaSourceStats(WebRtcMediaKind.AUDIO, trackId = null, audioLevel = 0.7)),
-        )
-        val handle = s.handles.handleOf(peerDevice)
-        s.router.runIn(scope)
-        s.router.setRoutes(mapOf(source to setOf(handle)))
-
-        awaitUntil { s.router.audioLevels.value == CallAudioLevels(0.7, mapOf(handle to 0.4)) }
-    }
-
-    @Test
-    fun audioLevels_screenAudio_isNotSpeech() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
+    fun audioLevels_screenAudio_isNotSpeech() = runTest {
+        val s = Setup(this)
         val mic = RemoteStreamId(Uuid.random())
         val screenAudio = RemoteStreamId(Uuid.random())
-        fun inbound(stream: RemoteStreamId, level: Double) = WebRtcInboundRtpStats(
-            kind = WebRtcMediaKind.AUDIO,
-            trackId = null,
-            mid = null,
-            packetsReceived = 1,
-            packetsLost = 0,
-            audioLevel = level,
-            stream = stream,
-        )
-        s.webRtc.statsByPeer[peerDevice] = WebRtcConnectionStats(
-            selectedPair = null,
-            inbound = listOf(inbound(mic, 0.1), inbound(screenAudio, 0.9)),
-            outbound = emptyList(),
-            sources = emptyList(),
-        )
-        val handle = s.handles.handleOf(peerDevice)
-        s.router.runIn(scope)
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, mic, WebRtcMediaKind.AUDIO, "mic"))
-        s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, screenAudio, WebRtcMediaKind.AUDIO, "screen-audio"),
-        )
-        s.router.setRoutes(mapOf(source to setOf(handle)))
+        s.webRtc.statsByPeer[peerDevice] = stats(listOf(inboundAudio(0.1, mic), inboundAudio(0.9, screenAudio)))
+        s.session(connected(peerDevice))
+        s.stream(added(mic, WebRtcMediaKind.AUDIO, "mic"))
+        s.stream(added(screenAudio, WebRtcMediaKind.AUDIO, "screen-audio"))
 
-        awaitUntil { s.router.audioLevels.value.byHandle[handle] == 0.1 }
+        s.routeTo(peerDevice)
+        // The first read may come before both streams are known.
+        advanceTimeBy(s.h.ctx.routerConfig.value.callStatsInterval)
+        s.run()
+
+        assertEquals(0.1, s.router.audioLevels.value.byHandle[s.handles.handleOf(peerDevice)])
     }
 
     @Test
-    fun audioLevels_noMediaHandles_isNone() = routerTest { s, scope ->
-        s.webRtc.setSessionState(connected(peerDevice))
-        s.router.runIn(scope)
+    fun audioLevels_noMediaHandles_isNone() = runTest {
+        val s = Setup(this)
+        s.webRtc.statsByPeer[peerDevice] = stats(listOf(inboundAudio(0.4)), listOf(ownMic))
+        s.session(connected(peerDevice))
 
-        settle()
+        advanceTimeBy(s.h.ctx.routerConfig.value.callStatsInterval * 3)
 
         assertEquals(CallAudioLevels.NONE, s.router.audioLevels.value)
     }

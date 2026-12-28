@@ -10,29 +10,25 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class InviteQrTest {
-    @Test
-    fun inviteQr_encodedModules_decodeToTheInviteText() {
-        val bitmap = inviteQrBitmap()
+    private fun decode(bitmap: InviteQrBitmap): String {
         val pixels = IntArray(bitmap.dark.size) { index ->
             if (bitmap.dark[index]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
-        val result = QRCodeReader().decode(
-            BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bitmap.size, bitmap.size, pixels))),
-        )
-        assertEquals(bitmap.invite, result.text)
+        val source = RGBLuminanceSource(bitmap.size, bitmap.size, pixels)
+        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+    }
+
+    @Test
+    fun inviteQr_encodedModules_decodeToTheInviteText() {
+        val bitmap = inviteQrBitmap()
+        assertEquals(bitmap.invite, decode(bitmap))
     }
 
     @Test
     fun compressedInviteCode_qrDecodesAndCodecRoundTrips() {
         val bytes = ByteArray(400) { index -> ((index * 73 + index / 7 * 19) and 0xFF).toByte() }
         val code = InviteCodec.encode(bytes)
-        val bitmap = inviteQrBitmapFor(code)
-        val pixels = IntArray(bitmap.dark.size) { index ->
-            if (bitmap.dark[index]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
-        }
-        val decoded = QRCodeReader().decode(
-            BinaryBitmap(HybridBinarizer(RGBLuminanceSource(bitmap.size, bitmap.size, pixels))),
-        ).text
+        val decoded = decode(inviteQrBitmapFor(code))
         assertEquals(code, decoded)
         assertContentEquals(bytes, InviteCodec.decode(decoded))
     }

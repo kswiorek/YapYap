@@ -193,13 +193,6 @@ class BootDiagnoserTest {
     }
 
     @Test
-    fun fresh_noRowsNoKeys_returnsSetupRequired() = runTest {
-        val fixture = Fixture()
-
-        assertEquals(BootDiagnosis.SetupRequired, fixture.diagnoser.diagnose())
-    }
-
-    @Test
     fun newStore_leftoverKeys_areClearedAndSetupRequired() = runTest {
         val fixture = Fixture()
         fixture.leaveKeysWithoutRows()
@@ -224,6 +217,7 @@ class BootDiagnoserTest {
     @Test
     fun newStore_noKeys_returnsSetupRequired() = runTest {
         assertEquals(BootDiagnosis.SetupRequired, Fixture().diagnoser.diagnose(storeIsNew = true))
+        assertEquals(BootDiagnosis.SetupRequired, Fixture().diagnoser.diagnose(), "a store that is not new")
     }
 
     @Test

@@ -6,8 +6,8 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.testfixtures.FakeIdentityResolver
-import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.FakeLocalConfirmation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -20,10 +20,10 @@ class DefaultDirectRoomsTest {
     private val carol = AccountId("carol")
 
     private val accountIds = LinkedHashSet<AccountId>()
-    private val reader = object : IdentityReader by InMemoryIdentityStore() {
+    private val reader = object : IdentityReader by FakeLocalConfirmation() {
         override suspend fun getAllAccountIds(): Set<AccountId> = accountIds.toSet()
     }
-    private val directRooms = DefaultDirectRooms(reader, FakeIdentityResolver(alice, PeerId("alice-device")), crypto)
+    private val directRooms = DefaultDirectRooms(reader, FakeIdentities(localDeviceId = PeerId("alice-device"), localAccountId = alice), crypto)
 
     private suspend fun accountsOf(roomId: RoomId): Set<AccountId>? =
         directRooms.pairOf(roomId)?.let { setOf(it.first, it.second) }

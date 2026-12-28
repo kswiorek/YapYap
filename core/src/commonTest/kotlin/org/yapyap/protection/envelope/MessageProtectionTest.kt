@@ -2,12 +2,13 @@ package org.yapyap.protection.envelope
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.CryptoSessionException
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.e2ee.CryptoPeers
 import org.yapyap.protection.ProtectionDisposition
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protection.ProtectionReason
 import org.yapyap.protection.sampleMessageProtectionPair
 import org.yapyap.protection.sampleTextPayload
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -17,11 +18,14 @@ import kotlin.test.assertTrue
 
 class MessageProtectionTest {
 
-    private val crypto = DefaultCryptoProvider()
+    private val peers = CryptoPeers()
+
+    @AfterTest
+    fun closePeers() = peers.close()
 
     @Test
     fun seal_open_roundTrip() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         val payload = sampleTextPayload()
         val content = pair.sender.seal(payload, pair.targetPeer)
         val opened = pair.receiver.open(content, pair.sourcePeer)
@@ -30,7 +34,7 @@ class MessageProtectionTest {
 
     @Test
     fun open_tamperedContent_failsAuthentication() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         val content = pair.sender.seal(sampleTextPayload(), pair.targetPeer)
         val tampered = content.copyOf().also {
             it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0x01).toByte()
@@ -42,7 +46,7 @@ class MessageProtectionTest {
 
     @Test
     fun open_sameContentTwice_secondIsDuplicate() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         val payload = sampleTextPayload()
         val content = pair.sender.seal(payload, pair.targetPeer)
         assertEquals(payload, pair.receiver.open(content, pair.sourcePeer))
@@ -56,7 +60,7 @@ class MessageProtectionTest {
     /** The ratchet can't tell this from a session gone wrong: routing knows the content by its id. */
     @Test
     fun open_sameContentAgainAfterTheRatchetMovedOn_isDeferredAsNotOpenable() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         val payload = sampleTextPayload()
         suspend fun fromSender() = pair.sender.seal(payload, pair.targetPeer)
             .also { assertEquals(payload, pair.receiver.open(it, pair.sourcePeer)) }
@@ -79,7 +83,7 @@ class MessageProtectionTest {
 
     @Test
     fun open_garbageContent_fails() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         assertFailsWith<ProtectionException> {
             pair.receiver.open(byteArrayOf(1, 2, 3, 4), pair.sourcePeer)
         }
@@ -87,7 +91,7 @@ class MessageProtectionTest {
 
     @Test
     fun sealedBytes_carryNoPlaintext() = runTest {
-        val pair = sampleMessageProtectionPair(crypto)
+        val pair = sampleMessageProtectionPair(peers)
         val payload = sampleTextPayload()
         val content = pair.sender.seal(payload, pair.targetPeer)
         assertContentEquals(payload.encode(), pair.receiver.open(content, pair.sourcePeer).encode())

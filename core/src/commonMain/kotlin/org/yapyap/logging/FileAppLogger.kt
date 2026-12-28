@@ -16,13 +16,14 @@ import kotlin.time.Instant
 /**
  * How a [FileAppLogger] writes: lines below [minLevel] are dropped; [toFile] and [toConsole] pick the outputs (a relay
  * under systemd writes to the console only, journald keeps it); the file rotates at [maxFileBytes], keeping
- * [fileCount] files (`yapyap.log`, `yapyap.log.1`, …), the oldest deleted. Local mechanics, chosen by the platform.
+ * [fileCount] files (`yapyap.log`, `yapyap.log.1`, …), the oldest deleted. Together they are what a user saves and sends
+ * ([AppLogger.copy]), so they stay small enough for that. Local mechanics, chosen by the platform.
  */
 internal data class LogConfig(
     val minLevel: LogLevel = LogLevel.INFO,
     val toFile: Boolean = true,
     val toConsole: Boolean = true,
-    val maxFileBytes: Long = 10L * 1024 * 1024,
+    val maxFileBytes: Long = 3L * 1024 * 1024,
     val fileCount: Int = 3,
 ) {
     init {

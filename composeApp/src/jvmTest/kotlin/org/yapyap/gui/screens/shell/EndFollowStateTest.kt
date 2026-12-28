@@ -10,30 +10,27 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.TestScene
 
 /** The follow rules of [MessageWindowScrollEffects] over a real list, 400 high, so 200 is the limit of "near". */
 class EndFollowStateTest {
     private data class Row(val key: String, val height: Int = 50)
 
-    private class Chat(initial: List<Row> = List(40) { Row("m$it") }) {
+    private class Chat(test: TestScope, initial: List<Row>) : AutoCloseable {
         var rows by mutableStateOf(initial)
         var height by mutableStateOf(400)
         var atPresent by mutableStateOf(true)
         val list = LazyListState()
         val end = EndFollowState()
-        private val scene = ImageComposeScene(400, 1000, Density(1f), coroutineContext = Dispatchers.Main) {
+        private val scene = TestScene(test, 400, 1000) {
             MessageWindowScrollEffects(
                 listState = list,
                 rows = emptyList(),
@@ -49,29 +46,23 @@ class EndFollowStateTest {
                 items(rows, key = { it.key }) { Box(Modifier.fillMaxWidth().height(it.height.dp)) }
             }
         }
-        private val start = System.nanoTime()
 
         val atEnd get() = !list.canScrollForward
 
-        suspend fun settle() = repeat(4) {
-            scene.render(System.nanoTime() - start)
-            delay(20)
-        }
+        fun settle() = scene.settle()
 
         suspend fun scrollUp(by: Int) {
             list.scrollBy(-by.toFloat())
             settle()
         }
 
-        fun close() = scene.close()
+        override fun close() = scene.close()
     }
 
-    private fun chatTest(chat: () -> Chat = { Chat() }, block: suspend Chat.() -> Unit): Unit = runBlocking {
-        withContext(Dispatchers.Main) {
-            val opened = chat()
-            opened.settle()
-            opened.block()
-            opened.close()
+    private fun chatTest(rows: List<Row> = List(40) { Row("m$it") }, block: suspend Chat.() -> Unit) = runTest {
+        Chat(this, rows).use {
+            it.settle()
+            it.block()
         }
     }
 
@@ -138,7 +129,7 @@ class EndFollowStateTest {
     }
 
     @Test
-    fun groupTallerThanTheView_growsUnderANewKey_staysAtTheEnd() = chatTest({ Chat(listOf(Row("a", 900))) }) {
+    fun groupTallerThanTheView_growsUnderANewKey_staysAtTheEnd() = chatTest(listOf(Row("a", 900))) {
         assertTrue(atEnd)
         rows = listOf(Row("b", 950))
         settle()

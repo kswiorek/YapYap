@@ -3,68 +3,50 @@ package org.yapyap.orchestrator.sync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.persistence.ChatWorld
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
-import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SyncPayload
-import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.routing.router.DeviceRole
-import org.yapyap.testfixtures.FakeMessageRepository
-import org.yapyap.testfixtures.FakeRoomRepository
-import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class DefaultSyncPayloadProviderTest {
 
+    private val world = ChatWorld()
     private val roomId = RoomId(Uuid.random())
     private val remoteAccount = AccountId("remote-account")
-    private val remoteDevice = PeerId("remote-device")
 
-    private val messageRepo = FakeMessageRepository()
     private val config = MutableStateFlow(OrchestratorConfig())
-    private val roomRepo = FakeRoomRepository(
-        mapOf(roomId to listOf(remoteAccount)),
-        mapOf(remoteAccount to listOf(remoteDevice)),
-    )
-    private val visibility = DefaultRoomVisibility(messageRepo, roomRepo)
-    private val provider = DefaultSyncPayloadProvider(messageRepo, FakePendingSyncRepository(), config, visibility)
+    private val visibility = DefaultRoomVisibility(world.messages, world.rooms)
+    private val provider = DefaultSyncPayloadProvider(world.messages, world.pendingSyncs, config, visibility)
 
     private var tick = 0L
 
-    private fun textMsg(
-        prevIds: List<MessageId>,
-        createdAt: Instant = epochSeconds(tick++),
-    ): DagPayload.Text =
-        DagPayload.Text(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDevice,
-            authorSignature = byteArrayOf(1),
-            prevIds = prevIds,
-            createdAt = createdAt,
-            text = "m",
-        )
+    @AfterTest
+    fun closeDb() = world.close()
 
-    private suspend fun seed(msg: DagPayload.Text) {
-        messageRepo.insert(
-            msg,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
+    private fun textMsg(prevIds: List<MessageId>): DagPayload.Text =
+        world.text(remoteAccount, prevIds, roomId, at = tick++)
+
+    /** Stores [msg], its room made as a text channel with the remote account in it when it isn't there yet. */
+    private suspend fun seed(msg: DagPayload) {
+        room()
+        world.store(msg)
+    }
+
+    private suspend fun room(type: RoomType = RoomType.TEXT_CHANNEL) {
+        if (world.rooms.roomOf(roomId) != null) return
+        world.addRoom(type, roomId)
+        world.join(remoteAccount, roomId)
     }
 
     private fun syncRequest(missingIds: List<MessageId>, knownIds: List<MessageId>): SyncPayload.Request =
@@ -169,7 +151,9 @@ class DefaultSyncPayloadProviderTest {
     fun otherRoomMessages_areSkipped() = runTest {
         val otherRoom = RoomId(Uuid.random())
         val foreign = textMsg(prevIds = emptyList()).copy(roomId = otherRoom)
-        seed(foreign)
+        world.addRoom(id = otherRoom)
+        world.store(foreign)
+        room()
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(foreign.messageId), knownIds = emptyList()),
@@ -205,8 +189,8 @@ class DefaultSyncPayloadProviderTest {
         seed(m0); seed(m1); seed(m2); seed(m3)
 
         val limitedProvider = DefaultSyncPayloadProvider(
-            messageRepo,
-            FakePendingSyncRepository(),
+            world.messages,
+            world.pendingSyncs,
             MutableStateFlow(OrchestratorConfig(syncMaxMessages = 2)),
             visibility,
         )
@@ -239,21 +223,10 @@ class DefaultSyncPayloadProviderTest {
         seed(m0); seed(m1)
         // Member-era removal node, then post-removal content the requester must never see.
         val removal = removalMsg(prevIds = listOf(m1.messageId))
-        messageRepo.insert(
-            removal,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
+        seed(removal)
         val m2 = textMsg(prevIds = listOf(removal.messageId))
         seed(m2)
-        roomRepo.upsertMember(
-            roomId,
-            remoteAccount,
-            RoomMemberRole.MEMBER,
-            RoomMemberStatus.REMOVED,
-            removal.messageId,
-        )
+        world.remove(remoteAccount, removal.messageId, room = roomId)
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(m2.messageId), knownIds = emptyList()),
@@ -269,21 +242,16 @@ class DefaultSyncPayloadProviderTest {
 
     @Test
     fun blockedAccountOfADirectRoom_servedEverythingButTheBlockAndItsDescendants() = runTest {
-        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        room(RoomType.DIRECT)
         val m0 = textMsg(prevIds = emptyList())
         val m1 = textMsg(prevIds = listOf(m0.messageId))
         val side = textMsg(prevIds = listOf(m0.messageId))
         seed(m0); seed(m1); seed(side)
         val block = removalMsg(prevIds = listOf(m1.messageId))
-        messageRepo.insert(
-            block,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
+        seed(block)
         val after = textMsg(prevIds = listOf(block.messageId))
         seed(after)
-        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+        world.remove(remoteAccount, block.messageId, room = roomId)
 
         val result = provider.serveSync(
             syncRequest(
@@ -298,17 +266,12 @@ class DefaultSyncPayloadProviderTest {
 
     @Test
     fun blockedAccountOfADirectRoom_blockNodeAsTheOnlyTarget_returnsEmptyList() = runTest {
-        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        room(RoomType.DIRECT)
         val m0 = textMsg(prevIds = emptyList())
         seed(m0)
         val block = removalMsg(prevIds = listOf(m0.messageId))
-        messageRepo.insert(
-            block,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
-        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+        seed(block)
+        world.remove(remoteAccount, block.messageId, room = roomId)
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(block.messageId), knownIds = emptyList()),
@@ -320,21 +283,13 @@ class DefaultSyncPayloadProviderTest {
 
     @Test
     fun removedMemberOfATextRoom_isNotServedASiblingBranchAfterTheRemoval() = runTest {
-        roomRepo.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
         val m0 = textMsg(prevIds = emptyList())
         seed(m0)
         val removal = removalMsg(prevIds = listOf(m0.messageId))
-        messageRepo.insert(
-            removal,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
+        seed(removal)
         val sibling = textMsg(prevIds = listOf(m0.messageId))
         seed(sibling)
-        roomRepo.upsertMember(
-            roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId,
-        )
+        world.remove(remoteAccount, removal.messageId, room = roomId)
 
         val result = provider.serveSync(
             syncRequest(missingIds = listOf(sibling.messageId), knownIds = emptyList()),
@@ -344,15 +299,11 @@ class DefaultSyncPayloadProviderTest {
         assertEquals(setOf(m0.messageId, removal.messageId), result.map { it.messageId }.toSet())
     }
 
-    private fun removalMsg(prevIds: List<MessageId>): DagPayload.RoomEvent =
-        DagPayload.RoomEvent(
-            messageId = MessageId(Uuid.random()),
-            roomId = roomId,
-            senderAccountId = remoteAccount,
-            authorDeviceId = remoteDevice,
-            authorSignature = byteArrayOf(1),
-            prevIds = prevIds,
-            createdAt = epochSeconds(tick++),
-            eventBytes = RoomEventPayload.MemberRemove(remoteAccount, null).encode(),
-        )
+    private fun removalMsg(prevIds: List<MessageId>): DagPayload.RoomEvent = world.roomEvent(
+        remoteAccount,
+        prevIds,
+        roomId,
+        RoomEventPayload.MemberRemove(remoteAccount, null).encode(),
+        at = tick++,
+    )
 }

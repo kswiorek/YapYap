@@ -4,22 +4,36 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import kotlinx.io.files.Path
-import org.jetbrains.skia.Bitmap
-import org.yapyap.orchestrator.file.FileSource
 import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.files.Path
+import org.jetbrains.skia.Bitmap
+import org.yapyap.gui.state.awaitSignal
+import org.yapyap.orchestrator.file.FileSource
 
 class AnimatedImageTest {
 
-    /** The colours [file] fills the scene with over a second and a half, in the order they first appear, and its errors. */
-    private fun play(file: ByteArray): Pair<Set<Int>, Int> {
+    /**
+     * The colours [file] fills the scene with, in the order they first appear, and its errors. It is read and decoded on
+     * other threads, so the scene's own tasks are run as they arrive, with a frame after each, until [done].
+     */
+    private fun play(file: ByteArray, done: (Set<Int>, Int) -> Boolean): Pair<Set<Int>, Int> {
         val path = Files.createTempFile("animated", ".gif")
         Files.write(path, file)
+        val tasks = Channel<Runnable>(Channel.UNLIMITED)
+        val queue = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                tasks.trySend(block)
+            }
+        }
         var errors = 0
-        val scene = ImageComposeScene(8, 8) {
+        val scene = ImageComposeScene(8, 8, coroutineContext = queue) {
             AnimatedImage(
                 FileSource.LocalPath(Path(path.toString())),
                 contentDescription = "",
@@ -29,19 +43,29 @@ class AnimatedImageTest {
             )
         }
         val colors = linkedSetOf<Int>()
-        val start = System.nanoTime()
-        repeat(150) {
-            colors += Bitmap.makeFromImage(scene.render(System.nanoTime() - start)).getColor(4, 4)
-            Thread.sleep(10)
+        var time = 0L
+        fun draw() {
+            time += 100_000_000
+            val color = Bitmap.makeFromImage(scene.render(time)).getColor(4, 4)
+            if (color != 0) colors += color
+        }
+        runBlocking {
+            awaitSignal {
+                draw()
+                while (!done(colors, errors)) {
+                    tasks.receive().run()
+                    draw()
+                }
+            }
         }
         scene.close()
         Files.delete(path)
-        return colors.filter { it != 0 }.toSet() to errors
+        return colors to errors
     }
 
     @Test
     fun animatedImage_startsWithABlackFrame_drawsTheLaterOnesToo() {
-        val (colors, errors) = play(gif(BLACK, RED, BLUE))
+        val (colors, errors) = play(gif(BLACK, RED, BLUE)) { colors, _ -> colors.size == 3 }
 
         assertEquals(setOf(BLACK, RED, BLUE), colors)
         assertEquals(0, errors)
@@ -49,12 +73,12 @@ class AnimatedImageTest {
 
     @Test
     fun animatedImage_singleFrame_isShown() {
-        assertEquals(setOf(RED) to 0, play(gif(RED)))
+        assertEquals(setOf(RED) to 0, play(gif(RED)) { colors, _ -> colors.isNotEmpty() })
     }
 
     @Test
     fun animatedImage_notAnImage_reportsTheErrorOnce() {
-        val (colors, errors) = play("not a GIF".encodeToByteArray())
+        val (colors, errors) = play("not a GIF".encodeToByteArray()) { _, errors -> errors > 0 }
 
         assertTrue(colors.isEmpty())
         assertEquals(1, errors)

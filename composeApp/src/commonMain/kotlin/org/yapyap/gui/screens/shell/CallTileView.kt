@@ -35,6 +35,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Compress
 import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.ExclamationTriangle
+import compose.icons.fontawesomeicons.solid.Expand
 import compose.icons.fontawesomeicons.solid.Eye
 import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.Headphones
@@ -84,6 +85,7 @@ import yapyap.composeapp.generated.resources.call_stream_volume
 import yapyap.composeapp.generated.resources.call_unmute_for_me
 import yapyap.composeapp.generated.resources.call_user_volume
 import yapyap.composeapp.generated.resources.call_video_bring_back
+import yapyap.composeapp.generated.resources.call_video_fullscreen
 import yapyap.composeapp.generated.resources.room_unknown_user
 
 private val PICTURE = 64.dp
@@ -129,6 +131,8 @@ class CallTileActions(
     /** Shows or hides what our own share sends. */
     val onPreview: (() -> Unit)?,
     val onStopSharing: (() -> Unit)?,
+    /** Gives its video the phone's whole screen. */
+    val onFullscreen: (() -> Unit)?,
 )
 
 /**
@@ -181,7 +185,9 @@ fun CallTileView(
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)) { LiveBadge() }
             }
             Column(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalAlignment = Alignment.End) {
-                actions.onSwitchCamera?.let { SwitchCameraButton(it) }
+                actions.onSwitchCamera?.let {
+                    VideoButton(FontAwesomeIcons.Solid.SyncAlt, stringResource(Res.string.call_camera_switch), it)
+                }
                 if (!screen) ConnectionBadge(connection)
             }
             Row(
@@ -321,7 +327,7 @@ private fun Marks(participant: CallParticipant, people: CallPeople) {
     }
 }
 
-/** Watching, bringing back a screen from its window, and our own share's preview and stop. */
+/** Watching, bringing back a screen from its window, the whole screen, and our own share's preview and stop. */
 @Composable
 private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolean) {
     actions.onWatch?.let {
@@ -334,6 +340,9 @@ private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolea
     }
     actions.onBringBack?.let {
         YapFilledIconButton(FontAwesomeIcons.Solid.Compress, stringResource(Res.string.call_video_bring_back), it)
+    }
+    actions.onFullscreen?.let {
+        VideoButton(FontAwesomeIcons.Solid.Expand, stringResource(Res.string.call_video_fullscreen), it)
     }
     val own = tile.content as? CallTileContent.OwnScreen ?: return
     actions.onPreview?.let {
@@ -356,11 +365,12 @@ private fun TileButtons(tile: CallTile, actions: CallTileActions, narrow: Boolea
     }
 }
 
+/** A button on top of a video, on a dark circle so that it shows on a bright picture too. */
 @Composable
-private fun SwitchCameraButton(onClick: () -> Unit) {
+private fun VideoButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     YapIconButton(
-        FontAwesomeIcons.Solid.SyncAlt,
-        stringResource(Res.string.call_camera_switch),
+        icon,
+        label,
         onClick,
         Modifier.clip(CircleShape).background(yapColors.scrim),
         size = 16.dp,

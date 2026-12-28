@@ -1,0 +1,107 @@
+name: Nightly tests
+
+# What is too slow, or needs machines too rare, for every push. Run it by hand
+# before a release. GitHub mails a failure to whoever last changed the schedule.
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC: 3:17 in Copenhagen in winter, 4:17 in summer. Not on the hour, when GitHub is busiest and drops runs.
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  # The desktops the push workflow leaves out. The relay (:headless) is for Linux, where every push tests it.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-15, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-cleanup: never
+
+      - name: Run desktop JVM tests
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:jvmTest :composeApp:jvmTest -PenableAndroid=false --continue --console=plain
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: desktop-test-reports-${{ matrix.os }}
+          path: |
+            core/build/reports/tests/jvmTest/**
+            composeApp/build/reports/tests/jvmTest/**
+          if-no-files-found: ignore
+
+  # A test that waits for time instead of a signal passes on an idle machine and fails on a busy one. Two cores and
+  # three rounds find it here, before it fails somebody's push.
+  two-cores:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-cleanup: never
+
+      - name: Compile the tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:jvmTestClasses -PenableAndroid=false --console=plain
+
+      # A new Gradle process each time: it and the tests it starts inherit the two cores.
+      - name: Run the core's tests three times on two cores
+        run: |
+          ./gradlew --stop
+          for round in 1 2 3; do
+            echo "== Round $round"
+            taskset --cpu-list 0,1 ./gradlew --no-daemon :core:jvmTest --rerun -PenableAndroid=false --console=plain
+          done
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: two-core-test-reports
+          path: |
+            core/build/reports/tests/jvmTest/**
+          if-no-files-found: ignore
+
+  # Calls between real nodes in containers (docs/modules/testnet.md). The other scenarios take too long for this machine.
+  testnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-cleanup: never
+
+      - name: Run the call scenarios
+        run: |
+          chmod +x gradlew
+          podman --version
+          ./gradlew :testnet:test -Ptestnet=true -PenableAndroid=false --tests '*CallTests' --tests '*HomeNetworkTests' --console=plain
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: testnet-logs
+          path: |
+            testnet/build/testnet-logs/**
+            testnet/build/reports/tests/test/**
+          if-no-files-found: ignore

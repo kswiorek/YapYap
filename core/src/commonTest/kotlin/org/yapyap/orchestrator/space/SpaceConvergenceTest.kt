@@ -1,5 +1,11 @@
 package org.yapyap.orchestrator.space
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.dag.SpaceIds
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.RoomFoldNode
 import org.yapyap.orchestrator.fold.room.RoomFoldOutput
 import org.yapyap.orchestrator.fold.room.RoomGenesisInfo
@@ -10,7 +16,6 @@ import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
@@ -18,11 +23,25 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
+import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.RecordingRoomEventProjector
+import org.yapyap.testfixtures.RoomWrite
+import org.yapyap.testfixtures.RoomWriteKind
+import org.yapyap.testfixtures.epochSeconds
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -52,37 +71,43 @@ private class SimNode(
     val prevIds: List<MessageId>,
 )
 
-private class PassResult(val writes: Int, val waiting: Int)
-
 /**
  * One deterministic world (docs/history/spaces/plan-C.md C1.10): every account runs a device holding its own copy of the
- * control DAG and of each room DAG. Random admin and member actions hit the control room, deliveries are random,
- * and a device's reconcile pass may crash before writing. After full delivery the devices reconcile until a round
- * writes nothing; then every linked room must match the desired state of the shared control state.
+ * control DAG and of each room DAG, with its own [DefaultSpaceReconciler] over that copy. Random admin and member
+ * actions hit the control room, deliveries are random, and a device's reconcile pass may crash before writing. After
+ * full delivery the devices reconcile until two rounds write nothing; then every linked room must match the desired
+ * state of the shared control state. Rounds are [OrchestratorConfig.reconcileGrace] apart on the devices' clock.
  */
 private class Simulation(private val seed: Int) {
     private val random = Random(seed)
-    private val controlId = RoomId(Uuid.random())
+    private val ids = Random(seed)
+    private val controlId = RoomId(newUuid())
     private val spaceId = SpaceId(controlId)
-    private val roomIds = listOf(RoomId(Uuid.random()), RoomId(Uuid.random()))
+    private val roomIds = listOf(RoomId(newUuid()), RoomId(newUuid()))
     private val allRooms = listOf(controlId) + roomIds
-    private val role = RoleId(Uuid.random())
+    private var role = RoleId(newUuid())
 
     /** Custom roles the actions create, assign and delete; an action on a role not live yet is ignored by the fold. */
-    private val customRoles = listOf(RoleId(Uuid.random()), RoleId(Uuid.random()))
+    private val customRoles = listOf(RoleId(newUuid()), RoleId(newUuid()))
 
     private val nodes = HashMap<MessageId, SimNode>()
     private val genesisOf = HashMap<RoomId, MessageId>()
     private val held: Map<AccountId, Map<RoomId, MutableSet<MessageId>>> =
         ACCOUNTS.associateWith { allRooms.associateWith { mutableSetOf() } }
     private val foldCache = HashMap<Pair<RoomId, Set<MessageId>>, RoomFoldOutput>()
-    private val firstPlanned = HashMap<Triple<AccountId, RoomId, RoomCorrection>, Int>()
+    private val clock = FakeClock()
+    private val config = MutableStateFlow(OrchestratorConfig())
+    private val crypto = DefaultCryptoProvider()
+    private val devices = ACCOUNTS.associateWith { Device(it) }
     private var seq = 0
     private var round = 0
     private var totalWrites = 0
     private val log = ArrayList<String>()
 
-    init {
+    private fun newUuid() = Uuid.fromLongs(ids.nextLong(), ids.nextLong())
+
+    private suspend fun create() {
+        role = SpaceIds.defaultRoleId(crypto, spaceId)
         for (room in allRooms) {
             val created = if (room == controlId) {
                 RoomEventPayload.RoomCreated(listOf(SPACE_OWNER), "space", RoomType.SPACE_CONTROL, spaceId = null)
@@ -106,29 +131,25 @@ private class Simulation(private val seed: Int) {
     }
 
     /** Runs the world; returns null when every property held, else a description that reproduces the failure. */
-    fun run(): String? {
+    suspend fun run(): String? {
+        create()
         val actions = 15 + random.nextInt(30)
         repeat(actions) {
             controlAction()
             deliverRandomly()
             if (random.nextInt(2) == 0) chaosPass()
         }
-        var quiet = false
+        var quietRounds = 0
         var rounds = 0
-        while (!quiet && rounds < QUIESCENCE_ROUNDS) {
+        while (quietRounds < 2 && rounds < QUIESCENCE_ROUNDS) {
             rounds++
             deliverAll()
-            round++
-            var writes = 0
-            var waiting = 0
-            for (account in ACCOUNTS.shuffled(random)) {
-                val result = reconcile(account, crash = false)
-                writes += result.writes
-                waiting += result.waiting
-            }
-            quiet = writes == 0 && waiting == 0
+            nextRound()
+            val before = totalWrites
+            for (account in ACCOUNTS.shuffled(random)) reconcile(account, crash = false)
+            quietRounds = if (totalWrites == before) quietRounds + 1 else 0
         }
-        if (!quiet) return failure("no quiescence after $QUIESCENCE_ROUNDS rounds (correction loop)")
+        if (quietRounds < 2) return failure("no quiescence after $QUIESCENCE_ROUNDS rounds (correction loop)")
         val bound = BASE_WRITES + WRITES_PER_ACTION * actions
         if (totalWrites > bound) return failure("$totalWrites room writes for $actions actions exceed the bound $bound")
         return oracle()
@@ -193,7 +214,7 @@ private class Simulation(private val seed: Int) {
     // Random actions and deliveries
     // ------------------------------------------------------------------
 
-    private fun controlAction() {
+    private suspend fun controlAction() {
         val target = ACCOUNTS[1 + random.nextInt(ACCOUNTS.size - 1)]
         val room = roomIds.random(random)
         val open = random.nextBoolean()
@@ -263,8 +284,13 @@ private class Simulation(private val seed: Int) {
 
     private fun describe(event: RoomEventPayload): String = event.toString().replace("sim-account-", "a")
 
-    private fun chaosPass() {
+    private fun nextRound() {
         round++
+        clock.advanceBy(config.value.reconcileGrace)
+    }
+
+    private suspend fun chaosPass() {
+        nextRound()
         for (account in ACCOUNTS.shuffled(random)) {
             if (random.nextInt(2) == 0) reconcile(account, crash = random.nextInt(100) < 30)
         }
@@ -296,11 +322,11 @@ private class Simulation(private val seed: Int) {
     }
 
     // ------------------------------------------------------------------
-    // The device: fold, plan, write
+    // The DAGs and their folds
     // ------------------------------------------------------------------
 
     private fun newNode(room: RoomId, author: AccountId, event: RoomEventPayload, prevIds: List<MessageId>): MessageId {
-        val id = MessageId(Uuid.random())
+        val id = MessageId(newUuid())
         nodes[id] = SimNode(id, seq++, room, author, event, prevIds)
         return id
     }
@@ -389,97 +415,125 @@ private class Simulation(private val seed: Int) {
         RoomView(Room(room, spaceId, checkNotNull(output.roomType), "room", output.settings), membersOf(output))
     }
 
-    /**
-     * One reconcile pass of [account]'s device over its own view. The grace is modelled in rounds: a correction
-     * after another account's control write waits one round unless the device authored the control head itself.
-     */
-    private fun reconcile(account: AccountId, crash: Boolean): PassResult {
-        if (crash) return PassResult(0, 0)
-        val control = controlView(account)
-        val spaceOwner = control.owner ?: return PassResult(0, 0)
-        val head = frontier(account, controlId).maxBy { nodes.getValue(it).seq }
-        val actingHere = nodes.getValue(head).author == account
-        val localInSpace = control.members[account]?.status == RoomMemberStatus.ACTIVE
-        val planned = HashSet<Triple<AccountId, RoomId, RoomCorrection>>()
-        var writes = 0
-        var waiting = 0
-        for (view in SpaceDesiredState.linkedRooms(control, roomViews(account))) {
-            val desired = SpaceDesiredState.desiredRoom(control, view.room)
-            for (correction in SpaceDesiredState.corrections(desired, view, account, localInSpace, spaceOwner)) {
-                if (isStale(account, correction, view)) continue
-                val key = Triple(account, view.roomId, correction)
-                planned += key
-                val first = firstPlanned.getOrPut(key) { round }
-                val own = correction == RoomCorrection.Join || correction is RoomCorrection.Leave
-                if (!actingHere && !own && round <= first) {
-                    waiting++
-                    continue
+    // ------------------------------------------------------------------
+    // The devices
+    // ------------------------------------------------------------------
+
+    private suspend fun reconcile(account: AccountId, crash: Boolean) {
+        if (!crash) devices.getValue(account).reconcile()
+    }
+
+    /** [account]'s device: the stores its reconciler reads, filled from the nodes it holds, and what it writes. */
+    private inner class Device(private val account: AccountId) {
+        private val rooms = FakeRoomRepository()
+        private val spaces = FakeSpaceRepository()
+        private val messages = FakeMessageRepository()
+        private val projector = RecordingRoomEventProjector()
+        private val identities = FakeIdentities(PeerId("device-of-${account.id}"), account)
+        private val reconciler = DefaultSpaceReconciler(
+            roomEventProjector = projector,
+            roomRepository = rooms,
+            spaceRepository = spaces,
+            offerInbox = DefaultSpaceOfferInbox(spaces, rooms, InMemoryIdentityStore(), identities, config, clock),
+            messageRepository = messages,
+            joins = SpaceJoins(rooms, messages),
+            localIdentity = identities,
+            views = SpaceViewReader(rooms, spaces, crypto),
+            orchestratorConfig = config,
+            roomChanges = projector.stateChanges,
+            clock = clock,
+        )
+
+        init {
+            projector.afterPublish = { write ->
+                val parents = if (write.kind == RoomWriteKind.MEMBER_JOIN) {
+                    ((write.detail as Pair<*, *>).first as List<*>).filterIsInstance<MessageId>()
+                } else {
+                    frontier(account, write.roomId)
                 }
-                append(view.roomId, account, eventOf(correction, account, head))
-                writes++
+                val id = newNode(write.roomId, account, eventOf(write), parents)
+                held.getValue(account).getValue(write.roomId) += id
+                store(nodes.getValue(id))
+                totalWrites++
             }
         }
-        firstPlanned.keys.removeAll { it.first == account && it !in planned }
-        totalWrites += writes
-        return PassResult(writes, waiting)
-    }
 
-    private fun isStale(account: AccountId, correction: RoomCorrection, view: RoomView): Boolean {
-        val cause = when (correction) {
-            is RoomCorrection.Add -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Invite -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Remove -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Ban -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Unban -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.GrantAdmin -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.RevokeAdmin -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.SetExtraBits -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.SetDefaultBits,
-            is RoomCorrection.SetJoinPolicy,
-            is RoomCorrection.SetArchived -> view.room.settings.cause
+        suspend fun reconcile() {
+            sync()
+            reconciler.reconcile(spaceId)
+        }
 
-            RoomCorrection.Join, is RoomCorrection.Leave -> null
-        } ?: return false
-        return cause !in held.getValue(account).getValue(controlId)
-    }
+        /** Commits what this device's folds and log hold now, as its projectors would have. */
+        private suspend fun sync() {
+            for (room in allRooms) {
+                val have = held.getValue(account).getValue(room)
+                for (node in have.map { nodes.getValue(it) }.sortedBy { it.seq }) store(node)
+                val output = fold(room, have)
+                rooms.commitFold(
+                    roomId = room,
+                    name = "room",
+                    type = checkNotNull(output.roomType),
+                    spaceId = spaceId.takeIf { room != controlId },
+                    settings = output.settings,
+                    members = membersOf(output).values,
+                    boundaries = emptyMap(),
+                )
+            }
+            spaces.replaceCatalog(spaceId, controlView(account).catalog)
+        }
 
-    private fun eventOf(correction: RoomCorrection, local: AccountId, cause: MessageId): RoomEventPayload =
-        when (correction) {
-            is RoomCorrection.Add -> RoomEventPayload.MemberAdd(correction.target, cause)
-            is RoomCorrection.Invite -> RoomEventPayload.MemberInvite(correction.target, cause)
-            is RoomCorrection.Remove -> RoomEventPayload.MemberRemove(correction.target, null, cause)
-            is RoomCorrection.Ban -> RoomEventPayload.MemberBan(correction.target, cause)
-            is RoomCorrection.Unban -> RoomEventPayload.MemberUnban(correction.target, cause)
-            is RoomCorrection.GrantAdmin -> RoomEventPayload.AddAdmin(correction.target, cause)
-            is RoomCorrection.RevokeAdmin -> RoomEventPayload.RemoveAdmin(correction.target, cause)
-            is RoomCorrection.SetExtraBits ->
-                RoomEventPayload.SetAccess(correction.target, AccessBits.of(correction.bits), cause)
-
-            is RoomCorrection.SetDefaultBits ->
-                RoomEventPayload.SettingSet(SettingKeys.DEFAULT_BITS, AccessBits.of(correction.bits).toHex(), cause)
-
-            is RoomCorrection.SetJoinPolicy -> RoomEventPayload.SettingSet(
-                SettingKeys.JOIN_POLICY,
-                if (correction.policy == JoinPolicy.OPEN) SettingKeys.JOIN_POLICY_OPEN else SettingKeys.JOIN_POLICY_CLOSED,
-                cause,
+        private suspend fun store(node: SimNode) {
+            messages.insert(
+                DagPayload.RoomEvent(
+                    messageId = node.id,
+                    roomId = node.roomId,
+                    senderAccountId = node.author,
+                    authorDeviceId = PeerId("device-of-${node.author.id}"),
+                    prevIds = node.prevIds,
+                    createdAt = epochSeconds(node.seq.toLong()),
+                    eventBytes = node.event.encode(),
+                ),
+                isOrphaned = false,
+                ancestryComplete = true,
+                verificationState = VerificationState.VERIFIED,
             )
+        }
 
-            is RoomCorrection.SetArchived ->
-                RoomEventPayload.SettingSet(
-                    SettingKeys.ARCHIVED,
-                    if (correction.archived) SettingKeys.ARCHIVED_TRUE else null,
-                    cause
+        private fun eventOf(write: RoomWrite): RoomEventPayload {
+            val target = write.target
+            val cause = write.cause
+            return when (write.kind) {
+                RoomWriteKind.MEMBER_ADD -> RoomEventPayload.MemberAdd(checkNotNull(target), cause)
+                RoomWriteKind.MEMBER_INVITE -> RoomEventPayload.MemberInvite(checkNotNull(target), cause)
+                RoomWriteKind.MEMBER_REMOVE ->
+                    RoomEventPayload.MemberRemove(checkNotNull(target), write.detail as AccountId?, cause)
+
+                RoomWriteKind.MEMBER_BAN -> RoomEventPayload.MemberBan(checkNotNull(target), cause)
+                RoomWriteKind.MEMBER_UNBAN -> RoomEventPayload.MemberUnban(checkNotNull(target), cause)
+                RoomWriteKind.ADD_ADMIN -> RoomEventPayload.AddAdmin(checkNotNull(target), cause)
+                RoomWriteKind.REMOVE_ADMIN -> RoomEventPayload.RemoveAdmin(checkNotNull(target), cause)
+                RoomWriteKind.SET_ACCESS -> RoomEventPayload.SetAccess(
+                    checkNotNull(target),
+                    AccessBits.of((write.detail as Set<*>).filterIsInstance<AccessBit>().toSet()),
+                    cause,
                 )
 
-            RoomCorrection.Join -> RoomEventPayload.MemberJoin()
-            is RoomCorrection.Leave -> RoomEventPayload.MemberRemove(local, correction.successor, cause)
+                RoomWriteKind.SETTING -> {
+                    val setting = write.detail as SettingEntry
+                    RoomEventPayload.SettingSet(setting.key, setting.value, cause)
+                }
+
+                RoomWriteKind.MEMBER_JOIN -> RoomEventPayload.MemberJoin()
+                else -> error("the reconciler writes no ${write.kind}")
+            }
         }
+    }
 }
 
 class SpaceConvergenceTest {
 
     @Test
-    fun reconcile_randomActionsDeliveriesAndCrashes_everyRoomMatchesTheDesiredState() {
+    fun reconcile_randomActionsDeliveriesAndCrashes_everyRoomMatchesTheDesiredState() = runTest(timeout = 5.minutes) {
         val failures = (0 until SEEDS).mapNotNull { Simulation(it).run() }
 
         assertTrue(

@@ -1,7 +1,7 @@
 package org.yapyap.protection.envelope
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.e2ee.CryptoPeers
 import org.yapyap.protection.ProtectionDisposition
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protection.ProtectionReason
@@ -10,6 +10,7 @@ import org.yapyap.protection.sampleWebRtcSignal
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -18,11 +19,14 @@ import kotlin.test.assertNull
 
 class WebRtcSignalProtectionTest {
 
-    private val crypto = DefaultCryptoProvider()
+    private val peers = CryptoPeers()
+
+    @AfterTest
+    fun closePeers() = peers.close()
 
     @Test
     fun seal_open_roundTrip() = runTest {
-        val pair = sampleSignalProtectionPair(crypto)
+        val pair = sampleSignalProtectionPair(peers)
         val input = sampleWebRtcSignal(pair.sourcePeer, pair.targetPeer)
         val content = pair.sender.seal(input)
         val opened = pair.receiver.open(content, SignalHeader.of(input), pair.sourcePeer, pair.targetPeer)
@@ -36,7 +40,7 @@ class WebRtcSignalProtectionTest {
 
     @Test
     fun seal_open_emptyRefusal_roundTrip() = runTest {
-        val pair = sampleSignalProtectionPair(crypto)
+        val pair = sampleSignalProtectionPair(peers)
         val input = sampleWebRtcSignal(pair.sourcePeer, pair.targetPeer)
             .copy(kind = WebRtcSignalKind.REFUSAL, payload = ByteArray(0))
         val content = pair.sender.seal(input)
@@ -47,7 +51,7 @@ class WebRtcSignalProtectionTest {
 
     @Test
     fun open_tamperedContent_fails() = runTest {
-        val pair = sampleSignalProtectionPair(crypto)
+        val pair = sampleSignalProtectionPair(peers)
         val input = sampleWebRtcSignal(pair.sourcePeer, pair.targetPeer)
         val content = pair.sender.seal(input)
         val tampered = content.copyOf().also {
@@ -60,7 +64,7 @@ class WebRtcSignalProtectionTest {
 
     @Test
     fun open_sameContentTwice_secondIsDuplicate() = runTest {
-        val pair = sampleSignalProtectionPair(crypto)
+        val pair = sampleSignalProtectionPair(peers)
         val input = sampleWebRtcSignal(pair.sourcePeer, pair.targetPeer)
         val content = pair.sender.seal(input)
         val opened = pair.receiver.open(content, SignalHeader.of(input), pair.sourcePeer, pair.targetPeer)
@@ -74,7 +78,7 @@ class WebRtcSignalProtectionTest {
 
     @Test
     fun open_kindAndSessionsComeFromHeader_notContent() = runTest {
-        val pair = sampleSignalProtectionPair(crypto)
+        val pair = sampleSignalProtectionPair(peers)
         val input = sampleWebRtcSignal(pair.sourcePeer, pair.targetPeer)
         val content = pair.sender.seal(input)
         // The kind and the sessions ride the routing header: opening the same frame under another header yields

@@ -1,43 +1,18 @@
 package org.yapyap.gui.state
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.session.TaskbarBadge
 import org.yapyap.gui.session.TaskbarBadgeState
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.orchestrator.runtime.message.RoomPreview
-import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class TaskbarBadgeControllerTest {
-    private val room =
-        RoomDetails(
-            RoomId(Uuid.random()),
-            "General",
-            RoomType.TEXT_CHANNEL,
-            spaceId = null,
-            archived = false,
-            members = emptyList(),
-            accessBits = emptySet(),
-            hasNewerContent = false,
-            directAccount = null,
-            ownContent = false,
-            othersContent = false,
-            ownStart = false,
-        )
-    private val someone = AccountId("someone")
-
     private class RecordingTaskbarBadge : TaskbarBadge {
         val shown = mutableListOf<TaskbarBadgeState>()
         override fun show(state: TaskbarBadgeState) {
@@ -50,29 +25,15 @@ class TaskbarBadgeControllerTest {
         mention: Boolean = false,
         muted: Boolean = false,
         hidden: Boolean = false,
-        details: RoomDetails = room,
+        spaceId: SpaceId? = null,
         placement: RoomPlacement = RoomPlacement.MAIN,
-    ) = RoomListItem(
-        details = details,
-        preview = RoomPreview(
-            messageId = MessageId(Uuid.random()),
-            senderAccountId = someone,
-            timestamp = Instant.fromEpochMilliseconds(0),
-            item = MessageDisplayItem.Text(
-                MessageId(Uuid.random()),
-                someone,
-                Instant.fromEpochMilliseconds(0),
-                "hi",
-                emptyList()
-            ),
-        ),
-        pinned = false,
-        muted = muted,
-        hidden = hidden,
+    ) = RoomFixtures.item(
+        RoomFixtures.room(spaceId = spaceId),
+        placement,
         unread = unread,
         mentions = if (mention) 1 else 0,
-        title = "General",
-        placement = placement,
+        muted = muted,
+        hidden = hidden,
     )
 
     @Test
@@ -113,7 +74,7 @@ class TaskbarBadgeControllerTest {
         mention: Boolean = false,
         muted: Boolean = false,
         hidden: Boolean = false
-    ) = item(unread, mention, muted, hidden, room.copy(spaceId = SpaceId(RoomId(Uuid.random()))))
+    ) = item(unread, mention, muted, hidden, SpaceId(RoomId(Uuid.random())))
 
     @Test
     fun taskbarBadgeFor_unreadSpaceRoom_isDot() {
@@ -142,7 +103,8 @@ class TaskbarBadgeControllerTest {
     fun start_showsEachDistinctStateAndClearsWhenCancelled() = runTest {
         val items = MutableStateFlow<List<RoomListItem>>(emptyList())
         val badge = RecordingTaskbarBadge()
-        TaskbarBadgeController(backgroundScope, items, badge).start()
+        val scope = childScope()
+        TaskbarBadgeController(scope, items, badge).start()
         runCurrent()
         items.value = listOf(item(unread = true))
         runCurrent()
@@ -159,5 +121,10 @@ class TaskbarBadgeControllerTest {
             ),
             badge.shown,
         )
+
+        scope.cancel()
+        runCurrent()
+
+        assertEquals(TaskbarBadgeState.None, badge.shown.last())
     }
 }

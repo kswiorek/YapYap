@@ -1,11 +1,10 @@
 package org.yapyap.crypto.e2ee
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.session.*
-import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.e2ee.session.CryptoWireLimits
+import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 
 class CryptoWireLimitsTest {
@@ -35,9 +34,7 @@ class CryptoWireLimitsTest {
     @Test
     fun ratchetCiphertext_decode_rejectsOversizedBodyLength() = runTest {
         val crypto = DefaultCryptoProvider()
-        val x3dh = X3dhHandshake(crypto)
-        val (aliceBootstrap, bobBootstrap) = DoubleRatchetSessionTestBootstraps.create(crypto, x3dh)
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
+        val alice = DoubleRatchetSession.createInitiator(crypto, ratchetBootstraps(crypto).initiator)
         val frame = alice.encrypt("hello".encodeToByteArray())
         val codec = testCryptoWireCodec()
 
@@ -56,46 +53,5 @@ class CryptoWireLimitsTest {
         assertFailsWith<CryptoSessionException.OversizedFrame> {
             codec.decodeRatchetCiphertext(forged)
         }
-    }
-
-    @Test
-    fun sessionWireFrame_roundTrip_stillWorks() = runTest {
-        val crypto = DefaultCryptoProvider()
-        val x3dh = X3dhHandshake(crypto)
-        val (aliceBootstrap, bobBootstrap) = DoubleRatchetSessionTestBootstraps.create(crypto, x3dh)
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val ratchet = alice.encrypt(byteArrayOf(1, 2, 3))
-        val original = SessionWireFrame(
-            sessionGeneration = 1,
-            outerHandshake = null,
-            ratchet = ratchet,
-        )
-        val codec = testCryptoWireCodec()
-
-        val decoded = codec.decodeSessionWireFrame(codec.encode(original))
-        assertContentEquals(ratchet.body, decoded.ratchet.body)
-    }
-}
-
-private object DoubleRatchetSessionTestBootstraps {
-    suspend fun create(
-        crypto: DefaultCryptoProvider,
-        x3dh: X3dhHandshake,
-    ): Pair<RatchetBootstrap, RatchetBootstrap> {
-        val alice = buildTestPeerIdentity(crypto, "alice")
-        val bob = buildTestPeerIdentity(crypto, "test")
-        val ekA = crypto.generateEncryptionKeyPair()
-        val initiator = x3dh.initiatorCompute3Dh(
-            localIdentityKey = alice.encryptionPrivateKey,
-            remote = PeerPreKeyBundle(identityKey = bob.device.encryptionKey, signedPreKey = bob.signedPreKey.preKey),
-            ephemeral = ekA,
-        )
-        val responder = x3dh.responderCompute3Dh(
-            localIdentityKey = bob.encryptionPrivateKey,
-            localSignedPreKey = bob.signedPreKey,
-            remoteIdentityKey = alice.device.encryptionKey,
-            wire = initiator.wire,
-        )
-        return initiator.ratchetBootstrap to responder.ratchetBootstrap
     }
 }

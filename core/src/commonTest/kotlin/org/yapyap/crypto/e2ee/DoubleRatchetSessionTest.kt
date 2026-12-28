@@ -1,35 +1,25 @@
 package org.yapyap.crypto.e2ee
 
 import kotlinx.coroutines.test.runTest
-import org.yapyap.crypto.e2ee.session.*
-import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
+import org.yapyap.crypto.e2ee.session.RatchetBootstrap
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class DoubleRatchetSessionTest {
 
     private val crypto = DefaultCryptoProvider()
-    private val x3dh = X3dhHandshake(crypto)
-
-    @Test
-    fun encryptDecrypt_initiatorToResponder_roundTrip() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
-
-        val plaintext = "hello ratchet".encodeToByteArray()
-        val frame = alice.encrypt(plaintext)
-        assertContentEquals(plaintext, bob.decrypt(frame))
-    }
 
     @Test
     fun encryptDecrypt_bidirectional_afterBobReplies() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val a1 = alice.encrypt(byteArrayOf(1))
-        bob.decrypt(a1)
+        assertContentEquals(byteArrayOf(1), bob.decrypt(a1))
 
         val b1 = bob.encrypt(byteArrayOf(2))
         val a2 = alice.encrypt(byteArrayOf(3))
@@ -40,9 +30,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_outOfOrderMessages_usesSkippedKeys() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt("m0".encodeToByteArray())
         val m1 = alice.encrypt("m1".encodeToByteArray())
@@ -55,9 +43,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun ratchetCiphertext_encodeDecode_roundTrip() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(42))
         val codec = testCryptoWireCodec()
@@ -68,9 +54,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun snapshot_restore_preservesDecryptCapability() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val first = alice.encrypt(byteArrayOf(7))
         bob.decrypt(first)
@@ -82,12 +66,12 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun firstEncrypt_ratchetHeader_matchesX3dhEphemeral() = runTest {
-        val (aliceBootstrap, bobBootstrap, ephemeralPublicKey) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val bootstraps = ratchetBootstraps(crypto)
+        val alice = DoubleRatchetSession.createInitiator(crypto, bootstraps.initiator)
+        val bob = DoubleRatchetSession.createResponder(crypto, bootstraps.responder)
 
         val frame = alice.encrypt("signal-aligned".encodeToByteArray())
-        assertContentEquals(ephemeralPublicKey, frame.dhPublicKey)
+        assertContentEquals(bootstraps.ephemeralPublicKey, frame.dhPublicKey)
         assertContentEquals("signal-aligned".encodeToByteArray(), bob.decrypt(frame))
     }
 
@@ -103,9 +87,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_rejectsExcessiveSkipGap() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val first = alice.encrypt(byteArrayOf(1))
         bob.decrypt(first)
@@ -118,9 +100,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_rejectsTamperedMessageNumber() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(1))
         val tampered = frame.copy(messageNumber = frame.messageNumber + 1)
@@ -132,9 +112,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_rejectsTamperedDhPublicKey() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(1))
         val tamperedDh = frame.dhPublicKey.copyOf().also {
@@ -149,9 +127,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_rejectsTamperedPreviousChainLength() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(1))
         val tampered = frame.copy(previousChainLength = frame.previousChainLength + 1)
@@ -162,27 +138,8 @@ class DoubleRatchetSessionTest {
     }
 
     @Test
-    fun decrypt_rejectsTamperedBody() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
-
-        val frame = alice.encrypt(byteArrayOf(1))
-        val tamperedBody = frame.body.copyOf().also {
-            it[it.lastIndex] = (it.last().toInt() xor 0xff).toByte()
-        }
-        val tampered = frame.copy(body = tamperedBody)
-
-        assertFailsWith<Exception> {
-            bob.decrypt(tampered)
-        }
-    }
-
-    @Test
     fun decrypt_outOfOrder_rejectsTamperedHeaderOnSkippedMessage() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt("m0".encodeToByteArray())
         alice.encrypt("m1".encodeToByteArray()) // advance send chain
@@ -200,9 +157,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_lateMessageOnSupersededDhChain_usesSkippedKey() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt("m0".encodeToByteArray())
         val m1 = alice.encrypt("m1".encodeToByteArray())
@@ -221,9 +176,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_orphanOnSupersededDhChain_failsWithoutSkippedKey() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt(byteArrayOf(1))
         alice.encrypt(byteArrayOf(2))
@@ -242,9 +195,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_replayAlreadyDecryptedMessage_rejectsWithoutStateMutation() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(1))
         bob.decrypt(frame)
@@ -259,9 +210,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_tamperedBodyOnSkippedMessage_preservesStateAndRetries() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt("m0".encodeToByteArray())
         alice.encrypt("m1".encodeToByteArray())
@@ -285,9 +234,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun decrypt_tamperedBodyInOrder_preservesState() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val frame = alice.encrypt(byteArrayOf(1))
         val before = bob.snapshot()
@@ -304,9 +251,7 @@ class DoubleRatchetSessionTest {
 
     @Test
     fun snapshot_restore_preservesSupersededDhSkippedKeys() = runTest {
-        val (aliceBootstrap, bobBootstrap) = testBootstraps()
-        val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
-        val bob = DoubleRatchetSession.createResponder(crypto, bobBootstrap)
+        val (alice, bob) = sessions()
 
         val m0 = alice.encrypt("m0".encodeToByteArray())
         alice.encrypt("m1".encodeToByteArray())
@@ -327,21 +272,10 @@ class DoubleRatchetSessionTest {
         assertContentEquals("m0".encodeToByteArray(), restored.decrypt(m0))
     }
 
-    private suspend fun testBootstraps(): Triple<RatchetBootstrap, RatchetBootstrap, ByteArray> {
-        val alice = buildTestPeerIdentity(crypto, "alice")
-        val bob = buildTestPeerIdentity(crypto, "test")
-        val ekA = crypto.generateEncryptionKeyPair()
-        val initiator = x3dh.initiatorCompute3Dh(
-            localIdentityKey = alice.encryptionPrivateKey,
-            remote = PeerPreKeyBundle(identityKey = bob.device.encryptionKey, signedPreKey = bob.signedPreKey.preKey),
-            ephemeral = ekA,
-        )
-        val responder = x3dh.responderCompute3Dh(
-            localIdentityKey = bob.encryptionPrivateKey,
-            localSignedPreKey = bob.signedPreKey,
-            remoteIdentityKey = alice.device.encryptionKey,
-            wire = initiator.wire,
-        )
-        return Triple(initiator.ratchetBootstrap, responder.ratchetBootstrap, initiator.wire.ephemeralPublicKey)
+    /** Alice, who starts the conversation, and Bob. */
+    private suspend fun sessions(): Pair<DoubleRatchetSession, DoubleRatchetSession> {
+        val bootstraps = ratchetBootstraps(crypto)
+        return DoubleRatchetSession.createInitiator(crypto, bootstraps.initiator) to
+            DoubleRatchetSession.createResponder(crypto, bootstraps.responder)
     }
 }

@@ -1,32 +1,25 @@
 package org.yapyap.gui.state
 
-import org.yapyap.gui.state.RoomFixtures.dm
-import org.yapyap.gui.state.RoomFixtures.group
-import org.yapyap.gui.state.RoomFixtures.item
-import org.yapyap.gui.state.RoomFixtures.me
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.orchestrator.runtime.message.RoomPreview
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.gui.state.RoomFixtures.dm
+import org.yapyap.gui.state.RoomFixtures.group
+import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SpaceId
 
 class DuplicateConversationTest {
     private val alice = AccountId("alice")
     private val bob = AccountId("bob")
     private val carol = AccountId("carol")
 
-    private fun previewAt(millis: Long) = Instant.fromEpochMilliseconds(millis).let { at ->
-        RoomPreview(
-            MessageId(Uuid.random()), alice, at,
-            MessageDisplayItem.Text(MessageId(Uuid.random()), alice, at, "hi", emptyList()),
-        )
-    }
+    private fun previewAt(millis: Long) =
+        RoomFixtures.preview(RoomFixtures.text(from = alice, at = Instant.fromEpochMilliseconds(millis)))
 
     @Test
     fun existingConversation_singleAccountWithDmContent_isTheDm() {

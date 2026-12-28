@@ -1,7 +1,9 @@
 package org.yapyap.routing.router
 
-
-import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapKeySource
 import org.yapyap.protocol.AccountId
@@ -17,11 +19,8 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.epochSeconds
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.hours
 
 class BootstrapSenderTest {
 
@@ -29,13 +28,6 @@ class BootstrapSenderTest {
         PeerId("localbootstrapaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     private val newcomerDevice =
         PeerId("newbootstrapbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-
-    private fun localDeviceRecord(): DeviceIdentity =
-        DeviceIdentity(
-            deviceId = localDevice,
-            signingKey = SigningPublicKey(byteArrayOf(1)),
-            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-        )
 
     private fun newcomerIntroPayload(): Intro =
         Intro(
@@ -56,29 +48,28 @@ class BootstrapSenderTest {
         )
 
     @Test
-    fun sendBootstrapIntro_protectsAndEnqueuesBootstrapEnvelope() = runBlocking {
+    fun sendBootstrapIntro_protectsAndEnqueuesBootstrapEnvelope() = routerTest { stores ->
         val clock = FakeClock(epochSeconds(10_000L))
-        val outbox = TrackingPacketOutbox()
         val crypto = DefaultCryptoProvider()
         val secret = ByteArray(32) { 7 }
         val protections = passthroughProtections(
             crypto = crypto,
             keySource = BootstrapKeySource { secret },
         )
-        val router = defaultRouterUnderTest(
-            identity = FakeIdentityResolverForRouter(localDevice = localDeviceRecord()),
-            outbox = outbox,
+        val h = RouterHarness(
+            FakeIdentities(localDevice),
+            stores,
             clock = clock,
-            routerConfig = RouterConfig(bootstrapIntroLifetime = 2.hours),
-            envelopeProtections = protections,
+            config = RouterConfig(bootstrapIntroLifetime = 2.hours),
+            protections = protections,
         )
-        router.start()
+        h.router.start()
 
         val payload = newcomerIntroPayload()
-        router.bootstrap.sendBootstrap(payload, target = newcomerDevice, sharedSecret = secret)
+        h.router.bootstrap.sendBootstrap(payload, target = newcomerDevice, sharedSecret = secret)
 
-        assertEquals(1, outbox.enqueued.size)
-        val env = outbox.enqueued.single()
+        assertEquals(1, h.outbox.enqueued.size)
+        val env = h.outbox.enqueued.single()
         assertEquals(PacketType.BOOTSTRAP, env.packetType)
         assertTrue(env.dispositionRequested, "intro must request an ACK so the sponsor's outbox clears")
         assertEquals(localDevice, env.source)
@@ -90,6 +81,6 @@ class BootstrapSenderTest {
         assertEquals(BootstrapSecurityScheme.SECRET_AEAD, header.scheme)
         val opened = protections.bootstrap.open(header, env.content, env.source, env.target) as Intro
         assertEquals(newcomerDevice, opened.device.deviceId)
-        router.stop()
+        h.router.stop()
     }
 }

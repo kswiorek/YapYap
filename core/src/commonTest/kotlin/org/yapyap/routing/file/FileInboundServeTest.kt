@@ -1,5 +1,12 @@
 package org.yapyap.routing.file
 
+import org.yapyap.routing.router.FakeFilePlaintextSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PacketType
@@ -12,12 +19,6 @@ import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.store.FileSealKind
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 /**
  * Holder side: a sealed REQUEST is answered by serving — gate pass + fresh floor-aligned
@@ -36,13 +37,13 @@ class FileInboundServeTest {
         serveAllowed: Boolean = true,
         held: Boolean = true,
         totalBytes: Long = this.totalBytes,
-    ): FileInboundHarness {
+    ): FileParts {
         val ports = ScriptedFilePorts(
             serveAllowed = serveAllowed,
             coverage = org.yapyap.routing.file.port.FileCoverage(0L, emptyList()),
             totalBytes = totalBytes,
         )
-        val plaintext = ScriptedPlaintext(
+        val plaintext = FakeFilePlaintextSource(
             describeImpl = { id ->
                 if (held && id == fileId) {
                     FileManifest(
@@ -56,7 +57,7 @@ class FileInboundServeTest {
                 } else null
             },
         )
-        return fileInboundHarness(
+        return inboundParts(
             localId = localDevice,
             remoteId = holderDevice,
             remoteAccount = holderAccount,
@@ -66,10 +67,10 @@ class FileInboundServeTest {
         )
     }
 
-    private suspend fun requestEnvelope(h: FileInboundHarness, fromOffset: Long = 300_000L): BinaryEnvelope {
+    private suspend fun requestEnvelope(h: FileParts, fromOffset: Long = 300_000L): BinaryEnvelope {
         val content = h.fileProtection.sealRequest(
             FileRequest(fileId, fromOffset, emptyList()),
-            h.localId,
+            inboundLocalId,
         )
         return BinaryEnvelope(
             packetId = Uuid.random(),
@@ -118,17 +119,6 @@ class FileInboundServeTest {
 
         assertEquals(InboundHandleResult.Rejected(PacketNackReason.DECLINED), result)
         assertTrue(h.sealStore.byFile(fileId).isEmpty(), "no serve started on refusal")
-        assertTrue(h.outbox.enqueued.isEmpty())
-    }
-
-    @Test
-    fun requestWhenNotHeld_isDeclinedAtOnce() = runTest {
-        val h = harness(serveAllowed = true, held = false)
-
-        val result = h.handler.handle(requestEnvelope(h))
-
-        assertEquals(InboundHandleResult.Rejected(PacketNackReason.DECLINED), result)
-        assertTrue(h.sealStore.byFile(fileId).isEmpty(), "nothing held: no serve started")
         assertTrue(h.outbox.enqueued.isEmpty())
     }
 

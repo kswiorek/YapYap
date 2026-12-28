@@ -21,8 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.yapyap.gui.platform.ActivityFullScreen
 import org.yapyap.gui.platform.ActivityPictureInPicture
 import org.yapyap.gui.platform.DocumentRequests
+import org.yapyap.gui.platform.LocalFullScreen
 import org.yapyap.gui.platform.LocalPictureInPicture
 import org.yapyap.gui.platform.PermissionRequests
 import org.yapyap.gui.platform.QrScanRequests
@@ -64,11 +66,15 @@ class MainActivity : ComponentActivity() {
             ShareIntents.receive(session, intent)
             askBackgroundPermissions()
         }
+        val fullScreen = ActivityFullScreen(this)
         setContent {
             val prefs by session.prefsController.prefs.collectAsState()
             val dark = resolveDarkTheme(prefs.appearance.theme)
             SideEffect { applySystemBars(dark) }
-            CompositionLocalProvider(LocalPictureInPicture provides ActivityPictureInPicture) { App(session) }
+            CompositionLocalProvider(
+                LocalPictureInPicture provides ActivityPictureInPicture,
+                LocalFullScreen provides fullScreen,
+            ) { App(session) }
         }
     }
 

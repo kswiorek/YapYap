@@ -5,21 +5,18 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.TransferId
-import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.PeerLinkUp
-import org.yapyap.routing.router.FakeIdentityResolverForRouter
+import org.yapyap.routing.router.KernelHarness
 import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.testEnvelope
 import org.yapyap.routing.router.RouterTransport
-import org.yapyap.routing.router.TrackingPacketOutbox
-import org.yapyap.routing.router.outboxProcessorUnderTest
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeIdentities
+import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.tor.RecordingTorTransport
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
@@ -37,47 +34,34 @@ class FileChunkResendTest {
     private val remoteTor = TorEndpoint("peer.onion", 443)
     private val retryDelay = 10.seconds
 
+    private val stores = TestStores()
     private val clock = FakeClock(epochSeconds(10_000L))
-    private val tor = RecordingTorTransport()
-    private val outbox = TrackingPacketOutbox()
-    private val processor = outboxProcessorUnderTest(
-        tor = tor,
-        outbox = outbox,
-        identity = FakeIdentityResolverForRouter(
-            localDevice = DeviceIdentity(
-                deviceId = localPeer,
-                signingKey = SigningPublicKey(byteArrayOf(1)),
-                encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
-            ),
-            torByPeer = mutableMapOf(remotePeer to remoteTor),
-        ),
+    private val h = KernelHarness(
+        FakeIdentities(localDeviceId = localPeer, torEndpoints = mapOf(remotePeer to remoteTor)),
+        stores,
         clock = clock,
-        routerConfig = RouterConfig(
+        config = RouterConfig(
             fileChunkRetryDelay = retryDelay,
             outboxMaxInFlightPerTarget = 16,
         ),
     )
+    private val tor = h.tor
+    private val processor = h.processor
 
-    private suspend fun enqueueChunk(tag: OutboxTag = OutboxTag.FileTransfer(TransferId(Uuid.random()))): Uuid {
-        val id = Uuid.random()
-        outbox.enqueue(
-            envelope = BinaryEnvelope(
-                packetId = id,
-                packetType = PacketType.FILE,
-                dispositionRequested = true,
-                createdAt = clock.now(),
-                expiresAt = clock.now() + 3_600.seconds,
-                source = localPeer,
-                target = remotePeer,
-                routingHeader = ByteArray(16) { 7 },
-                content = ByteArray(0),
-                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-            ),
+    @AfterTest
+    fun close() = stores.close()
+
+    private suspend fun enqueueChunk(): Uuid {
+        val chunk = testEnvelope(
+            localPeer, remotePeer, PacketType.FILE, createdAt = clock.now(), routingHeader = ByteArray(16) { 7 },
+        )
+        h.outbox.enqueue(
+            chunk,
             nextRetryAt = clock.now(),
-            tag = tag,
+            tag = OutboxTag.FileTransfer(TransferId(Uuid.random())),
             retryClass = RetryClass.FLAT,
         )
-        return id
+        return chunk.packetId
     }
 
     /** Sends [count] chunks, one after the other. */

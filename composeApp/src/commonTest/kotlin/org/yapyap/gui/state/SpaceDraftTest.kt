@@ -1,11 +1,15 @@
 package org.yapyap.gui.state
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 import kotlinx.io.files.Path
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import org.yapyap.orchestrator.runtime.space.SpaceMediaKeys
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
 import org.yapyap.orchestrator.runtime.space.SpaceRoleView
@@ -18,12 +22,6 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.SpaceId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 class SpaceDraftTest {
     private val general = RoomId(Uuid.random())
@@ -48,22 +46,12 @@ class SpaceDraftTest {
         members: List<SpaceMemberView> = emptyList(),
         metadata: Map<String, String> = emptyMap(),
         media: Map<String, ProfileImage> = emptyMap(),
-    ) = SpaceDetails(
-        spaceId = SpaceId(RoomId(Uuid.random())),
-        name = "Club",
-        archived = false,
-        joinPolicy = JoinPolicy.OPEN,
-        localRole = RoomMemberRole.ADMIN,
-        defaultRoleId = defaultId,
-        roles = listOf(SpaceRoleView(defaultId, emptyMap(), defaultBits)) + custom,
-        metadata = metadata,
-        media = media,
+    ) = RoomFixtures.space(
+        rooms = listOf(SpaceRoomView(general, emptyMap()), SpaceRoomView(lounge, emptyMap())),
         members = members,
-        rooms = listOf(
-            SpaceRoomView(general, emptyMap()),
-            SpaceRoomView(lounge, emptyMap()),
-        ),
-    )
+        roles = listOf(SpaceRoleView(defaultId, emptyMap(), defaultBits)) + custom,
+        defaultRoleId = defaultId,
+    ).copy(metadata = metadata, media = media)
 
     private fun member(id: AccountId, roles: Set<RoleId> = emptySet()) =
         SpaceMemberView(id, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, roles)

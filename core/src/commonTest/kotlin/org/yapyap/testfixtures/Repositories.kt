@@ -1,27 +1,15 @@
 package org.yapyap.testfixtures
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
-import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.crypto.identity.LocalKeys
-import org.yapyap.crypto.identity.LocalSignedPreKey
-import org.yapyap.crypto.identity.PeerKeys
-import org.yapyap.crypto.identity.PeerPreKeyBundle
-import org.yapyap.crypto.keys.EncryptionPrivateKey
-import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.signature.AuthorshipOutcome
 import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
-import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
-import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.HeldHistory
 import org.yapyap.orchestrator.store.MessageCursor
-import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
@@ -36,9 +24,7 @@ import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
-import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -46,20 +32,9 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MessageAttachment
-import org.yapyap.protocol.envelopes.PushTarget
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKeyId
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceDirectory
-import org.yapyap.routing.router.DeviceRole
-import org.yapyap.routing.router.DeviceRouteStore
-import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 /**
  * Shared pure-Kotlin in-memory repositories and fakes for commonTest.
@@ -678,96 +653,6 @@ internal class FakeRoomRepository(
         roomCells.values.filter { it.type == RoomType.SPACE_CONTROL }.map { it.roomId }
 }
 
-internal class FakeCausalHoldRepository(
-    private val messageRepo: FakeMessageRepository,
-) : CausalHoldRepository {
-    /** Replaced whole, never changed in place: a test may read while a processor writes. */
-    private val rows = MutableStateFlow<List<Gap>>(emptyList())
-
-    override suspend fun insert(
-        gapId: Uuid,
-        missingPrevId: MessageId,
-        orphanedMessageId: MessageId,
-        detectedTimestamp: Instant
-    ) {
-        rows.update { it + Gap(gapId, missingPrevId, orphanedMessageId, detectedTimestamp) }
-    }
-
-    override suspend fun findByMissingPrevId(missingPrevId: MessageId): List<Gap> =
-        rows.value.filter { it.missingPrevId == missingPrevId }
-
-    override suspend fun findByRoom(roomId: RoomId): List<Gap> =
-        // Mirror the SQL JOIN: a causal_hold row belongs to the room of its orphaned message.
-        rows.value.filter { row ->
-            val orphan = messageRepo.findById(row.orphanedMessageId)
-            orphan?.payload?.roomId == roomId
-        }
-
-    override suspend fun findAll(): List<Gap> = rows.value
-
-    override suspend fun countByOrphan(orphanedMessageId: MessageId): Long =
-        rows.value.count { it.orphanedMessageId == orphanedMessageId }.toLong()
-
-    override suspend fun deleteByMissingPrevId(missingPrevId: MessageId) {
-        rows.update { all -> all.filterNot { it.missingPrevId == missingPrevId } }
-    }
-
-    override suspend fun deleteByOrphanedMessageId(orphanedMessageId: MessageId) {
-        rows.update { all -> all.filterNot { it.orphanedMessageId == orphanedMessageId } }
-    }
-}
-
-internal class FakeIdentityResolver(
-    private val localAccountId: AccountId,
-    private val localDeviceId: PeerId,
-    private val accountByDevice: Map<PeerId, AccountId> = emptyMap(),
-    private val accountStatuses: Map<AccountId, IdentityStatus> = emptyMap(),
-    private val localOwner: Boolean = false,
-    private val localAdmin: Boolean = false,
-) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
-    override suspend fun getLocalDeviceIdentity(): DeviceIdentity = error("not used")
-    override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
-    override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? = IdentityStatus.ACTIVE
-    override suspend fun getAccountStatus(accountId: AccountId): IdentityStatus? =
-        accountStatuses[accountId]
-    suspend fun isLocalAccountAdmin(): Boolean = localAdmin
-    suspend fun isLocalAccountOwner(): Boolean = localOwner
-    override suspend fun localDeviceSigningKey(): SigningPrivateKey = error("not used")
-
-    override suspend fun localDeviceEncryptionKey(): EncryptionPrivateKey = error("not used")
-    override suspend fun localAccountSigningKey(): SigningPrivateKey = error("not used")
-    override suspend fun getLocalDeviceId(): PeerId = localDeviceId
-    override suspend fun getLocalAccountId(): AccountId = localAccountId
-    override suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity = error("not used")
-    override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = error("not used")
-    suspend fun getAllPeers(): List<PeerId> = error("not used")
-    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
-
-    override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
-        accountByDevice[deviceId]
-    override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
-        error("not used")
-
-    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
-        error("not used")
-
-    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
-
-    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
-        getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
-
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
-
-
-    override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
-    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushProviders(target: PushTarget): List<PeerId> = emptyList()
-    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = null
-}
-
 internal class FakeSignatureProvider : SignatureProvider {
     override suspend fun sign(message: ByteArray): ByteArray = byteArrayOf(0x01, 0x02, 0x03)
 
@@ -812,29 +697,4 @@ internal class FakeUnknownAuthorSignatureProvider : SignatureProvider {
         signedBytes: ByteArray,
         signature: ByteArray?,
     ): AuthorshipOutcome = AuthorshipOutcome.UNKNOWN_AUTHOR
-}
-
-/** In-memory [MessageDeliveryRepository]; the undelivered query reads [messages]. */
-internal class InMemoryMessageDeliveryRepository(
-    private val messages: MessageRepository,
-) : MessageDeliveryRepository {
-    private val delivered = mutableMapOf<MessageId, MutableSet<AccountId>>()
-
-    override suspend fun markDelivered(messageId: MessageId, accountId: AccountId, at: Instant): Boolean =
-        delivered.getOrPut(messageId) { mutableSetOf() }.add(accountId)
-
-    override suspend fun deliveredTo(messageId: MessageId): Set<AccountId> = delivered[messageId].orEmpty().toSet()
-
-    override suspend fun undelivered(
-        roomId: RoomId,
-        authorAccountId: AccountId,
-        accountId: AccountId,
-        limit: Int,
-    ): List<MessageId> =
-        messages.findAllInRoom(roomId)
-            .map { it.payload }
-            .filter { it.senderAccountId == authorAccountId && accountId !in delivered[it.messageId].orEmpty() }
-            .sortedWith(compareByDescending<DagPayload> { it.createdAt }.thenByDescending { it.messageId })
-            .take(limit)
-            .map { it.messageId }
 }

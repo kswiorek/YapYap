@@ -96,8 +96,22 @@ class DagPayloadFormatTest {
         for (node in allTypes()) {
             val decoded = DagPayload.decode(node.encode())
 
-            assertEquals(node.payloadType, decoded.payloadType)
-            assertEquals(node.messageId, decoded.messageId)
+            val type = node.payloadType.name
+            assertEquals(node.payloadType, decoded.payloadType, type)
+            assertEquals(node.messageId, decoded.messageId, type)
+            assertEquals(node.roomId, decoded.roomId, type)
+            assertEquals(node.senderAccountId, decoded.senderAccountId, type)
+            assertEquals(node.authorDeviceId, decoded.authorDeviceId, type)
+            assertEquals(node.prevIds, decoded.prevIds, type)
+            assertEquals(node.createdAt, decoded.createdAt, type)
+            assertContentEquals(node.authorSignature, decoded.authorSignature, type)
+            when (node) {
+                is DagPayload.GlobalEvent ->
+                    assertContentEquals(node.eventBytes, assertIs<DagPayload.GlobalEvent>(decoded).eventBytes)
+                is DagPayload.RoomEvent ->
+                    assertContentEquals(node.eventBytes, assertIs<DagPayload.RoomEvent>(decoded).eventBytes)
+                else -> assertEquals(node, decoded, type)
+            }
             assertContentEquals(node.encode(), decoded.encode())
             assertContentEquals(node.encode(), DagPayload.decode(decoded.encode()).encode())
         }

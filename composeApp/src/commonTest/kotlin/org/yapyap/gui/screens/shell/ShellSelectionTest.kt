@@ -1,26 +1,24 @@
 package org.yapyap.gui.screens.shell
 
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.uuid.Uuid
+import org.yapyap.gui.state.RoomFixtures
+import org.yapyap.gui.state.RoomFixtures.item
+import org.yapyap.gui.state.RoomFixtures.room
 import org.yapyap.gui.state.RoomListItem
-import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceMetadataKeys
-import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
 import org.yapyap.orchestrator.runtime.space.SpaceRoleView
-import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.uuid.Uuid
 
 class ShellSelectionTest {
     private fun roomId() = RoomId(Uuid.random())
@@ -32,32 +30,14 @@ class ShellSelectionTest {
         hidden: Boolean = false,
         muted: Boolean = false,
         unread: Boolean = false,
-        mention: Boolean = false
-    ) =
-        RoomListItem(
-            details = RoomDetails(
-                id,
-                "r",
-                type,
-                space,
-                archived = false,
-                members = emptyList(),
-                accessBits = setOf(AccessBit.READ),
-                hasNewerContent = false,
-                directAccount = null,
-                ownContent = false,
-                othersContent = false,
-                ownStart = false,
-            ),
-            preview = null,
-            pinned = false,
-            muted = muted,
-            hidden = hidden,
-            unread = unread,
-            mentions = if (mention) 1 else 0,
-            title = "r",
-            placement = RoomPlacement.MAIN,
-        )
+        mention: Boolean = false,
+    ) = item(
+        room(id = id, type = type, spaceId = space),
+        muted = muted,
+        hidden = hidden,
+        unread = unread,
+        mentions = if (mention) 1 else 0,
+    )
 
     private fun spaceRoom(
         space: SpaceId,
@@ -69,22 +49,8 @@ class ShellSelectionTest {
         mention: Boolean = false,
     ) = listItem(id, type, space, hidden, muted, unread, mention)
 
-    private fun space(id: SpaceId, vararg rooms: RoomListItem) = SpaceListItem(
-        SpaceDetails(
-            id,
-            "Club",
-            false,
-            JoinPolicy.OPEN,
-            RoomMemberRole.MEMBER,
-            RoleId(Uuid.random()),
-            emptyList(),
-            emptyMap(),
-            emptyMap(),
-            emptyList(),
-            emptyList()
-        ),
-        rooms.toList(),
-    )
+    private fun space(id: SpaceId, vararg rooms: RoomListItem) =
+        SpaceListItem(RoomFixtures.space(spaceId = id, localRole = RoomMemberRole.MEMBER), rooms.toList())
 
     private val clubId = SpaceId(roomId())
     private val voice = roomId()

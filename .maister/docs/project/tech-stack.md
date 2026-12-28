@@ -191,12 +191,16 @@ its architecture. The release job publishes whatever was built, even when one of
 workflows that add to a release give it the same text (`tools/release/notes.sh`): the tag's own message, if it has one, and up
 to ten commit subjects since the release before, and what each file is for. No Developer ID certificate or notarization is configured yet, so macOS downloads
 need System Settings → Privacy & Security → Open Anyway on first launch. `desktop.yml` runs the desktop JVM tests
-(`:core:jvmTest`, `:composeApp:jvmTest`, `-PenableAndroid=false`) on Ubuntu and `macos-15` (Apple silicon; the Intel runners are often not to be had).
+(`:core:jvmTest`, `:composeApp:jvmTest`, `:headless:test`, `-PenableAndroid=false`) on Ubuntu only: GitHub has few Macs, and
+iOS needs two per push.
 `android.yml`: on each pull request and push to `master`, builds both flavors' debug APKs
 (`:androidApp:assembleDebug`), checks the foss classpath (`:androidApp:checkFossDependencies`) and runs the Android
 host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `ios.yml`: on the same occasions, builds
 the iPhone app in Debug, unsigned, on `macos-15`, checks that it doesn't link the system's SQLite, and runs
-`:core:iosSimulatorArm64Test`; no release holds an iPhone app. `android-release.yml`: on
+`:core:iosSimulatorArm64Test`; no release holds an iPhone app. These three skip changes to documentation alone, and a newer
+push to a pull request cancels the run of the one before. `nightly-tests.yml`: every night on `master`, and by hand before a
+release, runs the desktop tests on `macos-15` and `windows-latest`, the core's tests three times on two cores (to find
+tests that wait for time), and the testnet's `CallTests` and `HomeNetworkTests`. `android-release.yml`: on
 a `v*` tag (the tag supplies the version, `v1.2.3` or `v1.2.3-beta4`, or the run fails: `tools/release/app-version.sh`; untagged dispatch uses
 `gradle.properties` `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the
 keystore and its passwords from repository secrets), checks each signature and attaches them, named
