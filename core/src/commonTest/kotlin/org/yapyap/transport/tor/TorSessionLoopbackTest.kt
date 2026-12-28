@@ -103,22 +103,28 @@ class TorSessionLoopbackTest {
         assertEquals(endpointA, withTimeout(10.seconds) { ups.receive() })
     }
 
-    /** A started backend whose onion sorts higher than [than]: the link [than] dials is the one the pair keeps. */
-    private suspend fun TorLoopback.startedBackendAbove(than: TorEndpoint): LoopbackTorBackend {
+    /**
+     * A transport and a far end, both started, whose onion sorts higher: the link the transport dials is the one the
+     * pair keeps. Both ports are drawn anew each time, since the OS gives out low ones first and one near their top has
+     * hardly any above it.
+     */
+    private suspend fun TorLoopback.transportBelowItsFarEnd(): Pair<DefaultTorTransport, LoopbackTorBackend> {
         repeat(200) {
-            val backend = backend()
-            if (backend.start().onionAddress > than.onionAddress) return backend
-            backend.stop()
+            val transport = transport()
+            val farEnd = backend()
+            val own = transport.start()
+            if (farEnd.start().onionAddress > own.onionAddress) return transport to farEnd
+            farEnd.stop()
+            transport.stop()
         }
-        fail("no port sorts above ${than.onionAddress}")
+        fail("the far end's onion never sorted above")
     }
 
     @Test
     fun farEndStartedAgain_itsOldStreamSilent_sendsTakeTheNewOne() = loopbackTest {
-        val b = transport()
-        val endpointB = b.start()
-        val farEnd = startedBackendAbove(endpointB)
-        val endpointA = farEnd.publishedLocalEndpoint!!
+        val (b, farEnd) = transportBelowItsFarEnd()
+        val endpointB = checkNotNull(b.localTorEndpoint)
+        val endpointA = checkNotNull(farEnd.publishedLocalEndpoint)
 
         b.openSession(endpointA)
         val old = farEnd.incomingStreams.first().duplex
@@ -134,10 +140,9 @@ class TorSessionLoopbackTest {
 
     @Test
     fun bothStreamsAlive_theOneDialedByTheLowerOnionIsKept() = loopbackTest {
-        val b = transport()
-        val endpointB = b.start()
-        val farEnd = startedBackendAbove(endpointB)
-        val endpointA = farEnd.publishedLocalEndpoint!!
+        val (b, farEnd) = transportBelowItsFarEnd()
+        val endpointB = checkNotNull(b.localTorEndpoint)
+        val endpointA = checkNotNull(farEnd.publishedLocalEndpoint)
 
         b.openSession(endpointA)
         val ours = farEnd.incomingStreams.first().duplex
