@@ -2,6 +2,8 @@ package org.yapyap.gui.prefs
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.uuid.Uuid
+import org.yapyap.protocol.SpaceRailEntry as AccountRailEntry
 
 class SpaceRailTest {
     private fun space(key: String) = SpaceRailEntry.Space(key)
@@ -130,16 +132,24 @@ class SpaceRailTest {
     }
 
     @Test
-    fun toggleFolder_styledFolder_keepsItsStyle() {
-        val styled = SpaceRailEntry.Folder("f", listOf("a", "b"), name = "Work", colour = "#3498DB")
+    fun accountRail_thereAndBack_keepsAllButWhichFoldersAreOpen() {
+        val (a, b, c) = List(3) { Uuid.random().toString() }
+        val styled = SpaceRailEntry.Folder("f", listOf(b, c), expanded = true, name = "Work", colour = "#3498DB")
+        val start = rail(space(a), styled)
 
-        assertEquals(true, (rail(styled).toggleFolder("f").entries.single() as SpaceRailEntry.Folder).expanded)
-        assertEquals("Work", (rail(styled).toggleFolder("f").entries.single() as SpaceRailEntry.Folder).name)
+        val saved = start.toAccountRail()
+
+        assertEquals(rail(space(a), styled.copy(expanded = false)), SpaceRail.of(saved, openFolders = emptyList()))
+        assertEquals(start, SpaceRail.of(saved, openFolders = start.openFolders))
     }
 
     @Test
-    fun toggleFolder_closedFolder_opensIt() {
-        assertEquals(rail(folder("f", "a", "b", expanded = true)), rail(folder("f", "a", "b")).toggleFolder("f"))
+    fun accountRail_longFolderName_isCut() {
+        val named = SpaceRailEntry.Folder("f", List(2) { Uuid.random().toString() }, name = "é".repeat(300))
+
+        val saved = rail(named).toAccountRail().single() as AccountRailEntry.Folder
+
+        assertEquals("é".repeat(SpaceRail.MAX_FOLDER_NAME_CHARS), saved.name)
     }
 
     @Test

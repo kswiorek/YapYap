@@ -16,7 +16,6 @@ import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.prefs.AlertFor
 import org.yapyap.gui.prefs.AlertedPosition
 import org.yapyap.gui.prefs.MessageTextShown
-import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.ConversationContent
 import org.yapyap.gui.session.NotificationKind
@@ -60,7 +59,7 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * when the room is read, here or on another device of the account. How far it has alerted is kept in the preferences,
  * so a notification the user dismissed does not return at the next start.
  *
- * Nothing is raised while the room is muted, hidden (a space room kept out of the sidebar) or blocked, while desktop
+ * Nothing is raised while the room is muted, hidden (archived, or a space room kept out of the sidebar) or blocked, while desktop
  * notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
  * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
  * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms]
@@ -177,7 +176,7 @@ class MessageNotifier(
         val id = room.details.roomId
         val alerted = prefs.prefs.value.alerted[roomKey(id)]?.toPosition() ?: ReadPosition.NOTHING
         val (messages, position) = messaging.unreadMessages(id, alerted)
-        if (mayNotifyOf(prefs.prefs.value, room)) {
+        if (mayNotifyOf(room)) {
             if (messages.isNotEmpty()) handOver(id, messages.map { it.messageId })
             if (notificationsAllowed(prefs.prefs.value.notifications, watched.value)) {
                 notify(room, messages.filter { alertsFor(room, it) })
@@ -251,7 +250,5 @@ class MessageNotifier(
  * Whether [room]'s messages deserve an alert on some device of the account: it is on the Main list, not muted and not
  * hidden.
  */
-internal fun mayNotifyOf(prefs: UiPreferences, room: RoomListItem): Boolean {
-    val key = roomKey(room.details.roomId)
-    return room.placement == RoomPlacement.MAIN && key !in prefs.mutedRooms && key !in prefs.hiddenRooms
-}
+internal fun mayNotifyOf(room: RoomListItem): Boolean =
+    room.placement == RoomPlacement.MAIN && !room.muted && !room.hidden

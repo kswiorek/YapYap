@@ -56,7 +56,7 @@ internal class MissingMessagesNotifier(
         val missing = messaging.missingNewest.value
         val tell = rooms.value.filter {
             it.details.roomId in missing && roomKey(it.details.roomId) !in current.toldOfMissing && it.openable &&
-                    mayNotifyOf(current, it) &&
+                    mayNotifyOf(it) &&
                     // Nobody can say whether a missing message mentions the user.
                     (current.notifications.alertFor == AlertFor.ALL || it.details.type == RoomType.DIRECT)
         }

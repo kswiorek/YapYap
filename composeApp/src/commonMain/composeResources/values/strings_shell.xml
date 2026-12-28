@@ -135,4 +135,6 @@
     <string name="desc_find_room">Find a conversation</string>
     <string name="nav_chats">Chats</string>
     <string name="nav_you">You</string>
+    <string name="room_self_title">Notes to self</string>
+    <string name="account_settings_failed">Couldn't save that. Try again.</string>
 </resources>

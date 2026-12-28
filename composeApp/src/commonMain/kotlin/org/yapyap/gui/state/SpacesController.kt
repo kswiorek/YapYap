@@ -86,13 +86,14 @@ data class SpaceListItem(
 
 /**
  * The spaces of the sidebar: each with the rows of [rooms] (the unified room list) that belong to it, the pending
- * offers, and the create flows. Space rooms are muted or hidden locally, never left. Every outcome that fails ends
+ * offers, and the create flows. Space rooms are muted or hidden, never left. Every outcome that fails ends
  * in a toast through [notify]; refusals show their [RefusalText], infrastructure failures a fixed message.
  */
 class SpacesController(
     private val scope: CoroutineScope,
     private val runtime: OrchestratorRuntime,
     private val prefs: UiPreferencesController,
+    private val settings: AccountSettingsController,
     rooms: StateFlow<List<RoomListItem>>,
     private val pickImage: suspend () -> LocalFile?,
     private val prepareImage: suspend (LocalFile, ProfileImageKind) -> PickedFile?,
@@ -109,8 +110,10 @@ class SpacesController(
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The rail's order and folders: the saved arrangement reconciled with the spaces that exist now, in core order. */
-    val rail: StateFlow<SpaceRail> = combine(spaces, prefs.prefs) { items, p ->
-        p.spaceRail.reconcile(railKeys(items))
+    val rail: StateFlow<SpaceRail> = combine(
+        spaces, settings.settings, prefs.prefs,
+    ) { items, own, p ->
+        SpaceRail.of(own?.spaceRail.orEmpty(), p.openFolders).reconcile(railKeys(items))
     }.stateIn(scope, SharingStarted.Eagerly, SpaceRail())
 
     /** Invitations not yet answered, oldest first; the core drops them after their lifetime. */
@@ -405,21 +408,22 @@ class SpacesController(
     /** Drops the space [dragged] onto [target]: into its folder, or both into a new one. */
     fun stack(dragged: String, target: String) = updateRail { it.stack(dragged, target, Uuid.random().toString()) }
 
-    fun toggleFolder(id: String) = updateRail { it.toggleFolder(id) }
+    /** Opens or closes the folder [id], on this device only. */
+    fun toggleFolder(id: String) = prefs.update {
+        // Without the folders that went away meanwhile.
+        val open = it.openFolders.filter(rail.value.folderIds::contains)
+        it.copy(openFolders = if (id in open) open - id else open + id)
+    }
 
     /** Gives the folder [id] the [name] and [colour] (`#RRGGBB`) the user chose; null for either clears it. */
     fun styleFolder(id: String, name: String?, colour: String?) = updateRail { it.styleFolder(id, name, colour) }
 
     private fun updateRail(operation: (SpaceRail) -> SpaceRail) =
-        prefs.update { it.copy(spaceRail = operation(it.spaceRail.reconcile(railKeys(spaces.value)))) }
+        settings.updateSpaceRail { entries ->
+            operation(SpaceRail.of(entries, emptyList()).reconcile(railKeys(spaces.value))).toAccountRail()
+        }
 
     private fun railKeys(items: List<SpaceListItem>): List<String> = items.map { roomKey(it.details.spaceId.roomId) }
-
-    fun toggleMuted(roomId: RoomId) = prefs.update { it.copy(mutedRooms = toggled(it.mutedRooms, roomKey(roomId))) }
-
-    fun toggleHidden(roomId: RoomId) = prefs.update { it.copy(hiddenRooms = toggled(it.hiddenRooms, roomKey(roomId))) }
-
-    private fun toggled(keys: List<String>, key: String): List<String> = if (key in keys) keys - key else keys + key
 
     private fun exclusive(block: suspend () -> Unit) = actions.run(block)
 }

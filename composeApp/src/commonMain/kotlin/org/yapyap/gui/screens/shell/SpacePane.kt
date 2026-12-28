@@ -106,8 +106,8 @@ class SpacePaneActions(
     val onInvite: (SpaceId) -> Unit,
     val onLeave: (SpaceId) -> Unit,
     val onNewRoom: (SpaceId) -> Unit,
-    val onToggleMuted: (RoomId) -> Unit,
-    val onToggleHidden: (RoomId) -> Unit,
+    val onSetMuted: (RoomId, Boolean) -> Unit,
+    val onSetHidden: (RoomId, Boolean) -> Unit,
     /** Puts a dragged room in its slot; the last argument runs when the attempt is over, written or not. */
     val onPlaceRoom: (RoomId, RoomSlot, () -> Unit) -> Unit,
     /** Asks which category to move a room to. */
@@ -489,14 +489,14 @@ private fun SpaceRoomRow(
             ContextMenuItem(
                 if (item.muted) FontAwesomeIcons.Solid.Bell else FontAwesomeIcons.Solid.VolumeMute,
                 stringResource(if (item.muted) Res.string.space_room_unmute else Res.string.space_room_mute),
-                onClick = { actions.onToggleMuted(roomId) },
+                onClick = { actions.onSetMuted(roomId, !item.muted) },
             ),
         )
         add(
             ContextMenuItem(
                 if (item.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
                 stringResource(if (item.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
-                onClick = { actions.onToggleHidden(roomId) },
+                onClick = { actions.onSetHidden(roomId, !item.hidden) },
             ),
         )
         if (canEdit) {

@@ -83,6 +83,7 @@ import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.AccountSettingsController
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallPlacement
 import org.yapyap.gui.state.CallRoom
@@ -217,11 +218,14 @@ private fun ShellContent(
     val colors = yapColors
     val scope = rememberCoroutineScope()
     val prefs by session.prefsController.prefs.collectAsState()
-    val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
+    val roomsController = remember(runtime) { RoomsController(scope, runtime) }
     LaunchedEffect(roomsController) { roomsController.start() }
+    val accountSettings = remember(runtime) {
+        AccountSettingsController(scope, runtime.accountSettings) { text, kind -> session.showToast(text, kind) }
+    }
     val friendsController = remember(runtime) {
         FriendsController(
-            scope, runtime.friends, runtime.identity.accounts, session.prefsController,
+            scope, runtime.friends, runtime.identity.accounts, runtime.accountSettings,
         ) { text, kind -> session.showToast(text, kind) }
     }
     val relations by friendsController.relations.collectAsState()
@@ -230,7 +234,7 @@ private fun ShellContent(
     // The notifications come from the session's own notifier, which runs while the node does (YapSession).
     val spacesController = remember(runtime) {
         SpacesController(
-            scope, runtime, session.prefsController, roomsController.items,
+            scope, runtime, session.prefsController, accountSettings, roomsController.items,
             ::pickImage, ::prepareProfileImage, ::discardPreparedProfileImage,
         ) { text, kind -> session.showToast(text, kind) }
     }
@@ -780,8 +784,8 @@ private fun ShellContent(
                             onInvite = { dialog = ShellDialog.InviteToSpace(it) },
                             onLeave = { dialog = ShellDialog.LeaveSpace(it) },
                             onNewRoom = { dialog = ShellDialog.CreateSpaceRoom(it) },
-                            onToggleMuted = spacesController::toggleMuted,
-                            onToggleHidden = spacesController::toggleHidden,
+                            onSetMuted = accountSettings::setMuted,
+                            onSetHidden = accountSettings::setHidden,
                             onPlaceRoom = { roomId, slot, onSettled ->
                                 spacesController.placeRoom(openSpace, roomId, slot, onSettled)
                             },

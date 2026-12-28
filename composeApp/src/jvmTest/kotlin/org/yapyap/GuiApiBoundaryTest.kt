@@ -54,6 +54,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.protocol.PeerId",
         "org.yapyap.protocol.RoomId",
         "org.yapyap.protocol.SpaceId",
+        "org.yapyap.protocol.SpaceRailEntry",
         "org.yapyap.protocol.RoleId",
         "org.yapyap.protocol.JoinPolicy",
         "org.yapyap.protocol.AccessBit",
@@ -167,7 +168,7 @@ class GuiApiBoundaryTest {
             file.readLines().forEachIndexed { index, raw ->
                 val line = raw.trim()
                 if (!line.startsWith("import org.yapyap.")) return@forEachIndexed
-                val fqn = line.removePrefix("import ").trim()
+                val fqn = line.removePrefix("import ").substringBefore(" as ").trim()
                 if (fqn in allowedExactImports) return@forEachIndexed
                 if (allowedSubtrees.any { fqn.startsWith(it) }) return@forEachIndexed
                 if (fqn.endsWith(".*")) return@forEachIndexed // owned by the star-import test above

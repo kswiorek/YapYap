@@ -43,6 +43,7 @@ import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.platform.touchInput
 import androidx.compose.ui.unit.IntOffset
+import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.parseHexColour
@@ -160,7 +161,7 @@ private fun RenameFolderPopup(current: String, onDismiss: () -> Unit, onRename: 
         FloatingSurface {
             YapTextField(
                 name,
-                { name = it },
+                { name = it.take(SpaceRail.MAX_FOLDER_NAME_CHARS) },
                 Modifier.padding(8.dp).width(RENAME_FIELD_WIDTH).focusRequester(focus)
                     .onEnterConfirm { onRename(name) },
                 placeholder = stringResource(Res.string.space_folder_rename_hint),

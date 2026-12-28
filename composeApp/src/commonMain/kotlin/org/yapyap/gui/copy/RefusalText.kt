@@ -14,6 +14,7 @@ import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
 import org.yapyap.orchestrator.runtime.push.AlertTargetRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
+import org.yapyap.orchestrator.runtime.settings.AccountSettingsRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_alert_endpoint_not_reached
@@ -110,6 +111,12 @@ object RefusalText {
             RoomEventRefusal.DirectRoom -> Res.string.refusal_direct_room
             RoomEventRefusal.SelfRoom -> Res.string.refusal_self_room
             RoomEventRefusal.NotReady -> Res.string.refusal_not_ready
+        },
+    )
+
+    suspend fun accountSettings(r: AccountSettingsRefusal): String = getString(
+        when (r) {
+            AccountSettingsRefusal.NOT_READY -> Res.string.refusal_not_ready
         },
     )
 

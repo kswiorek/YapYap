@@ -116,6 +116,7 @@ internal class DefaultAccountSettingsService(
         try {
             settings.chunked(RoomEventPayload.AccountSettingsSet.MAX_SETTINGS)
                 .forEach { roomEvents.publishAccountSettings(it, initial) }
+            if (settings.isNotEmpty()) refresh()
             Outcome.Published
         } catch (e: DagException) {
             AppLog.warn(

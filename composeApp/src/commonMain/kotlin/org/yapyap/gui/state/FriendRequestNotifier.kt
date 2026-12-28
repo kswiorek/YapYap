@@ -3,6 +3,8 @@ package org.yapyap.gui.state
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferences
@@ -13,6 +15,7 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
@@ -32,6 +35,7 @@ class FriendRequestNotifier(
     private val relations: Flow<Relations>,
     private val accounts: StateFlow<List<AccountView>>,
     private val prefs: StateFlow<UiPreferences>,
+    private val settings: StateFlow<AccountSettings?>,
     private val watched: StateFlow<Boolean>,
     private val directRoom: suspend (AccountId) -> RoomId?,
     private val sink: NotificationSink,
@@ -43,6 +47,7 @@ class FriendRequestNotifier(
         relations = runtime.friends.relations,
         accounts = runtime.identity.accounts,
         prefs = session.prefsController.prefs,
+        settings = runtime.accountSettings.settings,
         watched = session.watched,
         directRoom = runtime.rooms::directRoom,
         sink = session.notificationSink,
@@ -52,13 +57,16 @@ class FriendRequestNotifier(
     fun start() {
         scope.launch {
             var known: Set<AccountId>? = null
+            // What was seen, on any device of the account, is known once the settings are read.
+            settings.filterNotNull().first()
             relations.collect { current ->
                 val before = known
-                val shown = shownIncoming(current, clock.now(), prefs.value.friendRequestCooldown)
+                val own = settings.value ?: return@collect
+                val shown = shownIncoming(current, clock.now(), requestCooldown(own))
                 known = shown.keys
                 if (before == null) return@collect
                 shown.filterKeys { it !in before }.forEach { (account, sentAt) ->
-                    if (isRequestUnseen(prefs.value.seenFriendRequests, account, sentAt)) notify(account)
+                    if (isRequestUnseen(own.seenFriendRequests, account, sentAt)) notify(account)
                 }
             }
         }

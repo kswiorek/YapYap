@@ -92,6 +92,7 @@ class SpacesFixture(private val scope: TestScope) {
         /** The scope [controller] works on. */
         val scope: CoroutineScope,
         val prefs: UiPreferencesController,
+        val settings: FakeAccountSettingsService,
         val items: MutableStateFlow<List<RoomListItem>>,
         val toasts: MutableStateFlow<List<Pair<String, ToastKind>>>,
     )
@@ -103,16 +104,19 @@ class SpacesFixture(private val scope: TestScope) {
         val items = MutableStateFlow(rooms.map { it.item })
         val images = ImageDoubles()
         val controllerScope = scope.childScope()
+        val settings = FakeAccountSettingsService()
+        val notify: (String, ToastKind) -> Unit = { text, kind -> toasts.value += text to kind }
         val controller = SpacesController(
-            controllerScope, runtime, prefs, items,
+            controllerScope, runtime, prefs, AccountSettingsController(controllerScope, settings, notify), items,
             pickImage = { images.picked },
             prepareImage = { _, kind ->
                 images.prepareKinds += kind
                 images.prepared
             },
             discardImage = { images.discarded += it },
-        ) { text, kind -> toasts.value += text to kind }
-        return Harness(images, spaces, controller, controllerScope, prefs, items, toasts)
+            notify = notify,
+        )
+        return Harness(images, spaces, controller, controllerScope, prefs, settings, items, toasts)
     }
 
     class RoomView(val view: SpaceRoomView, val item: RoomListItem)

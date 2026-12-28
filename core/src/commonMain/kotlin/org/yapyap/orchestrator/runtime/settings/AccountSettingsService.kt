@@ -12,7 +12,7 @@ import kotlin.time.Instant
  * account has the same ones and nobody else sees them. The core stores and syncs them; what they mean is the GUI's.
  *
  * Every write is kept in the room for good, so only what changes rarely belongs here. A write of what is already set
- * sends nothing and counts as published.
+ * sends nothing and counts as published. [settings] has a write by the time it returns.
  */
 public interface AccountSettingsService {
     /** The settings as this device holds them; null until they are read at start. */

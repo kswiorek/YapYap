@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import org.yapyap.gui.prefs.UiPreferencesController
+import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.state.RoomFixtures.account
 import org.yapyap.gui.state.RoomFixtures.me
 import org.yapyap.gui.state.RoomFixtures.room
@@ -26,10 +26,13 @@ import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.room_self_title
 
 private const val UNUSED = "not used by RoomsController"
 
@@ -74,15 +77,14 @@ class RoomsControllerTest {
         rooms: List<RoomDetails>,
         messaging: MessagingService,
         friends: FriendService = FakeFriendService(),
-        configure: (UiPreferencesController) -> Unit = {},
+        settings: AccountSettings? = AccountSettings(),
     ): RoomsController {
-        val prefs = memoryPrefs(backgroundScope)
-        configure(prefs)
         val identity = FakeIdentityService(listOf(account(me, "Me", local = true), account(alice, "Alice")))
         val runtime = FakeOrchestratorRuntime(
             messaging = messaging, identity = identity, rooms = FixedRooms(rooms), friends = friends,
+            accountSettings = FakeAccountSettingsService(settings),
         )
-        return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
+        return RoomsController(backgroundScope, runtime).also { it.start() }
     }
 
     /** Titles are read from resources off the test dispatcher. */
@@ -123,9 +125,9 @@ class RoomsControllerTest {
                 roomC.roomId to null,
             ),
         )
-        val controller = items(listOf(roomA, roomB, roomC), messaging) { prefs ->
-            prefs.update { it.copy(pinnedRooms = listOf(roomKey(roomC.roomId))) }
-        }
+        val controller = items(
+            listOf(roomA, roomB, roomC), messaging, settings = AccountSettings(pinnedRooms = setOf(roomC.roomId)),
+        )
         awaitItems(controller)
         assertEquals(listOf("Gamma", "Beta", "Alpha"), controller.items.value.map { it.title })
     }
@@ -202,10 +204,22 @@ class RoomsControllerTest {
     }
 
     @Test
-    fun items_roomInTheHiddenPrefs_isMarkedHidden() = runTest {
-        val controller = items(listOf(roomA, roomB), PreviewMessaging(emptyMap())) { prefs ->
-            prefs.update { it.copy(hiddenRooms = listOf(roomKey(roomB.roomId))) }
-        }
+    fun items_selfRoom_hasATitleOfItsOwnAndSortsByItsLastMessage() = runTest {
+        val self = room(name = "", type = RoomType.SELF, members = listOf(RoomFixtures.member(me)))
+        val controller = items(listOf(self, roomA), PreviewMessaging(mapOf(roomA.roomId to preview(5, "x"))))
+        awaitItems(controller)
+
+        val rows = controller.items.value
+        assertEquals(listOf(roomA.roomId, self.roomId), rows.map { it.details.roomId })
+        assertEquals(RoomPlacement.MAIN, rows.last().placement)
+        assertEquals(getString(Res.string.room_self_title), rows.last().title)
+    }
+
+    @Test
+    fun items_hiddenRoom_isMarkedHidden() = runTest {
+        val controller = items(
+            listOf(roomA, roomB), PreviewMessaging(emptyMap()), settings = AccountSettings(hiddenRooms = setOf(roomB.roomId)),
+        )
         awaitItems(controller)
 
         assertEquals(

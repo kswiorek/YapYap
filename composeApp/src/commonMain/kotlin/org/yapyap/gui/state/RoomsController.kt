@@ -10,12 +10,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.mentions.MentionMatcher
-import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.friend.Relations
@@ -25,11 +25,13 @@ import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
+import yapyap.composeapp.generated.resources.room_self_title
 import kotlin.uuid.Uuid
 
 /**
@@ -41,7 +43,7 @@ data class RoomListItem(
     val preview: RoomPreview?,
     val pinned: Boolean,
     val muted: Boolean,
-    /** Kept out of the sidebar by the local account; a space room is never left (R9). */
+    /** Kept out of the lists by the local account: an archived standalone room, or a hidden room of a space. */
     val hidden: Boolean,
     val unread: Boolean,
     /** How many of the unread messages mention the local account. */
@@ -102,34 +104,29 @@ fun roomListItem(
     title: String,
     unread: Boolean,
     mentions: Int,
-    pinned: List<String>,
-    muted: List<String>,
-    hidden: List<String>,
+    settings: AccountSettings,
     placement: RoomPlacement,
-): RoomListItem {
-    val key = roomKey(details.roomId)
-    return RoomListItem(
-        details = details,
-        preview = preview,
-        pinned = key in pinned,
-        muted = key in muted,
-        hidden = key in hidden,
-        unread = unread,
-        mentions = mentions,
-        title = title,
-        placement = placement,
-    )
-}
+): RoomListItem = RoomListItem(
+    details = details,
+    preview = preview,
+    pinned = details.roomId in settings.pinnedRooms,
+    muted = details.roomId in settings.mutedRooms,
+    hidden = details.roomId in settings.hiddenRooms,
+    unread = unread,
+    mentions = mentions,
+    title = title,
+    placement = placement,
+)
 
 /**
  * Composes the one room list, space rooms included: projection order from `rooms.rooms`, sorted by
- * local pins → preview timestamp desc → name (docs/modules/gui/03-ux-patterns.md §2.1). Each row carries its
- * [RoomPlacement], decided from the friend relations; the surfaces pick the rows they show.
+ * pins → preview timestamp desc → name (docs/modules/gui/03-ux-patterns.md §2.1). Each row carries its
+ * [RoomPlacement], decided from the friend relations; the surfaces pick the rows they show. The list stays empty until
+ * the account's settings are read, so nothing alerts for a room that turns out to be muted.
  */
 class RoomsController(
     private val scope: CoroutineScope,
     private val runtime: OrchestratorRuntime,
-    private val prefs: UiPreferencesController,
 ) {
     private val previewTick = MutableStateFlow(0L)
     private val _items = MutableStateFlow<List<RoomListItem>>(emptyList())
@@ -141,15 +138,13 @@ class RoomsController(
                 runtime.rooms.rooms,
                 runtime.identity.accounts,
                 runtime.identity.localAccount,
-                prefs.prefs,
+                runtime.accountSettings.settings.filterNotNull(),
                 // The previews are read again on a tick; the placement follows the relations.
                 combine(previewTick, runtime.friends.relations, mentionsByUnreadRoom()) { _, relations, mentions ->
                     relations to mentions
                 },
-            ) { rooms, accounts, local, p, (relations, mentions) ->
-                buildItems(
-                    rooms, accounts, local?.accountId, relations, mentions, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
-                )
+            ) { rooms, accounts, local, settings, (relations, mentions) ->
+                buildItems(rooms, accounts, local?.accountId, relations, mentions, settings)
             }.collect { _items.value = it }
         }
         scope.launch {
@@ -183,16 +178,22 @@ class RoomsController(
     suspend fun itemFor(details: RoomDetails): RoomListItem {
         val names = runtime.identity.accounts.value.associate { it.accountId to it.displayName }
         val localId = runtime.identity.localAccount.value?.accountId
-        val p = prefs.prefs.value
-        val title = roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
+        val title = titleOf(details, names, localId)
         val unread = details.roomId in runtime.messaging.unread.value.orEmpty()
         val mentions = if (unread && localId != null) unreadMentions(runtime.messaging, details.roomId, localId) else 0
         return roomListItem(
             details, readPreview(runtime.messaging, details), title, unread, mentions,
-            p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+            runtime.accountSettings.settings.value ?: AccountSettings(),
             placementOf(details, runtime.friends.relations.value, localId),
         )
     }
+
+    private suspend fun titleOf(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
+        if (details.type == RoomType.SELF) {
+            getString(Res.string.room_self_title)
+        } else {
+            roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
+        }
 
     private suspend fun buildItems(
         rooms: List<RoomDetails>,
@@ -200,22 +201,19 @@ class RoomsController(
         localId: AccountId?,
         relations: Relations,
         mentions: Map<RoomId, Int>,
-        pinned: List<String>,
-        muted: List<String>,
-        hidden: List<String>,
+        settings: AccountSettings,
     ): List<RoomListItem> {
         val names = accounts.associate { it.accountId to it.displayName }
-        val emptyTitle = getString(Res.string.room_empty_title)
         val previews = coroutineScope {
             rooms.map { details ->
                 async { readPreview(runtime.messaging, details) }
             }.awaitAll()
         }
         return rooms.zip(previews) { details, preview ->
-            val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
+            val title = titleOf(details, names, localId)
             roomListItem(
                 details, preview, title, details.roomId in mentions, mentions[details.roomId] ?: 0,
-                pinned, muted, hidden,
+                settings,
                 placementOf(details, relations, localId),
             )
         }.sortedWith(

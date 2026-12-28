@@ -46,6 +46,8 @@ import yapyap.composeapp.generated.resources.session_reset_failed
 import yapyap.composeapp.generated.resources.session_restart_failed
 import yapyap.composeapp.generated.resources.session_startup_failed
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
 /**
  * Process-level session: owns the [Orchestrator], the app [CoroutineScope], the
@@ -336,8 +338,11 @@ class YapSession(
                         // At once, so that the core takes what the notifier finds.
                         launch(start = CoroutineStart.UNDISPATCHED) { tellActive(userAway, runtime.push) }
                     }
+                    // Before the notifiers, so that nothing alerts for a room muted in the old preferences.
+                    val takeover = SettingsTakeover(runtime.accountSettings, prefsController)
+                    if (!takeover.run()) launch { while (!takeover.run()) delay(TAKEOVER_RETRY) }
                     // The notifier's own room list: the shell's lives only while a window shows it.
-                    val rooms = RoomsController(this, runtime, prefsController).also { it.start() }
+                    val rooms = RoomsController(this, runtime).also { it.start() }
                     MessageNotifier(this, runtime, this@YapSession, rooms.items).start()
                     CallNotifier(this, runtime, this@YapSession, rooms.items).start()
                     FriendRequestNotifier(this, runtime, this@YapSession).start()
@@ -371,6 +376,9 @@ class YapSession(
         scope.cancel()
     }
 }
+
+/** How often the old account settings are offered to a core that is not ready for them. */
+private val TAKEOVER_RETRY = 30.seconds
 
 enum class ToastKind { Info, Success, Error }
 

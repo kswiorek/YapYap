@@ -2,6 +2,10 @@ package org.yapyap.gui.prefs
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.state.roomOfKey
+import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceRailEntry as AccountRailEntry
 
 /** One rail position: a space on its own, or a folder of spaces. Spaces are keyed like rooms, by their id's string. */
 @Serializable
@@ -12,7 +16,7 @@ sealed interface SpaceRailEntry {
 
     /**
      * At least two spaces: a folder left with one dissolves into it. [name] and [colour] (`#RRGGBB`) are the user's own
-     * label and tint; null leaves the rail's defaults.
+     * label and tint; null leaves the rail's defaults. Whether it is [expanded] is this device's own.
      */
     @Serializable
     @SerialName("folder")
@@ -29,8 +33,9 @@ sealed interface SpaceRailEntry {
 data class RailSlot(val folderId: String?, val index: Int)
 
 /**
- * The user's order of the spaces in the rail, with their folders. Device-local, like mute and hide. Every operation
- * is pure and returns the new rail; a key or folder it does not hold leaves the rail unchanged.
+ * The user's order of the spaces in the rail, with their folders: the account's own (`AccountSettings.spaceRail`), as
+ * this device shows it. Every operation is pure and returns the new rail; a key or folder it does not hold leaves the
+ * rail unchanged.
  */
 @Serializable
 data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
@@ -42,6 +47,25 @@ data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
                 is SpaceRailEntry.Folder -> it.spaces
             }
         }
+
+    val folderIds: List<String> get() = entries.filterIsInstance<SpaceRailEntry.Folder>().map { it.id }
+
+    /** The ids of the folders that are open. */
+    val openFolders: List<String>
+        get() = entries.filterIsInstance<SpaceRailEntry.Folder>().filter { it.expanded }.map { it.id }
+
+    /** The rail as the account's settings hold it. A folder's texts are cut to what the core takes. */
+    fun toAccountRail(): List<AccountRailEntry> = entries.mapNotNull { entry ->
+        when (entry) {
+            is SpaceRailEntry.Space -> spaceOfKey(entry.key)?.let { AccountRailEntry.Space(it) }
+            is SpaceRailEntry.Folder -> AccountRailEntry.Folder(
+                id = entry.id,
+                spaces = entry.spaces.mapNotNull(::spaceOfKey),
+                name = entry.name?.take(MAX_FOLDER_NAME_CHARS),
+                colour = entry.colour,
+            )
+        }
+    }
 
     /** Drops the spaces no longer [present] and appends the new ones in their given order. */
     fun reconcile(present: List<String>): SpaceRail {
@@ -153,12 +177,6 @@ data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
         return if (index < 0 || index >= entries.lastIndex) this else moveFolder(id, index + 2)
     }
 
-    /** Opens or closes the folder [id]. */
-    fun toggleFolder(id: String): SpaceRail {
-        val folder = folder(id) ?: return this
-        return replaceFolder(folder.copy(expanded = !folder.expanded))
-    }
-
     /** Gives the folder [id] the [name] (blank for none) and [colour] (null for none). */
     fun styleFolder(id: String, name: String?, colour: String?): SpaceRail {
         val folder = folder(id) ?: return this
@@ -204,4 +222,27 @@ data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
             }
         },
     )
+
+    companion object {
+        /** The longest name of a folder the app takes; the core's bound is in bytes and wider. */
+        const val MAX_FOLDER_NAME_CHARS = 60
+
+        /** The account's rail [entries] with the folders of [openFolders] open. */
+        fun of(entries: List<AccountRailEntry>, openFolders: List<String>): SpaceRail = SpaceRail(
+            entries.map { entry ->
+                when (entry) {
+                    is AccountRailEntry.Space -> SpaceRailEntry.Space(roomKey(entry.spaceId.roomId))
+                    is AccountRailEntry.Folder -> SpaceRailEntry.Folder(
+                        id = entry.id,
+                        spaces = entry.spaces.map { roomKey(it.roomId) },
+                        expanded = entry.id in openFolders,
+                        name = entry.name,
+                        colour = entry.colour,
+                    )
+                }
+            },
+        )
+
+        private fun spaceOfKey(key: String): SpaceId? = roomOfKey(key)?.let(::SpaceId)
+    }
 }
