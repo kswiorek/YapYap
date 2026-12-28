@@ -91,7 +91,7 @@ class BroadcastReaderTest {
         close(ends[0])
         val frames = RecordingFrames()
         try {
-            BroadcastReader(ends[1], frames, StillPicture(30.seconds, TimeSource.Monotonic)).run()
+            BroadcastReader(ends[1], frames, StillPicture(30.seconds, repeat = null, TimeSource.Monotonic)).run()
         } finally {
             close(ends[1])
         }

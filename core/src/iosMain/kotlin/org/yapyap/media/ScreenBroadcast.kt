@@ -241,13 +241,13 @@ internal class BroadcastReader(
         try {
             var last: Pair<RTCCVPixelBuffer, Int>? = null
             while (true) {
-                if (awaitReadable(connection, REPEAT_AFTER)) {
+                if (awaitReadable(connection, StillPicture.OFFER_AGAIN)) {
                     last = readFrame() ?: return
                     still.sendAgain()
                 }
                 // iOS sends nothing while the screen stands still; the picture still has to get sharp, and whoever
                 // starts watching then needs it.
-                if (still.goesOut) last?.let { (buffer, rotation) -> deliver(buffer, rotation) }
+                if (still.passes()) last?.let { (buffer, rotation) -> deliver(buffer, rotation) }
             }
         } finally {
             buffers.forEach { CVPixelBufferRelease(it) }
@@ -318,7 +318,6 @@ internal class BroadcastReader(
     private companion object {
         const val BUFFERS = 4
         const val MAX_SIDE = 8192
-        val REPEAT_AFTER = 1_000.milliseconds
     }
 }
 

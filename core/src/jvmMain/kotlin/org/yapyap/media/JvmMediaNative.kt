@@ -415,7 +415,7 @@ internal class JvmMediaNative(
         val changes = PictureChanges()
         return forwarding(captured, SourceKind.SCREEN.trackId, hint, onDispose) { frame ->
             if (changes.changed(frame.buffer.toI420())) still.sendAgain()
-            still.goesOut
+            still.passes()
         }
     }
 

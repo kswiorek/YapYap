@@ -88,9 +88,10 @@ internal class AndroidVideoCapture(
         device: MediaDeviceId,
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): WebRtcMedia.VideoTrack = when {
-        device == SCREEN -> openScreen(format, content, ended)
+        device == SCREEN -> openScreen(format, content, still, ended)
         device.value.startsWith(CAMERA_PREFIX) -> openCamera(device, format, content, ended)
         else -> throw MediaDeviceGoneException(device)
     }
@@ -125,12 +126,13 @@ internal class AndroidVideoCapture(
     private suspend fun openScreen(
         format: VideoFormat,
         content: VideoContent,
+        still: StillPicture,
         ended: () -> Unit,
     ): AndroidVideoTrack {
         // Bounded as every platform's picker is: the media queue waits for the answer.
         val grant = withTimeoutOrNull(pickerTimeout) { screenAccess.ask() } ?: throw ScreenPickCancelledException()
         try {
-            val capture = Capture(ScreenRecorder(grant, format.maxSize, ended), SourceKind.SCREEN, content)
+            val capture = Capture(ScreenRecorder(grant, format.maxSize, still, ended), SourceKind.SCREEN, content)
             try {
                 capture.capturer.startCapture(0, 0, format.frameRate ?: VideoFormat.MAX_FRAME_RATE)
                 // The system records at whatever rate it draws.
@@ -204,11 +206,13 @@ internal class AndroidVideoCapture(
 private class ScreenRecorder(
     private val grant: Intent,
     private val most: VideoSize?,
+    private val still: StillPicture,
     private val ended: () -> Unit,
 ) : VideoCapturer {
     private lateinit var textures: SurfaceTextureHelper
     private lateinit var context: Context
     private lateinit var observer: CapturerObserver
+    private lateinit var frames: DrawnFrames
     private val displays by lazy { context.getSystemService(DisplayManager::class.java) }
 
     private var projection: MediaProjection? = null
@@ -234,6 +238,7 @@ private class ScreenRecorder(
         this.textures = textures
         this.context = context
         this.observer = observer
+        frames = DrawnFrames(textures, still, observer::onFrameCaptured)
     }
 
     /** The size is the screen's own; [width] and [height] are unused. */
@@ -246,7 +251,7 @@ private class ScreenRecorder(
         recording.registerCallback(events, textures.handler)
         val size = fitted(screenSize(), most)
         textures.setTextureSize(size.width, size.height)
-        textures.startListening(observer::onFrameCaptured)
+        frames.start()
         val target = Surface(textures.surfaceTexture).also { surface = it }
         display = recording.createVirtualDisplay(
             "YapYap",
@@ -273,7 +278,7 @@ private class ScreenRecorder(
 
     override fun stopCapture() = onThread {
         displays.unregisterDisplayListener(turns)
-        textures.stopListening()
+        frames.stop()
         display?.release()
         display = null
         surface?.release()

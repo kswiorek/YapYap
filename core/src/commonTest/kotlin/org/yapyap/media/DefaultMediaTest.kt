@@ -28,6 +28,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -768,10 +769,24 @@ class DefaultMediaTest {
 
         for (sent in listOf(source, limited)) {
             advanceTimeBy(30.seconds)
-            assertFalse(still.goesOut)
+            assertFalse(still.passes())
             media.attached(sent)
-            assertTrue(still.goesOut)
+            assertTrue(still.passes())
         }
+    }
+
+    @Test
+    fun open_screenThatStandsStill_isRepeatedForMotionOnly() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(), testScheduler.timeSource)
+        for (content in listOf(VideoContent.DETAIL, VideoContent.MOTION)) {
+            assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat(null, 30), content))
+        }
+
+        advanceTimeBy(1.hours)
+
+        assertEquals(listOf(false, true), native.stillPictures.map { it.passes() })
+        assertEquals(listOf(false, false), native.stillPictures.map { it.passes() })
     }
 
     @Test

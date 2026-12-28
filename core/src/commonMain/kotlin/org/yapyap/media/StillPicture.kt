@@ -5,29 +5,44 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
  * Whether the frames of a shared screen go to its viewers (docs/modules/av/design.md §9): while the picture changes, and for
  * [wait] after it did, in which the encoder gets it sharp and lost packets are sent again. From then on the capture
- * holds its frames back, and a picture that stands still costs nothing. Any thread.
+ * holds its frames back but for one every [repeat], so that its viewers do not ask for the whole picture again; null: all
+ * of them. [sendAgain] is for any thread, [passes] for the capture's.
  */
-internal class StillPicture(private val wait: Duration, private val timeSource: TimeSource) {
+internal class StillPicture(
+    private val wait: Duration,
+    private val repeat: Duration?,
+    private val timeSource: TimeSource,
+) {
     @Volatile
     private var needed: TimeMark = timeSource.markNow()
+    private var sent: TimeMark = timeSource.markNow()
 
-    /** Whether a frame that shows nothing new still goes out. */
-    val goesOut: Boolean get() = needed.elapsedNow() < wait
+    /** Whether the frame the capture has now goes out, though it may show nothing new; one that does counts as sent. */
+    fun passes(): Boolean {
+        val due = repeat != null && sent.elapsedNow() >= repeat
+        return (due || needed.elapsedNow() < wait).also { if (it) sent = timeSource.markNow() }
+    }
 
     /** The picture changed, or somebody who has none yet is sent it. */
     fun sendAgain() {
         needed = timeSource.markNow()
     }
+
+    companion object {
+        /** How soon a capture that hands over only what changes, as a phone's does, offers its last frame again. */
+        val OFFER_AGAIN: Duration = 1.seconds
+    }
 }
 
 /**
- * What a video showed last, for a renderer that starts while it stands still, when no frame comes ([StillPicture]). It is
+ * What a video showed last, for a renderer that starts while it stands still, when no frame may come ([StillPicture]). It is
  * copied at most once [every], well within the time a picture that stopped changing is still sent, so the copy is
  * that picture.
  */

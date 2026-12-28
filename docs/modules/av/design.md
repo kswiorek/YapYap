@@ -573,21 +573,40 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   - **A `DETAIL` share costs at least about 47 MB an hour**: libwebrtc pads screen content to 100 kbit/s
     (`screencastMinBitrate`), and Ktor's engine does not let us set that. So the settings offer no lower limit. Only one
     that stands still costs less, as it pauses (below).
-- **A screen that stands still is not sent.** The encoder goes on with every frame it is given, and a `DETAIL` share is
+- **A screen that stands still is hardly sent.** The encoder goes on with every frame it is given, and a `DETAIL` share is
   padded besides, so a picture nobody touches cost 80 MB an hour (`MOTION`: 40). Without frames libwebrtc stops both, and it
   costs about 1. So the capture holds back frames that show nothing new, once the picture has stood still for
-  `MediaConfig.stillPictureWait` (30 s; `StillPicture`).
+  `MediaConfig.stillPictureWait` (30 s; `StillPicture`): all of them for `DETAIL`, all but one every 1.5 s for `MOTION`.
   - **Why so long.** A low bitrate takes up to 25 s to get a picture sharp, and it has to be sharp before it stops. A pause
     also has a price: a receiver without frames asks for a key frame after 3 s, so the first change after a pause sends the
     whole picture. For one changed line of a 1080p share that was 500 to 620 kB instead of about 180, sharp after 2 to 8 s
     instead of 1 to 2 (at 200 kbit/s: 270 kB, and over 10 s), which is what about 30 s of a still picture cost.
+  - **`MOTION` repeats its picture** (`MediaConfig.stillPictureRepeat`), so its receivers never go 3 s without a frame and
+    never ask for a key frame: the first change after a pause then builds on what they have. Measured at 1080p, 4 Mbps, one
+    changed line (still: megabytes an hour on the line, both ways; change: sent in the 2 s after it):
+
+    | Codec          | Still, repeated | Still, no frames | Change, repeated | Change, no frames |
+    |----------------|-----------------|------------------|------------------|-------------------|
+    | AV1, NVENC     | 1.3             | 0.7              | 60 kB            | 430 kB            |
+    | H.264, NVENC   | 1.3             | 0.7              | 105 kB           | 600 kB            |
+    | VP9, VA-API    | 1.9             | 0.7              | 150 to 500 kB    | 420 to 490 kB     |
+    | VP8, software  | 14              | 0.7              | 290 kB           | 640 kB            |
+
+  - **`DETAIL` does not**: libwebrtc pads screen content for 2 s after every frame, so a repeated picture costs 50 MB an
+    hour. Sending `DETAIL` in libwebrtc's video mode (hinted `motion`, still keeping resolution) ends the padding, and the
+    pictures are as sharp from a GPU encoder, but it was tried and dropped: only screen content probes for bandwidth while
+    little is sent. After a connection had narrowed to 300 kbit/s and opened again, a share in video mode was still held
+    to about 300 kbit/s 15 s later and its next page was blurry for over 8 s; as screen content it was back over 5 Mbps
+    and sharp within 1 to 2 s (AV1 and H.264 on NVENC, twice each). Software encoders also lose sharpness or frames in
+    video mode, or send several times as much (AV1, VP8).
   - **Who holds it back.** The desktop's capturer hands over the same picture again and again, so its frames pass
-    `JvmMediaNative.heldBack`, which compares their checksums (`PictureChanges`). iOS sends only changes, and our reader's
-    repeats of the last frame stop with the wait. Android's screen is recorded from a display that draws only changes.
+    `JvmMediaNative.heldBack`, which compares their checksums (`PictureChanges`). Phones hand over only
+    changes, so their capture offers its last frame again every second (`StillPicture.OFFER_AGAIN`), without which a picture
+    would stay as blurry as it was first sent: iOS's in `BroadcastReader`, Android's in `DrawnFrames`.
     Anything that moves counts: a blinking cursor or a clock with seconds keeps a share going.
   - **Somebody new needs the picture.** The transport says when a connection takes a source it has nothing of
     (`MediaTracks.attached`), and the picture goes out again for the length of the wait.
-  - **A renderer that starts meanwhile** (a stream moved to its own window) gets no frame from the connection. So `media`
+  - **A renderer that starts meanwhile** (a stream moved to its own window) may get no frame from the connection. So `media`
     copies what a shared screen shows, ours or received, once a second (`KeptPicture`), and starts every renderer with it.
   - A camera is never still: its noise changes every frame.
 - **A silent microphone sends next to nothing.** Muted, or with its voice gate closed, a microphone sends silence, which Opus

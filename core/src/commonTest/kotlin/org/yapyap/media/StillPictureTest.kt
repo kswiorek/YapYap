@@ -13,18 +13,31 @@ class StillPictureTest {
     private val time = TestTimeSource()
 
     @Test
-    fun goesOut_untilTheWaitIsOver_andAgainOnceNeeded() {
-        val still = StillPicture(30.seconds, time)
+    fun passes_untilTheWaitIsOver_andAgainOnceNeeded() {
+        val still = StillPicture(30.seconds, repeat = null, time)
 
         time += 29.seconds
-        assertTrue(still.goesOut)
+        assertTrue(still.passes())
         still.sendAgain()
         time += 29.seconds
-        assertTrue(still.goesOut)
+        assertTrue(still.passes())
         time += 1.seconds
-        assertFalse(still.goesOut)
+        assertFalse(still.passes())
         still.sendAgain()
-        assertTrue(still.goesOut)
+        assertTrue(still.passes())
+    }
+
+    @Test
+    fun passes_waitOverWithARepeat_onceEachRepeat() {
+        val still = StillPicture(30.seconds, repeat = 1_500.milliseconds, time)
+
+        // The slowest share: its frames come a second apart.
+        val passed = List(36) {
+            time += 1.seconds
+            still.passes()
+        }
+
+        assertEquals(List(29) { true } + listOf(false, true, false, true, false, true, false), passed)
     }
 
     /** The shades [kept] shows to a renderer that starts now. */

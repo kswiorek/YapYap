@@ -58,8 +58,8 @@ import kotlin.uuid.Uuid
  * connection's), and closing the connection ends them without freeing them. What we own on one is its renderers:
  * the transport ends each stream here ([remoteEnded]), which removes them.
  *
- * A shared screen that stands still is not sent ([StillPicture]), until a connection that has nothing of it takes it
- * ([attached]); a renderer that starts meanwhile gets a copy of it ([KeptPicture]).
+ * A shared screen that stands still is hardly sent, or not at all ([StillPicture]), until a connection that has nothing
+ * of it takes it ([attached]); a renderer that starts meanwhile gets a copy of it ([KeptPicture]).
  *
  * Renderers ([showVideo]) are added and removed on the media queue, the native track keeping them unguarded; a
  * source's close and a stream's end remove theirs first, so the GUI never holds a native object.
@@ -177,7 +177,7 @@ internal class DefaultMedia(
         track: WebRtcMedia.VideoTrack,
         format: VideoFormat,
         content: VideoContent,
-        still: StillPicture = stillPicture(),
+        still: StillPicture = stillPicture(content),
     ): LocalSourceId {
         val id = addLocal(track)
         val role = SourceKind.ofTrackId(track.id) ?: return id
@@ -188,7 +188,12 @@ internal class DefaultMedia(
         return id
     }
 
-    private fun stillPicture() = StillPicture(config.stillPictureWait, timeSource)
+    /** Repeating a `DETAIL` share's picture saves nothing: libwebrtc pads it for 2 s after every frame. */
+    private fun stillPicture(content: VideoContent) = StillPicture(
+        wait = config.stillPictureWait,
+        repeat = config.stillPictureRepeat.takeIf { content == VideoContent.MOTION },
+        timeSource = timeSource,
+    )
 
     /** The received track behind [stream]; null once it ended. */
     fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
@@ -225,7 +230,7 @@ internal class DefaultMedia(
         val limit = config.pickerTimeout + config.nativeCallStall
         val result = onQueue(failed = OpenResult.Failed, abandon = abandon, limit = limit) {
             failingAs({ e -> notOpened(device, e) }) {
-                val still = stillPicture()
+                val still = stillPicture(content)
                 val source = openEnding({ track -> addVideo(track, format, content, still) }) { ended ->
                     native.openVideo(device, format, content, still, ended)
                 }
