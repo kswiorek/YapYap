@@ -1,14 +1,13 @@
 package org.yapyap.gui.capabilities
 
 /**
- * Messages and files: calls are not built on iOS yet (docs/greenfield/ios.md), and a phone runs no push gateway.
+ * Calls with video and the whole phone's screen, silent, since iOS gives its sound to no other app; no voice detector to
+ * listen for, and the phone's call audio routes. A phone runs no push gateway.
  */
 actual fun platformCapabilities(): Capabilities = Capabilities(
-    voice = false,
-    video = false,
-    screenShare = false,
     desktopAudio = false,
     voiceDetection = false,
+    callOutputRoutes = true,
     hostsServices = false,
     pushNotifications = true,
 )

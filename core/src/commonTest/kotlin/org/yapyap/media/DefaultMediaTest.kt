@@ -671,6 +671,59 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun open_pickUnanswered_cancelledWithoutOpening() = runTest {
+        val native = FakeMediaNative().apply { pickUnanswered = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(OpenResult.Cancelled, media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
+        assertTrue(native.cameraOpens.isEmpty())
+    }
+
+    @Test
+    fun endedSources_captureEndsByItself_closesTheSourceAndReportsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
+        runCurrent()
+
+        native.endCapture.single()()
+        runCurrent()
+
+        assertEquals(listOf(opened.source), ended)
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedCameras.single().closed)
+    }
+
+    @Test
+    fun endedSources_captureEndsAfterClose_isNotReported() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val ended = mutableListOf<LocalSourceId>()
+        backgroundScope.launch { media.endedSources.collect { ended += it } }
+        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
+        media.closeSource(opened.source)
+
+        native.endCapture.single()()
+        runCurrent()
+
+        assertTrue(ended.isEmpty())
+    }
+
+    @Test
+    fun open_captureEndsWhileOpening_theSourceIsClosed() = runTest {
+        val native = FakeMediaNative().apply { captureEndsAtOnce = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        val opened = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("screen:0"), VideoFormat.CAMERA_720P))
+        runCurrent()
+
+        assertFalse(media.isOpen(opened.source))
+        assertTrue(native.openedCameras.single().closed)
+    }
+
+    @Test
     fun openDesktopAudio_opensASourceForTheTarget() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

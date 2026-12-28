@@ -38,6 +38,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.SourceKind
+import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
@@ -131,7 +132,11 @@ internal class JvmMediaNative(
             capturer.dispose()
         }
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        onEnded: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
             when (device.value.substringBefore(':')) {
                 "camera" -> openCamera(device, format)
@@ -291,7 +296,7 @@ internal class JvmMediaNative(
         // starves a capturer with a fixed pool after its first frame.
         val sink = VideoTrackSink { frame ->
             try {
-                frames(JvmVideoFrame(frame.buffer))
+                frames(JvmVideoFrame(frame.buffer, frame.rotation))
             } finally {
                 frame.release()
             }
@@ -389,13 +394,39 @@ internal class JvmMediaNative(
     }
 }
 
-/** A frame valid while libwebrtc's sink callback runs; converted only when asked. */
-private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
-    override val width: Int get() = buffer.width
-    override val height: Int get() = buffer.height
+/**
+ * A frame valid while libwebrtc's sink callback runs; converted only when asked. A phone's camera sends its pictures as
+ * the sensor took them, with the [rotation] (clockwise, in degrees) that turns them upright; the frame is the upright one.
+ */
+private class JvmVideoFrame(private val buffer: VideoFrameBuffer, private val rotation: Int) : VideoFrame {
+    private val sideways = rotation == 90 || rotation == 270
+    override val width: Int get() = if (sideways) buffer.height else buffer.width
+    override val height: Int get() = if (sideways) buffer.width else buffer.height
 
     // libyuv's ARGB is B, G, R, A in memory.
-    override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
+    override fun writeBgra(into: ByteArray) {
+        if (rotation == 0) return VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
+        val taken = ByteArray(buffer.width * buffer.height * 4)
+        VideoBufferConverter.convertFromI420(buffer, taken, FourCC.ARGB)
+        rotateBgra(taken, buffer.width, buffer.height, rotation, into)
+    }
+}
+
+/** Writes [pixels], [width] × [height] of 4 bytes each, turned clockwise by [rotation] degrees into [into]. */
+internal fun rotateBgra(pixels: ByteArray, width: Int, height: Int, rotation: Int, into: ByteArray) {
+    val from = ByteBuffer.wrap(pixels).asIntBuffer()
+    val to = ByteBuffer.wrap(into).asIntBuffer()
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            val at = when (rotation) {
+                90 -> x * height + (height - 1 - y)
+                180 -> (height - 1 - y) * width + (width - 1 - x)
+                270 -> (width - 1 - x) * height + y
+                else -> y * width + x
+            }
+            to.put(at, from.get(y * width + x))
+        }
+    }
 }
 
 /**

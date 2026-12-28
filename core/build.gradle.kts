@@ -116,7 +116,10 @@ kotlin {
         }
     }
 
-    iosArm64()
+    // The calls into WebRTC that Kotlin cannot make itself (src/nativeInterop/cinterop).
+    listOf(iosArm64(), iosSimulatorArm64(), iosX64()).forEach { target ->
+        target.compilations.getByName("main").cinterops.create("webrtcbridge")
+    }
     // iosX64 is for the tests on an Intel Mac's simulator: the GUI has a dependency without it.
     listOf(iosSimulatorArm64(), iosX64()).forEach { simulator ->
         simulator.binaries.withType<TestExecutable>().configureEach {

@@ -24,7 +24,8 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.uuid.Uuid
 
-private const val ROOM_KEY = "room"
+/** The room a notification is about, in its user info. */
+internal const val ROOM_KEY = "room"
 
 actual fun platformNotificationSink(): NotificationSink = IosNotificationSink()
 
@@ -62,7 +63,10 @@ object IosNotifications {
     // The system holds its delegate weakly.
     private var delegate: Delegate? = null
 
-    /** Opens the room of a tapped notification in [session]; call it before the app has finished launching. */
+    /**
+     * Opens the room of a tapped notification in [session], and answers or declines its call; call it before the app has
+     * finished launching.
+     */
     fun listen(session: YapSession) {
         val listening = Delegate(session)
         delegate = listening
@@ -94,7 +98,15 @@ object IosNotifications {
         ) {
             val room = didReceiveNotificationResponse.notification.request.content.userInfo[ROOM_KEY] as? String
             val roomId = room?.let { runCatching { RoomId(Uuid.parse(it)) }.getOrNull() }
-            session.scope.launch(Dispatchers.Main) { roomId?.let(session::openRoom) }
+            val action = CallAction.entries.firstOrNull { it.name == didReceiveNotificationResponse.actionIdentifier }
+            session.scope.launch(Dispatchers.Main) {
+                if (roomId == null) return@launch
+                when (action) {
+                    CallAction.ANSWER -> session.answerCall(roomId)
+                    CallAction.DECLINE -> session.declineCall(roomId)
+                    null -> session.openRoom(roomId)
+                }
+            }
             withCompletionHandler()
         }
     }

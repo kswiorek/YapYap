@@ -736,6 +736,8 @@ private class Node(
 private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     val openedMics = mutableListOf<LocalSourceId>()
 
+    override val endedSources: Flow<LocalSourceId> get() = delegate.endedSources
+
     override suspend fun openMic(options: AudioOptions): LocalSourceId? =
         delegate.openMic(options)?.also { openedMics += it }
 

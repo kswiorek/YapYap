@@ -17,12 +17,13 @@ internal interface DesktopAudioCapture {
     fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable
 
     companion object {
-        /** The capture this OS has: libpulse on Linux, WASAPI process loopback on Windows; null elsewhere. */
+        /** The capture this OS has: libpulse on Linux, WASAPI process loopback on Windows, a Core Audio tap on macOS; null elsewhere. */
         fun forThisPlatform(config: MediaConfig): DesktopAudioCapture? {
             val os = System.getProperty("os.name").orEmpty().lowercase()
             return when {
                 "linux" in os -> PulseDesktopAudio(config)
                 "windows" in os -> WasapiDesktopAudio(config)
+                "mac" in os && CoreAudioDesktopAudio.available() -> CoreAudioDesktopAudio(config)
                 else -> null
             }
         }

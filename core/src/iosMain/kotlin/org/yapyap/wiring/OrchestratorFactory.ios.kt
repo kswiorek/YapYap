@@ -56,7 +56,7 @@ internal class IosPlatform : Platform {
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         IosEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(config: MediaConfig): MediaNative = IosMediaNative()
+    override fun mediaNative(config: MediaConfig): MediaNative = IosMediaNative(config)
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory) { _, line -> systemLog(line) }
 

@@ -177,7 +177,11 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
 
     override fun screens(): List<MediaDevice> = emptyList()
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        onEnded: () -> Unit,
+    ): WebRtcMedia.VideoTrack =
         throw MediaDeviceGoneException(device)
 
     override fun hardwareVideoCodecs(): Set<VideoCodec> = emptySet()

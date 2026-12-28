@@ -350,7 +350,7 @@ class CallController(
      * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
      * saved default when null). A quality given is saved as the new default. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
-     * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (macOS) the
+     * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (a phone, an older macOS) the
      * share goes out silent; other capture failures keep the screen shared and toast.
      */
     fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {

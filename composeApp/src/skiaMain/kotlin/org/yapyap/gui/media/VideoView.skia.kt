@@ -19,7 +19,6 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -38,16 +37,16 @@ actual fun VideoView(
     cropped: Boolean
 ) {
     val latest = remember(video) { MutableStateFlow<ImageBitmap?>(null) }
-    val undrawn = remember(video) { AtomicBoolean(false) }
+    val undrawn = remember(video) { MutableStateFlow(false) }
     DisposableEffect(video) {
         var pixels = ByteArray(0)
         val shown = show(video) { frame ->
-            if (undrawn.get()) return@show
+            if (undrawn.value) return@show
             val width = frame.width
             val height = frame.height
             if (pixels.size != width * height * 4) pixels = ByteArray(width * height * 4)
             frame.writeBgra(pixels)
-            undrawn.set(true)
+            undrawn.value = true
             latest.value = Image.makeRaster(
                 ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE),
                 pixels,
@@ -79,7 +78,7 @@ actual fun VideoView(
                         )
                     }
                 }
-                undrawn.set(false)
+                undrawn.value = false
             },
         )
     }

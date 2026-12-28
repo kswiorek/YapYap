@@ -251,6 +251,13 @@ internal class DefaultCallService(
             },
             scope.launch { superviseLeaves() },
             scope.launch {
+                media.endedSources.collect { source ->
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to unpublish an ended source") {
+                        unpublishEnded(source)
+                    }
+                }
+            },
+            scope.launch {
                 while (true) {
                     delay(config.value.callExpiryTick)
                     guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call tick") {
@@ -487,6 +494,17 @@ internal class DefaultCallService(
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         ownMutex.withLock {
             if (!unpublishLocked(kind)) return@withLock
+            if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
+            localCallState.own.value?.let { updateOwnLocked(it) }
+        }
+        recompute()
+    }
+
+    /** Takes [source], whose capture ended by itself, out of the call; the kind may have a newer source by now. */
+    private suspend fun unpublishEnded(source: LocalSourceId) {
+        ownMutex.withLock {
+            val kind = published.entries.firstOrNull { it.value == source }?.key ?: return
+            unpublishLocked(kind)
             if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
             localCallState.own.value?.let { updateOwnLocked(it) }
         }

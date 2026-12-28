@@ -16,6 +16,12 @@ internal interface CallMedia {
     /** Turns [source] on or off without closing it: mute sends silence. Unknown or closed sources are ignored. */
     fun setSourceEnabled(source: LocalSourceId, enabled: Boolean)
 
+    /**
+     * The sources whose capture ended without us, already closed: a screen share stopped from the system's own
+     * controls. Only what ends while it is collected.
+     */
+    val endedSources: Flow<LocalSourceId>
+
     /** Whether [source] is open: opened here and not closed since. */
     fun isOpen(source: LocalSourceId): Boolean
 

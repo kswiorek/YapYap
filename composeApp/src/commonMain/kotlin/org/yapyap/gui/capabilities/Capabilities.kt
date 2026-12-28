@@ -34,13 +34,13 @@ data class Capabilities(
     val voice: Boolean = true,
     val video: Boolean = true,
     val screenShare: Boolean = true,
-    /** Desktop sound capture for a screen share (Linux/Windows); macOS, Android and iOS shares go out silent. */
+    /** Desktop sound capture for a screen share (Linux, Windows, macOS from 14.4); elsewhere shares go out silent. */
     val desktopAudio: Boolean = true,
     /** Global push-to-talk needs a permission granted by hand (macOS Accessibility). */
     val pushToTalkNeedsAccessibility: Boolean = false,
     /** Screen sharing needs a system Screen Recording grant (macOS); the picker shows a pointer to it. */
     val screenCaptureNeedsPermission: Boolean = false,
-    /** The native voice detector, which voice activity can listen for; Android's library has none. */
+    /** The native voice detector, which voice activity can listen for; the phones' libraries have none. */
     val voiceDetection: Boolean = true,
     /**
      * The call's audio output has platform routes (a phone's earpiece, loudspeaker, headset); the desktop picks its
@@ -65,7 +65,7 @@ data class Capabilities(
 val LocalCapabilities = staticCompositionLocalOf { Capabilities() }
 
 /**
- * What this platform's build offers: the defaults on the desktop; voice only on a phone (docs/modules/mobile/plan.md, phase 8),
- * which registers for push instead of hosting services.
+ * What this platform's build offers: the defaults on the desktop; on Android voice only (docs/modules/mobile/plan.md, phase
+ * 8), on iOS video and screen sharing too. A phone registers for push instead of hosting services.
  */
 expect fun platformCapabilities(): Capabilities

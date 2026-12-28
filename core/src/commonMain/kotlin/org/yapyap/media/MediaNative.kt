@@ -29,15 +29,25 @@ internal interface MediaNative : AutoCloseable {
     fun screens(): List<MediaDevice>
 
     /**
+     * Lets the user agree to share [device] where the platform does not say that they dismissed its picker (iOS), so
+     * that waiting for them would hold up the media queue: called before [openVideo], off the queue, and returns once
+     * [device] can be opened. Throws [ScreenPickCancelledException] when nobody answered, or a newer pick replaced this
+     * one. Elsewhere it does nothing.
+     */
+    suspend fun awaitPick(device: MediaDeviceId) = Unit
+
+    /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
      * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), with
      * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
      * [format], a screen at most [format]'s size and frame rate.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
      * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
-     * [device] is not there any more, and otherwise when it cannot be opened.
+     * [device] is not there any more, and otherwise when it cannot be opened. [onEnded] is called once, on any thread,
+     * if the capture ends without the track being closed and the platform tells (iOS, where the system's own controls
+     * stop a screen share).
      */
-    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack
+    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat, onEnded: () -> Unit): WebRtcMedia.VideoTrack
 
     /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
     fun hardwareVideoCodecs(): Set<VideoCodec>

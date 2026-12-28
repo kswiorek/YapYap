@@ -80,13 +80,32 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+    /** Set by a test to make [awaitPick] answer as a picker nobody answered does. */
+    var pickUnanswered: Boolean = false
+
+    override suspend fun awaitPick(device: MediaDeviceId) {
+        if (pickUnanswered) throw ScreenPickCancelledException()
+    }
+
+    /** Ends the capture of each video track in [openedCameras], as the platform would. */
+    val endCapture = mutableListOf<() -> Unit>()
+
+    /** Set by a test to make a capture end while it is being opened. */
+    var captureEndsAtOnce: Boolean = false
+
+    override suspend fun openVideo(
+        device: MediaDeviceId,
+        format: VideoFormat,
+        onEnded: () -> Unit,
+    ): WebRtcMedia.VideoTrack {
         cameraOpens += device to format
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
         if (cameraNativeError) throw Error("Unhandled Exception")
         if (screenPickCancelled) throw ScreenPickCancelledException()
+        endCapture += onEnded
+        if (captureEndsAtOnce) onEnded()
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
 

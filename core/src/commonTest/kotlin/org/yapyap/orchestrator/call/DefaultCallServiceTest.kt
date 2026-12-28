@@ -1620,6 +1620,40 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun endedSource_publishedScreen_isUnpublishedWithItsSound() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        val sound = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.service.publish(SourceKind.SCREEN_AUDIO, sound)
+        h.settle()
+
+        h.media.endedSources.emit(screen)
+        h.settle()
+
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+        assertTrue(sound in h.media.closedSources)
+        assertFalse(h.carrier.sends.last().presence.flags.streaming)
+    }
+
+    @Test
+    fun endedSource_replacedMeanwhile_leavesTheNewerOne() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val first = h.openSource()
+        val second = h.openSource()
+        h.service.publish(SourceKind.SCREEN, first)
+        h.service.publish(SourceKind.SCREEN, second)
+        h.settle()
+
+        h.media.endedSources.emit(first)
+        h.settle()
+
+        assertEquals(mapOf(SourceKind.SCREEN to second), h.service.current.value?.self?.published)
+    }
+
+    @Test
     fun publish_screenAudioWithoutScreen_refusedNoScreen() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)

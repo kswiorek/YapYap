@@ -118,6 +118,9 @@ internal class RecordingCallMedia : CallMedia {
     /** Sources a test opened as the GUI would through `Media.open` (a camera, a screen); closing removes them. */
     val openSources = mutableSetOf<LocalSourceId>()
 
+    /** Captures that ended by themselves, as the test emits them. */
+    override val endedSources = MutableSharedFlow<LocalSourceId>()
+
     override fun isOpen(source: LocalSourceId): Boolean = source in openSources || source in openedMics
 
     override fun closeSource(source: LocalSourceId) {

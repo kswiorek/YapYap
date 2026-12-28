@@ -35,6 +35,8 @@ internal data class MediaConfig(
     val wasapiWait: Duration = 100.milliseconds,
     val wasapiActivationTimeout: Duration = 5.seconds,
     val wasapiBufferDuration: Duration = 200.milliseconds,
+    /** How often a Core Audio tap looks for processes that started or ended, and for a new sample rate. */
+    val tapRefresh: Duration = 1.seconds,
 ) {
     init {
         require(micTestLevelInterval > Duration.ZERO) { "micTestLevelInterval must be > 0" }
@@ -53,5 +55,6 @@ internal data class MediaConfig(
         require(wasapiWait > Duration.ZERO) { "wasapiWait must be > 0" }
         require(wasapiActivationTimeout > Duration.ZERO) { "wasapiActivationTimeout must be > 0" }
         require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
+        require(tapRefresh > Duration.ZERO) { "tapRefresh must be > 0" }
     }
 }
