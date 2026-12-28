@@ -3,7 +3,7 @@ package org.yapyap.transport.push
 import io.ktor.client.HttpClient
 import io.ktor.client.statement.HttpStatement
 import io.ktor.client.statement.bodyAsChannel
-import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
@@ -39,7 +39,7 @@ internal suspend fun pushHttpExchange(
 ): PushHttpExchange = try {
     request().execute { response ->
         val body = if (maxBodyBytes == 0L) "" else {
-            response.bodyAsChannel().readRemaining(maxBodyBytes).readByteArray().decodeToString()
+            response.bodyAsChannel().readBuffer(maxBodyBytes).readByteArray().decodeToString()
         }
         PushHttpExchange.Answered(response.status.value, body)
     }

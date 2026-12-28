@@ -299,7 +299,7 @@ internal object AndroidTelecom : CallAudioRouter {
  * One self-managed Telecom connection for a YapYap call, mapping Telecom's actions to the session's. It plays on
  * [output], null for the route Telecom picks.
  */
-@Suppress("DEPRECATION") // The call endpoints that replace the audio routes exist only from Android 14.
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // The call endpoints that replace the audio routes exist only from Android 14.
 internal class YapCallConnection(
     val roomId: RoomId,
     title: String?,
