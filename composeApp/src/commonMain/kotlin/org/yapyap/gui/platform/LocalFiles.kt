@@ -33,13 +33,18 @@ expect suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
 expect suspend fun pickFiles(): List<LocalFile>
 
 /**
- * Whether a paste is about files: ones copied in a file manager, or a picture, unless there is real text beside it (a
- * table copied from an office app brings a picture of itself, and its text is meant). Never where only text can be
- * pasted.
+ * Puts the picture in [source] on the system clipboard, where other apps and [readClipboardFiles] take it from. The
+ * desktop copies its pixels, of a GIF the first frame; a phone hands over the file as it is. Throws when it can't be read.
+ */
+expect suspend fun copyImageToClipboard(source: FileSource, name: String, mimeType: String?)
+
+/**
+ * Whether a paste is about files: a picture, or on the desktop also ones copied in a file manager, unless there is real
+ * text beside it (a table copied from an office app brings a picture of itself, and its text is meant).
  */
 expect fun clipboardHasFiles(): Boolean
 
-/** The files [clipboardHasFiles] found; a picture becomes a [LocalFile.copyOnly] PNG. Throws when they can't be read. */
+/** The files [clipboardHasFiles] found; a picture becomes a [LocalFile.copyOnly] file. Throws when they can't be read. */
 expect suspend fun readClipboardFiles(): List<LocalFile>
 
 /** The file extensions [pickImage] offers: the raster formats a profile image may have. */

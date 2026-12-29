@@ -9,7 +9,8 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 /**
- * Lends a stored file to the app that views it, for as long as that app holds the grant the view intent carries. The
+ * Lends a stored file to the app that views it, for as long as that app holds the grant the view intent carries, or to
+ * the one that pastes it, while the clipboard holds it ([copyImageToClipboard]). The
  * store names a file by its id, so the URI also carries the file's own name and type, which [query] and [getType]
  * report in place of the stored file's. The app's manifest declares it, under the authority `<package>.files` and
  * over the file store only (`res/xml/file_paths.xml`).

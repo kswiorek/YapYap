@@ -6,10 +6,6 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import coil3.ImageLoader
-import coil3.PlatformContext
-import coil3.asImage
-import coil3.request.SuccessResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
@@ -19,34 +15,18 @@ import org.yapyap.gui.files.FileActions
 import org.yapyap.gui.prefs.AppearancePrefs
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.orchestrator.file.FileSource
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class LightboxTest {
-
-    /** A wide image, all red, that is there at once. */
-    private val images = ImageLoader.Builder(PlatformContext.INSTANCE)
-        .coroutineContext(EmptyCoroutineContext)
-        .components {
-            add { chain ->
-                val wide = Bitmap().apply {
-                    allocN32Pixels(80, 40)
-                    erase(RED)
-                }
-                SuccessResult(wide.asImage(), chain.request)
-            }
-        }
-        .build()
-
     /** Whether the image reaches further across than down, after each of [keys]. */
     private fun TestScope.wideAfter(keys: List<KeyEvent>): List<Boolean> = TestScene(this, 600, 600) {
         YapTheme(AppearancePrefs()) {
-            CompositionLocalProvider(LocalYapImageLoader provides images) {
+            CompositionLocalProvider(LocalYapImageLoader provides redImages()) {
                 Lightbox(
                     LightboxMedia("cat.png", "image/png", 1, FileSource.LocalPath(Path("cat.png")), MediaKind.Image),
-                    FileActions(this@wideAfter, "", "") {},
+                    FileActions(this@wideAfter, "", "", "") {},
                     onClose = {},
                 )
             }
@@ -69,9 +49,5 @@ class LightboxTest {
         val back = KeyEvent(Key.R, KeyEventType.KeyDown, isShiftPressed = true)
 
         assertEquals(listOf(false, true, false), wideAfter(listOf(turn, turn, back)))
-    }
-
-    private companion object {
-        const val RED = 0xFFFF0000.toInt()
     }
 }

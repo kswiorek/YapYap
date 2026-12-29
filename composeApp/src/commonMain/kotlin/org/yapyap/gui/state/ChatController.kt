@@ -14,7 +14,6 @@ import org.yapyap.gui.files.AttachedFile
 import org.yapyap.gui.media.readMediaSize
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.platform.pickFiles
-import org.yapyap.gui.platform.readClipboardFiles
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -240,10 +239,10 @@ class ChatController(
         }
     }
 
-    /** Adds the files or the picture on the clipboard to the tray. */
-    fun attachFromClipboard(keepCopyMaxBytes: Long) {
+    /** Adds the pasted files that [read] returns to the tray. */
+    fun attachPasted(keepCopyMaxBytes: Long, read: suspend () -> List<LocalFile>) {
         scope.launch {
-            val pasted = runGuarded { readClipboardFiles() }.getOrElse {
+            val pasted = runGuarded { read() }.getOrElse {
                 onError(getString(Res.string.chat_paste_failed))
                 return@launch
             }

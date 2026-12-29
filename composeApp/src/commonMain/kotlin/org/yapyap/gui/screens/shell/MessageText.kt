@@ -1,8 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
@@ -57,12 +56,13 @@ fun MessageBody(
                 MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
                 val pressed = LocalPressedTarget.current
                 item.attachments.forEach { attachment ->
-                    // In a message row a touch press records the attachment, which the long-press sheet leads with.
+                    // In a message row a press records the attachment, which the row's menu then leads with.
                     val recordPress = pressed?.let { target ->
                         Modifier.pointerInput(attachment, target) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                target.attachment = attachment
+                            awaitPointerEventScope {
+                                while (true) {
+                                    if (awaitPointerEvent().type == PointerEventType.Press) target.attachment = attachment
+                                }
                             }
                         }
                     } ?: Modifier

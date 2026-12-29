@@ -31,15 +31,13 @@ fun Modifier.onSecondaryPress(onPress: (Offset) -> Boolean): Modifier = pointerI
 /**
  * Calls [onLongPress] on a touch long-press anywhere on the content, its links, name and chips included. The press is
  * not consumed, so a tap still reaches them, and a scroll cancels it; once it fires the rest of the gesture is
- * consumed before the children see it, so the one under the finger takes no click on release. [onDown] runs as the
- * press begins, before the children see it (the text under it records its link then). The pointer input restarts
- * when [key] changes.
+ * consumed before the children see it, so the one under the finger takes no click on release. The pointer input
+ * restarts when [key] changes.
  */
-fun Modifier.onTouchLongPress(key: Any?, onDown: () -> Unit = {}, onLongPress: () -> Unit): Modifier =
+fun Modifier.onTouchLongPress(key: Any?, onLongPress: () -> Unit): Modifier =
     pointerInput(key) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            onDown()
             // The children see this press first and may consume it (a link, a name): wait it out, so only a later
             // consumption (a scroll) cancels the long-press.
             awaitPointerEvent(PointerEventPass.Main)

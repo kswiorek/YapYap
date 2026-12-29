@@ -91,6 +91,7 @@ import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.envelopes.MessageAttachment
@@ -121,8 +122,9 @@ private val NoMarks: StateFlow<Map<MarkKey, Mark>> = MutableStateFlow(emptyMap()
  * One message as its own hover and right-click target: the author header and avatar on the first
  * message of a group, the reply quote above it, the thread chip below, a floating toolbar on hover
  * and the action menu on right-click or the toolbar's More. On touch a long-press opens the same
- * actions in a sheet, led by the link's when it lands on one. The [MessageContext.surface] picks what
- * is offered: a search result has no toolbar or thread chip, and a click on it opens the message.
+ * actions in a sheet, led by the link's when it lands on one. Both lead with an attachment's own when they land
+ * on it. The [MessageContext.surface] picks what is offered: a search result has no toolbar or thread chip, and a
+ * click on it opens the message.
  */
 @Composable
 internal fun MessageRow(
@@ -134,7 +136,7 @@ internal fun MessageRow(
     val colors = yapColors
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    var menu by remember { mutableStateOf<OpenMenu?>(null) }
     var pickerOpen by remember { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
     val marks = context.marks
@@ -150,7 +152,7 @@ internal fun MessageRow(
     val soonText = stringResource(Res.string.msg_action_soon)
     val references = LocalReferenceNames.current
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
-    val active = hovered || menuAt != null
+    val active = hovered || menu != null
     val surface = context.surface
     // Read-only writes nothing: the row offers the actions of a room that withholds every write.
     val access = if (LocalReadOnly.current) RoomAccess.NONE_SELECTED else context.access
@@ -173,7 +175,12 @@ internal fun MessageRow(
 
     fun openMenuFromToolbar() {
         val x = with(density) { (width - MenuWidthEstimate.toPx() - 12.dp.toPx()).toInt() }
-        menuAt = IntOffset(maxOf(0, x), with(density) { 30.dp.roundToPx() })
+        menu = OpenMenu(IntOffset(maxOf(0, x), with(density) { 30.dp.roundToPx() }), file = null)
+    }
+
+    /** The attachment under the last press, which leads a menu with its own actions once it is on this device. */
+    fun pressedFile(): StoredAttachment? = pressed.attachment?.let { attachment ->
+        (files.states.value[attachment.fileId] as? FileState.Available)?.let { StoredAttachment(attachment, it.source) }
     }
 
     fun react(key: String, add: Boolean) {
@@ -221,15 +228,12 @@ internal fun MessageRow(
 
     fun openActionSheet() {
         val link = pressed.url
-        // An attachment leads with its own actions once it is on this device.
-        val file = pressed.attachment?.let { attachment ->
-            (files.states.value[attachment.fileId] as? FileState.Available)?.let { attachment to it.source }
-        }
+        val file = pressedFile()
         openSheet { dismiss ->
             val hidePreviews = hidePreviewsAction(item.messageId, item.text)
             val items = buildList {
                 link?.let { addAll(linkMenuItems(it)) }
-                file?.let { (attachment, source) -> addAll(attachmentMenuItems(source, attachment, fileActions)) }
+                file?.let { addAll(attachmentMenuItems(it.source, it.attachment, fileActions)) }
                 if (link != null || file != null) add(null)
                 addAll(menuItems(menuActions, ::perform))
                 hidePreviews?.let {
@@ -238,7 +242,7 @@ internal fun MessageRow(
                 }
             }
             YapActionList(items, dismiss) {
-                ActionSheetHeader(name, item.timestamp, context.timestamps24h, file?.first)
+                ActionSheetHeader(name, item.timestamp, context.timestamps24h, file?.attachment)
             }
         }
     }
@@ -255,16 +259,12 @@ internal fun MessageRow(
                 },
             )
             .onSizeChanged { width = it.width }
-            .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
-            .then(if (touchInput()) Modifier.onTouchLongPress(
-                        pressed,
-                        onDown = {
-                            pressed.url = null
-                            pressed.attachment = null
-                        },
-                    ) { longPress() } else Modifier),
+            .onMessageSecondaryPress(onDown = pressed::clear) {
+                menu = OpenMenu(IntOffset(it.x.roundToInt(), it.y.roundToInt()), pressedFile())
+            }
+            .then(if (touchInput()) Modifier.onTouchLongPress(pressed) { longPress() } else Modifier),
     ) {
-        // The text and the attachments record what a touch press lands on, for the long-press sheet.
+        // The text and the attachments record what a press lands on, for the menu or sheet it opens.
         CompositionLocalProvider(LocalPressedTarget provides pressed) {
             Column(Modifier.fillMaxWidth().padding(messagePadding(showHeader, context.display))) {
                 item.replyTo?.let { quoted ->
@@ -317,8 +317,15 @@ internal fun MessageRow(
                 )
             }
         }
-        menuAt?.let { at ->
-            YapContextMenu(offset = at, items = menuItems(menuActions, ::perform), onDismiss = { menuAt = null })
+        menu?.let { open ->
+            val items = buildList {
+                open.file?.let {
+                    addAll(attachmentMenuItems(it.source, it.attachment, fileActions))
+                    add(null)
+                }
+                addAll(menuItems(menuActions, ::perform))
+            }
+            YapContextMenu(offset = open.at, items = items, onDismiss = { menu = null })
         }
         if (pickerOpen) {
             EmojiPickerPopup(
@@ -451,14 +458,26 @@ private fun actionLabel(action: MessageAction): String = stringResource(
     },
 )
 
+/** An attachment whose file is on this device, at [source]. */
+private class StoredAttachment(val attachment: MessageAttachment, val source: FileSource)
+
+/** A message's open menu: where in the row, and the [file] it was opened on, if any. */
+private class OpenMenu(val at: IntOffset, val file: StoredAttachment?)
+
 /**
- * What was under the finger when a touch press began on a message: a link (the message's text records it) or an
- * attachment (the message body records it). A long-press on either leads the message's action sheet with its own
- * actions.
+ * What was under the pointer when a press began on a message: a link (the message's text records it, for touch) or an
+ * attachment (the message body records it). A long-press on either, or a right-click on an attachment, leads the
+ * message's menu with its own actions.
  */
 internal class PressedTarget {
     var url: String? = null
     var attachment: MessageAttachment? = null
+
+    /** A new press begins, before anything under it records itself. */
+    fun clear() {
+        url = null
+        attachment = null
+    }
 }
 
 /** The [PressedTarget] of the message row around this content; null outside one. */
@@ -468,14 +487,17 @@ internal val LocalPressedTarget = staticCompositionLocalOf<PressedTarget?> { nul
  * Calls [onPress] with the pointer position on a right-click that nothing below consumed. It runs in
  * the Main pass, children first, so a link's own menu (which consumes the press in the Initial pass)
  * wins and this menu opens everywhere else; it consumes the press so the selection's Copy menu does not open too.
- * Touch has no secondary button, so it never fires there.
+ * Touch has no secondary button, so it never fires there. [onDown] runs as any press begins, a touch included, before
+ * the children see it (the text and the attachments under it record themselves then).
  */
-private fun Modifier.onMessageSecondaryPress(onPress: (Offset) -> Unit): Modifier =
+private fun Modifier.onMessageSecondaryPress(onDown: () -> Unit, onPress: (Offset) -> Unit): Modifier =
     pointerInput(onPress) {
         awaitPointerEventScope {
             while (true) {
+                if (awaitPointerEvent(PointerEventPass.Initial).type != PointerEventType.Press) continue
+                onDown()
                 val event = awaitPointerEvent(PointerEventPass.Main)
-                if (event.type != PointerEventType.Press || !event.buttons.isSecondaryPressed) continue
+                if (!event.buttons.isSecondaryPressed) continue
                 val change = event.changes.firstOrNull() ?: continue
                 if (change.isConsumed) continue
                 onPress(change.position)

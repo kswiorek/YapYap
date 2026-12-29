@@ -15,7 +15,11 @@ import kotlinx.io.files.SystemFileSystem
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.file.FileSource
+import platform.Foundation.NSData
+import platform.Foundation.dataWithContentsOfFile
 import platform.PhotosUI.PHPickerResult
+import platform.UIKit.UIImagePNGRepresentation
+import platform.UIKit.UIPasteboard
 import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeItem
 import platform.UniformTypeIdentifiers.UTTypeMovie
@@ -57,9 +61,29 @@ actual suspend fun pickImage(): LocalFile? {
 actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? =
     throw UnsupportedOperationException("A phone runs no push gateway")
 
-actual fun clipboardHasFiles(): Boolean = false
+actual suspend fun copyImageToClipboard(source: FileSource, name: String, mimeType: String?) {
+    val path = source.storedPath()
+    val type = mimeType?.let { UTType.typeWithMIMEType(it) } ?: throw IOException("No picture type")
+    val picture = withContext(Dispatchers.IO) { NSData.dataWithContentsOfFile(path.toString()) }
+        ?: throw IOException("Cannot read the picture")
+    UIPasteboard.generalPasteboard.setData(picture, forPasteboardType = type.identifier)
+}
 
-actual suspend fun readClipboardFiles(): List<LocalFile> = emptyList()
+/** A picture copied from a web page has its address beside it, which counts as text too. */
+actual fun clipboardHasFiles(): Boolean {
+    val held = UIPasteboard.generalPasteboard
+    return held.hasImages && (!held.hasStrings || held.hasURLs)
+}
+
+/** The picture as it was copied; one in a format that messages don't show (HEIC) as a PNG. */
+actual suspend fun readClipboardFiles(): List<LocalFile> = withContext(Dispatchers.IO) {
+    val held = UIPasteboard.generalPasteboard
+    val (extension, picture) = PICKABLE_IMAGE_TYPES.firstNotNullOfOrNull { type ->
+        held.dataForPasteboardType(type.identifier)?.let { (type.preferredFilenameExtension ?: "png") to it }
+    } ?: held.image?.let { UIImagePNGRepresentation(it) }?.let { "png" to it }
+        ?: throw IOException("Cannot read the picture")
+    listOfNotNull(localFile(PickedFiles.write("image.$extension", picture)))
+}
 
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
@@ -109,14 +133,16 @@ private fun localFile(file: Path): LocalFile? {
 }
 
 private suspend fun <T> withNamedFile(source: FileSource, name: String, use: suspend (Path) -> T): T {
-    val stored = when (source) {
-        is FileSource.LocalPath -> source.path
-        is FileSource.ContentUri -> throw IOException("Content URIs are not supported on this platform")
-    }
+    val stored = source.storedPath()
     val named = withContext(Dispatchers.IO) { PickedFiles.named(stored, name) }
     try {
         return use(named)
     } finally {
         PickedFiles.delete(listOf(named))
     }
+}
+
+private fun FileSource.storedPath(): Path = when (this) {
+    is FileSource.LocalPath -> path
+    is FileSource.ContentUri -> throw IOException("Content URIs are not supported on this platform")
 }

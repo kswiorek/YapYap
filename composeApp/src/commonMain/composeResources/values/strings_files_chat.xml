@@ -2,6 +2,7 @@
 <resources>
     <string name="attachment_open">Open</string>
     <string name="attachment_save_copy">Save a copy</string>
+    <string name="attachment_copy_image">Copy image</string>
     <string name="attachment_download">Download</string>
     <string name="attachment_cancel">Cancel</string>
     <string name="attachment_requesting">Requesting…</string>
@@ -12,6 +13,7 @@
     <string name="attachment_failed">Download failed</string>
     <string name="attachment_open_failed">Couldn't open the file.</string>
     <string name="attachment_save_failed">Couldn't save the copy.</string>
+    <string name="attachment_copy_failed">Couldn't copy the image.</string>
     <string name="desc_image_preview">Image attachment %1$s</string>
     <string name="desc_lightbox_image">Full-size image %1$s</string>
     <string name="tray_keep_copy">Keep a copy</string>
