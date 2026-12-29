@@ -21,7 +21,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
-import org.yapyap.orchestrator.dag.DirectRooms
+import org.yapyap.orchestrator.dag.DerivedRoom
+import org.yapyap.orchestrator.dag.DerivedRooms
 import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
@@ -257,7 +258,7 @@ internal interface RoomEventProjector {
      */
     suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId
 
-    /** Writes [settings] into the local account's self room, after [ensureDerivedRoom]. */
+    /** Writes [settings] into the local account's self room, readied as [ensureDerivedRoom] does. */
     suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean): MessageId
 
     /**
@@ -285,7 +286,7 @@ internal class DefaultRoomEventProjector(
     private val messageCarrier: MessageCarrier,
     private val mediaPush: MediaPush,
     private val config: StateFlow<OrchestratorConfig>,
-    private val directRooms: DirectRooms,
+    private val derivedRooms: DerivedRooms,
 ) : RoomEventProjector {
 
     private val changeStream = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
@@ -552,21 +553,24 @@ internal class DefaultRoomEventProjector(
     }
 
     override suspend fun publishAccountSettings(settings: List<AccountSetting>, initial: Boolean): MessageId {
-        val roomId = directRooms.selfRoom()
-        ensureDerivedRoom(roomId)
-        return publishEvent(roomId, RoomEventPayload.AccountSettingsSet(settings, initial), mapOf("initial" to initial))
+        val room = derivedRooms.self()
+        ensureGenesis(room)
+        return publishEvent(
+            room.roomId,
+            RoomEventPayload.AccountSettingsSet(settings, initial),
+            mapOf("initial" to initial),
+        )
     }
 
     override suspend fun ensureDerivedRoom(roomId: RoomId) {
-        val local = localIdentity.getLocalAccountId()
-        val pair = directRooms.pairOf(roomId)
-        val genesis = when {
-            pair != null && local in pair -> dagEngine.ensureDirectGenesis(pair.other(local))
-            roomId == directRooms.selfRoom() -> dagEngine.ensureSelfGenesis()
-            else -> null
-        } ?: return
-        foldAndCommit(roomId, "publish")
-        broadcast(roomId, listOf(genesis))
+        val room = derivedRooms.find(roomId) ?: return
+        if (localIdentity.getLocalAccountId() in room.members) ensureGenesis(room)
+    }
+
+    private suspend fun ensureGenesis(room: DerivedRoom) {
+        val genesis = dagEngine.ensureDerivedGenesis(room) ?: return
+        foldAndCommit(room.roomId, "publish")
+        broadcast(room.roomId, listOf(genesis))
     }
 
     private suspend fun publishEvent(
@@ -750,7 +754,7 @@ internal class DefaultRoomEventProjector(
         // Projection deferral (§5): the `room_members.account_id` FK stays — rows for
         // accounts not yet in `accounts` wait for a later fold. Devices imply the
         // account row, so deferred rows are unobservable in the interim.
-        // TODO: [Finishing touches] bulk account-existence check once rooms outgrow the 10–20-user profile.
+        // TODO: [Finishing touches] bulk account-existence check once rooms outgrow the 20–40-user profile.
         val committed = output.members.filterKeys { accountId ->
             identityReader.getAccountIdentity(accountId) != null
         }
@@ -758,7 +762,7 @@ internal class DefaultRoomEventProjector(
         val prev = mapMutex.withLock { lastCommits[roomId] }
         val pinVerdicts = changedPinVerdicts(rows, result.validPins)
         // Another account can send this device a self room of its own, whose settings are nobody's here.
-        val accountSettings = output.accountSettings?.takeIf { roomId == directRooms.selfRoom() }
+        val accountSettings = output.accountSettings?.takeIf { roomId == derivedRooms.self().roomId }
         foldStore.commit(
             RoomFoldCommit(
                 roomId = roomId,

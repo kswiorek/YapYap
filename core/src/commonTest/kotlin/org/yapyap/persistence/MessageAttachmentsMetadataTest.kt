@@ -13,7 +13,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeSignatureProvider
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -165,7 +165,7 @@ class MessageAttachmentsMetadataTest {
         messageRepository = messages,
         causalHoldRepository = world.causalHolds,
         roomRepository = world.rooms,
-        directRooms = NoDirectRooms,
+        derivedRooms = NoDerivedRooms,
         identityReader = FakeLocalConfirmation(),
         localIdentity = FakeIdentities(localAccountId = world.me, localDeviceId = FixtureDevicePeerId),
         signatureProvider = FakeSignatureProvider(),

@@ -452,7 +452,7 @@ room admins.
   recomputes), GLOBAL commit (lands deferred member rows), once at boot. Per-room mutex
   with `allChatRoomIds()` sweep (one room's fold never blocks another's); no genesis in
   store → skip commit (pre-genesis orphans fold only once the genesis lands). Full re-fold
-  per trigger — correct and cheap at 10–20 users, same argument as `global events.md §2`.
+  per trigger — correct and cheap at 20–40 users, same argument as `global events.md §2`.
 - Verdict wiring (§3 — much smaller than the earlier re-classify plan):
     - The engine classifies every room message at ingest (`Text` exactly as today;
       `RoomEvent` = `classifyMessageAuthorship` + decode + structural + derivation
@@ -1189,7 +1189,7 @@ The design is [`friends/friends.md`](friends/friends.md); these are the exceptio
   without agreeing first. Its genesis (`RoomCreated` of type `DIRECT`, both accounts, no name or settings) is minted by
   the first write of either side when the device holds none; a DM may therefore hold two geneses, merged by a later
   node, and the fold applies the first in canonical order. `createRoom` never makes one.
-- **Verdicts.** The pair directory (`DirectRooms`) answers which pair a room id belongs to, so a node by an account
+- **Verdicts.** The directory of derived rooms (`DerivedRooms`) answers which pair a room id belongs to, so a node by an account
   outside the pair is `REJECTED` from its bytes, before or after a genesis is stored (§3's authenticity-only rule
   holds: the author and the room id are both in the node).
 - **Fold.** The room is frozen: only the genesis, `RelationSet` and pins apply; every membership, access and settings

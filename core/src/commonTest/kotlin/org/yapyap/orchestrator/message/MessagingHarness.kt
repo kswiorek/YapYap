@@ -45,7 +45,7 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeSignatureProvider
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.RecordingMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
@@ -94,7 +94,7 @@ internal class MessagingHarness(
         messageRepository = world.messages,
         causalHoldRepository = world.causalHolds,
         roomRepository = world.rooms,
-        directRooms = NoDirectRooms,
+        derivedRooms = NoDerivedRooms,
         identityReader = FakeLocalConfirmation(),
         localIdentity = identities,
         clock = clock,

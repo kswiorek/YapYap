@@ -86,7 +86,7 @@ class DefaultCallServiceTest {
     }
 
     /** A DM of [local] and [peer], with both seated `ACTIVE` as its genesis does. */
-    private suspend fun directRooms(): Pair<FakeRoomRepository, RoomId> {
+    private suspend fun derivedRooms(): Pair<FakeRoomRepository, RoomId> {
         val room = RoomId(Uuid.random())
         val rooms = FakeRoomRepository()
         rooms.ensureRoomExists(room, RoomType.DIRECT, "")
@@ -248,7 +248,7 @@ class DefaultCallServiceTest {
 
     @Test
     fun join_directRoom_publishesJoinedToMembersAndSetsCurrent() = runTest {
-        val (rooms, directRoom) = directRooms()
+        val (rooms, directRoom) = derivedRooms()
         val h = harness(rooms)
 
         val result = h.service.join(directRoom)
@@ -452,7 +452,7 @@ class DefaultCallServiceTest {
 
     @Test
     fun ringing_directRoomWithFreshCall_rings() = runTest {
-        val (rooms, directRoom) = directRooms()
+        val (rooms, directRoom) = derivedRooms()
         val h = harness(rooms)
 
         h.inbound(presence(peer, handleA, directRoom, h.clock.now(), joinedAgoMillis = 0))

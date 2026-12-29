@@ -67,12 +67,13 @@ Every device of both accounts computes the same id before either has synced anyt
 per pair**. The races a per-creation id would allow (two first messages, two first friend requests, a stale device
 starting a conversation that already exists) cannot split a conversation (F-R5).
 
-### 3.2 The pair directory
+### 3.2 The directory of derived rooms
 
-`DirectRooms` (in `orchestrator/dag`) maps `directRoomId(a, b)` to the pair `{a, b}` for every pair of known accounts:
-n (n−1)/2 hashes, about 800 for 40 accounts, rebuilt when the account set changes. It answers "is this room id a DM,
-and whose" without any stored row, for the engine (§3.5), for messaging and for `RoomService` (§6.2). Removed accounts
-stay in it (their DMs keep their history).
+`DerivedRooms` (in `orchestrator/dag`) knows the rooms whose id comes from who is in them: the DM of every pair of known
+accounts, n (n−1)/2 hashes, about 800 for 40 accounts, and every account's self room ([`self-room.md`](../self-room.md) §2),
+rebuilt when the account set changes. It answers "is this room id one of them, and whose" without any stored row, for the
+engine (§3.5), the projector, messaging and `RoomService` (§6.2). Removed accounts stay in it (their DMs keep their
+history). A DM with an account this device does not know yet is not in it; what that means is in §3.5.
 
 ### 3.3 Genesis
 
@@ -124,14 +125,15 @@ and hidden), and an unguessable DM id would need a secret shared by every device
 account's signing key is on its first device only; device-key agreement differs per device pair), and establishing
 one is a handshake that brings the race back. A DM instead enforces its fixed membership directly:
 
-- **A node whose room id is a DM in the pair directory (§3.2) and whose author account is not one of that pair is
+- **A node whose room id is a DM in the directory (§3.2) and whose author account is not one of that pair is
   `REJECTED`** — genesis or not, before or after any genesis is stored. The verdict depends on the node's bytes and the
   directory lookup alone, like authorship depends on the bytes and the author's key, so the authenticity-only doctrine
   of `room events.md` §3 holds and nothing is ever re-judged.
 - A node in a DM whose pair includes an account this device does not know yet misses the lookup and is judged as an
   ordinary node. That cannot matter: an outsider never learns the ids of real DM nodes (they are served only to the
   pair) and cannot produce a valid root, so its node stays an orphan or ancestry-incomplete forever — never folded,
-  chained or rendered.
+  chained or rendered. One that did learn an id still isn't a member of the folded room, so nothing of it is shown once the
+  account becomes known either (`DirectRoomOutsiderTest`).
 - `REJECTED` nodes are stored (store-don't-drop) and never rendered, served, synced or advertised.
 - A modified client adding a third account produces an event every honest device ignores, and the third account's
   nodes are rejected (F-R4).
@@ -364,7 +366,7 @@ A new runtime service, one concern like `SpaceService`:
 ### 6.2 `RoomService` additions
 
 - `directRoom(account)`: the pair's room id (`directRoomId`), whether or not anything exists yet.
-- `room(roomId)` answers for a DM with no stored row from the pair directory: the pair as `ACTIVE` members, full bits,
+- `room(roomId)` answers for a DM with no stored row from the directory of derived rooms: the pair as `ACTIVE` members, full bits,
   empty history, so the GUI can open it. The first write through `MessagingService`, `CallService` or `FriendService`
   mints the genesis if this device has none (§3.3).
 - The placement flags of §5.1 on the room details. The lookup of existing group rooms with an exact `ACTIVE` member
@@ -374,7 +376,7 @@ A new runtime service, one concern like `SpaceService`:
 
 ### 6.3 Engine
 
-- Per-type genesis derivation and the `DIRECT` shape (§3.3); the outsider rule from the pair directory (§3.5).
+- Per-type genesis derivation and the `DIRECT` shape (§3.3); the outsider rule from the directory (§3.5).
 - A `DIRECT` genesis path beside `createRoom` that mints a genesis, under the engine's lock, only when no `VERIFIED`
   `DIRECT` genesis is stored.
 

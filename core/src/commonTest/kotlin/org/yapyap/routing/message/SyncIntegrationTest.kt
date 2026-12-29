@@ -29,7 +29,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeSignatureProvider
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.RecordingMessageCarrier
 import org.yapyap.testfixtures.TestStores
 import org.yapyap.testfixtures.epochSeconds
@@ -165,7 +165,7 @@ class SyncIntegrationTest {
             messageRepository = local.messages,
             causalHoldRepository = local.causalHolds,
             roomRepository = local.rooms,
-            directRooms = NoDirectRooms,
+            derivedRooms = NoDerivedRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = FakeIdentities(localDeviceId = localDevice, localAccountId = localAccount),
             signatureProvider = FakeSignatureProvider(),

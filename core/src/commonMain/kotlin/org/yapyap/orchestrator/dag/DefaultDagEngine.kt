@@ -51,7 +51,7 @@ internal class DefaultDagEngine(
     private val messageRepository: MessageRepository,
     private val causalHoldRepository: CausalHoldRepository,
     private val roomRepository: RoomRepository,
-    private val directRooms: DirectRooms,
+    private val derivedRooms: DerivedRooms,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
     private val signatureProvider: SignatureProvider,
@@ -222,7 +222,6 @@ internal class DefaultDagEngine(
     }
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = mutex.withLock {
-        require(draft.roomType != RoomType.DIRECT) { "a DIRECT room is created only through ensureDirectGenesis" }
         requireLocalDeviceConfirmed()
         val senderAccountId = localIdentity.getLocalAccountId()
         val authorDeviceId = localIdentity.getLocalDeviceId()
@@ -287,55 +286,43 @@ internal class DefaultDagEngine(
         payload
     }
 
-    override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = mutex.withLock {
+    override suspend fun ensureDerivedGenesis(room: DerivedRoom): DagPayload.RoomEvent? = mutex.withLock {
         requireLocalDeviceConfirmed()
         val local = localIdentity.getLocalAccountId()
-        mintDerivedGenesis(RoomIds.directRoomId(cryptoProvider, local, other), RoomType.DIRECT) {
-            RoomEventPayload.RoomCreated(
-                initialMemberIds = listOf(local, other).sortedBy { it.id },
-                roomName = "",
-                roomType = RoomType.DIRECT,
-                spaceId = null,
-            )
-        }
-    }
-
-    override suspend fun ensureSelfGenesis(): DagPayload.RoomEvent? = mutex.withLock {
-        requireLocalDeviceConfirmed()
-        val roomId = RoomIds.selfRoomId(cryptoProvider, localIdentity.getLocalAccountId())
-        mintDerivedGenesis(roomId, RoomType.SELF) { RoomEventPayload.SelfRoomCreated() }
-    }
-
-    /**
-     * Stores a genesis with [event] in [roomId], whose id comes from its members, unless a `VERIFIED` one is held (null).
-     * Caller holds [mutex].
-     */
-    private suspend fun mintDerivedGenesis(
-        roomId: RoomId,
-        type: RoomType,
-        event: () -> RoomEventPayload,
-    ): DagPayload.RoomEvent? {
-        if (messageRepository.hasVerifiedGenesis(roomId)) return null
+        require(local in room.members) { "$local is not in the ${room.type} room ${room.roomId}" }
+        val roomId = room.roomId
+        if (messageRepository.hasVerifiedGenesis(roomId)) return@withLock null
         val unsigned = DagPayload.RoomEvent(
             messageId = MessageId(Uuid.random()),
             roomId = roomId,
-            senderAccountId = localIdentity.getLocalAccountId(),
+            senderAccountId = local,
             authorDeviceId = localIdentity.getLocalDeviceId(),
             prevIds = emptyList(),
             createdAt = clock.now(),
-            eventBytes = event().encode(),
+            eventBytes = genesisOf(room).encode(),
         )
         val payload = unsigned.withSignature(signatureProvider.sign(unsigned.encodeForAuthorSigning()))
         // A provisional UNKNOWN row (orphans held before any genesis) keeps its type until the fold commits.
-        roomRepository.ensureRoomExists(roomId, type, "")
+        roomRepository.ensureRoomExists(roomId, room.type, "")
         messageRepository.insert(payload, isOrphaned = false, ancestryComplete = true, VerificationState.VERIFIED)
         AppLog.debug(
             component = LogComponent.DAG,
             event = LogEvent.MESSAGE_APPENDED,
             message = "Derived room genesis appended",
-            fields = mapOf("messageId" to payload.messageId, "roomId" to roomId, "type" to type),
+            fields = mapOf("messageId" to payload.messageId, "roomId" to roomId, "type" to room.type),
         )
-        return payload
+        payload
+    }
+
+    private fun genesisOf(room: DerivedRoom): RoomEventPayload = when (room) {
+        is DerivedRoom.Direct -> RoomEventPayload.RoomCreated(
+            initialMemberIds = room.members.sortedBy { it.id },
+            roomName = "",
+            roomType = RoomType.DIRECT,
+            spaceId = null,
+        )
+
+        is DerivedRoom.Self -> RoomEventPayload.SelfRoomCreated()
     }
 
     override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent {
@@ -520,8 +507,8 @@ internal class DefaultDagEngine(
         // The membership of a DM and of a self room is fixed by its id: a node by anyone else is a forgery of any kind
         // (docs/modules/friends/friends.md §3.5, docs/modules/self-room.md §2), judged from the header and the
         // directory alone.
-        directRooms.membersOf(payload.roomId)?.let { members ->
-            if (payload.senderAccountId !in members) return VerificationState.REJECTED
+        derivedRooms.find(payload.roomId)?.let { room ->
+            if (payload.senderAccountId !in room.members) return VerificationState.REJECTED
         }
         if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {

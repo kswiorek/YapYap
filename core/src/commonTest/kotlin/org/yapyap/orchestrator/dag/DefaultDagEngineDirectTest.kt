@@ -38,13 +38,15 @@ class DefaultDagEngineDirectTest {
         override suspend fun getAllAccountIds(): Set<AccountId> = setOf(local, peer, outsider)
         override suspend fun isDeviceProvisional(deviceId: PeerId): Boolean = provisional
     }
-    private val dag = DagHarness(local, localDevice, identityReader = reader, directRooms = true)
+    private val dag = DagHarness(local, localDevice, identityReader = reader, derivedRooms = true)
     private val engine = dag.engine
     private val clock = dag.clock
     private val crypto = dag.crypto
 
     @AfterTest
     fun closeDb() = dag.close()
+
+    private suspend fun room() = DerivedRoom.Direct.of(crypto, DirectPair(local, peer))
 
     private suspend fun dmId(): RoomId = RoomIds.directRoomId(crypto, local, peer)
 
@@ -185,8 +187,8 @@ class DefaultDagEngineDirectTest {
     }
 
     @Test
-    fun ensureDirectGenesis_noGenesis_mintsTheDirectGenesisOfThePair() = runTest {
-        val minted = assertNotNull(engine.ensureDirectGenesis(peer))
+    fun ensureDerivedGenesis_noGenesis_mintsTheDirectGenesisOfThePair() = runTest {
+        val minted = assertNotNull(engine.ensureDerivedGenesis(room()))
 
         assertEquals(dmId(), minted.roomId)
         assertEquals(emptyList(), minted.prevIds)
@@ -197,48 +199,50 @@ class DefaultDagEngineDirectTest {
     }
 
     @Test
-    fun ensureDirectGenesis_mintedGenesis_passesTheIngestCheck() = runTest {
-        val minted = assertNotNull(engine.ensureDirectGenesis(peer))
-        val other = DagHarness(peer, peerDevice, identityReader = reader, directRooms = true)
+    fun ensureDerivedGenesis_mintedGenesis_passesTheIngestCheck() = runTest {
+        val minted = assertNotNull(engine.ensureDerivedGenesis(room()))
+        val other = DagHarness(peer, peerDevice, identityReader = reader, derivedRooms = true)
 
         other.use { assertEquals(VerificationState.VERIFIED, it.stateOf(minted)) }
     }
 
     @Test
-    fun ensureDirectGenesis_calledTwice_mintsOnce() = runTest {
-        assertNotNull(engine.ensureDirectGenesis(peer))
+    fun ensureDerivedGenesis_calledTwice_mintsOnce() = runTest {
+        assertNotNull(engine.ensureDerivedGenesis(room()))
 
-        assertNull(engine.ensureDirectGenesis(peer))
+        assertNull(engine.ensureDerivedGenesis(room()))
     }
 
     @Test
-    fun ensureDirectGenesis_peerGenesisStored_mintsNothing() = runTest {
+    fun ensureDerivedGenesis_peerGenesisStored_mintsNothing() = runTest {
         engine.ingest(directGenesis(dmId()))
 
-        assertNull(engine.ensureDirectGenesis(peer))
+        assertNull(engine.ensureDerivedGenesis(room()))
     }
 
     @Test
-    fun ensureDirectGenesis_onlyOrphansStored_mintsAndAppendChainsOnIt() = runTest {
+    fun ensureDerivedGenesis_onlyOrphansStored_mintsAndAppendChainsOnIt() = runTest {
         val room = dmId()
         engine.ingest(dag.text(room, author = peer, device = peerDevice, prevIds = listOf(MessageId(Uuid.random()))))
 
-        val minted = assertNotNull(engine.ensureDirectGenesis(peer))
+        val minted = assertNotNull(engine.ensureDerivedGenesis(room()))
         val reply = engine.append(room, MessageDraft.Text("reply"))
 
         assertEquals(listOf(minted.messageId), reply.prevIds)
     }
 
     @Test
-    fun ensureDirectGenesis_whileProvisional_isRefused() = runTest {
+    fun ensureDerivedGenesis_whileProvisional_isRefused() = runTest {
         provisional = true
 
-        assertFailsWith<DagException.LocalDeviceUnconfirmed> { engine.ensureDirectGenesis(peer) }
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> { engine.ensureDerivedGenesis(room()) }
     }
 
     @Test
-    fun ensureDirectGenesis_localAccount_fails() = runTest {
-        assertFailsWith<IllegalArgumentException> { engine.ensureDirectGenesis(local) }
+    fun ensureDerivedGenesis_roomOfOthers_fails() = runTest {
+        val others = DerivedRoom.Direct.of(crypto, DirectPair(peer, outsider))
+
+        assertFailsWith<IllegalArgumentException> { engine.ensureDerivedGenesis(others) }
     }
 
     @Test

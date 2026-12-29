@@ -11,7 +11,7 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
-import org.yapyap.orchestrator.dag.DirectRooms
+import org.yapyap.orchestrator.dag.DerivedRooms
 import org.yapyap.orchestrator.file.FileChanges
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileReceiveReader
@@ -161,7 +161,7 @@ internal class DefaultOrchestratorRuntime(
     cryptoProvider: CryptoProvider,
     globalEventProjector: GlobalEventProjector,
     roomEventProjector: RoomEventProjector,
-    directRooms: DirectRooms,
+    derivedRooms: DerivedRooms,
     roomRepository: RoomRepository,
     accountSettingsReader: AccountSettingsReader,
     spaceRepository: SpaceRepository,
@@ -259,7 +259,7 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         spaceViews = spaceViews,
         metadata = metadata,
-        directRooms = directRooms,
+        derivedRooms = derivedRooms,
         globalEvents = globalEventProjector,
     )
 
@@ -272,7 +272,7 @@ internal class DefaultOrchestratorRuntime(
         globalEvents = globalEventProjector,
         pipeline = pipeline,
         dagEngine = dagEngine,
-        directRooms = directRooms,
+        derivedRooms = derivedRooms,
         identityReader = identityReader,
         localIdentity = localIdentity,
     )

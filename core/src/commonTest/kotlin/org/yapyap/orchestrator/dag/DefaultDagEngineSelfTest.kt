@@ -28,11 +28,12 @@ class DefaultDagEngineSelfTest {
     private val peerDevice = PeerId("peer-device")
 
     private var provisional = false
+    private var known = setOf(local, peer)
     private val reader: IdentityReader = object : IdentityReader by FakeLocalConfirmation() {
-        override suspend fun getAllAccountIds(): Set<AccountId> = setOf(local, peer)
+        override suspend fun getAllAccountIds(): Set<AccountId> = known
         override suspend fun isDeviceProvisional(deviceId: PeerId): Boolean = provisional
     }
-    private val dag = DagHarness(local, localDevice, identityReader = reader, directRooms = true)
+    private val dag = DagHarness(local, localDevice, identityReader = reader, derivedRooms = true)
     private val engine = dag.engine
 
     @AfterTest
@@ -50,7 +51,7 @@ class DefaultDagEngineSelfTest {
     @Test
     fun ingest_genesesOfTwoOwnDevicesAndTheirMerge_areVerified() = runTest {
         val room = selfRoom()
-        val minted = assertNotNull(engine.ensureSelfGenesis())
+        val minted = assertNotNull(engine.ensureDerivedGenesis(DerivedRoom.Self.of(dag.crypto, local)))
         val other = genesis(room)
 
         assertEquals(VerificationState.VERIFIED, dag.stateOf(other))
@@ -89,6 +90,16 @@ class DefaultDagEngineSelfTest {
     }
 
     @Test
+    fun ingest_nodesOfAnotherAccountWhileTheLocalOneIsUnknown_areRejected() = runTest {
+        known = setOf(peer)
+        val room = selfRoom()
+
+        assertEquals(VerificationState.REJECTED, dag.stateOf(genesis(room, peer, peerDevice)))
+        val text = dag.text(room, listOf(MessageId(Uuid.random())), author = peer, device = peerDevice)
+        assertEquals(VerificationState.REJECTED, dag.stateOf(text))
+    }
+
+    @Test
     fun ingest_roomCreatedInASelfRoom_isRejected() = runTest {
         val created = RoomEventPayload.RoomCreated(listOf(local), "", RoomType.TEXT_CHANNEL, null)
 
@@ -99,17 +110,22 @@ class DefaultDagEngineSelfTest {
     }
 
     @Test
-    fun ensureSelfGenesis_secondCallOrGenesisOfAnotherDevice_mintsNothing() = runTest {
+    fun ensureDerivedGenesis_secondCallOrGenesisOfAnotherDevice_mintsNothing() = runTest {
         engine.ingest(genesis(selfRoom()))
 
-        assertNull(engine.ensureSelfGenesis())
+        assertNull(engine.ensureDerivedGenesis(DerivedRoom.Self.of(dag.crypto, local)))
     }
 
     @Test
-    fun ensureSelfGenesis_whileProvisional_isRefused() = runTest {
+    fun ensureDerivedGenesis_whileProvisional_isRefused() = runTest {
         provisional = true
 
-        assertFailsWith<DagException.LocalDeviceUnconfirmed> { engine.ensureSelfGenesis() }
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> { engine.ensureDerivedGenesis(DerivedRoom.Self.of(dag.crypto, local)) }
+    }
+
+    @Test
+    fun ensureDerivedGenesis_anotherAccountsRoom_fails() = runTest {
+        assertFailsWith<IllegalArgumentException> { engine.ensureDerivedGenesis(DerivedRoom.Self.of(dag.crypto, peer)) }
     }
 
     @Test

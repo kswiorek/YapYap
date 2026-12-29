@@ -2,7 +2,7 @@ package org.yapyap.orchestrator.sync
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.orchestrator.dag.DefaultDirectRooms
+import org.yapyap.orchestrator.dag.DefaultDerivedRooms
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.persistence.ChatWorld
 import org.yapyap.persistence.seedLocalAccountAndDevice
@@ -53,7 +53,7 @@ class DefaultFrontierSnapshotProviderTest {
         world.store(world.text(sender, parents, room)).messageId
 
     private suspend fun directRoom(status: RoomMemberStatus, boundary: MessageId? = null): RoomId {
-        val room = checkNotNull(DefaultDirectRooms(reader, identities, crypto).roomWith(peerAccount))
+        val room = checkNotNull(DefaultDerivedRooms(reader, identities, crypto).directWith(peerAccount)).roomId
         world.addRoom(RoomType.DIRECT, room)
         world.join(local, room)
         world.join(peerAccount, room, status = status, removalNode = boundary)

@@ -12,7 +12,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
-import org.yapyap.orchestrator.dag.DirectRooms
+import org.yapyap.orchestrator.dag.DerivedRoom
+import org.yapyap.orchestrator.dag.DerivedRooms
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
@@ -45,7 +46,7 @@ internal class DefaultFriendService(
     private val globalEvents: GlobalEventProjector,
     private val pipeline: InboundMessagePipeline,
     private val dagEngine: DagEngine,
-    private val directRooms: DirectRooms,
+    private val derivedRooms: DerivedRooms,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
 ) : FriendService {
@@ -71,7 +72,7 @@ internal class DefaultFriendService(
             launch { dagEngine.appended.collect { if (isRelationSet(it)) refresh() } }
             launch {
                 dagEngine.verificationStateChanges.collect {
-                    if (it.toState == VerificationState.VERIFIED && directRooms.pairOf(it.roomId) != null) refresh()
+                    if (it.toState == VerificationState.VERIFIED && derivedRooms.find(it.roomId) is DerivedRoom.Direct) refresh()
                 }
             }
         }
@@ -182,7 +183,7 @@ internal class DefaultFriendService(
         refusal: suspend (DirectStanding, AccountId) -> FriendRefusal?,
     ): Outcome<FriendRefusal> {
         val local = localIdentity.getLocalAccountId()
-        val roomId = directRooms.roomWith(account) ?: return Outcome.Refused(FriendRefusal.LOCAL_ACCOUNT)
+        val roomId = derivedRooms.directWith(account)?.roomId ?: return Outcome.Refused(FriendRefusal.LOCAL_ACCOUNT)
         when (identityReader.getAccountStatus(account)) {
             null -> return Outcome.Refused(FriendRefusal.UNKNOWN_ACCOUNT)
             IdentityStatus.BANNED -> return Outcome.Refused(FriendRefusal.REMOVED_ACCOUNT)

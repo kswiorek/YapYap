@@ -1,19 +1,12 @@
 package org.yapyap.orchestrator.runtime.settings
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.ServiceWorld
-import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.dag.DefaultDagEngine
-import org.yapyap.orchestrator.dag.DefaultDirectRooms
-import org.yapyap.orchestrator.file.MediaPush
-import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
+import org.yapyap.orchestrator.dag.DefaultDerivedRooms
 import org.yapyap.orchestrator.runtime.Outcome
-import org.yapyap.orchestrator.runtime.room.DefaultRoomService
+import org.yapyap.orchestrator.runtime.room.RoomDevice
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
-import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
@@ -21,10 +14,6 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SpaceRailEntry
-import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.FakeSignatureProvider
-import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -38,8 +27,8 @@ import kotlin.uuid.Uuid
  * self room (docs/modules/self-room.md §3, §4), and what it then shows.
  */
 class SelfRoomServicesTest {
-    private val phone = Device("phone")
-    private val laptop = Device("laptop")
+    private val phone = RoomDevice("phone")
+    private val laptop = RoomDevice("laptop")
 
     @AfterTest
     fun close() {
@@ -49,61 +38,6 @@ class SelfRoomServicesTest {
 
     private val room = RoomId(Uuid.random())
     private val friend = AccountId("friend")
-
-    /** One device of the account, with all it takes to write and fold the self room. */
-    private class Device(name: String) {
-        val world = ServiceWorld(localDevice = PeerId(name))
-        private val stores = world.stores
-        val directRooms = DefaultDirectRooms(stores.identity, world.identities, world.crypto)
-        val engine = DefaultDagEngine(
-            messageRepository = stores.messages,
-            causalHoldRepository = stores.causalHolds,
-            roomRepository = stores.rooms,
-            directRooms = directRooms,
-            identityReader = stores.identity,
-            localIdentity = world.identities,
-            signatureProvider = FakeSignatureProvider(),
-            cryptoProvider = world.crypto,
-            clock = FakeClock(epochSeconds(1_000)),
-        )
-        val projector = DefaultRoomEventProjector(
-            pipeline = world.pipeline,
-            dagEngine = engine,
-            globalEventProjector = world.globalEvents,
-            messageRepository = stores.messages,
-            roomRepository = stores.rooms,
-            foldStore = stores.roomFold,
-            identityReader = stores.identity,
-            localIdentity = world.identities,
-            cryptoProvider = world.crypto,
-            messageCarrier = world.carrier,
-            mediaPush = MediaPush(RecordingOutgoingAttachments(), stores.rooms, world.identities),
-            config = MutableStateFlow(OrchestratorConfig()),
-            directRooms = directRooms,
-        )
-        val settings = DefaultAccountSettingsService(stores.accountSettings, projector)
-        val rooms = DefaultRoomService(
-            projector, stores.rooms, stores.messages, world.pipeline, engine, stores.identity, world.identities,
-            SpaceViewReader(stores.rooms, stores.spaces, world.crypto), stores.metadata, directRooms, world.globalEvents,
-        )
-        val sent: List<DagPayload> get() = world.carrier.sent.map { it.payload }
-
-        suspend fun boot(scope: TestScope, provisional: Boolean = false) {
-            world.local(provisional = provisional)
-            projector.start(scope.backgroundScope)
-            settings.start(scope.backgroundScope)
-            rooms.start(scope.backgroundScope)
-            scope.runCurrent()
-        }
-
-        /** Takes in what [other] sent, folded as at a start. */
-        suspend fun receive(other: Device, scope: TestScope) {
-            projector.stop()
-            other.sent.forEach { engine.ingest(it) }
-            projector.start(scope.backgroundScope)
-            scope.runCurrent()
-        }
-    }
 
     @Test
     fun settings_nothingWritten_areTheDefaultsOnceRead() = runTest {
@@ -210,7 +144,7 @@ class SelfRoomServicesTest {
         phone.boot(this)
         val unwritten = phone.rooms.rooms.value.single()
         assertEquals(RoomType.SELF, unwritten.type)
-        assertEquals(phone.directRooms.selfRoom(), unwritten.roomId)
+        assertEquals(phone.derivedRooms.self().roomId, unwritten.roomId)
         assertEquals(unwritten, phone.rooms.room(unwritten.roomId))
 
         phone.settings.setRoomMuted(room, true)
@@ -236,12 +170,12 @@ class SelfRoomServicesTest {
         phone.world.account(friend)
         phone.world.device(friend, PeerId("friend-device"))
         val stranger = ServiceWorld(friend, PeerId("friend-device"))
-        val foreign = DefaultDirectRooms(stranger.stores.identity, stranger.identities, stranger.crypto).selfRoom()
+        val foreign = DefaultDerivedRooms(stranger.stores.identity, stranger.identities, stranger.crypto).self().roomId
         phone.world.commitRoom(foreign, RoomType.SELF, emptyList())
         stranger.close()
 
         assertNull(phone.rooms.room(foreign))
-        assertEquals(phone.directRooms.selfRoom(), phone.rooms.rooms.value.single().roomId)
+        assertEquals(phone.derivedRooms.self().roomId, phone.rooms.rooms.value.single().roomId)
     }
 
     @Test

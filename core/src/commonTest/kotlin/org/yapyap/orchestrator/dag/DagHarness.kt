@@ -14,7 +14,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
 import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeSignatureProvider
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.uuid.Uuid
 
@@ -29,7 +29,7 @@ internal class DagHarness(
     val remoteDevice: PeerId = PeerId("remote-device-id"),
     private val identityReader: IdentityReader = FakeLocalConfirmation(),
     /** Whether the engine knows the accounts' direct rooms. */
-    private val directRooms: Boolean = false,
+    private val derivedRooms: Boolean = false,
 ) : AutoCloseable {
     private val world = ChatWorld()
     /** A text channel that already has its row, as a room this device knows. */
@@ -48,7 +48,7 @@ internal class DagHarness(
         messageRepository = messages,
         causalHoldRepository = causalHolds,
         roomRepository = rooms,
-        directRooms = if (directRooms) DefaultDirectRooms(identityReader, identities, crypto) else NoDirectRooms,
+        derivedRooms = if (derivedRooms) DefaultDerivedRooms(identityReader, identities, crypto) else NoDerivedRooms,
         identityReader = identityReader,
         localIdentity = identities,
         signatureProvider = signatures,

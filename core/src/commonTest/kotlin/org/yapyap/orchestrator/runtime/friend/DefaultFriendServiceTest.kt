@@ -5,7 +5,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.ServiceWorld
 import org.yapyap.orchestrator.dag.DagException
-import org.yapyap.orchestrator.dag.DefaultDirectRooms
+import org.yapyap.orchestrator.dag.DefaultDerivedRooms
 import org.yapyap.orchestrator.dag.RoomIds
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -41,7 +41,7 @@ class DefaultFriendServiceTest {
 
     private val world = ServiceWorld()
     private val local = world.localAccount
-    private val directRooms = DefaultDirectRooms(world.stores.identity, world.identities, world.crypto)
+    private val derivedRooms = DefaultDerivedRooms(world.stores.identity, world.identities, world.crypto)
 
     /** Adds standings the store cannot hold (a member without an account row) to the stored ones. */
     private val extraStandings = mutableListOf<DirectStanding>()
@@ -51,7 +51,7 @@ class DefaultFriendServiceTest {
     }
     private val service = DefaultFriendService(
         rooms, world.stores.messages, world.roomEvents, world.globalEvents, world.pipeline, world.dagEngine,
-        directRooms, world.stores.identity, world.identities,
+        derivedRooms, world.stores.identity, world.identities,
     )
 
     @AfterTest

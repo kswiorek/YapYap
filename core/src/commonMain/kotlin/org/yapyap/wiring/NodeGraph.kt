@@ -31,7 +31,7 @@ import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.Node
 import org.yapyap.orchestrator.boot.ResetRequest
 import org.yapyap.orchestrator.dag.DefaultDagEngine
-import org.yapyap.orchestrator.dag.DefaultDirectRooms
+import org.yapyap.orchestrator.dag.DefaultDerivedRooms
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
@@ -211,7 +211,7 @@ internal class NodeGraph(
     )
 
     // Which room ids are DMs, and whose (docs/modules/friends/friends.md §3.2).
-    private val directRooms = DefaultDirectRooms(identityStore, localIdentity, crypto)
+    private val derivedRooms = DefaultDerivedRooms(identityStore, localIdentity, crypto)
     private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
     private val pendingFilePullStore = DefaultPendingFilePullStore(database)
     private val fileReceiveEngine = ReceiveEngine(
@@ -358,7 +358,7 @@ internal class NodeGraph(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
         roomRepository = roomRepository,
-        directRooms = directRooms,
+        derivedRooms = derivedRooms,
         identityReader = identityStore,
         localIdentity = localIdentity,
         signatureProvider = signatureProvider,
@@ -474,7 +474,7 @@ internal class NodeGraph(
         messageCarrier = router.messages,
         mediaPush = mediaPush,
         config = config.orchestratorConfig,
-        directRooms = directRooms,
+        derivedRooms = derivedRooms,
     )
 
     private val syncCoordinator = DefaultSyncCoordinator(
@@ -584,7 +584,7 @@ internal class NodeGraph(
             cryptoProvider = crypto,
             globalEventProjector = globalEventProjector,
             roomEventProjector = roomEventProjector,
-            directRooms = directRooms,
+            derivedRooms = derivedRooms,
             roomRepository = roomRepository,
             accountSettingsReader = accountSettingsStore,
             spaceRepository = spaceRepository,

@@ -38,7 +38,7 @@ import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.RecordingMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.TestStores
@@ -149,7 +149,7 @@ internal class ProjectorHarness private constructor(
         messageRepository = messageRepo,
         causalHoldRepository = stores.causalHolds,
         roomRepository = roomRepo,
-        directRooms = NoDirectRooms,
+        derivedRooms = NoDerivedRooms,
         identityReader = identityReader,
         localIdentity = identities,
         signatureProvider = signer,

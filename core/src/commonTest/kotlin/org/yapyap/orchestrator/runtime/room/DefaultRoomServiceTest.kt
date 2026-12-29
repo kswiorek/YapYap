@@ -4,7 +4,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.ServiceWorld
-import org.yapyap.orchestrator.dag.DefaultDirectRooms
+import org.yapyap.orchestrator.dag.DefaultDerivedRooms
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.RoomIds
 import org.yapyap.orchestrator.dag.VerificationState
@@ -50,10 +50,10 @@ class DefaultRoomServiceTest {
     private val messages = world.stores.messages
     private val countingSpaces = CatalogReadCounter(world.stores.spaces)
     private val countingMetadata = MetadataReadCounter(world.stores.metadata)
-    private val directRooms = DefaultDirectRooms(world.stores.identity, world.identities, world.crypto)
+    private val derivedRooms = DefaultDerivedRooms(world.stores.identity, world.identities, world.crypto)
     private val service = DefaultRoomService(
         world.roomEvents, countingRooms, messages, world.pipeline, world.dagEngine, world.stores.identity,
-        world.identities, SpaceViewReader(countingRooms, countingSpaces, world.crypto), countingMetadata, directRooms,
+        world.identities, SpaceViewReader(countingRooms, countingSpaces, world.crypto), countingMetadata, derivedRooms,
         world.globalEvents,
     )
 
@@ -475,7 +475,7 @@ class DefaultRoomServiceTest {
     /** The pair's DM id; both accounts are known to the identity store, so the directory knows the room. */
     private suspend fun directRoomWithFriend(): RoomId {
         seedAccounts(localAccount, friend)
-        return checkNotNull(directRooms.roomWith(friend))
+        return checkNotNull(derivedRooms.directWith(friend)?.roomId)
     }
 
     private suspend fun commitDirect(room: RoomId) = world.commitRoom(

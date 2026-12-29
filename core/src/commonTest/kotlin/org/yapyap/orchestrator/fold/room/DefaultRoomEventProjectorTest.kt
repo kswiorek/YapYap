@@ -52,7 +52,7 @@ import org.yapyap.protocol.envelopes.SettingKeys
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentities
-import org.yapyap.testfixtures.NoDirectRooms
+import org.yapyap.testfixtures.NoDerivedRooms
 import org.yapyap.testfixtures.NoopGlobalEventProjector
 import org.yapyap.testfixtures.RecordingMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
@@ -171,7 +171,7 @@ private class Harness(val stores: TestStores) {
         messageCarrier = router,
         mediaPush = MediaPush(attachments, stores.rooms, localIdentity),
         config = MutableStateFlow(OrchestratorConfig()),
-        directRooms = NoDirectRooms,
+        derivedRooms = NoDerivedRooms,
     )
     private val stored = LinkedHashMap<MessageId, DagPayload>()
     private val pinTargets = HashMap<MessageId, MessageId>()

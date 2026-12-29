@@ -93,7 +93,8 @@ publishes its own once, with `initial` set.
       succeeded is in `settings` when the function returns.
 - **`RoomService`.** The self room is always in `rooms`, also before anything is stored of it, once the device is confirmed.
   `leaveRoom` and the member functions refuse it with a value of its own.
-- **First write.** `ensureDirectRoom`, which creates a DM on its first write, does the same for the self room.
+- **First write.** `ensureDerivedRoom`, which creates a DM on its first write, does the same for the self room: both are a
+  `DerivedRoom`, with one path from the room's id to its genesis (`DagEngine.ensureDerivedGenesis`).
 
 The core stores these settings and syncs them; it does not act on them. What a muted or archived room means stays with the
 GUI ([`gui-boundary`](../../.maister/docs/standards/frontend/gui-boundary.md)).

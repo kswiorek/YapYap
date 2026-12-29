@@ -31,7 +31,7 @@ class DefaultDagEngineRelayAuthorTest {
             else -> null
         }
     }
-    private val dag = DagHarness(local, localDevice, identityReader = reader, directRooms = true)
+    private val dag = DagHarness(local, localDevice, identityReader = reader, derivedRooms = true)
 
     @AfterTest
     fun closeDb() = dag.close()

@@ -30,7 +30,7 @@ internal interface DagEngine {
      * unrepresentable), ensures the rooms row for the messages FK, signs, and
      * stores the node VERIFIED + ancestry-complete.
      *
-     * Never a `DIRECT` room: those come only through [ensureDirectGenesis].
+     * Never a [DerivedRoom]: those come only through [ensureDerivedGenesis].
      *
      * @throws DagException.RoomAlreadyExists if the derived room already holds messages.
      * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
@@ -38,23 +38,15 @@ internal interface DagEngine {
     suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent
 
     /**
-     * The `DIRECT` genesis path (docs/modules/friends/friends.md §3.3): when this device holds no `VERIFIED` genesis of the
-     * local account's DM with [other], mints one (the pair as members, no name, settings or owner), stores it
-     * VERIFIED + ancestry-complete and returns it; otherwise returns null. A DM may get several geneses, one per device
-     * that wrote first, and the next node merges them. The caller folds and sends a minted genesis with its write.
+     * The genesis path of a [DerivedRoom] (docs/modules/friends/friends.md §3.3, docs/modules/self-room.md §2): when this
+     * device holds no `VERIFIED` genesis of [room], mints one, stores it VERIFIED + ancestry-complete and returns it;
+     * otherwise returns null. A room may get several geneses, one per device that wrote first, and the next node merges
+     * them. The caller folds and sends a minted genesis with its write.
      *
-     * @throws IllegalArgumentException when [other] is the local account.
+     * @throws IllegalArgumentException when the local account is not in [room].
      * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
      */
-    suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent?
-
-    /**
-     * The same for the local account's self room (docs/modules/self-room.md §2): mints its genesis unless this device
-     * holds a `VERIFIED` one, which returns null.
-     *
-     * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
-     */
-    suspend fun ensureSelfGenesis(): DagPayload.RoomEvent?
+    suspend fun ensureDerivedGenesis(room: DerivedRoom): DagPayload.RoomEvent?
 
     /**
      * Appends this account's `MemberJoin` to [roomId] with [parents] as its `prevIds`, which this device

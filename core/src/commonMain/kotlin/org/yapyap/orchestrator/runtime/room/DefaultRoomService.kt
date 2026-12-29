@@ -12,7 +12,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
-import org.yapyap.orchestrator.dag.DirectRooms
+import org.yapyap.orchestrator.dag.DerivedRoom
+import org.yapyap.orchestrator.dag.DerivedRooms
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
@@ -59,7 +60,7 @@ internal class DefaultRoomService(
     private val localIdentity: LocalIdentity,
     private val spaceViews: SpaceViewReader,
     private val metadata: MetadataReader,
-    private val directRooms: DirectRooms,
+    private val derivedRooms: DerivedRooms,
     private val globalEvents: GlobalEventProjector,
 ) : RoomService {
 
@@ -163,7 +164,7 @@ internal class DefaultRoomService(
         }
         val addsSelf = stored.none { it.type == RoomType.SELF } &&
                 !identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())
-        _rooms.value = if (addsSelf) stored + unwrittenSelfRoom(local) else stored
+        _rooms.value = if (addsSelf) stored + unwritten(derivedRooms.self(), local) else stored
     }
 
     override suspend fun room(roomId: RoomId): RoomDetails? {
@@ -179,40 +180,33 @@ internal class DefaultRoomService(
         return detailsOf(record, policy, control, local, members, fields, flags)
     }
 
+    /** [unwritten] for the [DerivedRoom] with the id [roomId]; null for any other, or one the local account is not in. */
+    private suspend fun unwrittenRoom(roomId: RoomId, local: AccountId): RoomDetails? =
+        derivedRooms.find(roomId)?.takeIf { local in it.members }?.let { unwritten(it, local) }
+
     /**
-     * The local account's DM or self room [roomId] before anything of it is stored here (docs/modules/friends/friends.md
-     * §6.2): its members `ACTIVE` with every bit, as its genesis will seat them. Null for any other unknown room.
+     * The local account's [room] before anything of it is stored here (docs/modules/friends/friends.md §6.2): its members
+     * `ACTIVE` with every bit, as its genesis will seat them.
      */
-    private suspend fun unwrittenRoom(roomId: RoomId, local: AccountId): RoomDetails? {
-        if (roomId == directRooms.selfRoom()) return unwrittenSelfRoom(local)
-        val pair = directRooms.pairOf(roomId)?.takeIf { local in it } ?: return null
-        return unwritten(roomId, RoomType.DIRECT, listOf(pair.first, pair.second), directAccount = pair.other(local))
-    }
-
-    private suspend fun unwrittenSelfRoom(local: AccountId): RoomDetails =
-        unwritten(directRooms.selfRoom(), RoomType.SELF, listOf(local), directAccount = null)
-
-    private fun unwritten(
-        roomId: RoomId,
-        type: RoomType,
-        members: List<AccountId>,
-        directAccount: AccountId?,
-    ): RoomDetails = RoomDetails(
-        roomId = roomId,
+    private fun unwritten(room: DerivedRoom, local: AccountId): RoomDetails = RoomDetails(
+        roomId = room.roomId,
         name = "",
-        type = type,
+        type = room.type,
         spaceId = null,
         archived = false,
-        members = members.map { RoomMemberView(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE) },
+        members = room.members.map { RoomMemberView(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE) },
         accessBits = AccessBit.GRANTABLE,
         hasNewerContent = false,
-        directAccount = directAccount,
+        directAccount = when (room) {
+            is DerivedRoom.Direct -> room.pair.other(local)
+            is DerivedRoom.Self -> null
+        },
         ownContent = false,
         othersContent = false,
         ownStart = false,
     )
 
-    override suspend fun directRoom(account: AccountId): RoomId? = directRooms.roomWith(account)
+    override suspend fun directRoom(account: AccountId): RoomId? = derivedRooms.directWith(account)?.roomId
 
     private suspend fun detailsOf(
         record: Room,
@@ -282,10 +276,10 @@ internal class DefaultRoomService(
      * or a room of a space (the space's to change).
      */
     private suspend fun refuseUnknownOrSpaceRoom(roomId: RoomId): Outcome<RoomEventRefusal>? {
-        if (roomId == directRooms.selfRoom()) return Outcome.Refused(RoomEventRefusal.SelfRoom)
+        if (roomId == derivedRooms.self().roomId) return Outcome.Refused(RoomEventRefusal.SelfRoom)
         val record = roomRepository.roomOf(roomId)
             ?: return Outcome.Refused(
-                if (directRooms.pairOf(roomId) != null) RoomEventRefusal.DirectRoom else RoomEventRefusal.RoomNotFound,
+                if (derivedRooms.find(roomId) is DerivedRoom.Direct) RoomEventRefusal.DirectRoom else RoomEventRefusal.RoomNotFound,
             )
         return when {
             record.type == RoomType.DIRECT -> Outcome.Refused(RoomEventRefusal.DirectRoom)
