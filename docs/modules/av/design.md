@@ -324,7 +324,7 @@ native objects behind them stay here. It is two parts:
   by many connections, enabling and volume by id, the merged device lists for the pickers, the mic test. It is
   tested in `commonTest` against a fake `MediaNative`.
 
-**The media queue.** Every native call `DefaultMedia` makes (opening, closing, switching devices, mute, renderers)
+**The media queue** (`MediaQueue`). Every native call `DefaultMedia` makes (opening, closing, switching devices, mute, renderers)
 runs in order on one media coroutine, never on the caller's thread: a native call can wait on the platform's audio
 system for good, and the callers include the GUI's thread. This happens: when a recording stream never becomes ready,
 libwebrtc's PulseAudio module waits for it forever under its own lock, and every call that needs the WebRTC worker
