@@ -24,7 +24,7 @@ import org.yapyap.routing.router.RoutingContext
 import kotlin.time.Instant
 
 /**
- * The status devices of different accounts tell each other for their users to see (docs/modules/shown-status.md §4,
+ * The status devices tell each other for their users to see (docs/modules/shown-status.md §4,
  * §5), over one SYSTEM packet to linked devices. It says nothing about who can be reached, which is
  * [PeerAvailabilityRegistry]'s, and nothing that sends goes by it.
  */
@@ -39,7 +39,7 @@ internal class ShownStatusService(
     private val own = MutableStateFlow<SystemPayload.ShownStatusState?>(null)
 
     private val teller = LinkedStateTeller(
-        ctx, own, ::devicesOfOthers, LogEvent.SHOWN_STATUS_SENT, systemSender::sendShownStatus,
+        ctx, own, ::userDevices, LogEvent.SHOWN_STATUS_SENT, systemSender::sendShownStatus,
     )
 
     private val said = MutableStateFlow<Map<PeerId, Word>>(emptyMap())
@@ -50,10 +50,13 @@ internal class ShownStatusService(
         onChange = { said.value = it },
     )
 
-    /** What every other account shows: the best of its devices, without relays. One that isn't in it is offline. */
+    /**
+     * What every account shows: the best of its devices, without relays. One that isn't in it is offline. This device
+     * itself is not counted, so the local account is what its other devices say.
+     */
     val accountStatuses: Flow<Map<AccountId, ShownStatus>> = said.map(::byAccount).distinctUntilChanged()
 
-    /** Says [status] of this device to the devices of all other accounts, those linked later included. */
+    /** Says [status] of this device to all other devices of users, those linked later included. */
     fun show(status: ShownStatus) {
         own.value = SystemPayload.ShownStatusState(status)
     }
@@ -75,28 +78,26 @@ internal class ShownStatusService(
     /** Says nothing more to other devices; called before this device logs off. */
     fun stopTelling() = teller.stop()
 
-    /** A device that stays silent, linked [since], is of a version that has no status, and counts as online. */
+    /**
+     * A device that stays silent, linked [since], is of a version that has no status, and counts as online. One of the
+     * local account may only be of a version that doesn't tell its own account, so it doesn't count.
+     */
     private suspend fun assumeOnline(device: PeerId, since: Instant) {
         delay(ctx.routerConfig.value.statusSilenceWait)
+        if (ctx.devices.getAccountIdForDevice(device) == ctx.localIdentity.getLocalAccountId()) return
         heard.assume(device) { last ->
             val leftBefore = last?.loggedOffAt?.let { it < since }
             if (last == null || leftBefore == true) Word(ShownStatus.ONLINE) else null
         }
     }
 
-    private suspend fun byAccount(words: Map<PeerId, Word>): Map<AccountId, ShownStatus> {
-        val own = ctx.localIdentity.getLocalAccountId()
-        return words
-            // A person's devices only: an always-on relay would make its owner look online.
-            .filterKeys { ctx.devices.getDeviceRole(it) == DeviceRole.USER }
-            .mapNotNull { (device, word) -> ctx.devices.getAccountIdForDevice(device)?.let { it to word.status } }
-            .filter { (account, _) -> account != own }
-            .groupingBy { (account, _) -> account }
-            .fold(ShownStatus.OFFLINE) { best, (_, status) -> minOf(best, status) }
-    }
+    private suspend fun byAccount(words: Map<PeerId, Word>): Map<AccountId, ShownStatus> = words
+        // A person's devices only: an always-on relay would make its owner look online.
+        .filterKeys { ctx.devices.getDeviceRole(it) == DeviceRole.USER }
+        .mapNotNull { (device, word) -> ctx.devices.getAccountIdForDevice(device)?.let { it to word.status } }
+        .groupingBy { (account, _) -> account }
+        .fold(ShownStatus.OFFLINE) { best, (_, status) -> minOf(best, status) }
 
-    private suspend fun devicesOfOthers(): List<PeerId> {
-        val own = ctx.devices.getAllPeerDevicesForAccount(ctx.localIdentity.getLocalAccountId(), Audience.USERS).toSet()
-        return ctx.devices.getAllActiveDeviceIds(Audience.USERS).filter { it != ctx.localDeviceId && it !in own }
-    }
+    private suspend fun userDevices(): List<PeerId> =
+        ctx.devices.getAllActiveDeviceIds(Audience.USERS).filter { it != ctx.localDeviceId }
 }

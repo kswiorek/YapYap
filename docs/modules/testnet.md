@@ -121,7 +121,8 @@ whose link only looked open, and it was dropped for a phone that had said goodby
 ### Shown status (`ShownStatusTests`)
 
 Bob has a desktop he uses and a second device nobody does. Alice sees him online, away or offline by how he uses the
-desktop and by what he chose on the other device, and offline while only that one runs, although it gets her messages.
+desktop and by what he chose on the other device, and offline while only that one runs, although it gets her messages. The
+other device shows Bob himself the same.
 
 ### Calls (`CallTests`)
 

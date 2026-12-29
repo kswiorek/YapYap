@@ -6,16 +6,15 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.TorEndpoint
 
-/** What the other accounts show and what this device shows them, and its own connectivity and address. */
+/** What the accounts show and what this device shows, and its own connectivity and address. */
 internal interface Presence {
     /**
-     * What each other account shows, from what its devices say; relays don't count, and one that isn't in it is offline.
-     * For display only: it doesn't tell whether an account can be reached. Reported per account, never per device. The
-     * local account is not in it.
+     * What each account shows, from what its other devices than this one say; relays don't count, and one that isn't in it is offline.
+     * For display only: it doesn't tell whether an account can be reached. Reported per account, never per device.
      */
     val accountStatuses: Flow<Map<AccountId, ShownStatus>>
 
-    /** Says to the devices of all other accounts that this device's user is [status], until it is called again. */
+    /** Says to all other devices of users that this device's user is [status], until it is called again. */
     fun show(status: ShownStatus)
 
     /**

@@ -147,7 +147,7 @@ class DefaultIdentityServiceTest {
     }
 
     @Test
-    fun availability_ofTheLocalAccount_isWhatThisDeviceSays() = runTest(UnconfinedTestDispatcher()) {
+    fun availability_ofTheLocalAccount_isTheBestOfThisDeviceAndTheOthers() = runTest(UnconfinedTestDispatcher()) {
         world.local()
         service.start(backgroundScope)
         assertEquals(ShownStatus.OFFLINE, service.localAccount.value?.availability)
@@ -155,6 +155,13 @@ class DefaultIdentityServiceTest {
         ownStatus.value = ShownStatus.ONLINE
 
         assertEquals(ShownStatus.ONLINE, service.localAccount.value?.availability)
+
+        val local = checkNotNull(service.localAccount.value).accountId
+        router.statuses.value = mapOf(local to ShownStatus.OFFLINE)
+        assertEquals(ShownStatus.ONLINE, service.localAccount.value?.availability)
+        router.statuses.value = mapOf(local to ShownStatus.ONLINE)
+        ownStatus.value = ShownStatus.AWAY
+        assertEquals(ShownStatus.ONLINE, service.localAccount.value?.availability, "in use on another device")
         service.stop()
     }
 

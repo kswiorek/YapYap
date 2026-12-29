@@ -36,7 +36,7 @@ Every device reports one fact to the core, its `DeviceUse`. How it finds out dif
 | `LOCKED`     | The screen is locked, if that counts as away    | Never                                                      |
 | `BACKGROUND` | Never                                           | Not on screen: a push wake, a sync, the always-on mode     |
 
-From that, a device says to others, the first row that applies:
+From that, a device says to all others, the first row that applies:
 
 | Condition                                    | It says                    |
 |----------------------------------------------|----------------------------|
@@ -67,17 +67,17 @@ It is the first of these settings the core acts on: a push wake may run without 
 
 `SHOWN_STATUS`, a new SYSTEM packet (kind 11) with one byte: online, away or offline.
 
-- **Who gets it:** the user devices of all other accounts, over open links only: when the value changes, and whenever a link
-  comes up, or goes while another stays.
+- **Who gets it:** all other user devices, the account's own among them, over open links only: when the value changes, and
+  whenever a link comes up, or goes while another stays.
 - It asks for no ACK and gets no relay copy.
 - "Offline" is one value, whether it was chosen or the app is only not open.
 
-It does not replace `OWN_DEVICE_STATE`, and no device gets both:
+It does not replace `OWN_DEVICE_STATE`:
 
 | Packet             | Goes to                   | Says                                             | Decides                    |
 |--------------------|---------------------------|--------------------------------------------------|----------------------------|
 | `OWN_DEVICE_STATE` | the account's own devices | the user is active here, calls declined here     | whether a phone alerts     |
-| `SHOWN_STATUS`     | everyone else's devices   | online, away or offline                          | what others see            |
+| `SHOWN_STATUS`     | everyone's devices        | online, away or offline                          | what everyone sees         |
 
 The two may disagree, and rightly. With Offline chosen at the PC, the phone still stays quiet. With "Notify my phone" set
 to always, the PC tells the phones that its user is not active, while others see them online.
@@ -94,8 +94,10 @@ Links decide, not `PeerAvailabilityRegistry`, which has a device as online until
 transports notice a device that vanished sooner: Tor after 2 minutes without a keepalive, or 20 seconds after something was
 sent to it. So a PC that loses power shows as offline after about 3 minutes at most over Tor, without any more traffic.
 
-**The own account** is not in the router's report. The app shows what this device says itself, since whoever looks at it
-is using it. Own devices therefore need no `SHOWN_STATUS`.
+**The own account** shows the same as others see: the best of what this device says itself, which the orchestrator adds, and
+what the account's other devices said. So a desktop nobody is at shows online while the app is open on the phone. A silent own
+device does not count as online (3.): versions before 0.4.3 say nothing to their own account, and one of them would
+make it look online for good. It changes no handover: messages still go to the phone while nobody is at a desktop.
 
 ## 6. In the code
 
@@ -139,6 +141,9 @@ If the app is ever to show "last seen", that is a new value, taken from the show
   `statusLinkGrace` more: about 3 minutes.
 - Somebody whose device gets no link for longer than that shows as offline, although they may be there.
 
+- The own account shows only what this device says while the account's other devices are of an older version or have no
+  link to it, though others may see it online.
+
 ## 8. Decisions
 
 | # | Decision                                                                                                       | By     |
@@ -148,11 +153,12 @@ If the app is ever to show "last seen", that is a new value, taken from the show
 | 3 | Others see automatic away. This replaces the rejected part of D19 in push-notifications.md, and the reason [#38](https://github.com/kswiorek/YapYap/issues/38) was closed | Owner |
 | 4 | Away uses the timing of the phone handover                                                                     | Owner  |
 | 5 | The handover and the shown status share the fact, not the mechanism                                            | Owner  |
-| 6 | One packet for own devices about alerts, one for everyone else about the status                                | Owner  |
+| 6 | One packet for own devices about alerts, one for everyone about the status                                     | Owner  |
 | 7 | `onlineAccounts` goes                                                                                          | Owner  |
 | 8 | The account's "last seen" goes, with `UNKNOWN` and the timer                                                   | Owner  |
 | 9 | A phone in the background counts as offline, not as away                                                       | Agreed |
 | 10 | Links decide how long a status counts, not the pings                                                          | Owner  |
+| 11 | The own account shows the best of all its devices too (2026-12-29); before, only what the device at hand says | Owner  |
 
 Rejected:
 

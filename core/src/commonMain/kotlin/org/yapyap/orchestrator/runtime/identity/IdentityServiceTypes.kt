@@ -20,7 +20,7 @@ public data class AccountView(
     /** Chain-derived membership status (ACTIVE / BANNED / UNBOUND). */
     val status: IdentityStatus,
     val isLocal: Boolean,
-    /** What the account shows; for the local one, what this device says of its user. */
+    /** What the account shows: the best of what its devices say, this one included for the local account. */
     val availability: ShownStatus,
     val devices: List<DeviceView>,
 )

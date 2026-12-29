@@ -39,7 +39,7 @@ internal class DefaultIdentityService(
     private val identityReader: IdentityReader,
     private val presence: Presence,
     private val projector: GlobalEventProjector,
-    /** What this device says of its user; the router reports the other accounts only. */
+    /** What this device says of its user; the router reports what all other devices say. */
     private val ownStatus: StateFlow<ShownStatus?>,
     private val metadata: MetadataReader,
 ) : IdentityService {
@@ -136,7 +136,8 @@ internal class DefaultIdentityService(
             role = row.role,
             status = row.status,
             isLocal = row.isLocal,
-            availability = (if (row.isLocal) ownStatus.value else statuses.value[row.accountId]) ?: ShownStatus.OFFLINE,
+            availability = listOfNotNull(statuses.value[row.accountId], ownStatus.value.takeIf { row.isLocal })
+                .minOrNull() ?: ShownStatus.OFFLINE,
             devices = deviceViews,
         )
     }
