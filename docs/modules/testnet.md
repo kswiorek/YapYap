@@ -116,6 +116,11 @@ Bob has a desktop and a sleeping phone, Alice a desktop, and each has a relay th
 It guards two faults, both only when Alice closes at once and depending on timing: the wake was held back for a desktop
 whose link only looked open, and it was dropped for a phone that had said goodbye while a link to it still looked open.
 
+### Shown status (`ShownStatusTests`)
+
+Bob has a desktop he uses and a second device nobody does. Alice sees him online, away or offline by how he uses the
+desktop and by what he chose on the other device, and offline while only that one runs, although it gets her messages.
+
 ### Calls (`CallTests`)
 
 Direct and group calls between three desktops: ringing, declining, ringing out, sound both ways, mute, an app that
