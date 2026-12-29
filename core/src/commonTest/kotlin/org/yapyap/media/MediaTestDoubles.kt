@@ -182,14 +182,6 @@ internal class FakeMediaNative : MediaNative {
         playoutDevices += device to active
     }
 
-    /** How often [stopIdlePlayout] was called. */
-    var idlePlayoutStops = 0
-        private set
-
-    override fun stopIdlePlayout() {
-        idlePlayoutStops++
-    }
-
     /** The speech the voice detector reports to every [voiceActivity] collector; set by a test. */
     val speech = MutableSharedFlow<Boolean>(replay = 1)
 

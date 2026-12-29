@@ -101,12 +101,6 @@ internal interface MediaNative : AutoCloseable {
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
 
     /**
-     * Stops playout that an open microphone had to start: called once a microphone closed while no audio is received.
-     * Does nothing where microphones start none.
-     */
-    fun stopIdlePlayout() = Unit
-
-    /**
      * Plays [samples] (one channel at [TONE_SAMPLE_RATE]) over and over where received audio plays, following
      * [setPlayoutDevice], in place of what it played before; null stops. Closing the stack stops it too.
      */

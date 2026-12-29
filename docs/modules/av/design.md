@@ -407,13 +407,11 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   the audio module with it. Every call to the module then fails ("Stop recording failed"), so joining a call with no
   open link left it without a microphone, and the next connection put it back on the default devices. `JvmMediaNative`
   holds one idle connection, which never negotiates, for as long as it lives.
-- **Recording on Windows:** as its engine starts, with the first connection, libwebrtc turns on Windows' own echo
-  canceller and turns its own off. Windows' records at 16 kHz in one channel, starts only while something plays, and
-  webrtc-java has no switch for it. libwebrtc leaves it off when recording is already initialized by then, so on Windows
-  `JvmMediaNative` initializes recording before the idle connection and stops it after: it then records like the other
-  systems, with libwebrtc's own canceller. Without a usable microphone at the start this cannot be done, and Windows'
-  canceller stays until the app starts again. `JvmMediaNative` then starts playout and then recording as a microphone
-  opens, and records until the last one closes; playout nobody needs any more ends with it (`stopIdlePlayout`).
+- **Recording on Windows:** libwebrtc looks for Windows' own echo canceller as it creates the audio module, and where
+  it is there records through it and turns its own off; webrtc-java has no switch for it. Windows' records at 16 kHz in
+  one channel, starts only while something plays, and ends for good once playout stops, as when the last other voice
+  leaves the call. So `withoutWindowsEchoCanceller` has Windows refuse it to our process while the module is created:
+  libwebrtc then records as on the other systems, with its own canceller.
 - **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
   so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
   `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,
