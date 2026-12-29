@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -61,8 +62,19 @@ private fun AttachChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BasicText(attached.file.name, style = yapType.bodySmMedium.copy(color = colors.textDefault), maxLines = 1)
-        BasicText(formatBytes(attached.file.sizeBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
+        // A long name gives way: what follows it keeps its width.
+        BasicText(
+            attached.file.name,
+            style = yapType.bodySmMedium.copy(color = colors.textDefault),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        BasicText(
+            formatBytes(attached.file.sizeBytes),
+            style = yapType.bodyXs.copy(color = colors.textMuted),
+            maxLines = 1,
+        )
         YapSwitch(
             attached.keepCopy,
             onKeepCopyChange,
@@ -70,7 +82,11 @@ private fun AttachChip(
             enabled = !attached.file.copyOnly,
             label = stringResource(Res.string.tray_keep_copy),
         )
-        BasicText(stringResource(Res.string.tray_keep_copy), style = yapType.bodyXs.copy(color = colors.textMuted))
+        BasicText(
+            stringResource(Res.string.tray_keep_copy),
+            style = yapType.bodyXs.copy(color = colors.textMuted),
+            maxLines = 1,
+        )
         YapIconButton(
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.desc_tray_remove, attached.file.name),
