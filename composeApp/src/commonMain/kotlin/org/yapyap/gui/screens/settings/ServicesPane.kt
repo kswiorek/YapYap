@@ -1,19 +1,18 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.OutsideSearch
+import org.yapyap.gui.components.PaneGroupTitle
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.screens.shell.LocalReadOnly
@@ -58,14 +57,16 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
     val editable = !LocalReadOnly.current && readable
 
     PaneTitle(stringResource(Res.string.settings_nav_services))
-    BasicText(
-        stringResource(Res.string.services_intro),
-        style = yapType.bodySm.copy(color = yapColors.textMuted),
-    )
-    if (!readable) InlineError(RefusalText.hostingText(HostingRefusal.FileUnreadable))
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.services_intro),
+            style = yapType.bodySm.copy(color = yapColors.textMuted),
+        )
+        if (!readable) InlineError(RefusalText.hostingText(HostingRefusal.FileUnreadable))
+    }
     // Null until the file has been read: nothing is known to show.
     services?.let { hosted ->
-        SectionLabel(stringResource(Res.string.services_push_gateway))
+        PaneGroupTitle(stringResource(Res.string.services_push_gateway))
         PushGatewaySection(
             configured = hosted.pushGateway,
             stats = gatewayStats,
@@ -74,7 +75,7 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
             editable = editable,
             controller = controller,
         )
-        SectionLabel(stringResource(Res.string.services_ice_server))
+        PaneGroupTitle(stringResource(Res.string.services_ice_server))
         IceServerSection(hosted.iceServer, state.busy, editable, controller)
     }
 
@@ -87,15 +88,6 @@ fun ServicesPane(session: YapSession, runtime: OrchestratorRuntime) {
     state.confirmingRemoval?.let { service ->
         SettingsDialog { ConfirmRemoval(service, controller) }
     }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    BasicText(
-        text.uppercase(),
-        style = yapType.headingXs.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-    )
 }
 
 @Composable

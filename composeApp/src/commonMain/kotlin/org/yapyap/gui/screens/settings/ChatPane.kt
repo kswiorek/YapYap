@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -84,8 +83,7 @@ fun ChatPane(session: YapSession) {
             label = stringResource(Res.string.settings_char_count),
         )
     }
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_text_images))
+    PaneTitle(stringResource(Res.string.settings_text_images), Modifier.padding(top = 16.dp))
     TextAndImagesRows(session)
 }
 

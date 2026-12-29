@@ -319,8 +319,14 @@ renderer is the deliverable, not the number of rows.
 
 - **Live apply.** No Save/Cancel. Each change writes immediately and optimistically; on failure,
   revert and toast.
-- **Search.** A field at the top filters nav sections and rows. Match on title + description,
-  case-insensitive; show matching sections with only their matching rows.
+- **Search.** The nav starts with a text field that looks like a section. Typing shows every row with all the words in
+  its title or description, *Advanced* included, under the name of its section, and the sections whose own name matches
+  (Devices, Files and Members only that way). The results take the pane's place, on a Compact window the nav list's.
+  They are the panes' own rows (`SearchableRow`, which `SettingsRow` and the others are built on), so their controls
+  work in place. A click on a row's text opens its section with the row at the same height in the window, as near as the
+  pane's ends allow, and highlights it for 3 seconds. The query stays: a click on the field, or back on a Compact window,
+  shows the results again. A row that opens the microphone or the camera (`needsItsPage`) only says that it works on its
+  own page. Whatever else a pane draws goes in `OutsideSearch`, or it would show among the results.
 - **Deep links.** `openSettings(section, subPage)` so other screens can jump to, e.g., Network →
   Devices.
 - **Unsaved state.** None. The close `×` never warns.

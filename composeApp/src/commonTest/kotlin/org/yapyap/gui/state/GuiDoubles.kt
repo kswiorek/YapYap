@@ -169,6 +169,17 @@ class RecordingAccountService : AccountService {
     override suspend fun devicesAddedBy(deviceId: PeerId): List<PeerId> = error(UNUSED)
 }
 
+/** An ordinary member's view of the network; nothing can be changed through it. */
+class FakeAdminService : AdminService {
+    override val localIsAdmin = MutableStateFlow(false)
+    override val networkPolicyUrl = MutableStateFlow("")
+    override suspend fun grantAdmin(target: AccountId) = error(UNUSED)
+    override suspend fun revokeAdmin(target: AccountId) = error(UNUSED)
+    override suspend fun removeAccount(target: AccountId) = error(UNUSED)
+    override suspend fun removeDevice(target: PeerId) = error(UNUSED)
+    override suspend fun setNetworkPolicyUrl(url: String) = error(UNUSED)
+}
+
 /** A runtime of the services a test gives it; touching any other fails. */
 class FakeOrchestratorRuntime(
     messaging: MessagingService? = null,
@@ -178,6 +189,9 @@ class FakeOrchestratorRuntime(
     friends: FriendService? = null,
     accountSettings: AccountSettingsService? = null,
     activity: StateFlow<NodeActivity>? = null,
+    config: ConfigService? = null,
+    admin: AdminService? = null,
+    media: Media? = null,
 ) : OrchestratorRuntime {
     private val givenMessaging = messaging
     private val givenIdentity = identity
@@ -186,6 +200,9 @@ class FakeOrchestratorRuntime(
     private val givenFriends = friends
     private val givenAccountSettings = accountSettings
     private val givenActivity = activity
+    private val givenConfig = config
+    private val givenAdmin = admin
+    private val givenMedia = media
 
     override val messaging: MessagingService get() = givenMessaging ?: error(UNUSED)
     override val identity: IdentityService get() = givenIdentity ?: error(UNUSED)
@@ -193,13 +210,13 @@ class FakeOrchestratorRuntime(
     override val spaces: SpaceService get() = givenSpaces ?: error(UNUSED)
     override val friends: FriendService get() = givenFriends ?: error(UNUSED)
     override val accountSettings: AccountSettingsService get() = givenAccountSettings ?: error(UNUSED)
-    override val config: ConfigService get() = error(UNUSED)
+    override val config: ConfigService get() = givenConfig ?: error(UNUSED)
     override val onboarding: OnboardingService get() = error(UNUSED)
     override val files: FileTransferService get() = error(UNUSED)
-    override val admin: AdminService get() = error(UNUSED)
+    override val admin: AdminService get() = givenAdmin ?: error(UNUSED)
     override val account: AccountService get() = error(UNUSED)
     override val calls: CallService get() = error(UNUSED)
-    override val media: Media get() = error(UNUSED)
+    override val media: Media get() = givenMedia ?: error(UNUSED)
     override val push: PushService get() = error(UNUSED)
     override val hosting: HostingService get() = error(UNUSED)
     override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)

@@ -1,6 +1,8 @@
 package org.yapyap.gui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -19,19 +21,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ChevronLeft
+import compose.icons.fontawesomeicons.solid.Search
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.theme.YapRadius
@@ -39,6 +48,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_back
+import yapyap.composeapp.generated.resources.desc_clear_search
 
 private val SHORT_HEIGHT = 600.dp
 private val COMPACT_NAV_ROW = 48.dp
@@ -200,10 +210,84 @@ fun NavItem(text: String, icon: ImageVector, selected: Boolean, onClick: () -> U
     )
 }
 
-/** The scrolling pane of a [NavPanel]; the content keeps to [maxContentWidth] at the left. */
+/**
+ * A nav row that is a text field, for a search of what the panel holds; [selected] while the results show. [onFocus] runs
+ * when the field gets the focus, which may be to see the results of an older [query] again.
+ */
 @Composable
-fun NavPane(modifier: Modifier = Modifier, maxContentWidth: Dp = 740.dp, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Column(Modifier.fillMaxWidth().widthIn(max = maxContentWidth), content = content)
+fun NavSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    selected: Boolean,
+    onFocus: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = yapColors
+    val style = yapType.bodySmMedium
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth()
+            .heightIn(min = if (LocalWidthClass.current == WidthClass.Compact) COMPACT_NAV_ROW else 0.dp)
+            .clip(YapRowShape)
+            .background(if (selected) colors.modActive else colors.modSubtle)
+            .onFocusChanged { if (it.isFocused) onFocus() },
+        textStyle = style.copy(color = colors.textStrong),
+        cursorBrush = SolidColor(colors.textDefault),
+        singleLine = true,
+        decorationBox = { inner ->
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(FontAwesomeIcons.Solid.Search, null, Modifier.size(16.dp), colors.iconMuted)
+                Box(
+                    Modifier.weight(1f).padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (query.isEmpty()) {
+                        BasicText(
+                            placeholder,
+                            style = style.copy(color = colors.textPlaceholder),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+                if (query.isNotEmpty()) {
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.Times,
+                        stringResource(Res.string.desc_clear_search),
+                        { onQueryChange("") },
+                        size = 14.dp,
+                        padding = 4.dp,
+                    )
+                }
+            }
+        },
+    )
+}
+
+/**
+ * The scrolling pane of a [NavPanel]; the content keeps to [maxContentWidth] at the left. The [opened] row, if any, is
+ * highlighted and as high in the window as the search had it.
+ */
+@Composable
+fun NavPane(
+    modifier: Modifier = Modifier,
+    maxContentWidth: Dp = 740.dp,
+    scroll: ScrollState = rememberScrollState(),
+    opened: OpenedRow? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val place = remember(opened, scroll) { opened?.let { OpenedRowPlace(it, scroll) } }
+    CompositionLocalProvider(LocalOpenedRow provides place) {
+        Column(
+            modifier.onPlaced { place?.viewport = it }
+                .verticalScroll(scroll)
+                .onPlaced { place?.content = it }
+                .padding(24.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().widthIn(max = maxContentWidth), content = content)
+        }
     }
 }

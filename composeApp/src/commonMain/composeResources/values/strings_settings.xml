@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_none">No setting matches "%1$s".</string>
+    <string name="settings_search_on_its_page">Works on its own page, click to open</string>
     <string name="settings_role_member">member</string>
     <string name="settings_role_admin">admin</string>
     <string name="settings_role_owner">owner</string>

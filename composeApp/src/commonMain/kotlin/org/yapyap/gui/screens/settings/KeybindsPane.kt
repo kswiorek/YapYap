@@ -8,7 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import yapyap.composeapp.generated.resources.Res
@@ -41,18 +43,26 @@ private val KEYBINDS = listOf(
 fun KeybindsPane() {
     PaneTitle(stringResource(Res.string.settings_nav_keybinds))
     KEYBINDS.forEach { (keys, action) ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            BasicText(
-                stringResource(keys),
-                style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
-                modifier = Modifier.weight(1f),
-            )
-            BasicText(stringResource(action), style = yapType.bodySm.copy(color = yapColors.textSubtle))
+        SearchableRow(stringResource(action), description = stringResource(keys)) { texts ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                BasicText(
+                    stringResource(keys),
+                    style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
+                    modifier = Modifier.weight(1f).then(texts),
+                )
+                BasicText(
+                    stringResource(action),
+                    style = yapType.bodySm.copy(color = yapColors.textSubtle),
+                    modifier = texts,
+                )
+            }
         }
     }
-    BasicText(
-        stringResource(Res.string.settings_keybinds_note),
-        style = yapType.bodyXs.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(top = 8.dp),
-    )
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.settings_keybinds_note),
+            style = yapType.bodyXs.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
 }

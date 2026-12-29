@@ -16,7 +16,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.screens.shell.LocalReadOnly
@@ -48,10 +50,12 @@ fun AccountPane(runtime: OrchestratorRuntime, accountSettings: AccountSettingsCo
     PaneTitle(stringResource(Res.string.settings_nav_account))
     val account = local
     if (account == null) {
-        BasicText(
-            stringResource(Res.string.settings_no_account),
-            style = yapType.bodySm.copy(color = yapColors.textMuted),
-        )
+        OutsideSearch {
+            BasicText(
+                stringResource(Res.string.settings_no_account),
+                style = yapType.bodySm.copy(color = yapColors.textMuted),
+            )
+        }
         return
     }
     LabelValueRow(stringResource(Res.string.settings_display_name), account.displayName)
@@ -93,13 +97,13 @@ private fun RequestCooldownRow(controller: AccountSettingsController) {
 
 /** A label on the left and its value on the right; a [selectable] value can be copied by selection. */
 @Composable
-fun LabelValueRow(label: String, value: String, selectable: Boolean = false) {
+fun LabelValueRow(label: String, value: String, selectable: Boolean = false) = SearchableRow(label) { texts ->
     val colors = yapColors
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(
             label,
             style = yapType.bodySmMedium.copy(color = colors.textDefault),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(texts),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

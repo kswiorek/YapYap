@@ -1,20 +1,15 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.NetworkPolicyProblem
+import org.yapyap.gui.components.PaneGroupTitle
 import org.yapyap.gui.screens.shell.dateText
 import org.yapyap.gui.screens.shell.formatTime
 import org.yapyap.gui.session.YapSession
-import org.yapyap.gui.theme.yapColors
-import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.settings_network_policy
@@ -39,17 +34,12 @@ import yapyap.composeapp.generated.resources.time_pm
  */
 @Composable
 fun NetworkPolicySection(session: YapSession, runtime: OrchestratorRuntime) {
-    val colors = yapColors
     val scope = rememberCoroutineScope()
     val status by runtime.config.networkPolicy.collectAsState()
     val isAdmin by runtime.admin.localIsAdmin.collectAsState()
     val networkUrl by runtime.admin.networkPolicyUrl.collectAsState()
     val prefs by session.prefsController.prefs.collectAsState()
-    BasicText(
-        stringResource(Res.string.settings_network_policy).uppercase(),
-        style = yapType.headingXs.copy(color = colors.textMuted),
-        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-    )
+    PaneGroupTitle(stringResource(Res.string.settings_network_policy))
     LabelValueRow(
         stringResource(Res.string.settings_network_policy_in_use),
         status.url ?: stringResource(Res.string.settings_network_policy_unknown),

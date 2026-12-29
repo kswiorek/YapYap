@@ -56,6 +56,8 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.LocalRowSearch
+import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
@@ -119,10 +121,10 @@ import yapyap.composeapp.generated.resources.settings_voice_camera_test_desc
 import yapyap.composeapp.generated.resources.settings_voice_camera_title
 import yapyap.composeapp.generated.resources.settings_voice_codec_auto
 import yapyap.composeapp.generated.resources.settings_voice_codec_desc
-import yapyap.composeapp.generated.resources.settings_voice_default
 import yapyap.composeapp.generated.resources.settings_voice_data
 import yapyap.composeapp.generated.resources.settings_voice_data_desc
 import yapyap.composeapp.generated.resources.settings_voice_data_limit
+import yapyap.composeapp.generated.resources.settings_voice_default
 import yapyap.composeapp.generated.resources.settings_voice_detection
 import yapyap.composeapp.generated.resources.settings_voice_detection_both
 import yapyap.composeapp.generated.resources.settings_voice_detection_desc
@@ -189,14 +191,15 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     val prefs by session.prefsController.prefs.collectAsState()
     val devices by runtime.media.devices.collectAsState()
     val voice = prefs.voice
+    val searching = LocalRowSearch.current != null
     // One mic test serves the "Let's check" meter and, while voice activity checks loudness, the threshold slider's
-    // live level, as Discord's settings show it.
+    // live level, as Discord's settings show it. A search never opens the microphone.
     var testWanted by remember { mutableStateOf(false) }
     val test = rememberMicTest(
         runtime,
         voice.audioOptions(),
         voice.voiceGate(),
-        run = testWanted || voice.checksLoudness(),
+        run = !searching && (testWanted || voice.checksLoudness()),
     ) {
         if (testWanted) session.showToast(getString(Res.string.settings_voice_mic_test_failed), ToastKind.Error)
         testWanted = false
@@ -224,12 +227,11 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             onSelect = { data -> updateVoice(session) { it.copy(voiceData = data) } },
         )
     }
-    Spacer(Modifier.height(16.dp))
+    OutsideSearch { Spacer(Modifier.height(16.dp)) }
     MicTestSection(testWanted, test.takeIf { testWanted }) { testWanted = !testWanted }
     // A platform without video offers no camera, screen share or video settings.
     if (capabilities.video) {
-        Spacer(Modifier.height(16.dp))
-        PaneTitle(stringResource(Res.string.settings_voice_camera_title))
+        PaneTitle(stringResource(Res.string.settings_voice_camera_title), Modifier.padding(top = 16.dp))
         SettingsRow(stringResource(Res.string.settings_voice_camera), stringResource(Res.string.settings_voice_camera_desc)) {
             DevicePicker(MediaDeviceKind.CAMERA, devices, voice.cameraDevice) { id ->
                 updateVoice(session) { it.copy(cameraDevice = id) }
@@ -266,8 +268,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraFormat())
         VideoQualitySection(session, voice, capabilities.screenShare)
     }
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_voice_processing))
+    PaneTitle(stringResource(Res.string.settings_voice_processing), Modifier.padding(top = 16.dp))
     SettingsRow(stringResource(Res.string.settings_voice_echo), stringResource(Res.string.settings_voice_echo_desc)) {
         YapSwitch(
             checked = voice.echoCancellation,
@@ -289,12 +290,14 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             label = stringResource(Res.string.settings_voice_gain),
         )
     }
-    BasicText(
-        stringResource(Res.string.settings_voice_processing_note),
-        style = yapType.bodySm.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(top = 8.dp),
-    )
-    Spacer(Modifier.height(16.dp))
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.settings_voice_processing_note),
+            style = yapType.bodySm.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+    OutsideSearch { Spacer(Modifier.height(16.dp)) }
     // Push to talk holds a key: touch has none to hold, so it always uses voice activity.
     val touch = touchInput()
     if (!touch) {
@@ -322,11 +325,13 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         }
         SystemPushToTalkRow(voice.pushToTalkKey)
         if (capabilities.pushToTalkNeedsAccessibility) {
-            BasicText(
-                stringResource(Res.string.settings_voice_ptt_accessibility),
-                style = yapType.bodySm.copy(color = yapColors.textMuted),
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            OutsideSearch {
+                BasicText(
+                    stringResource(Res.string.settings_voice_ptt_accessibility),
+                    style = yapType.bodySm.copy(color = yapColors.textMuted),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
     } else if (capabilities.voiceDetection) {
         // Without the native detector (Android) the microphone sends whenever it is unmuted, so nothing to choose.
@@ -349,6 +354,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_loudness),
                 stringResource(Res.string.settings_voice_loudness_desc),
+                needsItsPage = true,
             ) {
                 LoudnessSlider(voice.loudnessThreshold, test) { value ->
                     updateVoice(session) { it.copy(loudnessThreshold = value) }
@@ -357,8 +363,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         }
     }
     if (capabilities.video || capabilities.screenShare) {
-        Spacer(Modifier.height(16.dp))
-        PaneTitle(stringResource(Res.string.settings_voice_advanced_video))
+        PaneTitle(stringResource(Res.string.settings_voice_advanced_video), Modifier.padding(top = 16.dp))
         if (capabilities.video) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_camera_codec),
@@ -383,13 +388,14 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
 /** The most this device sends and receives of any video: size, frame rate and data, and what its screen shares keep. */
 @Composable
 private fun VideoQualitySection(session: YapSession, voice: VoicePrefs, screenShare: Boolean) {
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_voice_quality))
-    BasicText(
-        stringResource(Res.string.settings_voice_quality_desc),
-        style = yapType.bodySm.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
+    PaneTitle(stringResource(Res.string.settings_voice_quality), Modifier.padding(top = 16.dp))
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.settings_voice_quality_desc),
+            style = yapType.bodySm.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
     SettingsRow(
         stringResource(Res.string.call_share_resolution),
         stringResource(Res.string.settings_voice_quality_resolution_desc),
@@ -492,6 +498,7 @@ private fun MicTestSection(wanted: Boolean, test: MicTest?, onToggle: () -> Unit
     SettingsRow(
         stringResource(Res.string.settings_voice_mic_test),
         stringResource(Res.string.settings_voice_mic_test_desc),
+        needsItsPage = true,
     ) {
         val label = if (wanted) {
             stringResource(Res.string.settings_voice_mic_test_stop)
@@ -589,6 +596,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
     SettingsRow(
         stringResource(Res.string.settings_voice_camera_test),
         stringResource(Res.string.settings_voice_camera_test_desc),
+        needsItsPage = true,
     ) {
         val label = if (wanted) {
             stringResource(Res.string.settings_voice_camera_stop)
