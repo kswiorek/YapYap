@@ -21,6 +21,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +52,6 @@ import org.yapyap.gui.screens.setup.SetupScreen
 import org.yapyap.gui.screens.shell.MainShell
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
-import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -100,8 +100,8 @@ fun App(session: YapSession?) {
                         LaunchedEffect(session) { if (session.orchestrator == null) session.start() }
                         SplashScreen(stringResource(Res.string.splash_starting))
                     } else {
-                        val state by orch.state.collectAsState()
-                        AppRoot(session, orch, state)
+                        val run by currentRun(orch)
+                        AppRoot(session, orch, run)
                     }
                 }
             }
@@ -133,7 +133,7 @@ fun WithUiZoom(prefs: UiPreferences, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun AppRoot(session: YapSession, orch: Orchestrator, state: OrchestratorState) {
+private fun AppRoot(session: YapSession, orch: Orchestrator, run: NodeRun) {
     // Global overlay: reset/start failures must be visible in every state,
     // not just Running (MainShell is not composed elsewhere).
     // The app draws edge to edge on Android: the padding keeps it clear of the status and navigation bars, a display
@@ -146,7 +146,7 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
             .tapOutsideClearsFocus(),
     ) {
         CompositionLocalProvider(LocalWidthClass provides WidthClass.of(maxWidth)) {
-            when (state) {
+            when (val state = run.state) {
                 OrchestratorState.Created -> SplashScreen()
                 OrchestratorState.Starting -> {
                     val progress by orch.bootProgress.collectAsState()
@@ -155,11 +155,11 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
 
                 OrchestratorState.SetupRequired -> SetupScreen(session)
                 OrchestratorState.Running -> {
-                    val runtime = remember(orch) { runGuarded { orch.runtime() } }
                     val transportStatus by orch.transportStatus.collectAsState()
                     val directLinkStatus by orch.directLinkStatus.collectAsState()
-                    runtime.fold(
-                        onSuccess = { MainShell(session, it, transportStatus, directLinkStatus) },
+                    run.runtime?.fold(
+                        // Everything the shell holds works on one runtime, so another one gets a shell of its own.
+                        onSuccess = { key(it) { MainShell(session, it, transportStatus, directLinkStatus) } },
                         onFailure = { FailureScreen(session, it) },
                     )
                 }
