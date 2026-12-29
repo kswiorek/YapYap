@@ -54,7 +54,7 @@ second, and `traffic` how much a device receives and sends over all its connecti
 are no cameras: a container has none.
 
 **An older version:** `-PolderVersion=v0.4.2-beta2`, a tag of this repository, also builds a desktop with that version's core
-(`Sandbox.desktop(older = true)`). It is built from the tag's own testnet with today's video commands; what those lack in the
+(`Sandbox.desktop(older = true)`), which `Sandbox.update` later brings to today's version with its data kept. It is built from the tag's own testnet with today's video commands; what those lack in the
 older core is in `testnet/older`.
 
 ## Writing a scenario
@@ -139,6 +139,15 @@ minutes.
 
 Bob's desktop runs an older version: calls ring and carry sound, he gets the full picture of a shared screen while Carol's
 limit holds, and his own screen arrives at both. Skipped without `-PolderVersion`. kswiorek/YapYap#75 removes it.
+
+### Rooms with an older version (`OlderRoomTests`)
+
+Half of the devices run a version from before the self room, `-PolderVersion=v0.4.1`; skipped without it.
+
+- Direct chats started by the newer side, by the older one, and by both while neither reaches the other show the same at
+  both, and so does a room the older one makes.
+- One account has a desktop of each version. The newer one writes settings and a note, which the older knows nothing of:
+  it goes on with everything else, also after a restart. Once updated in place it has them too, and writes notes itself.
 
 ### Homes and changing networks (`HomeNetworkTests`)
 

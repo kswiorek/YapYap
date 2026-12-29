@@ -180,8 +180,7 @@ internal class Sandbox(label: String) : AutoCloseable {
         older: Boolean = false,
     ): Desktop {
         val disk = diskMegabytes?.let { listOf("--tmpfs", "/device/data:rw,size=${it}m") }.orEmpty()
-        val image = if (older) "yapyap-testnet-older-node" else "yapyap-testnet-node"
-        val desktop = Desktop(name, run(name, image, home?.network ?: id, options = disk))
+        val desktop = Desktop(name, run(name, nodeImage(older), home?.network ?: id, options = disk))
         devices += desktop
         await("$name waiting for its setup", 60.seconds) { desktop.command("state") == "SetupRequired" }
         if (sponsor == null) {
@@ -198,10 +197,11 @@ internal class Sandbox(label: String) : AutoCloseable {
 
     /**
      * Adds another device to [owner]'s account. It is a desktop too, but one with a push target can stand in for a phone:
-     * [SimulatedDevice.close] is Android stopping the app, and [SimulatedDevice.start] a push waking it.
+     * [SimulatedDevice.close] is Android stopping the app, and [SimulatedDevice.start] a push waking it. An [older] one
+     * runs the version that `-PolderVersion` names.
      */
-    fun secondDevice(name: String, owner: Desktop): Desktop {
-        val device = Desktop(name, run(name, "yapyap-testnet-node", id))
+    fun secondDevice(name: String, owner: Desktop, older: Boolean = false): Desktop {
+        val device = Desktop(name, run(name, nodeImage(older), id))
         devices += device
         await("$name waiting for its setup", 60.seconds) { device.command("state") == "SetupRequired" }
         val invite = device.command("join-device")
@@ -209,6 +209,25 @@ internal class Sandbox(label: String) : AutoCloseable {
         sponsor(owner, invite)
         await("$name onboarded", 3.minutes) { device.command("onboarding") == "COMPLETE" }
         return device
+    }
+
+    private fun nodeImage(older: Boolean) = if (older) "yapyap-testnet-older-node" else "yapyap-testnet-node"
+
+    /** Updates an older [desktop] to today's version, as its user does: the app closes, and the new one finds its data. */
+    fun update(desktop: Desktop) {
+        desktop.close()
+        val today = "$id-today"
+        podman("create", "--name", today, "yapyap-testnet-node")
+        try {
+            val unpacked = File(shared, "today")
+            podman("cp", "$today:/opt/node", unpacked.path)
+            podman("cp", "${unpacked.path}/.", "${desktop.container}:/opt/node")
+            unpacked.deleteRecursively()
+        } finally {
+            podman("rm", today)
+        }
+        desktop.start()
+        desktop.awaitOnline()
     }
 
     /** Makes [one] and [other] friends, which gives them their direct chat (`@` and the other's name). */

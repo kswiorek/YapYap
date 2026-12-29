@@ -65,8 +65,8 @@ val images = listOf("tor", "node", "relay").map { target ->
 }
 
 /**
- * A node with the core of an older version, for OlderVersionTests: `-PolderVersion=v0.4.2-beta2`, a tag of this
- * repository. It is built in a copy of that version, whose node gets the video commands (`older`).
+ * A node with the core of an older version, for OlderVersionTests and OlderRoomTests: `-PolderVersion=v0.4.2-beta2`, a
+ * tag of this repository. It is built in a copy of that version, whose node gets the video commands (`older`).
  */
 val olderVersion = findProperty("olderVersion") as? String
 val olderSources = layout.buildDirectory.dir("older")
