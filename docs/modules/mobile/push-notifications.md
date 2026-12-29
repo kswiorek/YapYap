@@ -874,7 +874,7 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
 | `ownDeviceDeclinesKept`                  | 90 s, at least `callRingWindow`  | router        |
-| `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
+| `deviceStateReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
 | `unwakeableAfter`, `unwakeableRecheck`   | 1 min, 1 min                     | router        |
 | `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
 | `readCatchUpWait`                        | 10 s                             | GUI           |

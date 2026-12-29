@@ -181,7 +181,7 @@ class OwnDeviceServiceTest {
         world.openLink(OWN_DESKTOP_DEVICE)
         start()
         hear(OWN_DESKTOP_DEVICE, state(true), at = 4_000)
-        world.clock.advanceBy(world.config.ownDeviceReorderSpan)
+        world.clock.advanceBy(world.config.deviceStateReorderSpan)
         hear(OWN_DESKTOP_DEVICE, state(false), at = 400)
         assertFalse(service.activeElsewhere.value)
     }
@@ -257,7 +257,7 @@ class OwnDeviceServiceTest {
         service.setActive(true)
         runCurrent()
         assertEquals(1, sent().size)
-        advanceTimeBy(world.config.ownDeviceRetryDelay + 1.milliseconds)
+        advanceTimeBy(world.config.deviceStateRetryDelay + 1.milliseconds)
         assertEquals(listOf<SystemPayload>(state(true), state(true)), sent().map { it.second })
     }
 

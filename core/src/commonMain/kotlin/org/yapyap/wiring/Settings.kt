@@ -740,11 +740,11 @@ internal val FIELDS: List<Field> = listOf(
     PeriodField(
         id = "ownDeviceRetryDelay",
         title = "Device state retry delay",
-        description = "Wait before a state that could not be sent to an own device is tried again.",
+        description = "Wait before a state of this device that could not be sent to another one is tried again.",
         group = "Own devices",
         source = FieldSource.NETWORK,
-        readValue = { it.router.ownDeviceRetryDelay },
-        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ownDeviceRetryDelay = v)) },
+        readValue = { it.router.deviceStateRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(deviceStateRetryDelay = v)) },
     ),
 
 )

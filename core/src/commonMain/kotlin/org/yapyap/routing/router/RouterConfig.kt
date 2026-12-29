@@ -304,9 +304,9 @@ internal data class RouterConfig(
      */
     val ownDeviceDeclinesKept: Duration = 90.seconds,
     /** How long after what a device said something it sent earlier counts as overtaken, not as its clock set back. */
-    val ownDeviceReorderSpan: Duration = 5.seconds,
-    /** How long until a state that couldn't be sent to an own device is tried again, unless something changes first. */
-    val ownDeviceRetryDelay: Duration = 10.seconds,
+    val deviceStateReorderSpan: Duration = 5.seconds,
+    /** How long until a state of this device that couldn't be sent to another one is tried again, unless something changes first. */
+    val deviceStateRetryDelay: Duration = 10.seconds,
     /**
      * How long nobody has to be able to wake an account's phones before it is listed. A change of this device's network
      * closes its links, and the providers' may take half a minute to come back.
@@ -408,8 +408,8 @@ internal data class RouterConfig(
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
         require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
         require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
-        require(ownDeviceReorderSpan >= Duration.ZERO) { "ownDeviceReorderSpan must be >= 0" }
-        require(ownDeviceRetryDelay > Duration.ZERO) { "ownDeviceRetryDelay must be > 0" }
+        require(deviceStateReorderSpan >= Duration.ZERO) { "deviceStateReorderSpan must be >= 0" }
+        require(deviceStateRetryDelay > Duration.ZERO) { "deviceStateRetryDelay must be > 0" }
         require(closingHandOverBudget >= Duration.ZERO) { "closingHandOverBudget must be >= 0" }
         require(unwakeableAfter >= Duration.ZERO) { "unwakeableAfter must be >= 0" }
         require(unwakeableRecheck > Duration.ZERO) { "unwakeableRecheck must be > 0" }
