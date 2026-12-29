@@ -11,9 +11,6 @@ import dev.onvoid.webrtc.media.MediaStreamTrackState
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
-import dev.onvoid.webrtc.media.audio.AudioProcessing
-import dev.onvoid.webrtc.media.audio.AudioProcessingConfig
-import dev.onvoid.webrtc.media.audio.AudioProcessingConfig.NoiseSuppression
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
@@ -61,8 +58,7 @@ import org.yapyap.protocol.envelopes.VideoLimit
  * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
  * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
  * Cameras, screens and windows are opened per track, each on its own source; screens run a [GlibMainLoop] for the
- * Wayland portal. Closing this closes the connections, then disposes the factory, its audio processing and the audio
- * module, then stops the loop.
+ * Wayland portal. Closing this closes the connections, then disposes the factory and the audio module, then stops the loop.
  */
 internal class JvmMediaNative(
     internal val audioModule: AudioDeviceModuleBase,
@@ -71,16 +67,13 @@ internal class JvmMediaNative(
     // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9.1).
     private val videoEncoders = HardwareVideoEncoderFactory()
 
-    // Shared by every microphone track and the playout, which it cancels from the microphone.
-    private val audioProcessing = AudioProcessing()
-
     // Audio processing keeps running while every microphone sender is muted (libwebrtc skips it otherwise): the voice
     // gate mutes the microphone between words, and the voice detector and the input level need the audio to hear the
-    // next one.
+    // next one. Only the processing the factory builds itself sees this trial: an AudioProcessing of our own goes deaf
+    // with the first mute.
     internal val factory: PeerConnectionFactory = PeerConnectionFactory.builder()
         .setFieldTrials(mapOf("WebRTC-MutedStateKillSwitch" to "Enabled"))
         .setAudioDeviceModule(audioModule)
-        .setAudioProcessing(audioProcessing)
         .setVideoEncoderFactory(videoEncoders)
         .build()
 
@@ -152,10 +145,14 @@ internal class JvmMediaNative(
     ): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
         // The headless module captures silence without a device.
         if (audioModule !is HeadlessAudioDeviceModule) followMicrophone()
-        // The options of a source change nothing; those of the processing itself do, once the first connection has put
-        // libwebrtc's defaults on it.
-        audioProcessing.applyConfig(processingConfig(options))
-        val source = factory.createAudioSource(NativeAudioOptions())
+        val source = factory.createAudioSource(
+            NativeAudioOptions().apply {
+                echoCancellation = options.echoCancellation
+                noiseSuppression = options.noiseSuppression
+                autoGainControl = options.autoGainControl
+                highpassFilter = true
+            }
+        )
         val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
         if (recordsWhileOpen) releasingOnFailure({ release(track) }) { startRecording() }
         // The audio module goes on without a microphone pulled out and says nothing; the device list tells.
@@ -546,7 +543,6 @@ internal class JvmMediaNative(
         engine.close()
         idleConnection?.close()
         factory.dispose()
-        audioProcessing.dispose()
         audioModule.dispose()
         routing?.close()
         glibLoop.close()
@@ -591,15 +587,6 @@ internal class JvmMediaNative(
         fun audioModule(withSound: Boolean): AudioDeviceModuleBase =
             if (withSound) AudioDeviceModule() else HeadlessAudioDeviceModule()
     }
-}
-
-/** [options] as the processing's settings; whatever they leave open is as libwebrtc sets it for calls by default. */
-internal fun processingConfig(options: AudioOptions): AudioProcessingConfig = AudioProcessingConfig().apply {
-    echoCanceller.enabled = options.echoCancellation
-    noiseSuppression.enabled = options.noiseSuppression
-    noiseSuppression.level = NoiseSuppression.Level.HIGH
-    gainController.enabled = options.autoGainControl
-    highPassFilter.enabled = true
 }
 
 /**
