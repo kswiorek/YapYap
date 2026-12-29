@@ -77,13 +77,6 @@ internal class JvmMediaNative(
         .setVideoEncoderFactory(videoEncoders)
         .build()
 
-    // On Windows libwebrtc records through the system's own echo canceller unless recording is initialized before its
-    // engine starts, with the first connection. Where it does, recording starts only while something plays, and
-    // webrtc-java does not try again: an open microphone then records from the start, with playout started first, and
-    // once it records, playout may stop.
-    private val recordsWhileOpen =
-        DesktopOs.current == DesktopOs.WINDOWS && audioModule !is HeadlessAudioDeviceModule && !initRecordingEarly()
-
     // Never connects anywhere. libwebrtc shuts the audio module down with the last connection, after which every call
     // to it fails, and puts it back on the default devices with the next first one; this one keeps it running. Null for
     // the headless module, which has no devices.
@@ -94,8 +87,6 @@ internal class JvmMediaNative(
     init {
         // Only now: the connection has just put the module on libwebrtc's own defaults.
         if (audioModule !is HeadlessAudioDeviceModule) {
-            // Ends what [initRecordingEarly] began: the module takes another device only while stopped.
-            audioModule.stopRecording()
             MediaDevices.getDefaultAudioCaptureDevice()?.let { audioModule.setRecordingDevice(it) }
             MediaDevices.getDefaultAudioRenderDevice()?.let { audioModule.setPlayoutDevice(it) }
         }
@@ -157,7 +148,6 @@ internal class JvmMediaNative(
             }
         )
         val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
-        if (recordsWhileOpen) releasingOnFailure({ release(track) }) { startRecording() }
         // The audio module goes on without a microphone pulled out and says nothing; the device list tells.
         val unplugged = object : DeviceChangeListener {
             override fun deviceConnected(device: Device) = Unit
@@ -172,7 +162,6 @@ internal class JvmMediaNative(
             openMics--
             MediaDevices.removeDeviceChangeListener(unplugged)
             release(track)
-            if (recordsWhileOpen && openMics == 0) audioModule.stopRecording()
         })
     }
 
@@ -371,43 +360,11 @@ internal class JvmMediaNative(
             routing?.recordFrom(microphone.descriptor)
             recordingFrom = microphone
         } finally {
-            if (active) startRecording()
+            if (active) {
+                audioModule.initRecording()
+                audioModule.startRecording()
+            }
         }
-    }
-
-    /** Initializes recording from the default microphone; false when none is connected or it cannot be used. */
-    private fun initRecordingEarly(): Boolean {
-        val microphone = MediaDevices.getDefaultAudioCaptureDevice() ?: return false
-        return try {
-            audioModule.setRecordingDevice(microphone)
-            audioModule.initRecording()
-            true
-        } catch (e: Error) {
-            if (!isNativeFailure(e)) throw e
-            AppLog.warn(
-                component = LogComponent.MEDIA,
-                event = LogEvent.MEDIA_SOURCE_FAILED,
-                message = "Recording goes through Windows' echo canceller: the microphone was not ready at the start",
-                fields = mapOf("error" to e.toString()),
-            )
-            false
-        }
-    }
-
-    /** Starts recording, after playout where it needs that ([recordsWhileOpen]); what already runs goes on. */
-    private fun startRecording() {
-        if (recordsWhileOpen) startPlayout()
-        audioModule.initRecording()
-        audioModule.startRecording()
-    }
-
-    private fun startPlayout() {
-        audioModule.initPlayout()
-        audioModule.startPlayout()
-    }
-
-    override fun stopIdlePlayout() {
-        if (recordsWhileOpen && openMics == 0) audioModule.stopPlayout()
     }
 
     override fun audioApps(): List<AudioApp> = desktopAudio?.apps(ProcessHandle.current()).orEmpty()
@@ -518,14 +475,15 @@ internal class JvmMediaNative(
         chosenSpeaker = device
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
-        // The module takes another device only while stopped, and an open microphone may have started it.
-        val playing = active || recordsWhileOpen && openMics > 0
         try {
-            if (playing) audioModule.stopPlayout()
+            if (active) audioModule.stopPlayout()
             audioModule.setPlayoutDevice(chosen)
             routing?.playOn(chosen.descriptor)
         } finally {
-            if (playing) startPlayout()
+            if (active) {
+                audioModule.initPlayout()
+                audioModule.startPlayout()
+            }
         }
         tone?.moveTo(chosen)
     }
@@ -607,7 +565,11 @@ internal class JvmMediaNative(
          * an audio system.
          */
         fun audioModule(withSound: Boolean): AudioDeviceModuleBase =
-            if (withSound) AudioDeviceModule() else HeadlessAudioDeviceModule()
+            when {
+                !withSound -> HeadlessAudioDeviceModule()
+                DesktopOs.current == DesktopOs.WINDOWS -> withoutWindowsEchoCanceller { AudioDeviceModule() }
+                else -> AudioDeviceModule()
+            }
     }
 }
 
