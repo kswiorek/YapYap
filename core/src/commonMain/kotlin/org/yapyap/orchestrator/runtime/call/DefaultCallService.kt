@@ -83,7 +83,7 @@ import kotlin.time.Instant
  * the microphone off, and leaving closes it. Under a voice gate, a listener on [CallMedia.voiceActivity] reports
  * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only, and one
  * whose microphone ends by itself goes on with another, or listen-only without one. A published camera or screen goes
- * only to the devices whose presence watches it from our account, held to what that presence takes of a video (§9), and
+ * only to the devices whose presence watches it from our account, held to what that presence takes of a video (§9.4), and
  * the call closes it on unpublish or leave. Our own presence asks the others the same way for what [setReceiveLimit] says.
  * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
  * user muted here, nor from accounts without WRITE (SPEAK) in the room, and our own microphone stays muted
@@ -918,7 +918,7 @@ internal class DefaultCallService(
     /**
      * Where our sources go (§7.3): the microphone to every other device in our call, a published camera or screen
      * only to the devices whose presence watches it from our account. Viewers who take less than the whole video get it as
-     * a source of its own (§9), which carries their limit past the router.
+     * a source of its own (§9.5), which carries their limit past the router.
      */
     private fun routesLocked(own: OwnCall, local: AccountId): Map<LocalSourceId, Set<CallHandle>> {
         val inCall = remotes[own.roomId].orEmpty()

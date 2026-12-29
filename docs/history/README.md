@@ -8,3 +8,5 @@ update it. File names and line numbers inside are those of the time.
 - One folder per module: finished plans, code reviews and cleanups. The cleanups record why some standards exist, and
   `.maister/docs/standards` cites them.
 - [`docs-changelog.md`](docs-changelog.md): the log once kept in `.maister/docs/INDEX.md`.
+- [`startup-times.md`](startup-times.md) and [`av/measurements.md`](av/measurements.md): what was measured, behind the rules in the module
+  docs.

@@ -8,7 +8,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
 
 /**
- * How a local video track is sent (docs/modules/av/design.md §9), set by the media service per source and applied by the
+ * How a local video track is sent (docs/modules/av/design.md §9.3), set by the media service per source and applied by the
  * backend to every sender of it.
  */
 internal data class SenderEncoding(
@@ -27,7 +27,7 @@ internal data class SenderEncoding(
 internal enum class SenderDegradation { FRAME_RATE, RESOLUTION }
 
 /**
- * The most a microphone is sent in, by this device and to it (docs/modules/av/design.md §9): Opus at [maxBitrateBps], in
+ * The most a microphone is sent in, by this device and to it (docs/modules/av/design.md §9.7): Opus at [maxBitrateBps], in
  * packets of [packet] each. Longer packets save as much as a lower bitrate, as each carries its headers.
  */
 internal data class VoiceLimit(val maxBitrateBps: Int, val packet: Duration) {

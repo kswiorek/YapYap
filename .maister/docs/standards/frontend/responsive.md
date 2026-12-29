@@ -47,19 +47,6 @@ dialog, leaving a room, an incoming call, the screen picker). A screen that need
 switch reads `LocalWidthClass` too: create room and add members give their list the free height on Compact, the
 profile editor drops its height cap. Height stays a local measurement: settings also fill a window under 600 dp high.
 
-Sources: owner decision (2026-12-13, mobile plan Phase 5), docs (docs/modules/gui/02-layout-and-adaptive.md §2), code ·
-confidence 90.
-Evidence:
-
-- `MainShell`, `YapModal`, `SettingsModal`, `CreateRoomDialog`, `AddMembersDialog` and `ProfileEditorModal` read
-  `LocalWidthClass`; it replaced `MainShell`'s `WIDE_BREAKPOINT` and `SettingsModal`'s own `COMPACT_WIDTH`.
-- `YapDialogFrame` (under `YapFormDialog`) is built on `YapModal`, so create room, add members, the profile editor,
-  sponsor, the invite overlay and the spaces' form dialogs go full screen on Compact, as does the quick switcher;
-  `NavPanel` (settings, manage space) fills the window there and pushes its pages;
-  `RecoveryKeyModal`, `ConfirmDialog`, `LeaveRoomDialog`, `IncomingCallDialog` and
-  `ScreenPickerDialog` use `YapDialogCard` directly.
-- `WidthClassTest` pins the class boundaries.
-
 ```kotlin
 YapModal(onDismiss = onClose, maxWidth = DIALOG_MAX_WIDTH) {
     // A card up to DIALOG_MAX_WIDTH on wider windows; the whole window on Compact.
@@ -67,6 +54,8 @@ YapModal(onDismiss = onClose, maxWidth = DIALOG_MAX_WIDTH) {
 
 val compact = LocalWidthClass.current == WidthClass.Compact
 ```
+
+Source: owner decision, 2026-12-13; docs/modules/gui/02-layout-and-adaptive.md §2.
 
 ### Behaviour follows the input, size the width class
 
@@ -81,21 +70,9 @@ target on touch and leaves it unchanged with a pointer. A touch tablet therefore
 while a narrow pointer window keeps the desktop sizes; the desktop does not change. Never branch an input behaviour on
 the width class (a tablet is touch at Medium or Wide, a narrow desktop window is a mouse at Compact).
 
-Sources: owner decisions (2026-12-13, mobile plan Phase 6; 2026-12-16, mobile touch-target decision L5 in `docs/modules/mobile/plan.md`), code · confidence 90.
-Evidence:
-
-- `LocalWidthClass` sizes the Compact room rows (`RoomList`), the Compact chat header (`ChatHeader`), the shell pane
-  layout and the settings nav rows; `ChatComposer` picks the emoji sheet on Compact and the popup elsewhere.
-- `touchInput()` gates `MessageRow` (the long-press), `ChatComposer` (the send button, 48 dp buttons), `MessageGroup`
-  (no `SelectionContainer` on touch), `MessageMarkdown` (a code block's copy button), `EmojiPicker` (the hover footer),
-  `SettingsModal`, `ChatPane`, `VoicePane` (the hidden rows) and `YapTouchTarget` (48 dp tap targets on every platform);
-  `MainShell` drops the keyboard before a sheet.
-- `YapIconButton`, `YapButton`, `YapSwitch`, `YapChip` and `YapTextField` apply `Modifier.yapTouchTarget()`; the
-  touch target is the control's own clickable box, not a per-screen padding.
-- Checked on a phone (Compact, touch), a tablet at 1280 dp (Wide, touch) and the desktop (docs/modules/mobile/plan.md Phase 6
-  outcome; touch-target decision L5 in `docs/modules/mobile/plan.md`).
-
 ```kotlin
 val touch = touchInput()                                     // long-press, send button, tap-target size
 val compact = LocalWidthClass.current == WidthClass.Compact  // row heights, sheet or popup, layout
 ```
+
+Source: owner decision, 2026-12-13, 2026-12-16; docs/modules/mobile/plan.md.

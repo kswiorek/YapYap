@@ -120,26 +120,14 @@ the normal size, they stay at it and scroll.
 
 Each question is answered once. The views below differ only in which pieces they put together.
 
-| Piece | Kind | Answers |
-|---|---|---|
-| `callTiles(...)` | pure function | Who and what is shown: the call, what we watch and what is popped out become a list of `CallTile` |
-| `arrangeTiles(...)` | pure function | Where: tiles, space and the large video's shape become rectangles and a scroll direction. Plain numbers, no Compose layout |
-| `callPlacement(...)` | pure function | Split, full, the bar or nothing, from the open room, the call, the saved choice and the width |
-| `CallTileView` | composable | How one tile looks, at any size |
-| `CallControls` | composable | The buttons in a row. `CallBar` uses the same single ones (`MuteControl` and the others) |
-| `CallTray` | composable | The settings of the large video and the people |
-| `BareVideo` | composable | A video whole on black: the small windows |
-| `ZoomableVideo` | composable | A `BareVideo` that zooms, on the lightbox's `ZoomState`: the popped-out window, and the whole screen |
-| `FullScreen` | platform interface | On a phone: hides the system's bars and turns the app on its side |
-| `StreamWindows` | platform interface | On the desktop: a stream's own window, and its fullscreen |
-| `StreamBar`, `PointerControls` | composable | The controls of a watched screen, and when a pointer shows them |
-| `Turn`, `Modifier.turned` | value, modifier | A picture turned by 90 degrees, still in its shape; the lightbox uses it too |
-| `ControlsOverVideo`, `rememberFadingControls` | composable | Controls over a video, and when touch shows them |
-| `smallVideo(...)` | pure function | The one video the small windows show, picked from the `CallTile`s |
-| `SmallCallSpot`, `smallCallSize` | plain numbers | Where the small window is, and how large |
-| `SmallCallWindow` | composable | The small window inside the app |
-| `PictureInPicture` | platform interface | The system's small window: it is offered a picture and says when it shows |
-| `CallView` | composable | The four parts of the call view together |
+- **Pure functions decide, composables draw.** `callTiles` says who and what is shown, `arrangeTiles` where (plain numbers, no Compose
+  layout), `callPlacement` whether the call is split, full, a bar or nothing, and `smallVideo` which one video the small windows show.
+- **One look per thing:** `CallTileView` for a tile, `CallControls` for the buttons (the call bar uses the same single ones), `CallTray`
+  for the volumes, `StreamBar` for a watched screen's controls under a pointer.
+- **Two kinds of large video:** `BareVideo`, whole on black, and `ZoomableVideo`, which zooms.
+- **Platform interfaces:** `FullScreen` (a phone's bars and side), `StreamWindows` (a window for a stream), `PictureInPicture` (the system's
+  small window).
+- `CallView` puts the parts together, and `ShellCalls` holds the state they all read.
 
 | View | Tiles | Arranged by | Controls | Tray |
 |---|---|---|---|---|

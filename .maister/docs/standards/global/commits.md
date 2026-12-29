@@ -29,4 +29,4 @@ The release text skips merge commits and every subject that starts with one of t
 Use them only when nothing changes in the app or the relay: a fix with its tests and docs takes the fix's area. A
 change of both kinds is better as two commits. A new prefix to leave out goes into `notes.sh` and this table together.
 
-Sources: owner decision (2026-12-25) · tools/release/notes.sh · README.md (Releasing).
+Source: owner decision, 2026-12-25.

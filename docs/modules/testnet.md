@@ -123,7 +123,7 @@ crashes and comes back, and a short interruption. About 5 minutes.
 
 ### Shared screens (`VideoCallTests`)
 
-Alice shares her screen with Bob and Carol, and everybody limits what they take or send (docs/modules/av/design.md §9). About 12
+Alice shares her screen with Bob and Carol, and everybody limits what they take or send (docs/modules/av/design.md §9.4). About 12
 minutes.
 
 - A viewer with a limit gets a smaller picture and the others keep theirs, also when the limit changes while it is shown.

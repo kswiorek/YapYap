@@ -229,9 +229,9 @@ preferences.
 | Camera / Screen codec  | chips: Automatic / VP8 / VP9 / H.264 / AV1 (advanced)     | Automatic       |
 
 Resolution, frame rate and data are the section "Video quality and data": the user's own limits for every camera and screen
-in both directions. Between two people the lower one counts ([`av/design.md`](../av/design.md) §9, with what each costs), so
-nobody sets anything for somebody else. Data is per direction, for all video together. The choices for one share are in the
-share dialog, which starts at these.
+in both directions. Between two people the lower one counts ([`av/design.md`](../av/design.md) §9.4; what each costs is in the
+[measurements](../../history/av/measurements.md)), so nobody sets anything for somebody else. Data is per direction, for all
+video together. The choices for one share are in the share dialog, which starts at these.
 
 Voice data is the same kind of setting for voices: the user's own limit for each voice they send and hear, the lower of two
 people's counting. It is above the camera's settings, so a platform without video has it too.

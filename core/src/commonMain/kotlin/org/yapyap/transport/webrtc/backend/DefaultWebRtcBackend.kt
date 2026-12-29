@@ -537,7 +537,7 @@ internal class DefaultWebRtcBackend(
         if (mediaTracks.uploadBudget.value != null) shareBudget()
     }
 
-    /** A video [session] sends now, by its [role]: its source goes by another id to a viewer who takes less (§9). */
+    /** A video [session] sends now, by its [role]: its source goes by another id to a viewer who takes less (§9.5). */
     private class SentVideo(val session: Session, val role: String)
 
     /**
@@ -566,7 +566,7 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    /** The bitrate [encoding] is sent at now, as one of [senders] videos (docs/modules/av/design.md §9). */
+    /** The bitrate [encoding] is sent at now, as one of [senders] videos (docs/modules/av/design.md §9.4). */
     private fun budgetShare(encoding: SenderEncoding, senders: Int): Int =
         bitrateShare(encoding, mediaTracks.uploadBudget.value, senders, config.value.minVideoBitrateBps)
 

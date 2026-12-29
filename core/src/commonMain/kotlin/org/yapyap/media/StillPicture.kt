@@ -9,7 +9,7 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Whether the frames of a shared screen go to its viewers (docs/modules/av/design.md §9): while the picture changes, and for
+ * Whether the frames of a shared screen go to its viewers (docs/modules/av/design.md §9.6): while the picture changes, and for
  * [wait] after it did, in which the encoder gets it sharp and lost packets are sent again. From then on the capture
  * holds its frames back but for one every [repeat], so that its viewers do not ask for the whole picture again; null: all
  * of them. A capture that hands over only what changes, as a phone's does, offers its last frame again every

@@ -134,7 +134,7 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
   PENDING → VERIFIED flips on re-fold (gap closure, late siblings) are expected and handled
   by the retraction-aware commit (§7); REJECTED never flips.
 - **Re-fold triggers**: new global-room insert (orphan creation included), gap closed (the arriving
-  parent is itself a global-room insert), and once at boot. At 10–20 users the global log is tiny —
+  parent is itself a global-room insert), and once at boot. At 20–40 users the global log is tiny —
   a full re-fold on every trigger is correct and cheap; optimize with watermarks only if ever needed.
 - The fold maintains its own **shadow state** (accounts + devices maps with keys and RBAC). It cannot
   consult the live tables mid-rebuild — that is the whole point of replay.
@@ -351,7 +351,7 @@ no pair, and leave the owner's revocation standing alone. The owner is the netwo
 path (mirrors the room tier's slot); exempting it is the price of keeping a repair path
 under forgery duels. Recovery is the existing machinery (the revoker's account survives a device ban;
 demotions are re-grantable). A persistent compromised admin burns one of its own devices per
-mutual destruction — attrition favors the network at 10–20 users. This is the price of
+mutual destruction — attrition favors the network at 20–40 users. This is the price of
 single-signer authority without quorums, and the depth-1 instance of the general doctrine:
 **in a validity paradox, the contested principal loses** (griefing over spying).
 
@@ -395,7 +395,7 @@ the owner.
   maximal-revocation pick — commit a walk in which backdated forgeries validate (exactly the
   attack the seal exists to kill).
 - The vouching set is frozen at append time: open gaps in GLOBAL at that moment are
-  permanently unsealed. Rare at 10–20 users; affected chains stay PENDING (per-chain, §2),
+  permanently unsealed. Rare at 20–40 users; affected chains stay PENDING (per-chain, §2),
   never wrongly rejected.
 - Scope: the device seal is full-scope (all events by the banned device); the demotion seal
   covers admin-gated events only (own-account operations survive demotion). Message
@@ -694,7 +694,7 @@ by choice but preserves the rest of the machinery with zero special-casing. A `r
 
 The fold source is `findAllInRoom(GLOBAL)` — *all* messages, no `is_orphaned` /
 `verification_state` filtering (§2: the fold is a pure function of the stored set) — topologically
-sorted over `prevIds` edges in memory (fine at 10–20 users).
+sorted over `prevIds` edges in memory (fine at 20–40 users).
 
 Negative tests (done-criteria d3). Verdict expectations follow the authenticity-only
 discipline: ignored events are stored VERIFIED (authentic, no effect); only proven forgeries

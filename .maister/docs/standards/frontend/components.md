@@ -44,16 +44,6 @@ top-level `@Composable` functions taking a `Modifier` and default-styled paramet
 (`YapButtonVariant` Primary/Secondary/Danger/Ghost) rather than boolean flags. Screens and dialogs are grouped under
 `gui/screens/<area>/`.
 
-Sources: code · confidence 80.
-Evidence:
-
-- 7 of 8 component files and 3 of 3 theme files use the Yap/yap prefix; 49 top-level composable functions across 47 GUI
-  files.
-- Components take `(text, onClick, modifier = Modifier, variant = YapButtonVariant.Primary, enabled = true, …)` with
-  KDoc on non-obvious parameters.
-- Examples: gui/components/YapButton.kt, gui/theme/YapTheme.kt, gui/screens/shell/MainShell.kt (imports yapColors,
-  yapType, YapRadius).
-
 ```kotlin
 @Composable
 fun YapButton(
@@ -78,18 +68,12 @@ no Esc key handler of its own. The older surfaces that keep one (`ScrimOverlay`,
 consume Esc before the dispatcher sees it, so the two never both fire. An Esc handler without a back handler leaves
 Android's back to whatever is beneath.
 
-Sources: owner decision (2026-12-13, mobile plan Phase 5), code · confidence 90.
-Evidence:
-
-- `ScrimOverlay`, `Lightbox`, `InboxPopout`, `SettingsModal` (a pushed pane pops first) and `MainShell` (the stacked
-  shell's back path, a call covering its chat or the window) register `BackPressHandler`.
-- The dispatcher sends Esc as back only for an unconsumed Esc key-down; back and Esc were checked on a phone, a tablet
-  and a narrow desktop window (docs/modules/mobile/plan.md Phase 5 outcome).
-
 ```kotlin
 // After the scrim's handler, and enabled only while a pane is pushed.
 BackPressHandler(enabled = compact && pushed) { pushed = false }
 ```
+
+Source: owner decision, 2026-12-13.
 
 ### Covering layers swallow taps
 
@@ -98,15 +82,9 @@ pointer events it doesn't use, with `Modifier.clickable(interactionSource = null
 container: the idiom of `YapDialogCard`, `YapModal` and `YapBottomSheet`. A background colour alone covers the content
 beneath but lets its taps through.
 
-Sources: owner decision (2026-12-13, mobile plan Phase 5), code · confidence 90.
-Evidence:
+Seen: on a phone, the Compact search panel let a tap reach the pinned-messages button beneath it.
 
-- `YapDialogCard`, `YapModal` (on Compact), `YapBottomSheet`, `SettingsModal`, `InboxPopout`, `Lightbox`, `VideoPlayer`
-  and `MainShell`'s full-screen side panel use the idiom.
-- Found on a phone: the Compact search panel let a tap reach the pinned-messages button of the chat header beneath it
-  (fixed in `MainShell`; docs/modules/mobile/plan.md Phase 5 outcome).
-- `ScrimOverlay` swallows a tap whether or not it dismisses on it: without a dismiss (the recovery-key modal) it let
-  taps through to the screen beneath (fixed in mobile plan Phase 6).
+Source: owner decision, 2026-12-13.
 
 ### Action menus: a popup for a pointer, a sheet for touch
 
@@ -119,17 +97,12 @@ parent; a row or header opens it with `LocalOpenSheet.current { dismiss -> … }
 before running it. Other short-lived pickers that a phone shows as a sheet (the emoji picker on Compact) use the same
 host.
 
-Sources: owner decision (2026-12-13, mobile plan Phase 6), code · confidence 90.
-Evidence:
-
-- `MessageRow` builds `menuItems(...)` once for its popup and its long-press sheet (the sheet adds the link's and the
-  previews' items); `ChatHeader`'s Compact More sheet and `ChatComposer`'s emoji sheet go through `LocalOpenSheet`.
-- `MainShell` provides `LocalOpenSheet` next to `LocalOpenLightbox` and draws the `YapBottomSheet`.
-
 ```kotlin
 val openSheet = LocalOpenSheet.current
 openSheet { dismiss -> YapActionList(items, dismiss) { SheetHeader() } }
 ```
+
+Source: owner decision, 2026-12-13.
 
 ### Highlights go through yapClickable
 
@@ -142,12 +115,8 @@ A highlight it can't draw (a menu row on the accent, an image under a click, a m
 outside a clip) still has `YapRadius` corners: a `clip` before the `background` and `clickable`, or the shape passed to
 `background`. Strips that run from edge to edge of a pane (a banner) stay square.
 
-Sources: owner decision (2026-12-25), code · confidence 95.
-Evidence:
-
-- `NavItem`, `YapRadioRow`, `SpacePane`, `ReplyPreview`, `ScreenPicker` and `EmojiPicker` use it; `MessageRow` and
-  `YapContextMenu` round their own.
-
 ```kotlin
 Row(Modifier.fillMaxWidth().yapClickable(selected = open) { onOpen() }.padding(8.dp)) { … }
 ```
+
+Source: owner decision, 2026-12-25.

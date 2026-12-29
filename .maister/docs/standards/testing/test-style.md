@@ -10,15 +10,6 @@ classes are named `<Subject>Test` and the file name always matches the class exa
 `encode_decode_roundTrip_emptyPayload`, `start_throwsWhenAlreadyStarted`. Doubles/fixture classes are not suffixed
 `Test` and live in the same package structure as the code under test.
 
-Sources: code · confidence 85.
-Evidence:
-
-- 147 of 147 core `*Test.kt` files import kotlin.test; 0 file/class-name mismatches.
-- 1224 test/helper functions use plain camelCase names vs 3 backticked ones (all in the jvmTest governance tests
-  ArchitectureTest/PublicApiSurfaceTest/GuiApiBoundaryTest); 343 use method_state_expectation underscore segmentation.
-- Examples: protocol/envelopes/MessageEnvelopeCodecTest.kt, routing/router/DefaultRouterContractTest.kt
-  (`start_startsTransports_updatesTorEndpoint_stop_clearsRunning`), crypto/e2ee/X3dhHandshakeTest.kt.
-
 ```kotlin
 @Test
 fun sendMessage_withNoPeers_doesNotSendTor() = runBlocking {
@@ -33,15 +24,6 @@ fun sendMessage_withNoPeers_doesNotSendTor() = runBlocking {
 Suspending behavior is tested by making the `@Test` function itself expression-body: `fun x() = runTest { … }`
 (kotlinx-coroutines-test, virtual time) is the dominant form; `runBlocking { }` is the secondary form. Real-time waits
 are avoided; deterministic doubles (`FakeClock`, an `epochSeconds` helper) control time.
-
-Sources: code · confidence 82.
-Evidence:
-
-- 774 test functions use `= runTest {` and 170 use `= runBlocking {` across core commonTest/jvmTest; withTimeout/delay
-  appear in integration-style tests only.
-- Deterministic time via testfixtures `FakeClock` + `epochSeconds` helper used across codec/dag/router tests.
-- Examples: routing/router/DefaultRouterContractTest.kt (`= routerTest`, a whole router under `runTest`), persistence/SingleConnectionJdbcDriverTest.kt
-  (`= runTest`), orchestrator/dag/DefaultDagEngineTest.kt (FakeClock).
 
 ```kotlin
 @Test
@@ -59,4 +41,4 @@ by its signal (a flow's `first { }`, a deferred, a double that reports the call)
 condition again and again inside `withTimeout`. The timeout is only a safety net, so make it generous. To show that
 something does *not* happen, wait for a later event that proves the moment has passed.
 
-Sources: user decision (test cleanup, 2026-12-28).
+Source: owner decision, 2026-12-28.

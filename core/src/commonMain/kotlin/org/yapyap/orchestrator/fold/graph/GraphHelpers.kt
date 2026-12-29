@@ -45,7 +45,7 @@ internal fun canonicalOrder(
         indegree[id] = row.payload.prevIds.count { byId.containsKey(it) }
     }
     // Plain-list priority scan (common-safe; the global log is tiny — swap in a real
-    // priority structure only if the room ever outgrows the 10–20-user profile).
+    // priority structure only if the room ever outgrows the 20–40-user profile).
     val ready = ArrayList<MessageId>()
     for ((id, degree) in indegree) {
         if (degree == 0) ready.add(id)

@@ -40,7 +40,7 @@ internal data class MediaConfig(
     /**
      * How long a shared screen that stopped changing is still sent ([StillPicture]). A low bitrate takes up to 25 s to get
      * a picture sharp, and the first change after a pause sends the whole picture again, which costs as much as about
-     * 30 s without one (docs/modules/av/design.md §9).
+     * 30 s without one (docs/modules/av/design.md §9.6).
      */
     val stillPictureWait: Duration = 30.seconds,
     /**

@@ -52,7 +52,7 @@ internal data class WebRtcBackendConfig(
     val eventReplayDepth: Int = 256,
     /** How often a file channel's backpressure wait re-reads the live buffered amount between events. */
     val bufferedAmountRecheck: Duration = 250.milliseconds,
-    /** The least one video is held to, whatever limit asks for less: libwebrtc's own least (docs/modules/av/design.md §9). */
+    /** The least one video is held to, whatever limit asks for less: libwebrtc's own least (docs/modules/av/design.md §9.4). */
     val minVideoBitrateBps: Int = 30_000,
 ) {
     init {

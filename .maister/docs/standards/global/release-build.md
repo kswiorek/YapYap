@@ -14,18 +14,11 @@ works. Most libraries ship consumer rules for their own reflection, so a rule is
 uncovered, shown by a failure or by reading the library; when its loads cannot be listed, the rule keeps the library's
 package rather than guessed classes.
 
-Sources: docs (mobile/plan.md, Phase 9 Outcome) · androidApp/proguard-rules.pro · composeApp/proguard-rules.pro.
-Evidence:
+Seen: without BouncyCastle's rule a release build failed setup with "no such algorithm: Ed25519 for provider BC". On the
+desktop, ProGuard rewrote classes in signed jars but copied their signatures, so all cryptography failed until the
+signature files were dropped, and its optimizer broke `okio.Okio__OkioKt.buffer`, which stays unoptimized.
 
-- Without `-keep class org.bouncycastle.jcajce.provider.** { *; }` a release build failed setup with "no such
-  algorithm: Ed25519 for provider BC": BouncyCastle's JCA provider loads its algorithm classes by name.
-- Desktop ProGuard rewrites classes in signed dependency jars (BouncyCastle, hkdf) while copying their META-INF
-  signatures, so the packaged app failed every crypto with a SHA digest error; the ProGuard post-step drops those
-  signature files. It also trims the non-target OS/arch native resources from the app jars.
-- ProGuard 7.8's optimizer rewrote `okio.Okio__OkioKt.buffer`'s return type without fixing its cast, producing a
-  VerifyError on the first buffered Coil read; the desktop rules keep that class unoptimized.
-- `Transceivers.kt` reaches libwebrtc's private `nativeGetTransceivers` by reflection; Stream's own consumer rule
-  (`-keep class org.webrtc.** { *; }`) keeps it, so the project adds no rule for it.
+Source: mobile/plan.md, Phase 9 Outcome.
 
 ### A dependency reached by name is checked on a release build
 
@@ -38,10 +31,9 @@ check the built app image directly instead of installing an RPM each time:
 `composeApp/build/compose/binaries/main-release/app/YapYap/bin/YapYap --data-dir=<tmp> --keyring-ns=<tmp>`
 (the RPM packages that same app image).
 
-Sources: docs (mobile/plan.md, Phase 9 Outcome).
-Evidence:
+Seen: the Ed25519 failure showed only on the release APK.
 
-- The Ed25519 failure showed only on the release APK; the debug APK set up the same account without it.
+Source: mobile/plan.md, Phase 9 Outcome.
 
 ### The foss flavor carries no Google services
 
@@ -54,12 +46,4 @@ services reaches its APK, from `:androidApp` or any library under it. A dependen
 pulls Play services in transitively fails the build, not F-Droid's scan or a de-Googled phone. A Google-made library
 that is not a Google service (Tink, ZXing) is fine in both flavors.
 
-Sources: docs (mobile/push-notifications.md, Settled Decision 6 and Phase P6 Status) · androidApp/build.gradle.kts ·
-owner decision 2026-12-20.
-Evidence:
-
-- `checkFossDependencies` passes on the foss classpath; pointed at the play classpath it fails, listing
-  `com.google.android.datatransport:transport-api`, `com.google.android.gms:play-services-base` and the rest.
-- The foss release APK's dex holds no `com.google.firebase`, `com.google.android.gms` or
-  `com.google.android.datatransport` class, and its manifest no Google component; the UnifiedPush connector (in
-  `:composeApp`, both flavors) brings only Tink.
+Source: owner decision, 2026-12-20; mobile/push-notifications.md, Settled Decision 6 and Phase P6 Status.

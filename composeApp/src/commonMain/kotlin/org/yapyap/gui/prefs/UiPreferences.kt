@@ -420,7 +420,7 @@ data class VoicePrefs(
     /**
      * The largest video this device sends and receives, screens and cameras; the share dialog may pick another for one
      * share. Between two people the lower of their settings counts, here as for the frame rate and the data
-     * (docs/modules/av/design.md §9).
+     * (docs/modules/av/design.md §9.4).
      */
     val streamResolution: StreamResolution = StreamResolution.P1080,
     /** The highest frame rate of the video this device sends and receives, as [streamResolution] is its size. */
@@ -532,16 +532,16 @@ enum class StreamFrameRate(val fps: Int?) {
 
 /**
  * The data limits to choose from, in megabits a second. The lowest is about what libwebrtc pads a shared screen to, so
- * less would save nothing (docs/modules/av/design.md §9).
+ * less would save nothing (docs/modules/av/design.md §9.4).
  */
 val DATA_LIMITS = listOf(0.1, 0.2, 0.4, 0.8, 2.0, 4.0, 8.0, 16.0)
 
-/** What a [mbps] limit comes to in megabytes an hour on the line at the most, rounded, as measured (docs/modules/av/design.md §9). */
+/** What a [mbps] limit comes to in megabytes an hour on the line at the most, rounded, as measured (docs/history/av/measurements.md). */
 fun megabytesPerHour(mbps: Double): Int = (mbps * 500).roundToInt()
 
 /**
  * What one voice may use while it speaks, saved by name: Opus at [kbps], and the [megabytesPerHour] that comes to on the
- * line, as measured (docs/modules/av/design.md §9). Every one of them is easy to understand.
+ * line, as measured (docs/history/av/measurements.md). Every one of them is easy to understand.
  */
 @Serializable
 enum class VoiceData(val kbps: Int, val megabytesPerHour: Int) {

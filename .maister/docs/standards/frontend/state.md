@@ -12,16 +12,6 @@ injected scope. The process-level `YapSession` owns the app CoroutineScope and t
 `Application` — never in composition. Calls into core are wrapped in `runCatching` and failures surface as toast
 messages or state error fields — never silent, never thrown into composition.
 
-Sources: code · confidence 82.
-Evidence:
-
-- 4 of 4 GUI controllers follow the pattern: ChatController, RoomsController, SetupController, UiPreferencesController
-  (constructor scope + services, private MutableStateFlow, public StateFlow).
-- 12 of 47 GUI files wrap core interaction in `runCatching`; YapSession.resetAndReboot/start surface failures via
-  `showToast`, ChatController maps exceptions into `ChatUiState.openError`/`sendError`.
-- YapSession.kt: "Process-level session: owns the Orchestrator, the app CoroutineScope … created in main ()
-  /Application/MainViewController, never in composition."
-
 ```kotlin
 class ChatController(
     private val scope: CoroutineScope,
@@ -49,18 +39,6 @@ cleanup runs only at the next dispatch, so `CompletableDeferred.complete` still 
 the result is lost; the result itself reaches the new activity, as the result registry keys launchers deterministically.
 Scope: every platform action awaiting a system screen, later ones too (camera, QR scanner, awaited permissions).
 
-Sources: code · docs/modules/gui/11-files-and-embeds.md §3.6 (Android notes) · docs/modules/mobile/plan.md (Phase 7 outcome).
-Evidence:
-
-- `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/DocumentRequests.kt`: the bridge (`register`,
-  `openDocuments`, `createDocument`).
-- `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/IntentRequest.kt`: the same for one screen started for an
-  answer that needs no cleaning up; `QrScanRequests` and `ScreenCaptureRequests` hold one each.
-- `androidApp/src/main/kotlin/org/yapyap/MainActivity.kt` registers the bridge in `onCreate`:
-  `DocumentRequests.register(this) { ShareIntents.offer(session, it) }`.
-- A pick made while the activity was recreated was lost with a `CompletableDeferred` and arrives with the cancellable
-  continuation (checked on the emulator by switching dark mode mid-pick).
-
 ```kotlin
 suspend fun openDocuments(): List<Uri> = withContext(Dispatchers.Main) {
     suspendCancellableCoroutine { waiter ->
@@ -76,3 +54,5 @@ activity.registerForActivityResult(OpenMultipleDocuments()) { uris ->
     else if (uris.isNotEmpty()) unclaimed(uris)
 }
 ```
+
+Source: docs/modules/gui/11-files-and-embeds.md §3.6.

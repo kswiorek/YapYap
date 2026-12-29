@@ -21,17 +21,10 @@ A phone maker's battery manager may freeze an app that has only a job running, s
 the background. The job stays the one that boots and holds the node, since the start may be refused. The service
 ends as soon as the messages are in, so that its notification is short.
 
-Sources: docs/modules/mobile/push-notifications.md (Spike Findings, UnifiedPush; D14) · code.
-Evidence:
-
-- Push spike, emulator in deep Doze. An expedited worker without the constraint never published the onion in an 18 s
-  or a 45 s hold (`dumpsys netpolicy`: `blocked=DOZE|APP_BACKGROUND, effective=DOZE`). With `NetworkType.CONNECTED`
-  the uid showed `effective=NONE` and the node was online in under 7 s.
-- `composeApp/src/androidMain/kotlin/org/yapyap/AndroidBackgroundPlatform.kt`: the `SyncWorker` and `PushWakeWorker`
-  requests set `NetworkType.CONNECTED`.
-
 ```kotlin
 val sync = PeriodicWorkRequestBuilder<SyncWorker>(every, TimeUnit.MILLISECONDS)
     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
     .build()
 ```
+
+Source: docs/modules/mobile/push-notifications.md.

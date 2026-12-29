@@ -23,14 +23,6 @@ the whole log (`Orchestrator.exportLog`), so it holds nothing secret: no keys, n
 A failure that is expected to repeat until something else happens (content whose session is not ready yet) is one line
 without a stack trace: with one, a single broken session pushes everything else out of the log.
 
-Sources: code · confidence 85.
-Evidence:
-
-- 62 of 224 sampled core files call AppLog (297 call sites total); 0 files use println or a logging framework in
-  commonMain.
-- logging/LoggingTypes.kt defines internal enums LogEvent (130 entries), LogComponent (13), LogLevel.
-- Examples: logging/AppLog.kt, logging/LoggingTypes.kt, jvmCommonMain/logging/FileAppLogger.kt, wiring/NodeGraph.kt.
-
 ```kotlin
 AppLog.info(component = LogComponent.ORCHESTRATOR, event = LogEvent.STARTED, message = "Router started")
 ```

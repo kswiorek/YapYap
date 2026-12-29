@@ -17,7 +17,7 @@ public value class Bitrate(public val bitsPerSecond: Long) {
 }
 
 /**
- * The most of a video somebody takes (docs/modules/av/design.md §9), e.g. on a metered connection: frames of at most
+ * The most of a video somebody takes (docs/modules/av/design.md §9.4), e.g. on a metered connection: frames of at most
  * [maxSize], at most [maxFrameRate] of them a second, in at most [maxBitrate]. Null leaves that to the sender, who sends
  * the lower of this and what they would send anyway. A device in a call names its own in [SystemPayload.CallPresence].
  */

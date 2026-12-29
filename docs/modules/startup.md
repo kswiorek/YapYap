@@ -30,27 +30,13 @@ hour.
 
 ## Times
 
-2026-12-28, medians in seconds, before and after Tor started ahead and the peers seen last were dialed first. Android: release
-build, x86_64 emulator (API 36), page cache dropped before each run, from process start. Desktop: release image on Linux, files
-cached, from launching the program. 11 other devices, 2 of them online; the desktop account had no other member.
+About what a start takes, in medians on an x86_64 emulator and a Linux desktop with release builds (December 2026; the tables are in
+[`docs/history/startup-times.md`](../history/startup-times.md)): a push wake has its first Tor link after 3.9 s, the Android
+launcher shows the room list after 1 s, the desktop after 1.9 s. Starting Tor ahead of the vault and dialing the peers seen last
+first saved 0.4 to 0.7 s of each.
 
-| Start | Phase | Before | After |
-|---|---|---|---|
-| Push wake (6 runs each) | node `Running` | 1.11 | 0.74 |
-| | Tor 100% | 2.33 | 1.90 |
-| | **first Tor link** | **4.42** (4.20–5.34) | **3.86** (3.81–4.78) |
-| Android launcher (5 runs each) | node `Running` | 1.30 | 0.91 |
-| | **room list** | **1.39** | **0.99** |
-| Desktop (6 runs each) | node `Running` | 2.33 | 1.62 |
-| | **room list** | **2.58** | **1.88** |
-
-An earlier set of 5 wakes before the change had its first link at 5.49 (5.09–7.34): that is how much the network varies.
-The dial order shows only with more offline devices ahead of the sender than there are places, which these runs did not
-isolate.
-
-A phone is much slower. One start of an older build on a Xiaomi took 2.4 s to open the database and then 5.0 s to launch
-Tor's daemon, one after the other, and Tor was ready 13 s after the process started. Overlapping the two should save about 2 s
-there; it has not been measured.
+A phone is much slower: one start of an older build on a Xiaomi took 2.4 s to open the database and then 5.0 s to launch Tor's
+daemon, one after the other. Overlapping the two should save about 2 s there; it has not been measured.
 
 ## Looked at and left
 

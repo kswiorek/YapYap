@@ -64,7 +64,7 @@ public enum class AudioRoute {
 }
 
 /**
- * The format a camera or screen is captured at (docs/modules/av/design.md §9): frames of at most [maxSize] (null: the
+ * The format a camera or screen is captured at (docs/modules/av/design.md §9.2): frames of at most [maxSize] (null: the
  * source's own size) at up to [frameRate] frames a second ([MAX_FRAME_RATE]: as often as the source draws). A camera
  * takes its closest format at or below it; libwebrtc lowers it further under load.
  */
@@ -88,7 +88,7 @@ public data class VideoFormat(val maxSize: MediaSize?, val frameRate: Int) {
 
 /**
  * What a video shows, so what its encoder keeps when the connection or the CPU cannot hold everything
- * (docs/modules/av/design.md §9).
+ * (docs/modules/av/design.md §9.3).
  */
 public enum class VideoContent {
     /** Text and still pictures: every frame stays sharp, and fewer of them are sent. */
@@ -98,7 +98,7 @@ public enum class VideoContent {
     MOTION,
 }
 
-/** A video codec a sender may prefer (docs/modules/av/design.md §9). */
+/** A video codec a sender may prefer (docs/modules/av/design.md §9.1). */
 public enum class VideoCodec(public val mimeType: String) {
     VP8("video/VP8"),
     VP9("video/VP9"),

@@ -101,7 +101,7 @@ public interface CallService {
     /**
      * Holds the video this device receives in a call to [limit]: every camera and screen within its size and frame rate,
      * and all of them together within its bitrate, split evenly between them. The others are asked for it with our
-     * presence and send the lower of it and their own (§9). Applies at once, also to what is watched now. Held while the
+     * presence and send the lower of it and their own (§9.4). Applies at once, also to what is watched now. Held while the
      * node runs; the GUI saves it (§12.4.6).
      */
     public suspend fun setReceiveLimit(limit: VideoLimit)

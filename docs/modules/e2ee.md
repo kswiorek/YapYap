@@ -698,7 +698,7 @@ and `fileTransferTtl < supersededSessionRetention`.
 4. **SQLCipher** — Session secrets at rest depend on DB encryption and OS keystore for the master key.
 5. **Tor / relay observers** — Can see routing metadata and cleartext X3DH wire fields inside the signed payload.
    Message content remains encrypted.
-6. **Small network** — Protocol optimized for ~10–20 peers, not hyperscale prekey distribution.
+6. **Small network** — Protocol optimized for ~20–40 people, not hyperscale prekey distribution.
 
 ---
 

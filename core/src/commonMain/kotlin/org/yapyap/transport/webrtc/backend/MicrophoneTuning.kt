@@ -4,7 +4,7 @@ import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.VoiceLimit
 
 /**
- * [sdp] with Opus told how a microphone is sent (docs/modules/av/design.md §9): silence is skipped (`usedtx`, RFC 7587), so
+ * [sdp] with Opus told how a microphone is sent (docs/modules/av/design.md §9.7): silence is skipped (`usedtx`, RFC 7587), so
  * muted, or with its voice gate closed, it costs a packet every 400 ms instead of 50 a second, and the voice stays within
  * [limit], if there is one (`maxaveragebitrate`, `ptime`). What [sdp] asks for already stays where it is less. A screen
  * share's sound is left alone: Opus takes the quiet end of a note for silence too, and music needs the bitrate.

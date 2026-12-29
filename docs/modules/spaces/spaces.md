@@ -164,7 +164,7 @@ does the work — "treat them like normal attachments, but on the global room":
       push round, the same cost class as message spam — but it cannot grow the auto-download set (the hot set is fixed),
       cannot make others' cold keys transfer, and cannot exceed one file
       per hot key per owner in anyone's committed state. What remains is ordinary member spam,
-      tolerated at 10–20 trusted users like any other.
+      tolerated at 20–40 trusted users like any other.
 - **Entitlement:** the serve gate gains one owner-scoped leg alongside its message-scoped
   one: serve a resource file iff the file is in the *committed* `media_refs` with scope room
   R and the requester is an ACTIVE member of R — hot or cold key alike (I2).
@@ -193,7 +193,7 @@ does the work — "treat them like normal attachments, but on the global room":
   GUI ships; a genuinely many-file key (an emote pack) defines its own fetch policy then.
 
 One cost to note honestly: a profile-media update is a permanent GLOBAL node plus one
-small-file transfer per member device — bounded at 10–20 users, but the GUI should still
+small-file transfer per member device — bounded at 20–40 users, but the GUI should still
 throttle/coalesce profile edits. The event itself stays tiny — references, never bytes.
 
 **Moderation, accepted (A7):** no admin can reset another account's name or avatar — the

@@ -44,7 +44,7 @@ public interface Media {
 
     /**
      * The most each voice is sent in from now on, this device's to every peer and every peer's to it, at once also
-     * mid-call (docs/modules/av/design.md §9); null: no limit. Between two people the lower limit counts. A share's sound
+     * mid-call (docs/modules/av/design.md §9.7); null: no limit. Between two people the lower limit counts. A share's sound
      * is not a voice.
      */
     public fun setVoiceLimit(limit: Bitrate?)

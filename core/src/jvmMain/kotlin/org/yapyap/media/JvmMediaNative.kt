@@ -63,7 +63,7 @@ internal class JvmMediaNative(
     internal val audioModule: AudioDeviceModuleBase,
     private val config: MediaConfig,
 ) : MediaNative {
-    // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9).
+    // Hardware encoders where the GPU has them, software where it does not (docs/modules/av/design.md §9.1).
     private val videoEncoders = HardwareVideoEncoderFactory()
 
     // Audio processing keeps running while every microphone sender is muted (libwebrtc skips it otherwise): the voice

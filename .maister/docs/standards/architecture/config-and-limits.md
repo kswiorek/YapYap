@@ -11,12 +11,7 @@ The `config` package itself holds only layer-free types: the GUI's setting model
 `UpdateResult`) and the config-file watcher. The aggregate of all layer configs (`RuntimeConfig`), the settings registry
 that maps file keys onto it, and loading, watching and distributing config live in the composition root.
 
-Sources: docs (guide.md §2) · confidence 90.
-Evidence:
-
-- guide.md §2 (config service): "each layer defines its own config type next to its code … `config` itself holds only
-  layer-free types … The aggregate of all layer configs (`RuntimeConfig`), the settings registry that maps file keys
-  onto it, and loading, watching and distributing config live in the composition root."
+Source: guide.md §2.
 
 ### Per-device-type defaults are picked at the composition root
 
@@ -28,15 +23,7 @@ the device's defaults apply (the derivation helpers in `wiring/SettingFields` ta
 `RouterConfig.relayForOthers` is off for `ANDROID` and `APPLE` and on for `DESKTOP` and `HEADLESS`; `PingProvider`
 only reads the flag.
 
-Sources: docs (guide.md §2; docs/modules/mobile/plan.md Phase 4, owner decision 5) · code · confidence 85.
-Evidence:
-
-- guide.md §2 (config): "where a default differs by device type, `wiring/runtimeDefaultsFor` picks it, and no layer
-  branches on the platform to choose a config value."
-- docs/modules/mobile/plan.md owner decision 5: "Relay for others" is "off by default on phones and on elsewhere"; Phase 4
-  outcome: "`wiring/runtimeDefaultsFor(deviceType)` makes the defaults the settings apply onto".
-- Code: `wiring/RuntimeConfig.kt` (`runtimeDefaultsFor`), `wiring/VaultGraph.kt` (`ConfigStore(…,
-  runtimeDefaultsFor(bootConfig.localDeviceType))`), `routing/presence/PingProvider.kt` (reads `relayForOthers` only).
+Source: guide.md §2.
 
 ### Size limits are chained by the composition root
 
@@ -47,12 +34,7 @@ Each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes
 (`MessageLimits.FIXED`, `TRANSPORT_LIMITS`, `FILE_LIMITS`), so they are handed over as plain values, not as a
 `StateFlow`; only a value that can change while the node runs is a flow in `ConfigStore`.
 
-Sources: docs (guide.md §2) · confidence 89.
-Evidence:
-
-- guide.md §2 (Size limits): "each layer states only its own framing overhead … the composition root chains them from
-  the transport limits (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
-  `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size."
+Source: guide.md §2.
 
 ### Content-lifetime config invariants are checked at wiring
 
@@ -61,15 +43,7 @@ Config invariants relating content lifetimes to crypto session retention are enf
 hop's expiry) and, for files, `fileTransferTtl < supersededSessionRetention` — so sealed/ratcheted content stays
 openable for as long as any copy can arrive.
 
-Sources: docs (envelope-redesign.md §2, §11; e2ee.md) · confidence 88.
-Evidence:
-
-- envelope-redesign.md §11 (Implementation notes): "`wiring/ConfigInvariants` also checks
-  `binaryEnvelopeLifetime < supersededSessionRetention` (relayed messages keep their first hop's expiry)."
-- envelope-redesign.md §2: "The config invariant becomes: content lifetime (`binaryEnvelopeLifetime`,
-  `fileTransferTtl`) < `supersededSessionRetention`."
-- e2ee.md (Planned: session-retention window for file transfers): "the config invariant
-  `fileTransferTtl < supersededSessionRetention` is enforced at wiring."
+Source: envelope-redesign.md §2, §11.
 
 ### Four kinds of number: protocol constants, derived sizes, network values, local mechanics
 
@@ -92,18 +66,4 @@ algorithm or an outside specification fixes the number, or when every device mus
 small, is a field of its layer's config with a comment saying what it does. A GUI concern goes to `UiPreferences`, and
 purely visual numbers may stay beside their screens.
 
-Sources: docs (docs/history/file/cleanup.md §2.8.1–§2.8.6) · confidence 90.
-Evidence:
-
-- Owner, 2026-12-21 (docs/modules/mobile/push-notifications.md D30): "if it is an invented value, it most likely should not be a
-  constant".
-- cleanup.md §2.8.1 (the taxonomy): "four kinds of number" — protocol constants, derived sizes, network values, local
-  mechanics, each with the examples above.
-- cleanup.md §2.8.2: `SMALL_FILE_MAX_BYTES` deleted; `RouterConfig.smallFileMaxBytes` with
-  `source = FieldSource.NETWORK`; "the receiver enforces the limit if it differs for the two".
-- cleanup.md §2.8.3: `MAX_SEAL_BYTES` "was invented"; "let's not invent a value just because it sounds correct" —
-  replaced by `maxSealBytes` derived in `wiring/fileLimitsFor` by pure subtraction.
-- cleanup.md §2.8.4–§2.8.5: `MIN_FILE_CHUNK_SIZE_BYTES` and `MAX_ROUTING_HEADER_BYTES` stay protocol constants (format
-  contract / key-length category).
-- cleanup.md §2.8.6: magic timings and sweep floors become `RouterConfig` fields — "local mechanics, kind 4,
-  deliberately not in `FIELDS`".
+Source: owner decision, 2026-12-21; docs/history/file/cleanup.md §2.8.1–§2.8.6.

@@ -40,42 +40,34 @@ imports. Star-importing the generated compose-resources accessors hides which re
 churns wildly when keys are added. Enforced by .editorconfig (star-import thresholds maxed out = effectively 'never
 star-import').
 
-Sources: config · confidence 85.
-Evidence:
-
-- .editorconfig: `ij_kotlin_name_count_to_use_star_import = 2147483647` for `[*.{kt,kts}]` (threshold maxed out =
-  effectively 'never star-import'); same for `_for_members`.
-- .editorconfig: comment — star imports of `yapyap.composeapp.generated.resources.*` are forbidden because explicit
-  imports stay put when keys are added.
-
 ```kotlin
 import yapyap.composeapp.generated.resources.Res.string.app_title  // explicit per-key import
 // never: import yapyap.composeapp.generated.resources.Res.*
 ```
 
-### No extension functions on types we control
+### Extension functions on our own types need a reason
 
-Do not write extension functions or extension properties whose receiver is a type defined in this project (`DagPayload`,
-`MessageDisplayItem`, `MediaSize`, a store row, …). Put the behaviour on the type as a member when
-it belongs to the type, or make it a plain (usually private) function taking the value as a parameter when it
-belongs to the caller. An extension on our own type scatters the type's behaviour across files and hides
-where it lives. Extensions stay fine on types we do not control: the Kotlin stdlib, Compose `Modifier`,
-third-party library types.
+Before writing one, look at the type and its neighbours: the behaviour may already exist, or belong there as a member.
+Changing the existing type is the default, even when an extension in the file at hand is quicker. A plain helper function
+copied between files makes the same mess.
 
-Sources: owner decision, 2026-12-11; docs/guide.md §9 step 7 (spaces Module B: `MessageMarks.kt` held extensions on
-`DagPayload` and
-`MessageDisplayItem.Text`).
+An extension can be right where a member is impossible: at a layer or platform boundary, or on a collection of our types.
+At a boundary, first think through whether translating is the cleanest solution at all: Does the second type give its
+layer something, such as hiding detail, sorting raw values, or keeping a lower layer's types from travelling further up?
+Or would one shared type do? If the translation is worth having, it lives in one place, in the layer that receives it. If
+the reason isn't obvious, say it in the KDoc.
+
+Extensions on types we do not control (the Kotlin stdlib, Compose's `Modifier`, a library's types) are fine.
 
 ```kotlin
-// no:  internal val DagPayload.markTarget: MessageId? get() = …        (in another file)
-// yes: a member of DagPayload
-internal sealed interface DagPayload {
-    val markTarget: MessageId? get() = when (this) { … }
-}
-// no:  private fun MessageDisplayItem.Text.withMarks(marks: List<MessageMark>): MessageDisplayItem.Text
+// no:  internal val DagPayload.markTarget: MessageId? get() = …        (in another file; it is a member of DagPayload)
+// no:  private fun MessageDisplayItem.Text.withMarks(…): MessageDisplayItem.Text
 // yes: private fun markedText(text: MessageDisplayItem.Text, marks: List<MessageMark>): MessageDisplayItem.Text
-// fine: fun Modifier.reserveImageBox(size: MediaSize?): Modifier         (Modifier is Compose's)
+// worth translating: Tor's own status into LocalTransportStatus, which keeps the backend's states out of the app
+// was not: a CallVideoLimit on the wire beside the media layer's VideoLimit; one shared type replaced both
 ```
+
+Source: owner decision, 2026-12-11, 2026-12-29.
 
 ### Stores are named for their type, live components for their concern
 
@@ -85,10 +77,4 @@ reader can tell data from behaviour at the call site. The same port keeps the sa
 the axis they mean (Large/Small, Push/Pull); avoid words that blur them — the file code bans "fetch" in identifiers
 (prose may still say a device fetches bytes).
 
-Sources: docs (docs/history/file/cleanup.md §2.1, §2.5.3) · confidence 90.
-Evidence:
-
-- cleanup.md §2.1: "stores are always named for their type … live components keep their domain noun"; "The
-  `FileRequestSource` port is named consistently (`requests`, not `held` in TargetSide)."
-- cleanup.md §2.5.3: "Names state the axis they mean: large-file things carry `Large`; direction words belong to
-  direction; 'fetch' disappears"; cleanup.md §7: "no 'fetch' left in routing identifiers" (`largeFiles` fields).
+Source: docs/history/file/cleanup.md §2.1, §2.5.3.

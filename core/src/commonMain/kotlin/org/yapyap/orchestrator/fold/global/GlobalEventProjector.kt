@@ -296,7 +296,7 @@ internal class DefaultGlobalEventProjector(
         }
         scope.launch { dagEngine.reverifyAllPending() }
         // Local appends bypass the pipeline, so every trigger here is a remote insert.
-        // At 10–20 users the global log is tiny: a full re-fold on every trigger is
+        // At 20–40 users the global log is tiny: a full re-fold on every trigger is
         // correct and cheap (optimize with watermarks only if ever needed).
         collectJob = scope.launch {
             pipeline.ingestResults.collect { result ->

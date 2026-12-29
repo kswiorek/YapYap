@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 private val HARDWARE_PREFERENCE = listOf(VideoCodec.AV1, VideoCodec.H264)
 
 /**
- * How a video source of [role] is sent (docs/modules/av/design.md §9): the codec the settings name, else the GPU's first of
+ * How a video source of [role] is sent (docs/modules/av/design.md §9.3): the codec the settings name, else the GPU's first of
  * AV1 and H.264 in [hardware], else VP8 for a camera and VP9 for a screen; the bitrate cap by frame size (a screen's
  * also by frame rate); the frame rate of [format]; what is kept under load (frame rate for motion, resolution for
  * detail). What a viewer takes at the most, [limit], lowers the frame rate and bitrate.

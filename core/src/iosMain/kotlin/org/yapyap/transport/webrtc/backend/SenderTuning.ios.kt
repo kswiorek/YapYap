@@ -50,7 +50,7 @@ internal actual fun tuneSender(
     if (preferCodecs) orderCodecs(engine, connection.getNative(), native, encoding.codecs)
 }
 
-/** Orders the codecs of the transceiver that sends through [sender] (docs/modules/av/design.md §9). */
+/** Orders the codecs of the transceiver that sends through [sender] (docs/modules/av/design.md §9.3). */
 private fun orderCodecs(engine: WebRtcEngine, connection: RTCPeerConnection, sender: RTCRtpSender, preferred: List<String>) {
     val factory = checkNotNull((engine as IosWebRtcEngine).config.rtcFactory) {
         "Codec preferences need the engine's RTCPeerConnectionFactory"

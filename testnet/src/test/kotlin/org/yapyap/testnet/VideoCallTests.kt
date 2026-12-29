@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Shared screens in a call, and what a call costs: everybody sets what they send and take, and a picture follows the lower of the two sides
- * (docs/modules/av/design.md §9).
+ * (docs/modules/av/design.md §9.4).
  */
 class VideoCallTests {
 
