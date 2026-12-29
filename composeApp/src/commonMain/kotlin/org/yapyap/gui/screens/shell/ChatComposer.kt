@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,8 +108,8 @@ private val ReplyIconSize = 12.dp
 
 /**
  * The message input with its attach and emoji buttons and byte counter. [onSend] fires on Enter (or
- * Ctrl/Cmd+Enter when [sendWithEnter] is off); Shift+Enter inserts a newline. On touch the soft keyboard's
- * Enter adds a newline and a send button sends; it is lit while there is text or [hasAttachments].
+ * Ctrl/Cmd+Enter when [sendWithEnter] is off, and Enter is a newline); Shift+Enter inserts a newline. On touch a send
+ * button sends too; it is lit while there is text or [hasAttachments].
  *
  * Typing `@`, `#` or `:xx` at a word start opens an autocomplete popup over [members], [rooms] or the
  * emoji table; while it is open Up/Down/Enter/Tab/Esc drive it and Enter never sends. The emoji
@@ -247,7 +249,14 @@ fun ChatComposer(
                             }
                         },
                         visualTransformation = references,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        // Most soft keyboards send no key press for Enter: they do the field's action, by default a newline.
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = if (touch && sendWithEnter) ImeAction.Send else ImeAction.Default,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSend = { if (suggestions.isNotEmpty()) pick(suggestions[current]) else onSend() },
+                        ),
                         modifier = Modifier.weight(1f).heightIn(min = buttonSize, max = 160.dp)
                             .focusRequester(focus)
                             .onPreviewKeyEvent { ev ->

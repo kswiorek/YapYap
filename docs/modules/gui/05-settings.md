@@ -162,7 +162,7 @@ Where the desktop shows no tray icons *Keep running in the tray* is off and disa
 
 | Row                  | Control                       | Default    |
 |----------------------|-------------------------------|------------|
-| Send with Enter      | switch (off = Ctrl/Cmd+Enter) | on         |
+| Send with Enter      | switch (off = Ctrl/Cmd+Enter; on a phone a new line) | on; phone off |
 | Show character count | switch                        | on         |
 | Font size            | slider 14–20 → `body` scale   | 16         |
 | UI zoom              | slider 80–150 %               | 100        |

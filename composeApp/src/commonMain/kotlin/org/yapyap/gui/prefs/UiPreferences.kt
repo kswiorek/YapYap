@@ -308,7 +308,9 @@ enum class PushProviderChoice {
 
 @Serializable
 data class ChatPrefs(
+    /** Whether Enter sends on the desktop. A phone has [touchSendWithEnter]: older versions saved this one there too, as true. */
     val sendWithEnter: Boolean = true,
+    val touchSendWithEnter: Boolean = false,
     val showCharCount: Boolean = true,
     val timestamps24h: Boolean = true,
     /** Whether the composer shows formatted text as the chat will; its checkbox shows only while there is formatting. */
@@ -316,6 +318,12 @@ data class ChatPrefs(
     /** Minutes a chat says that it is still fetching its newest messages; the fetching goes on. No setting shows it. */
     val catchUpHintMinutes: Int = 2,
 ) {
+    /** Whether Enter sends on this device, whose input is [touch] or not. */
+    fun enterSends(touch: Boolean): Boolean = if (touch) touchSendWithEnter else sendWithEnter
+
+    fun withEnterSends(touch: Boolean, sends: Boolean): ChatPrefs =
+        if (touch) copy(touchSendWithEnter = sends) else copy(sendWithEnter = sends)
+
     /** [catchUpHintMinutes] as a duration. */
     val catchUpHintWindow: Duration get() = catchUpHintMinutes.coerceAtLeast(0).minutes
 }

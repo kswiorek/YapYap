@@ -112,7 +112,7 @@ onSend(text):
 | Behaviour        | Rule                                                                                 |
 |------------------|--------------------------------------------------------------------------------------|
 | Placeholder      | `Message @name` (1:1), `Message #room` (group), `Message` (unnamed room)             |
-| Enter            | send (desktop). Shift+Enter = newline. On mobile: IME send action.                   |
+| Enter            | send (desktop), Shift+Enter = newline. On a phone a newline, unless its setting says send |
 | Auto-grow        | 56 → 50 % of panel height, then internal scroll                                      |
 | Character budget | bytes, not chars. Show `n / max` at 90 %, turn warning colour at 100 %               |
 | Typing signal    | call `setTyping(roomId, true)` on first keystroke, `false` after 3 s idle or on send |

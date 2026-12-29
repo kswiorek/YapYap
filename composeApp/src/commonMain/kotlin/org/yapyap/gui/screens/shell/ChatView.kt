@@ -59,6 +59,7 @@ import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.clipboardHasFiles
 import org.yapyap.gui.platform.fileDropTarget
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.session.IncomingShare
@@ -415,7 +416,7 @@ fun ChatView(
                         title = title,
                         maxBytes = maxBytes,
                         showCharCount = chatPrefs.showCharCount,
-                        sendWithEnter = chatPrefs.sendWithEnter,
+                        sendWithEnter = chatPrefs.enterSends(touchInput()),
                         onSend = {
                             val sent = composer
                             controller.send(sent, maxBytes, replyTarget?.messageId) {

@@ -285,6 +285,7 @@
     <string name="settings_zoom_desc">Scales the whole app</string>
     <string name="settings_send_enter">Send with Enter</string>
     <string name="settings_send_enter_desc">Off = Ctrl/Cmd+Enter</string>
+    <string name="settings_send_enter_desc_touch">Off = Enter starts a new line, and the button sends</string>
     <string name="settings_char_count">Show character count</string>
     <string name="settings_char_count_desc">Byte budget in the composer</string>
     <string name="settings_desktop_notif">Desktop notifications</string>

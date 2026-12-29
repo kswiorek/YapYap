@@ -113,8 +113,8 @@ Extra rules:
 
 - Rows grow from 40 → **64–72 dp**, avatars 40 → 48 dp, hit targets ≥ 48 dp.
 - No hover states. Replace the hover toolbar with **long-press → context sheet**.
-- The composer sticks above the keyboard; use `imePadding()`, send on IME action, Shift+Enter
-  does not exist — use a newline button or just allow multiline with a send FAB.
+- The composer sticks above the keyboard; use `imePadding()`. Enter is a new line and a button sends;
+  the setting "Send with Enter", off on a phone, makes the keyboard's Enter send.
 - Swipe-back pops the chat screen; the drawer edge-swipe opens the rail.
 - Safe areas: `WindowInsets.safeDrawing` on the shell, `ime` on the composer.
 
@@ -142,7 +142,7 @@ picture with their presence, at every width. Behaviour follows the input (`touch
 - Insets: the activity is edge-to-edge with `adjustResize`, and `AppRoot` pads by `WindowInsets.safeDrawing`, which
   includes the keyboard, so the whole shell shrinks above it. A message list that showed its newest message keeps
   showing it when the keyboard opens (`EndFollowState.kt`).
-- Settings hide Keybinds, "Send with Enter" and push-to-talk. A sheet is at most 640 dp wide and centred on a tablet.
+- Settings hide Keybinds and push-to-talk. A sheet is at most 640 dp wide and centred on a tablet.
 
 ---
 

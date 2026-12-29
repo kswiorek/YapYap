@@ -46,6 +46,7 @@ import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.state.MarkController
@@ -369,7 +370,7 @@ private fun ThreadView(
                     title = stringResource(Res.string.threads_composer_title),
                     maxBytes = maxBytes,
                     showCharCount = chatPrefs.showCharCount,
-                    sendWithEnter = chatPrefs.sendWithEnter,
+                    sendWithEnter = chatPrefs.enterSends(touchInput()),
                     onSend = {
                         val sent = composer
                         controller.send(sent, maxBytes, replyTarget?.messageId) {

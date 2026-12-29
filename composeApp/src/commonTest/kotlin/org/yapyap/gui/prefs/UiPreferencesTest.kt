@@ -43,6 +43,15 @@ class UiPreferencesTest {
     }
 
     @Test
+    fun enterSends_savedByAnEarlierVersion_onlyOnTheDesktop() {
+        val chat = UiPreferences.decode("""{"chat":{"sendWithEnter":true}}""").chat
+
+        assertEquals(true, chat.enterSends(touch = false))
+        assertEquals(false, chat.enterSends(touch = true))
+        assertEquals(true, chat.withEnterSends(touch = true, sends = true).enterSends(touch = true))
+    }
+
+    @Test
     fun megabytesPerHour_everyChoice_isARoundNumber() {
         assertEquals(listOf(50, 100, 200, 400, 1000, 2000, 4000, 8000), DATA_LIMITS.map(::megabytesPerHour))
     }
