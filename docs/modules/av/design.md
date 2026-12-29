@@ -420,7 +420,9 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
   `CallService` through `media`'s `CallMedia` (§12.4), never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
-  `AudioTrackConstraints` already carries them).
+  `AudioTrackConstraints` already carries them). On the desktop webrtc-java's options on a source change nothing, so
+  `JvmMediaNative` gives the factory an `AudioProcessing` of its own and sets it as each microphone opens; it serves
+  every microphone track. Echo cancellation removes what the app itself plays; it doesn't know what other apps play.
 - Voice activity: libwebrtc's voice detector rates every 30 ms of the microphone, after echo cancellation and noise
   suppression, with the probability that it holds a voice; `voiceActivity` reports when speech starts and ends
   (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the
