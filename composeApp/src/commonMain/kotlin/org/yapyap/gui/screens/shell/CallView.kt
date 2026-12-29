@@ -54,6 +54,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Comment
 import compose.icons.fontawesomeicons.solid.CommentSlash
+import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.WindowMaximize
 import compose.icons.fontawesomeicons.solid.WindowRestore
 import kotlinx.coroutines.delay
@@ -104,6 +105,7 @@ import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_other_device
 import yapyap.composeapp.generated.resources.call_people
 import yapyap.composeapp.generated.resources.call_share_of
+import yapyap.composeapp.generated.resources.call_share_stop_watching
 import yapyap.composeapp.generated.resources.call_share_waiting
 import yapyap.composeapp.generated.resources.call_speaking
 import yapyap.composeapp.generated.resources.call_status_with_time
@@ -272,6 +274,8 @@ private fun RoomCallTile(
         actions = CallTileActions(
             onClick = key?.takeIf { tile.video }?.let { { videoActions.onFocus(it) } },
             onWatch = screens?.takeIf { tile.unwatched && self != null }?.let { { it.watch(account) } },
+            onStopWatching = screens?.takeIf { tile.content == CallTileContent.Screen }
+                ?.let { { it.stopWatching(account) } },
             onSwitchCamera = videos.onSwitchCamera
                 .takeIf { account == people.localId && tile.content == CallTileContent.Camera },
             onPreview = onPreview,
@@ -327,7 +331,15 @@ private fun VideoAlone(
             )
         },
         top = {
-            CallHeader(calls, roomId, title, over, onTurn = key?.let { { clockwise -> videos.onTurn(it, clockwise) } })
+            CallHeader(
+                calls,
+                roomId,
+                title,
+                over,
+                onTurn = key?.let { { clockwise -> videos.onTurn(it, clockwise) } },
+                onStopWatching = calls.screens?.takeIf { stage.content == CallTileContent.Screen }
+                    ?.let { { it.stopWatching(stage.participant.account) } },
+            )
         },
         bottom = buttons,
     )
@@ -491,6 +503,8 @@ private fun CallHeader(
     layout: CallViewLayout,
     /** Turns the video this is over; null where it is over none. */
     onTurn: ((clockwise: Boolean) -> Unit)? = null,
+    /** Closes the watched screen this is over; null where it is over none. */
+    onStopWatching: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -524,6 +538,9 @@ private fun CallHeader(
                 stringResource(if (layout.whole) Res.string.call_whole_exit else Res.string.call_whole),
                 it,
             )
+        }
+        onStopWatching?.let {
+            YapIconButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.call_share_stop_watching), it)
         }
     }
 }

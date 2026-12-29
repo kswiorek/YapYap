@@ -179,7 +179,7 @@ fun Lightbox(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (zoomable) TurnButtons({ turn = turn.next(it) }, Modifier.pictureDisc(), 20.dp, Color.White)
-            PictureButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_lightbox), onClose, 20.dp)
+            PictureButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_lightbox), onClose, size = 20.dp)
         }
     }
 }

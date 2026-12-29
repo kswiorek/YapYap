@@ -17,5 +17,11 @@ fun Modifier.pictureDisc(): Modifier = clip(CircleShape).background(yapColors.sc
 
 /** A button on a picture or video, on its own [pictureDisc]. */
 @Composable
-fun PictureButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, size: Dp = 16.dp) =
-    YapIconButton(icon, contentDescription, onClick, Modifier.pictureDisc(), size = size, tint = Color.White)
+fun PictureButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+) =
+    YapIconButton(icon, contentDescription, onClick, modifier.pictureDisc(), size = size, tint = Color.White)

@@ -43,6 +43,7 @@ import compose.icons.fontawesomeicons.solid.MicrophoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
 import compose.icons.fontawesomeicons.solid.Stop
 import compose.icons.fontawesomeicons.solid.SyncAlt
+import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.stringResource
@@ -81,6 +82,7 @@ import yapyap.composeapp.generated.resources.call_share_live_badge
 import yapyap.composeapp.generated.resources.call_share_of
 import yapyap.composeapp.generated.resources.call_share_preview
 import yapyap.composeapp.generated.resources.call_share_stop
+import yapyap.composeapp.generated.resources.call_share_stop_watching
 import yapyap.composeapp.generated.resources.call_share_waiting
 import yapyap.composeapp.generated.resources.call_share_watch
 import yapyap.composeapp.generated.resources.call_share_yours
@@ -128,6 +130,8 @@ class CallTileActions(
     /** Makes its video large, or small again. */
     val onClick: (() -> Unit)?,
     val onWatch: (() -> Unit)?,
+    /** Closes the watched screen this tile shows. */
+    val onStopWatching: (() -> Unit)?,
     /** Changes between a phone's front and back camera. */
     val onSwitchCamera: (() -> Unit)?,
     /** Shows or hides what our own share sends. */
@@ -145,7 +149,8 @@ class CallTileActions(
  * One [tile] of a call at whatever size its parent gives it: a camera or screen, or the person's picture, with the name
  * and the marks on top. A right-click (on touch a long press) on another person offers a mute and volumes for this user
  * only. As the [stage] it shows its video whole, and says that it waits for it; smaller, a video fills the tile. For a
- * pointer the large video's controls show while it moves over it, a screen's as a [StreamBar] that needs [stream].
+ * pointer the large video's controls and a watched screen's button to close it show while it moves over them, the large
+ * screen's as a [StreamBar] that needs [stream].
  */
 @Composable
 fun CallTileView(
@@ -174,13 +179,15 @@ fun CallTileView(
     val screen = tile.content == CallTileContent.Screen || tile.content is CallTileContent.OwnScreen
     val touch = touchInput()
     val pointer = rememberPointerControls()
+    val hasControls = stage || actions.onStopWatching != null
+    val controlsShown = hasControls && (touch || pointer.shown)
     PersonMenu(account, tile.participant.streaming, people, modifier) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(if (screen && video != null) Color.Black else colors.bgRaised)
                 .border(3.dp, ring, RoundedCornerShape(YapRadius.md))
-                .then(if (stage && !touch) pointer.watch() else Modifier)
+                .then(if (hasControls && !touch) pointer.watch() else Modifier)
                 .then(
                     // Without the usual highlight, which would dim a video for as long as the pointer is over it.
                     actions.onClick?.let {
@@ -198,6 +205,16 @@ fun CallTileView(
                 VideoView(video, show, mirrored, Modifier.fillMaxSize(), cropped = !stage, turn = turn, onShape = onShape)
             } else {
                 Placeholder(tile, name, connection, stage, minOf(PICTURE, maxHeight * 0.5f))
+            }
+            if (controlsShown) {
+                actions.onStopWatching?.let {
+                    PictureButton(
+                        FontAwesomeIcons.Solid.Times,
+                        stringResource(Res.string.call_share_stop_watching),
+                        it,
+                        Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    )
+                }
             }
             if (stage && !touch && stream != null && actions.onTurn != null && actions.onFullscreen != null) {
                 StreamBar(
@@ -223,7 +240,7 @@ fun CallTileView(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Box(Modifier.weight(1f)) { TileLabel(tile, name, people) }
-                TileButtons(tile, actions, narrow, overVideo = stage && (touch || pointer.shown))
+                TileButtons(tile, actions, narrow, overVideo = stage && controlsShown)
             }
         }
     }
