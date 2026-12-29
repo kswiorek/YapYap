@@ -17,7 +17,9 @@ real YapYap network or `~/.yapyap`.
 
 ## What runs
 
-- **Tor** (`containers/tor-network`): one container with three directory authorities and five relays.
+- **Tor** (`containers/tor-network`): one container with three directory authorities and five relays. Now and then a
+  new one is slow to publish its first address: when the first desktop is not online within 5 minutes, both start again,
+  once, and the first start's log goes to `<label>-first-start`.
 - **Desktops** (`TestNode.kt`): the core as the desktop app builds it (`NodeMode.FULL_CLIENT`), with HTTP commands on the
   container's loopback in place of the GUI. A normal stop waits for the node as long as closing the app's window does
   (20 seconds, `SHUTDOWN_TIMEOUT` in composeApp's `main.kt`).
