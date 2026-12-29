@@ -3,6 +3,7 @@ package org.yapyap.media
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.Bitrate
 
 /**
  * The devices and, with the media work that follows, the local sources and remote streams of calls

@@ -1,6 +1,7 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 import org.yapyap.protocol.MessageId
@@ -115,7 +116,7 @@ class SystemEnvelopeCodecTest {
                 CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA)),
                 CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
             ),
-            receiving = CallVideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrateBps = 200_000),
+            receiving = VideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrate = Bitrate(200_000)),
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -133,7 +134,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -149,7 +150,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(muted = true),
             watching = emptyList(),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -168,7 +169,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = emptyList(),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -185,7 +186,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 1L,
             flags = CallFlags(),
             watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
@@ -199,7 +200,7 @@ class SystemEnvelopeCodecTest {
 
     @Test
     fun systemPayload_callPresence_partOfTheLimitSet_encodeDecode_roundTrip() {
-        for (receiving in listOf(CallVideoLimit(maxFrameRate = 5), CallVideoLimit(maxBitrateBps = 1), CallVideoLimit(MediaSize(16, 16)))) {
+        for (receiving in listOf(VideoLimit(maxFrameRate = 5), VideoLimit(maxBitrate = Bitrate(1)), VideoLimit(MediaSize(16, 16)))) {
             val original = SystemPayload.CallPresence(
                 roomId = RoomId(Uuid.random()),
                 state = CallPresenceState.JOINED,
@@ -246,12 +247,40 @@ class SystemEnvelopeCodecTest {
         assertEquals(presence.copy(readsLimits = false), SystemPayload.decode(older(flags = 0x04)))
     }
 
+    private fun limitOnTheWire(frameRate: Int, bitrate: Int): ByteArray = ByteWriter(32).apply {
+        writeByte(1)
+        writeInt(1280)
+        writeInt(720)
+        writeByte(1)
+        writeInt(frameRate)
+        writeByte(1)
+        writeInt(bitrate)
+    }.toByteArray()
+
     @Test
-    fun callVideoLimit_impossibleValue_isRefused() {
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(640, MIN_CALL_VIDEO_SIDE - 1)) }
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(MediaSize(MIN_CALL_VIDEO_SIDE - 1, 360)) }
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxFrameRate = 0) }
-        assertFailsWith<IllegalArgumentException> { CallVideoLimit(maxBitrateBps = -1) }
+    fun videoLimit_writeTo_keepsTheLayoutOfV042Beta4() {
+        val limit = VideoLimit(MediaSize(1280, 720), maxFrameRate = 10, maxBitrate = Bitrate(200_000))
+
+        assertContentEquals(limitOnTheWire(10, 200_000), ByteWriter(32).also(limit::writeTo).toByteArray())
+        val unbounded = limit.copy(maxBitrate = Bitrate(Long.MAX_VALUE))
+        assertContentEquals(limitOnTheWire(10, Int.MAX_VALUE), ByteWriter(32).also(unbounded::writeTo).toByteArray())
+    }
+
+    @Test
+    fun videoLimit_readFrom_highFrameRateIsTheHighestAndAnImpossibleOneIsRefused() {
+        val read = VideoLimit.readFrom(ByteReader(limitOnTheWire(1_000, 200_000)))
+
+        assertEquals(VideoLimit.MAX_FRAME_RATE, read.maxFrameRate)
+        assertFailsWith<IllegalArgumentException> { VideoLimit.readFrom(ByteReader(limitOnTheWire(0, 200_000))) }
+        assertFailsWith<IllegalArgumentException> { VideoLimit.readFrom(ByteReader(limitOnTheWire(10, 0))) }
+    }
+
+    @Test
+    fun videoLimit_impossibleValue_isRefused() {
+        assertFailsWith<IllegalArgumentException> { VideoLimit(MediaSize(640, MIN_CALL_VIDEO_SIDE - 1)) }
+        assertFailsWith<IllegalArgumentException> { VideoLimit(MediaSize(MIN_CALL_VIDEO_SIDE - 1, 360)) }
+        assertFailsWith<IllegalArgumentException> { VideoLimit(maxFrameRate = 0) }
+        assertFailsWith<IllegalArgumentException> { VideoLimit(maxBitrate = Bitrate(-1)) }
     }
 
     @Test
@@ -262,7 +291,7 @@ class SystemEnvelopeCodecTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         )

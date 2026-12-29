@@ -33,7 +33,6 @@ import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -51,6 +50,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.router.DefaultRouter

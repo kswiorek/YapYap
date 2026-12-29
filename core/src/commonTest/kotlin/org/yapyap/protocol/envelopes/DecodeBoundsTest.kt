@@ -129,7 +129,7 @@ class DecodeBoundsTest {
             joinedAgoMillis = 0L,
             flags = CallFlags(),
             watching = emptyList(),
-            receiving = CallVideoLimit(),
+            receiving = VideoLimit.NONE,
             intervalMillis = 15_000,
             sentAt = Instant.fromEpochMilliseconds(1_000L),
         ).encode()

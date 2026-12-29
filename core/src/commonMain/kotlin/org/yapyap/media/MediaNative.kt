@@ -3,6 +3,7 @@ package org.yapyap.media
 import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.Flow
 import kotlin.time.Duration
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * The platform's native media stack (docs/modules/av/design.md §8.1), a `Platform` primitive: the WebRTC engine,

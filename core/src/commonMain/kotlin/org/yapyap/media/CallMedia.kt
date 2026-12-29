@@ -3,6 +3,7 @@ package org.yapyap.media
 import kotlinx.coroutines.flow.Flow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * The media service's API for the orchestrator's `CallService` (docs/modules/av/design.md §8.1, §12.4): it opens and

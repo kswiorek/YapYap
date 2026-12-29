@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.onStart
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
@@ -20,6 +19,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle

@@ -3,7 +3,6 @@ package org.yapyap.gui.state
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -17,6 +16,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /** A [CallService] over settable state flows that records what it is asked to do, and publishes whatever it is given. */
 class RecordingCallService : CallService {

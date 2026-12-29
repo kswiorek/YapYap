@@ -1,9 +1,6 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.ByteReader
-import org.yapyap.protocol.ByteWriter
-import org.yapyap.protocol.MIN_CALL_VIDEO_SIDE
 
 internal enum class CallPresenceState(val wireValue: Byte) {
     JOINED(1),
@@ -116,42 +113,6 @@ internal data class CallWatch(
             require(sources.isNotEmpty()) { "CallWatch sources byte has no known bit set: $value" }
             return CallWatch(account, sources)
         }
-    }
-}
-
-/**
- * The most of one video a device takes from the others (docs/modules/av/design.md §9): frames of at most [maxSize],
- * [maxFrameRate] of them a second, in [maxBitrateBps]. Null leaves that to the sender, who sends the lower of this and
- * what it would send anyway.
- */
-internal data class CallVideoLimit(
-    val maxSize: MediaSize? = null,
-    val maxFrameRate: Int? = null,
-    val maxBitrateBps: Int? = null,
-) {
-    init {
-        require(maxSize == null || minOf(maxSize.width, maxSize.height) >= MIN_CALL_VIDEO_SIDE) {
-            "$maxSize has a side under $MIN_CALL_VIDEO_SIDE"
-        }
-        require(maxFrameRate == null || maxFrameRate > 0) { "maxFrameRate must be > 0" }
-        require(maxBitrateBps == null || maxBitrateBps > 0) { "maxBitrateBps must be > 0" }
-    }
-
-    fun writeTo(writer: ByteWriter) {
-        writer.writeNullable(maxSize) {
-            writer.writeInt(it.width)
-            writer.writeInt(it.height)
-        }
-        writer.writeNullable(maxFrameRate, writer::writeInt)
-        writer.writeNullable(maxBitrateBps, writer::writeInt)
-    }
-
-    companion object {
-        fun readFrom(reader: ByteReader): CallVideoLimit = CallVideoLimit(
-            maxSize = reader.readNullable { MediaSize(reader.readInt(), reader.readInt()) },
-            maxFrameRate = reader.readNullable(reader::readInt),
-            maxBitrateBps = reader.readNullable(reader::readInt),
-        )
     }
 }
 

@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.math.roundToInt

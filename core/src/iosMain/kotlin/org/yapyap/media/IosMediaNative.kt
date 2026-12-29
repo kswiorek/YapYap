@@ -36,6 +36,7 @@ import kotlinx.io.writeShortLe
 import kotlinx.io.writeString
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import platform.AVFAudio.AVAudioPlayer
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
 import platform.AVFoundation.AVCaptureDevice

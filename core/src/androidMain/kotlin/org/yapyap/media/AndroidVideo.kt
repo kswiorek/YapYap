@@ -36,6 +36,7 @@ import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import java.nio.ByteBuffer
 import kotlin.time.Duration
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * The system's leave to record the screen, which only the app can ask for: it takes an activity on screen, and Android

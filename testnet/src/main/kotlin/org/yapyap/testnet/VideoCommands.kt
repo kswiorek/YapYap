@@ -1,21 +1,21 @@
 package org.yapyap.testnet
 
 import kotlinx.coroutines.delay
-import org.yapyap.media.Bitrate
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * The node's commands for shared screens, run as [TestNodeCommands] are. A limit is a number, or `none`; a size goes by its height, at 16:9.

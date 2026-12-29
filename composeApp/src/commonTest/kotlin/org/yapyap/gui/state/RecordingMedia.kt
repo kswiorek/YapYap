@@ -3,7 +3,6 @@ package org.yapyap.gui.state
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
@@ -19,6 +18,7 @@ import org.yapyap.media.VideoSubscription
 import org.yapyap.media.VoiceGate
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.Bitrate
 
 /** A [Media] that records what is opened, closed and set, and answers [open] and [openDesktopAudio] as told. */
 class RecordingMedia : Media {

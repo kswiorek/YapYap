@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlin.time.Duration
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /** A [MediaNative] whose device list the test sets; [activeCollectors] counts how many listings are running. */
 internal class FakeMediaNative : MediaNative {

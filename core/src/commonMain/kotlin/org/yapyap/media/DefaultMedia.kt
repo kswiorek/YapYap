@@ -36,7 +36,9 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import org.yapyap.transport.webrtc.types.VoiceLimit

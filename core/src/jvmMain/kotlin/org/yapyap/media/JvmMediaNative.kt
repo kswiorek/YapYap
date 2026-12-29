@@ -49,6 +49,7 @@ import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 import dev.onvoid.webrtc.media.video.VideoFrame as NativeFrame
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * The desktop media stack: Ktor's JVM engine on a webrtc-java [factory] this object owns, built around

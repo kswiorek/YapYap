@@ -18,7 +18,6 @@ import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
 import org.yapyap.media.CameraFacing
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.MediaDeviceId
@@ -26,7 +25,6 @@ import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -36,8 +34,10 @@ import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.routing.router.PeerConnectionState
 import kotlin.test.Test
 import kotlin.test.assertEquals

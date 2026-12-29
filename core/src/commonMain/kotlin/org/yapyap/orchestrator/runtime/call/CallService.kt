@@ -3,7 +3,6 @@ package org.yapyap.orchestrator.runtime.call
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
@@ -11,6 +10,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * Calls as the GUI sees them (docs/modules/av/design.md §12.2): every live call this device can see, the one it is

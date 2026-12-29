@@ -17,10 +17,10 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
-import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.OwnDevices
@@ -108,7 +108,7 @@ internal fun presence(
     intervalMillis: Int = 15_000,
     device: Int = 1,
     watching: List<CallWatch> = emptyList(),
-    receiving: CallVideoLimit = CallVideoLimit(),
+    receiving: VideoLimit = VideoLimit.NONE,
     sentAt: Instant = receivedAt,
 ): CallInbound.Presence = CallInbound.Presence(
     account = account,

@@ -21,11 +21,8 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
 import org.yapyap.logging.guarded
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
@@ -44,10 +41,11 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
-import org.yapyap.protocol.envelopes.CallVideoLimit
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WatchedSource
@@ -688,24 +686,14 @@ internal class DefaultCallService(
     }
 
     /** What the others are asked for while we watch [watching]: [receiveLimit], its bitrate split between their videos. */
-    private fun receivingLocked(roomId: RoomId, watching: List<CallWatch>): CallVideoLimit {
+    private fun receivingLocked(roomId: RoomId, watching: List<CallWatch>): VideoLimit {
         val videos = remotes[roomId].orEmpty().values.sumOf { remote ->
             WatchedSource.entries.count { remote.flags.sends(it) && isWatching(watching, remote.account, it) }
         }.coerceAtLeast(1)
-        return CallVideoLimit(
-            maxSize = receiveLimit.maxSize,
-            maxFrameRate = receiveLimit.maxFrameRate,
-            maxBitrateBps = receiveLimit.maxBitrate?.let {
-                Bitrate((it.bitsPerSecond / videos).coerceAtLeast(1)).toIntBps()
-            },
+        return receiveLimit.copy(
+            maxBitrate = receiveLimit.maxBitrate?.let { Bitrate((it.bitsPerSecond / videos).coerceAtLeast(1)) },
         )
     }
-
-    private fun videoLimit(wire: CallVideoLimit): VideoLimit = VideoLimit(
-        maxSize = wire.maxSize,
-        maxFrameRate = wire.maxFrameRate?.coerceAtMost(VideoFormat.MAX_FRAME_RATE),
-        maxBitrate = wire.maxBitrateBps?.let { Bitrate(it.toLong()) },
-    )
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
         muted = selfMuted || selfDeafened || !canSpeak,
@@ -799,7 +787,7 @@ internal class DefaultCallService(
             joinedAt = event.receivedAt - presence.joinedAgoMillis.milliseconds,
             flags = presence.flags,
             watching = presence.watching,
-            receiving = presence.receiving?.let(::videoLimit) ?: VideoLimit(),
+            receiving = presence.receiving ?: VideoLimit.NONE,
             expiresAt = event.receivedAt + lifetime,
         )
         mutex.withLock {

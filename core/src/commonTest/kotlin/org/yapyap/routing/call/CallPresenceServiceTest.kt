@@ -12,8 +12,8 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
-import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.PeerPacketHarness
 import org.yapyap.routing.presence.PeerPacketHarness.Companion.LOCAL_ACCOUNT
@@ -87,7 +87,7 @@ class CallPresenceServiceTest {
         joinedAgoMillis = joinedAgoMillis,
         flags = CallFlags(),
         watching = emptyList(),
-        receiving = CallVideoLimit(),
+        receiving = VideoLimit.NONE,
         intervalMillis = 15_000,
         sentAt = Instant.fromEpochMilliseconds(1_000L),
     )
@@ -117,7 +117,7 @@ class CallPresenceServiceTest {
         s.service.sendPresence(listOf(LOCAL_ACCOUNT, peerAccount), presence())
 
         val sent = s.sends.associate { (device, envelope) -> device to decodedPresence(envelope).receiving }
-        assertEquals(mapOf(peerDevice to CallVideoLimit(), silentDevice to null, ownOtherDevice to null), sent)
+        assertEquals(mapOf(peerDevice to VideoLimit.NONE, silentDevice to null, ownOtherDevice to null), sent)
     }
 
     @Test

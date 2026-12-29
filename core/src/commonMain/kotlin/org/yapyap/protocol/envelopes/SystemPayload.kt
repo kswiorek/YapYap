@@ -151,7 +151,7 @@ internal sealed interface SystemPayload {
         val intervalMillis: Int,
         val sentAt: Instant,
         /** The most the sender of this takes of each video sent to it; null when it did not say (see [readsLimits]). */
-        val receiving: CallVideoLimit?,
+        val receiving: VideoLimit?,
         /**
          * Whether the sender of this can read [receiving]. Versions up to v0.4.2-beta3 refuse a packet that has it, so it
          * goes only to devices that said this (kswiorek/YapYap#75 removes both once everybody has updated).
@@ -209,7 +209,7 @@ internal sealed interface SystemPayload {
                 )
                 val intervalMillis = reader.readInt()
                 val sentAt = Instant.fromEpochMilliseconds(reader.readLong())
-                val receiving = if (reader.remaining > 0) CallVideoLimit.readFrom(reader) else null
+                val receiving = if (reader.remaining > 0) VideoLimit.readFrom(reader) else null
                 reader.requireFullyRead()
                 return CallPresence(
                     roomId = roomId,

@@ -15,8 +15,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.EmptyCoroutineContext

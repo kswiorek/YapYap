@@ -34,6 +34,7 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.SourceKind
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * Android's media stack (docs/modules/av/design.md §8.2, §8.3): Ktor's Android engine on a PeerConnectionFactory this

@@ -1,7 +1,9 @@
 package org.yapyap.media
 
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import kotlin.test.Test
 import kotlin.test.assertEquals

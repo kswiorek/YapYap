@@ -5,9 +5,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
 import org.yapyap.media.MediaDeviceId
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -26,13 +24,14 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
-import org.yapyap.protocol.envelopes.CallVideoLimit
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.protocol.envelopes.VideoLimit
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallHandle
@@ -1730,7 +1729,7 @@ class DefaultCallServiceTest {
         val limited = LocalSourceId(Uuid.random())
         h.media.limitedIds[less] = limited
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
+        watchedBy(h, peer, handleA, device = 1, receiving = less)
         watchedBy(h, other, handleB, device = 2)
 
         for (kind in listOf(SourceKind.SCREEN, SourceKind.CAMERA)) {
@@ -1753,8 +1752,8 @@ class DefaultCallServiceTest {
         h.media.limitedIds[less] = limited
         h.media.limitedIds[less.copy(maxBitrate = Bitrate(50_000_000))] = limited
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
-        watchedBy(h, other, handleB, device = 2, receiving = lessOnTheWire.copy(maxBitrateBps = 50_000_000))
+        watchedBy(h, peer, handleA, device = 1, receiving = less)
+        watchedBy(h, other, handleB, device = 2, receiving = less.copy(maxBitrate = Bitrate(50_000_000)))
         val screen = h.openSource()
 
         h.service.publish(SourceKind.SCREEN, screen)
@@ -1767,7 +1766,7 @@ class DefaultCallServiceTest {
     fun publish_limitedVideoStillOpening_sendsItOnceItIsOpen() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
+        watchedBy(h, peer, handleA, device = 1, receiving = less)
         val screen = h.openSource()
         h.service.publish(SourceKind.SCREEN, screen)
         assertEquals(setOf(less), h.media.limitsAsked[screen])
@@ -1786,7 +1785,7 @@ class DefaultCallServiceTest {
         val h = harness(standardRooms())
         h.media.limitedIds[less] = LocalSourceId(Uuid.random())
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
+        watchedBy(h, peer, handleA, device = 1, receiving = less)
         val screen = h.openSource()
         h.service.publish(SourceKind.SCREEN, screen)
         h.advanceSeconds(1)
@@ -1801,7 +1800,7 @@ class DefaultCallServiceTest {
     fun publish_screenSoundToAViewerWhoTakesLess_goesAsItIs() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
-        watchedBy(h, peer, handleA, device = 1, receiving = lessOnTheWire)
+        watchedBy(h, peer, handleA, device = 1, receiving = less)
         h.service.publish(SourceKind.SCREEN, h.openSource())
         val sound = h.openSource().also { h.media.soundSources += it }
 
@@ -1814,13 +1813,13 @@ class DefaultCallServiceTest {
     fun setReceiveLimit_inACall_asksTheOthersForItAtOnce() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
-        assertEquals(CallVideoLimit(), h.carrier.sends.last().presence.receiving)
+        assertEquals(VideoLimit.NONE, h.carrier.sends.last().presence.receiving)
 
         h.service.setReceiveLimit(less.copy(maxBitrate = Bitrate(200_000)))
-        assertEquals(lessOnTheWire.copy(maxBitrateBps = 200_000), h.carrier.sends.last().presence.receiving)
+        assertEquals(less.copy(maxBitrate = Bitrate(200_000)), h.carrier.sends.last().presence.receiving)
 
         h.service.setReceiveLimit(VideoLimit.NONE)
-        assertEquals(CallVideoLimit(), h.carrier.sends.last().presence.receiving)
+        assertEquals(VideoLimit.NONE, h.carrier.sends.last().presence.receiving)
     }
 
     @Test
@@ -1831,7 +1830,7 @@ class DefaultCallServiceTest {
 
         h.service.join(textRoom)
 
-        assertEquals(lessOnTheWire, h.carrier.sends.first().presence.receiving)
+        assertEquals(less, h.carrier.sends.first().presence.receiving)
     }
 
     @Test
@@ -1845,7 +1844,7 @@ class DefaultCallServiceTest {
             h.advanceSeconds(1)
             h.inbound(presence(account, handle, textRoom, h.clock.now(), device = device, flags = flags))
         }
-        fun asked() = h.carrier.sends.last().presence.receiving?.maxBitrateBps
+        fun asked() = h.carrier.sends.last().presence.receiving?.maxBitrate?.toIntBps()
         sending(peer, handleA, device = 1, CallFlags(streaming = true))
         sending(other, handleB, device = 2, CallFlags())
         h.service.watch(peer, SourceKind.SCREEN)
@@ -1864,16 +1863,13 @@ class DefaultCallServiceTest {
 
     private val less = VideoLimit(MediaSize(854, 480), maxFrameRate = 5)
 
-    /** [less] as a viewer's presence asks for it. */
-    private val lessOnTheWire = CallVideoLimit(MediaSize(854, 480), maxFrameRate = 5)
-
     /** [account] is in the call on [device], watching our camera and screen and taking at most [receiving] of each. */
     private suspend fun watchedBy(
         h: CallHarness,
         account: AccountId,
         handle: CallHandle,
         device: Int,
-        receiving: CallVideoLimit = CallVideoLimit(),
+        receiving: VideoLimit = VideoLimit.NONE,
     ) = h.inbound(
         presence(
             account,

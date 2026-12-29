@@ -17,18 +17,18 @@ import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
 import org.yapyap.gui.state.SmallCallSpot
 import org.yapyap.gui.state.roomOfKey
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.Bitrate
 import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
-import org.yapyap.media.VideoLimit
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.message.ReadPosition
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.protocol.envelopes.MediaSize
+import org.yapyap.protocol.envelopes.VideoLimit
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see

@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.protocol.envelopes.Bitrate
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 
 /**
