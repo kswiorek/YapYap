@@ -98,6 +98,9 @@ actual suspend fun pickTextFile(title: String, filterName: String, extensions: L
     }
 }
 
+actual suspend fun copyImageToClipboard(source: FileSource, name: String, mimeType: String?) =
+    withContext(Dispatchers.IO) { copyPicture(source.localFile(), Toolkit.getDefaultToolkit().systemClipboard) }
+
 actual fun clipboardHasFiles(): Boolean = hasFiles(Toolkit.getDefaultToolkit().systemClipboard)
 
 actual suspend fun readClipboardFiles(): List<LocalFile> =

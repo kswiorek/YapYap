@@ -124,9 +124,10 @@ file descriptor on the path or the content URI); iOS sends none yet.
   content is that tall again; then it follows the content. The scroll position no longer depends on what loads, for
   any kind of content. A row seen for the first time still grows once.
 - On hover (desktop): the file name, the size, and Open and Save a copy buttons in the corner.
+- A right-click on an attachment that is on this device opens the message's menu, which then starts with the file's
+  Open and Save a copy, and for an image or GIF Copy image (`attachmentMenuItems`, `files/FileActions.kt`).
 - On touch, where nothing hovers: a long-press on an attachment opens the message's action sheet, which then starts
-  with the file's name and size and its Open and Save a copy (`attachmentMenuItems`, `files/FileActions.kt`); a tap
-  still opens the lightbox, which has both buttons too.
+  with the file's name and size and the same items; a tap still opens the lightbox, which has them too.
 - Several image attachments on one message stack in their order. A grid is deferred.
 
 ### 3.4 Inline GIFs and videos
@@ -197,6 +198,7 @@ A long name is cut short, so the buttons stay on a phone's screen. There is stil
 
 - An image or GIF zooms, and turns by 90 degrees with the buttons beside the close button, or `R` and Shift+`R`. The turn is
   only for looking: the file, and a copy saved from here, stay as they were.
+- An image or GIF has a Copy image button beside the turn buttons.
 - A GIF plays looping, as it does inline.
 - A video starts at the inline player's position (`startAt`, on the 0 to 1000 scale) once its media is open. It has the
   control bar of §3.4 without the full-view button. A playback error here is not reported; Open still works.
@@ -214,6 +216,10 @@ MIME type, since a stored copy is named by its `fileId` and has no extension to 
 - **`saveFileCopy(source, suggestedName, mimeType)`.** Desktop: a save dialog, then a copy on `Dispatchers.IO`.
   Android: the system save dialog (`ACTION_CREATE_DOCUMENT` with the file's type), then a copy on `Dispatchers.IO`;
   a copy that fails deletes the new document. iOS: the Files dialog, which copies the file itself.
+- **`copyImageToClipboard(source, name, mimeType)`.** Desktop: the decoded pixels, of a GIF the first frame, since that
+  is what other programs paste. Android: the URI Open uses, which the system lets the app that pastes it read. iOS:
+  the file's bytes under its type.
+- **`clipboardHasFiles()`, `readClipboardFiles()`.** What a paste would attach (§4).
 - **`pickFiles(): List<LocalFile>`.** Desktop: `FileDialog` (multi-select), the MIME from `Files.probeContentType`.
   Android: the system picker (`ACTION_OPEN_DOCUMENT`, any type, multi-select); each document's read grant is made
   persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only. iOS: asks for
@@ -254,10 +260,13 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   `dragAndDropTarget`. `Modifier.fileDropTarget` is `@Composable` and keeps one drop target for the element's
   lifetime. Showing the overlay recomposes the chat mid-drag; a target rebuilt then is not the one the drag entered,
   so the first drop was lost and the overlay stayed until a second drag. Mobile has no drop target.
-- **Pasted (desktop).** Ctrl+V in the chat's composer attaches a picture or files copied in a file manager
-  (`platform/ClipboardFiles.kt`); text is pasted as before, also when a picture of it is on the clipboard beside it. A
-  picture is written to a temporary PNG that is deleted when the app closes, so it is copy-only. Files are attached from
-  where they are. A thread's composer takes text only, as it has no attachments.
+- **Pasted.** Ctrl+V or Paste in the text menu of the chat's composer attaches a picture, on the desktop also files
+  copied in a file manager (`platform/ClipboardFiles.kt`); text is pasted as before, also when a picture of it is on
+  the clipboard beside it. Files are attached from where they are. A picture becomes a temporary file, so it is
+  copy-only: on the desktop a PNG that is deleted when the app closes; on Android a copy in the cache
+  (`PastedPictures`), since the app may read a pasted picture only until the clipboard moves on; on iOS a file of
+  `PickedFiles`. Compose offers Paste for text only, so `FilePasteArea` adds it to the menu, and on Android it also
+  takes the pictures a keyboard inserts. A thread's composer takes text only, as it has no attachments.
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
@@ -412,8 +421,8 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
 - `gui/screens/settings/`: `SettingsOverlay` (`SettingsDialog`, the overlay-level dialog slot of §5.2).
 - `gui/files/`: `FilesController` (`LocalFilesController`), `AttachmentView` (inline image and file card,
   which replace `FileCard`), `AttachmentPresentation` (the pure §3.2 table), `FileActions` (open and
-  save a copy, with toasts; `attachmentMenuItems` for the touch sheet), `AttachTray`, `OutgoingSendRow`, `ByteSizes`
-  (`formatBytes`), and the
+  save a copy, copy an image, with toasts; `attachmentMenuItems` for the message menu and sheet), `AttachTray`,
+  `OutgoingSendRow`, `ByteSizes` (`formatBytes`), and the
   files page: `FilesPane`, `StoredFilesController`, `StorageSummary` (pure; tested).
 - `gui/embeds/`: `EmbedExtractor` (pure), `OgParser` (pure), `EmbedHttp` (the client with the rules in
   §6.2), `EmbedPreviews` (one preview per URL, the sidecar JSON, clear and the sweep;

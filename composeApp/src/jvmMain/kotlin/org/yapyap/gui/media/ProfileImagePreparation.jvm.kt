@@ -23,7 +23,7 @@ import java.io.File
 
 /** The largest file read for resizing, and the most pixels a picture may have, so a hostile file cannot exhaust memory. */
 private const val MAX_SOURCE_BYTES = 64L * 1024 * 1024
-private const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024
+internal const val MAX_SOURCE_PIXELS = 64L * 1024 * 1024
 private const val JPEG_QUALITY = 88
 
 /** A resized profile image, encoded: JPEG, or PNG when the picture has transparency. */

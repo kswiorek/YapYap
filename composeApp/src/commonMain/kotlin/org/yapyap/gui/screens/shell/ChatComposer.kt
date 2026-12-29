@@ -76,6 +76,10 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceTransformation
 import org.yapyap.gui.mentions.keepReferencesWhole
+import org.yapyap.gui.platform.FilePasteArea
+import org.yapyap.gui.platform.PasteFiles
+import org.yapyap.gui.platform.clipboardHasFiles
+import org.yapyap.gui.platform.readClipboardFiles
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.theme.yapColors
@@ -135,8 +139,8 @@ fun ChatComposer(
     onCancelReply: () -> Unit = {},
     /** Files wait in the attach tray: the touch send button is lit without text. */
     hasAttachments: Boolean = false,
-    /** Asked at a paste by keyboard: takes files off the clipboard and returns true, or leaves the paste to the input. */
-    onPasteFiles: () -> Boolean = { false },
+    /** Takes pasted files; null where only text can be pasted. */
+    onPasteFiles: PasteFiles? = null,
 ) {
     val colors = yapColors
     val touch = touchInput()
@@ -239,78 +243,84 @@ fun ChatComposer(
                         tint = colors.textMuted,
                         padding = (buttonSize - iconSize) / 2,
                     )
-                    BasicTextField(
-                        value = field,
-                        onValueChange = { edited ->
-                            val next = keepReferencesWhole(field, edited)
-                            if (fits(next.text)) {
-                                field = next
-                                if (next.text != value) onValueChange(next.text)
-                            }
-                        },
-                        visualTransformation = references,
-                        // Most soft keyboards send no key press for Enter: they do the field's action, by default a newline.
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                            imeAction = if (touch && sendWithEnter) ImeAction.Send else ImeAction.Default,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = { if (suggestions.isNotEmpty()) pick(suggestions[current]) else onSend() },
-                        ),
-                        modifier = Modifier.weight(1f).heightIn(min = buttonSize, max = 160.dp)
-                            .focusRequester(focus)
-                            .onPreviewKeyEvent { ev ->
-                                // Key-down only: press and release would both act. Numpad Enter is its own key.
-                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                // With Shift it is the system's "paste as text".
-                                val paste = ev.key == Key.V && (ev.isCtrlPressed || ev.isMetaPressed) &&
-                                        !ev.isShiftPressed && !ev.isAltPressed
-                                if (paste) return@onPreviewKeyEvent onPasteFiles()
-                                if (suggestions.isNotEmpty()) {
-                                    when {
-                                        ev.key == Key.DirectionDown -> selected = (current + 1) % suggestions.size
-                                        ev.key == Key.DirectionUp -> selected =
-                                            (current - 1 + suggestions.size) % suggestions.size
+                    FilePasteArea(onPasteFiles) { pasting ->
+                        BasicTextField(
+                            value = field,
+                            onValueChange = { edited ->
+                                val next = keepReferencesWhole(field, edited)
+                                if (fits(next.text)) {
+                                    field = next
+                                    if (next.text != value) onValueChange(next.text)
+                                }
+                            },
+                            visualTransformation = references,
+                            // Most soft keyboards send no key press for Enter: they do the field's action, by default a newline.
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = if (touch && sendWithEnter) ImeAction.Send else ImeAction.Default,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = { if (suggestions.isNotEmpty()) pick(suggestions[current]) else onSend() },
+                            ),
+                            modifier = pasting.weight(1f).heightIn(min = buttonSize, max = 160.dp)
+                                .focusRequester(focus)
+                                .onPreviewKeyEvent { ev ->
+                                    // Key-down only: press and release would both act. Numpad Enter is its own key.
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    // With Shift it is the system's "paste as text".
+                                    val paste = ev.key == Key.V && (ev.isCtrlPressed || ev.isMetaPressed) &&
+                                            !ev.isShiftPressed && !ev.isAltPressed
+                                    if (paste) {
+                                        if (onPasteFiles == null || !clipboardHasFiles()) return@onPreviewKeyEvent false
+                                        onPasteFiles(::readClipboardFiles)
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    if (suggestions.isNotEmpty()) {
+                                        when {
+                                            ev.key == Key.DirectionDown -> selected = (current + 1) % suggestions.size
+                                            ev.key == Key.DirectionUp -> selected =
+                                                (current - 1 + suggestions.size) % suggestions.size
 
-                                        isConfirmKeyPress(ev.key) || ev.key == Key.Tab -> pick(suggestions[current])
-                                        ev.key == Key.Escape -> dismissedAt = active?.start
+                                            isConfirmKeyPress(ev.key) || ev.key == Key.Tab -> pick(suggestions[current])
+                                            ev.key == Key.Escape -> dismissedAt = active?.start
+                                            else -> return@onPreviewKeyEvent false
+                                        }
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    if (reply != null && ev.key == Key.Escape) {
+                                        onCancelReply()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    if (!isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
+                                    val send = if (sendWithEnter) !ev.isShiftPressed else ev.isCtrlPressed || ev.isMetaPressed
+                                    when {
+                                        send -> onSend()
+                                        // The text field's key mapping has no command for Shift+Enter: the newline is ours.
+                                        ev.isShiftPressed -> apply(
+                                            insertText(field.text, field.selection.start, field.selection.end, "\n"),
+                                        )
+
                                         else -> return@onPreviewKeyEvent false
                                     }
-                                    return@onPreviewKeyEvent true
+                                    true
+                                },
+                            textStyle = yapType.bodyMd.copy(color = colors.textDefault),
+                            cursorBrush = SolidColor(colors.textDefault),
+                            decorationBox = { inner ->
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    if (field.text.isEmpty()) {
+                                        BasicText(
+                                            stringResource(Res.string.chat_composer_hint, title),
+                                            style = yapType.bodyMd.copy(color = colors.textPlaceholder),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    inner()
                                 }
-                                if (reply != null && ev.key == Key.Escape) {
-                                    onCancelReply()
-                                    return@onPreviewKeyEvent true
-                                }
-                                if (!isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
-                                val send = if (sendWithEnter) !ev.isShiftPressed else ev.isCtrlPressed || ev.isMetaPressed
-                                when {
-                                    send -> onSend()
-                                    // The text field's key mapping has no command for Shift+Enter: the newline is ours.
-                                    ev.isShiftPressed -> apply(
-                                        insertText(field.text, field.selection.start, field.selection.end, "\n"),
-                                    )
-
-                                    else -> return@onPreviewKeyEvent false
-                                }
-                                true
                             },
-                        textStyle = yapType.bodyMd.copy(color = colors.textDefault),
-                        cursorBrush = SolidColor(colors.textDefault),
-                        decorationBox = { inner ->
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                                if (field.text.isEmpty()) {
-                                    BasicText(
-                                        stringResource(Res.string.chat_composer_hint, title),
-                                        style = yapType.bodyMd.copy(color = colors.textPlaceholder),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                inner()
-                            }
-                        },
-                    )
+                        )
+                    }
                     val used = field.text.encodeToByteArray().size
                     if (showCharCount && used > maxBytes * 0.9) {
                         BasicText(
