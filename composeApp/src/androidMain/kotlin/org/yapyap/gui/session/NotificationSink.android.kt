@@ -2,13 +2,16 @@ package org.yapyap.gui.session
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationCompat.MessagingStyle.Message
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
@@ -27,9 +30,15 @@ private const val MAX_MESSAGE_CHARS = 1000
 actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
 
+/** In the extras of a notification with a single message: that message, for the notification that adds the next one. */
+private const val EXTRA_SENDER = "org.yapyap.message.SENDER"
+private const val EXTRA_TEXT = "org.yapyap.message.TEXT"
+private const val EXTRA_SENT_AT = "org.yapyap.message.SENT_AT"
+
 /**
  * Android's notifications, on the messages channel: one per room and kind. A room's messages are listed under each other
- * with who sent them, until the notification is dismissed or cleared; any other kind's next one replaces it. Tapping one
+ * with who sent them, until the notification is dismissed or cleared; any other kind's next one replaces it. A single
+ * message is an ordinary notification, as Android draws a list taller than those even when it is folded. Tapping one
  * opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
  * posted.
  */
@@ -53,14 +62,17 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
                 context.getSystemService<PowerManager>()?.isInteractive == false
         val lockedBody = content.lockedBody
         val body = if (locked && lockedBody != null) lockedBody else content.body
+        val messages = content.conversation
+            ?.let { withShown(kind, roomId, it.messages, hiddenAs = lockedBody.takeIf { locked }) }.orEmpty()
         val builder = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(content.title)
             .setContentText(body)
             .setStyle(
-                content.conversation?.let { conversationStyle(kind, roomId, it, lockedBody.takeIf { locked }) }
+                content.conversation?.takeIf { messages.size > 1 }?.let { listStyle(it, messages) }
                     ?: NotificationCompat.BigTextStyle().bigText(body),
             )
+            .addExtras(messages.singleOrNull()?.let(::extrasOf) ?: Bundle.EMPTY)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setSilent(content.silent)
             .setAutoCancel(true)
@@ -79,33 +91,51 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
     }
 
     /**
-     * [conversation]'s messages after those the room's notification shows now. The system holds these, so they outlive
-     * this process, and are gone once the user dismisses the notification. [hiddenAs] stands in for every text.
+     * [added] after the messages the room's notification shows now. The system holds these, so they outlive this
+     * process, and are gone once the user dismisses the notification. [hiddenAs] stands in for every text.
      */
-    private fun conversationStyle(
+    private fun withShown(
         kind: NotificationKind,
         roomId: RoomId,
-        conversation: ConversationContent,
+        added: List<NotifiedMessage>,
         hiddenAs: String?,
-    ): NotificationCompat.MessagingStyle {
+    ): List<Message> {
         val shown = manager.activeNotifications
             .firstOrNull { it.tag == roomKey(roomId) && it.id == notificationId(kind) }
-            ?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
-            ?.messages.orEmpty()
+            ?.let { messagesOf(it.notification) }.orEmpty()
         // A process that ended before it noted what it showed shows that again at the next start.
-        val added = conversation.messages.filterNot { new ->
-            shown.any { it.timestamp == new.sentAt.toEpochMilliseconds() && it.person?.name?.toString() == new.sender }
-        }
+        val new = added.filterNot { message ->
+            shown.any {
+                it.timestamp == message.sentAt.toEpochMilliseconds() && it.person?.name?.toString() == message.sender
+            }
+        }.map { message(it.sender, it.text.take(MAX_MESSAGE_CHARS), it.sentAt.toEpochMilliseconds()) }
+        return (shown + new).map { if (hiddenAs == null) it else Message(hiddenAs, it.timestamp, it.person) }
+    }
+
+    /** The messages [notification] shows: its list's, or the single one in its extras. */
+    private fun messagesOf(notification: Notification): List<Message> {
+        NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)?.let { return it.messages }
+        val sender = notification.extras.getString(EXTRA_SENDER) ?: return emptyList()
+        val text = notification.extras.getString(EXTRA_TEXT) ?: return emptyList()
+        return listOf(message(sender, text, notification.extras.getLong(EXTRA_SENT_AT)))
+    }
+
+    private fun extrasOf(message: Message): Bundle = Bundle().apply {
+        putString(EXTRA_SENDER, message.person?.name?.toString())
+        putString(EXTRA_TEXT, message.text?.toString())
+        putLong(EXTRA_SENT_AT, message.timestamp)
+    }
+
+    private fun message(sender: String, text: String, sentAt: Long) =
+        Message(text, sentAt, Person.Builder().setName(sender).build())
+
+    private fun listStyle(conversation: ConversationContent, messages: List<Message>): NotificationCompat.MessagingStyle {
         // The style wants a name for the user, and shows it only at their own messages, which are never listed.
         val user = Person.Builder().setName(context.applicationInfo.loadLabel(context.packageManager)).build()
         val style = NotificationCompat.MessagingStyle(user)
             .setConversationTitle(conversation.roomName)
             .setGroupConversation(conversation.group || conversation.roomName != null)
-        shown.forEach { style.addMessage(hiddenAs ?: it.text, it.timestamp, it.person) }
-        added.forEach {
-            val sender = Person.Builder().setName(it.sender).build()
-            style.addMessage(hiddenAs ?: it.text.take(MAX_MESSAGE_CHARS), it.sentAt.toEpochMilliseconds(), sender)
-        }
+        messages.forEach(style::addMessage)
         return style
     }
 
