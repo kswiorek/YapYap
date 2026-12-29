@@ -32,7 +32,8 @@ Every device reports one fact to the core, its `DeviceUse`. How it finds out dif
 | `DeviceUse`  | Desktop                                         | Phone                                                      |
 |--------------|-------------------------------------------------|------------------------------------------------------------|
 | `IN_USE`     | Somebody uses the computer, whatever the window | The app is on screen                                       |
-| `IDLE`       | No input for "Away after", or the screen locked | Never                                                      |
+| `IDLE`       | No input for "Away after"                       | Never                                                      |
+| `LOCKED`     | The screen is locked, if that counts as away    | Never                                                      |
 | `BACKGROUND` | Never                                           | Not on screen: a push wake, a sync, the always-on mode     |
 
 From that, a device says to others, the first row that applies:
@@ -41,7 +42,7 @@ From that, a device says to others, the first row that applies:
 |----------------------------------------------|----------------------------|
 | Offline is chosen                            | Offline                    |
 | In a call, or `IN_USE`                       | Online; Away if chosen     |
-| `IDLE`                                       | Away                       |
+| `IDLE` or `LOCKED`                           | Away                       |
 | `BACKGROUND`, or nothing was reported yet    | Offline                    |
 
 - **"Away after" and "Locking the screen counts as away" are the ones the phone handover uses**
@@ -98,7 +99,7 @@ is using it. Own devices therefore need no `SHOWN_STATUS`.
 
 ## 6. In the code
 
-- **GUI.** Reports `DeviceUse`: from `userAway` on a desktop, from the app being on screen on a phone. "Away after" and the
+- **GUI.** Reports `DeviceUse`: from `desktopUse` on a desktop, from the app being on screen on a phone. "Away after" and the
   lock setting move out of `NotificationPrefs` into a group of their own; what the user has set carries over. The user panel
   gets a menu for the status, and `StatusDot` takes the label instead of a `Boolean?`, with `statusIdle` for away.
 - **Core.** `DeviceUse` has one input on the runtime and two readers that do not know each other:

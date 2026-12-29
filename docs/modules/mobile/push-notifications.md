@@ -768,7 +768,7 @@ the sync goes on, the 10-second wait of §3.3, and "You may have new messages".
 
 ### 5.1 Active or away
 
-Desktops only. The GUI reports how the device is used, its `DeviceUse`, and a desktop that is `IDLE` is away; what others
+Desktops only. The GUI reports how the device is used, its `DeviceUse`, and a desktop that is `IDLE` or `LOCKED` is away; what others
 are shown reads the same report on its own ([`shown-status.md`](../shown-status.md) §2). Away means the screen is locked, or there
 was no input anywhere on the computer for the set time (2 min by default). Playing a game with YapYap in the background
 is active.
@@ -782,8 +782,12 @@ is active.
 | Elsewhere        | input inside YapYap only                        | the freedesktop interface, if there    |
 
 KDE refuses to tell the idle time over D-Bus on Wayland, so `WaylandIdle` asks the compositor on a connection of its own.
-A program that keeps the screen on, such as a playing video, counts as input there. The fallback errs towards waking the
-phone too often. Tried on KDE Wayland only (2026-12-23): it reports idle and unlocked; a real lock was not tried.
+A program that keeps the screen on, such as a playing video, counts as input there. KWin ignores real input meanwhile, so
+whoever was away when a video started by itself stayed away while using the computer (seen on KWin 6.8.4). Therefore
+`WaylandIdle` also asks for input alone, which version 2 of the interface tells: the first input ends being away, and
+watching a video still isn't being away. With version 1, input inside YapYap ends it. The fallback errs towards waking the
+phone too often. The log says with each change whether the desktop was `IDLE` or `LOCKED`. Tried on KDE Wayland only: idle
+on a KWin of its own, the lock on a laptop (2026-12-29).
 
 ### 5.2 One packet between own devices
 

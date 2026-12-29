@@ -26,21 +26,23 @@ interface InputMonitor {
     val locked: Flow<Boolean>
 }
 
-/** Whether the user is away from the computer [monitor] watches, by what [prefs] count as away. */
+/** How the computer [monitor] watches is used, with whatever window; [prefs] say what counts as nobody being there. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun userAway(monitor: InputMonitor, prefs: Flow<AwayPrefs>): Flow<Boolean> = combine(
+internal fun desktopUse(monitor: InputMonitor, prefs: Flow<AwayPrefs>): Flow<DeviceUse> = combine(
     prefs.map { it.awayAfter }.distinctUntilChanged().flatMapLatest(monitor::idle),
     monitor.locked,
     prefs.map { it.lockCountsAsAway }.distinctUntilChanged(),
-) { idle, locked, lockCounts -> idle || (locked && lockCounts) }.distinctUntilChanged()
+) { idle, locked, lockCounts ->
+    when {
+        locked && lockCounts -> DeviceUse.LOCKED
+        idle -> DeviceUse.IDLE
+        else -> DeviceUse.IN_USE
+    }
+}.distinctUntilChanged()
 
-/**
- * Whether somebody uses this device: on a desktop by whether they are [away] from it, with whatever window; on a phone,
- * which has no [away], by whether the app is [onScreen].
- */
-internal fun deviceUse(away: Flow<Boolean>?, onScreen: Flow<Boolean>): Flow<DeviceUse> =
-    away?.map { if (it) DeviceUse.IDLE else DeviceUse.IN_USE }
-        ?: onScreen.map { if (it) DeviceUse.IN_USE else DeviceUse.BACKGROUND }
+/** How a phone is used, by whether the app is [onScreen]. */
+internal fun phoneUse(onScreen: Flow<Boolean>): Flow<DeviceUse> =
+    onScreen.map { if (it) DeviceUse.IN_USE else DeviceUse.BACKGROUND }
 
 /** Tells the core how this device is used: at first, so that a restarted node knows, and at every change. */
 internal suspend fun reportUse(use: Flow<DeviceUse>, runtime: OrchestratorRuntime) = use.collect(runtime::reportDeviceUse)

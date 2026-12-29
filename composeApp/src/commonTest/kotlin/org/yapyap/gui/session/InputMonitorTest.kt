@@ -17,45 +17,35 @@ class InputMonitorTest {
     private val prefs = MutableStateFlow(AwayPrefs())
 
     @Test
-    fun away_noInputForTheSetTime_followsTheSetting() = runTest {
-        var away: Boolean? = null
-        backgroundScope.launch { userAway(monitor, prefs).collect { away = it } }
+    fun desktopUse_noInputForTheSetTime_followsTheSetting() = runTest {
+        var use: DeviceUse? = null
+        backgroundScope.launch { desktopUse(monitor, prefs).collect { use = it } }
         monitor.idleFor.value = 3.minutes
         runCurrent()
-        assertEquals(true, away)
+        assertEquals(DeviceUse.IDLE, use)
         prefs.value = AwayPrefs(awayAfterMinutes = 5)
         runCurrent()
-        assertEquals(false, away)
+        assertEquals(DeviceUse.IN_USE, use)
     }
 
     @Test
-    fun away_lockedScreen_countsUnlessTurnedOff() = runTest {
-        var away: Boolean? = null
-        backgroundScope.launch { userAway(monitor, prefs).collect { away = it } }
+    fun desktopUse_lockedScreen_countsUnlessTurnedOff() = runTest {
+        var use: DeviceUse? = null
+        backgroundScope.launch { desktopUse(monitor, prefs).collect { use = it } }
         monitor.locked.value = true
         runCurrent()
-        assertEquals(true, away)
+        assertEquals(DeviceUse.LOCKED, use)
         prefs.value = AwayPrefs(lockCountsAsAway = false)
         runCurrent()
-        assertEquals(false, away)
+        assertEquals(DeviceUse.IN_USE, use)
     }
 
     @Test
-    fun deviceUse_desktop_goesByTheUserNotTheWindow() = runTest {
-        val away = MutableStateFlow(false)
+    fun phoneUse_goesByWhetherTheAppIsOnScreen() = runTest {
         val onScreen = MutableStateFlow(false)
-        assertEquals(DeviceUse.IN_USE, deviceUse(away, onScreen).first())
-        away.value = true
+        assertEquals(DeviceUse.BACKGROUND, phoneUse(onScreen).first())
         onScreen.value = true
-        assertEquals(DeviceUse.IDLE, deviceUse(away, onScreen).first())
-    }
-
-    @Test
-    fun deviceUse_phone_goesByWhetherTheAppIsOnScreen() = runTest {
-        val onScreen = MutableStateFlow(false)
-        assertEquals(DeviceUse.BACKGROUND, deviceUse(null, onScreen).first())
-        onScreen.value = true
-        assertEquals(DeviceUse.IN_USE, deviceUse(null, onScreen).first())
+        assertEquals(DeviceUse.IN_USE, phoneUse(onScreen).first())
     }
 
     @Test

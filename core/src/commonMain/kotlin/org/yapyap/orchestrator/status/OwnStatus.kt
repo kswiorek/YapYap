@@ -72,7 +72,7 @@ private fun statusOf(use: DeviceUse?, chosen: ShownStatus, inCall: Boolean): Sho
     if (chosen == ShownStatus.OFFLINE || inCall) return chosen
     return when (use) {
         DeviceUse.IN_USE -> chosen
-        DeviceUse.IDLE -> ShownStatus.AWAY
+        DeviceUse.IDLE, DeviceUse.LOCKED -> ShownStatus.AWAY
         DeviceUse.BACKGROUND, null -> ShownStatus.OFFLINE
     }
 }

@@ -89,7 +89,7 @@ internal class PhoneHandover(
     private fun isActive(use: DeviceUse?): Boolean? = when (use) {
         null -> null
         DeviceUse.IN_USE -> true
-        DeviceUse.IDLE, DeviceUse.BACKGROUND -> false
+        DeviceUse.IDLE, DeviceUse.LOCKED, DeviceUse.BACKGROUND -> false
     }
 
     /** The app found the unread [messages] of [roomId] worth an alert. */
@@ -132,7 +132,7 @@ internal class PhoneHandover(
             LogComponent.ORCHESTRATOR,
             LogEvent.PHONE_HANDOVER,
             if (now.active) "The user is active on this desktop" else "The user is away from this desktop",
-            now.logFields(),
+            now.logFields() + ("use" to deviceUse.value),
         )
         // With "always" the phones alert whatever the user does here, so nobody is to keep quiet on this account.
         ownDevices.setActive(now.active && now.setting != NotifyMyPhone.ALWAYS)
