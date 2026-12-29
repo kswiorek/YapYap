@@ -49,6 +49,8 @@ class OwnStatusTest {
             Triple(DeviceUse.IN_USE, true, listOf(ONLINE, AWAY, OFFLINE)),
             Triple(DeviceUse.IDLE, false, listOf(AWAY, AWAY, OFFLINE)),
             Triple(DeviceUse.IDLE, true, listOf(ONLINE, AWAY, OFFLINE)),
+            Triple(DeviceUse.LOCKED, false, listOf(AWAY, AWAY, OFFLINE)),
+            Triple(DeviceUse.LOCKED, true, listOf(ONLINE, AWAY, OFFLINE)),
             Triple(DeviceUse.BACKGROUND, false, listOf(OFFLINE, OFFLINE, OFFLINE)),
             Triple(DeviceUse.BACKGROUND, true, listOf(ONLINE, AWAY, OFFLINE)),
         )

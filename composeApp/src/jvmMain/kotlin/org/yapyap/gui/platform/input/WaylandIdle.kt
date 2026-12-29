@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runInterruptible
 import org.yapyap.gui.session.runGuarded
@@ -22,34 +24,65 @@ import kotlin.time.Duration
  * The compositor's own idle notification (`ext_idle_notifier_v1`), which KDE, wlroots compositors and others offer.
  *
  * It speaks the Wayland wire protocol on a connection of its own to [socket]: the toolkit's connection is out of reach,
- * and the few requests need no library. A program that keeps the screen on, such as a playing video, counts as input.
+ * and the few requests need no library.
+ *
+ * A program that keeps the screen on, such as a playing video, counts as input. KWin doesn't notice real input
+ * meanwhile, though, so whoever was idle before it started would stay idle: hence input alone is asked for as well, and
+ * where the compositor can't tell that, the input [here], in this app, ends it.
  */
-internal class WaylandIdle(private val socket: Path?) : IdleSource {
+internal class WaylandIdle(private val socket: Path?, private val here: IdleSource) : IdleSource {
     override suspend fun available(): Boolean = socket != null && Files.exists(socket) &&
             runGuarded { connect(socket).use { it.notifier() != null } }.getOrDefault(false)
 
     override fun idle(after: Duration): Flow<Boolean> = flow {
         connect(checkNotNull(socket) { "no Wayland display" }).use { connection ->
-            try {
-                val notifier = checkNotNull(connection.notifier()) { "the compositor has no idle notifications" }
-                val notification = connection.notifyIdle(notifier, after)
-                // A compositor that refuses the request says so before it answers this, and then nothing was emitted.
-                val accepted = connection.sync()
-                while (true) {
-                    val event = connection.read()
-                    when (event.objectId) {
-                        accepted -> emit(false)
-                        notification -> when (event.opcode) {
-                            IDLED -> emit(true)
-                            RESUMED -> emit(false)
-                        }
+            val notifier = checkNotNull(connection.notifier()) { "the compositor has no idle notifications" }
+            emitAll(
+                if (notifier.tellsInputAlone) idleByInputToo(connection, notifier, after)
+                else combine(idle(connection, notifier, after), here.idle(after)) { idle, idleHere -> idle && idleHere },
+            )
+        }
+    }
+
+    private fun idle(connection: WaylandConnection, globals: IdleGlobals, after: Duration): Flow<Boolean> = flow {
+        val notification = connection.notifyIdle(connection.bindNotifier(globals), after)
+        // A compositor that refuses the request says so before it answers this, and then nothing was emitted.
+        val accepted = connection.sync()
+        while (true) {
+            val event = connection.read()
+            when (event.objectId) {
+                accepted -> emit(false)
+                notification -> emit(event.opcode == IDLED)
+            }
+        }
+    }
+
+    /** Idle once there was no input and nothing keeps the screen on; over with the first input. */
+    private fun idleByInputToo(connection: WaylandConnection, globals: IdleGlobals, after: Duration): Flow<Boolean> = flow {
+        val notifier = connection.bindNotifier(globals)
+        var notification = connection.notifyIdle(notifier, after)
+        val ofInput = connection.notifyIdle(notifier, after, inputAlone = true)
+        val accepted = connection.sync()
+        var idle = false
+        var noInput = false
+        while (true) {
+            val event = connection.read()
+            when (event.objectId) {
+                accepted -> {}
+                notification -> idle = event.opcode == IDLED
+                ofInput -> {
+                    noInput = event.opcode == IDLED
+                    if (!noInput && idle) {
+                        // It missed this input, and would miss that something keeps the screen on; a new one doesn't.
+                        connection.dropNotification(notification)
+                        notification = connection.notifyIdle(notifier, after)
+                        idle = false
                     }
                 }
-            } catch (e: IOException) {
-                // Cancelling interrupts the read, which closes the channel.
-                currentCoroutineContext().ensureActive()
-                throw e
+
+                else -> continue
             }
+            emit(idle && noInput)
         }
     }
 
@@ -66,14 +99,15 @@ internal class WaylandIdle(private val socket: Path?) : IdleSource {
 
     companion object {
         /** On the display of this process's session; never available outside a Wayland one. */
-        fun ofSession(): WaylandIdle {
-            val display = System.getenv("WAYLAND_DISPLAY")?.takeIf { it.isNotEmpty() } ?: return WaylandIdle(null)
+        fun ofSession(here: IdleSource): WaylandIdle {
+            val display = System.getenv("WAYLAND_DISPLAY")?.takeIf { it.isNotEmpty() } ?: return WaylandIdle(null, here)
             val runtimeDir = System.getenv("XDG_RUNTIME_DIR")
-            return WaylandIdle(if (runtimeDir == null) Path.of(display).takeIf { it.isAbsolute } else Path.of(runtimeDir).resolve(display))
+            val socket = if (runtimeDir == null) Path.of(display).takeIf { it.isAbsolute } else Path.of(runtimeDir).resolve(display)
+            return WaylandIdle(socket, here)
         }
 
+        /** The other event is that input resumed. */
         private const val IDLED = 0
-        private const val RESUMED = 1
     }
 }
 
@@ -81,7 +115,13 @@ internal class WaylandIdle(private val socket: Path?) : IdleSource {
 private class WaylandEvent(val objectId: Int, val opcode: Int, val body: ByteBuffer)
 
 /** The names the compositor gave the two globals an idle notification needs. */
-private class IdleGlobals(val seat: Int, val notifier: Int)
+private class IdleGlobals(val seat: Int, val notifier: Int, notifierVersion: Int) {
+    /** Whether it can also tell of input whatever keeps the screen on. */
+    val tellsInputAlone = notifierVersion >= 2
+}
+
+/** What notifications are asked of, once bound. */
+private class IdleNotifier(val seat: Int, val id: Int)
 
 private class WaylandConnection(private val channel: SocketChannel) : AutoCloseable {
     private var nextId = DISPLAY + 1
@@ -94,6 +134,7 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
         this.registry = registry
         var seat: Int? = null
         var notifier: Int? = null
+        var notifierVersion = 0
         while (true) {
             val event = read()
             if (event.objectId == listed) break
@@ -101,10 +142,13 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
             val name = event.body.getInt()
             when (event.body.getText()) {
                 "wl_seat" -> if (seat == null) seat = name
-                "ext_idle_notifier_v1" -> notifier = name
+                "ext_idle_notifier_v1" -> {
+                    notifier = name
+                    notifierVersion = event.body.getInt()
+                }
             }
         }
-        return if (seat != null && notifier != null) IdleGlobals(seat, notifier) else null
+        return if (seat != null && notifier != null) IdleGlobals(seat, notifier, notifierVersion) else null
     }
 
     private var registry = 0
@@ -112,25 +156,33 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
     /** Has the compositor send one event, for the returned id, once it has handled every request so far. */
     suspend fun sync(): Int = nextId++.also { id -> request(DISPLAY, SYNC) { putInt(id) } }
 
-    /** Asks to be told when there was no input for [after], and when it resumes; returns the notification's id. */
-    suspend fun notifyIdle(globals: IdleGlobals, after: Duration): Int {
-        val seat = bind(globals.seat, "wl_seat")
-        val notifier = bind(globals.notifier, "ext_idle_notifier_v1")
+    suspend fun bindNotifier(globals: IdleGlobals) = IdleNotifier(
+        seat = bind(globals.seat, "wl_seat", version = 1),
+        id = bind(globals.notifier, "ext_idle_notifier_v1", version = if (globals.tellsInputAlone) 2 else 1),
+    )
+
+    /**
+     * Asks to be told when there was no input for [after], and when it resumes; returns the notification's id. What keeps
+     * the screen on counts as input, unless only [inputAlone] does.
+     */
+    suspend fun notifyIdle(notifier: IdleNotifier, after: Duration, inputAlone: Boolean = false): Int {
         val notification = nextId++
-        request(notifier, GET_IDLE_NOTIFICATION) {
+        request(notifier.id, if (inputAlone) GET_INPUT_IDLE_NOTIFICATION else GET_IDLE_NOTIFICATION) {
             putInt(notification)
             putInt(after.inWholeMilliseconds.coerceIn(1, Int.MAX_VALUE.toLong()).toInt())
-            putInt(seat)
+            putInt(notifier.seat)
         }
         return notification
     }
 
-    private suspend fun bind(name: Int, interfaceName: String): Int {
+    suspend fun dropNotification(notification: Int) = request(notification, DESTROY) {}
+
+    private suspend fun bind(name: Int, interfaceName: String, version: Int): Int {
         val id = nextId++
         request(registry, BIND) {
             putInt(name)
             putText(interfaceName)
-            putInt(1)
+            putInt(version)
             putInt(id)
         }
         return id
@@ -143,11 +195,11 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
         message.putInt(0, objectId)
         message.putInt(Int.SIZE_BYTES, (message.position() shl 16) or opcode)
         message.flip()
-        runInterruptible(Dispatchers.IO) { while (message.hasRemaining()) channel.write(message) }
+        onChannel { while (message.hasRemaining()) channel.write(message) }
     }
 
     /** The next event. An error the compositor reports is final and throws. */
-    suspend fun read(): WaylandEvent = runInterruptible(Dispatchers.IO) {
+    suspend fun read(): WaylandEvent = onChannel {
         val header = readFully(HEADER_BYTES)
         val objectId = header.getInt()
         val sizeAndOpcode = header.getInt()
@@ -160,6 +212,14 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
             throw IOException("The compositor refused a request: error $code on object $refused: ${event.body.getText()}")
         }
         event
+    }
+
+    /** Cancelling interrupts [block], which closes the channel; that is no failure of the connection. */
+    private suspend fun <T> onChannel(block: () -> T): T = try {
+        runInterruptible(Dispatchers.IO, block)
+    } catch (e: IOException) {
+        currentCoroutineContext().ensureActive()
+        throw e
     }
 
     private fun readFully(size: Int): ByteBuffer {
@@ -202,6 +262,10 @@ private class WaylandConnection(private val channel: SocketChannel) : AutoClosea
 
         /** `ext_idle_notifier_v1`. */
         const val GET_IDLE_NOTIFICATION = 1
+        const val GET_INPUT_IDLE_NOTIFICATION = 2
+
+        /** `ext_idle_notification_v1`. */
+        const val DESTROY = 0
         const val HEADER_BYTES = 8
         const val MAX_REQUEST_BYTES = 256
     }

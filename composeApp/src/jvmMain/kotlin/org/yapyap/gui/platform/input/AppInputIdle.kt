@@ -11,7 +11,7 @@ import java.awt.Toolkit
 import java.awt.event.AWTEventListener
 import kotlin.time.Duration
 
-/** Keys, clicks and pointer moves in this app's own windows: all there is where the system tells nothing. */
+/** Keys, clicks and pointer moves in this app's own windows: all there is where the system tells nothing, or not enough. */
 internal object AppInputIdle : IdleSource {
     override suspend fun available(): Boolean = true
 

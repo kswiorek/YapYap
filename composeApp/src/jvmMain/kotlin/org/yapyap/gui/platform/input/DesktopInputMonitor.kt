@@ -87,7 +87,7 @@ fun desktopInputMonitor(): InputMonitor {
     val (sources, locked) = when (DesktopOs.current) {
         DesktopOs.Windows -> listOf(WindowsIdle(config)) to windowsLocked(config)
         DesktopOs.Linux ->
-            listOf(GnomeIdle(config), WaylandIdle.ofSession(), KdeIdle(config)) to screenSaverLocked(config)
+            listOf(GnomeIdle(config), WaylandIdle.ofSession(here = AppInputIdle), KdeIdle(config)) to screenSaverLocked(config)
 
         DesktopOs.MacOs, DesktopOs.Other -> emptyList<IdleSource>() to flowOf(false)
     }
