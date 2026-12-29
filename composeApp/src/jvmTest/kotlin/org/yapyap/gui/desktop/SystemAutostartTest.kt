@@ -33,7 +33,8 @@ class SystemAutostartTest {
         assertFalse(xdg().isOn())
         xdg().write()
         assertTrue(xdg().isOn())
-        assertContains(desktopEntry.readLines(), """Exec="/opt/yapyap/bin/YapYap" --hidden""")
+        val launcher = XdgAutostart.quotedForExec(Path.of("/opt/yapyap/bin/YapYap").toString())
+        assertContains(desktopEntry.readLines(), "Exec=$launcher --hidden")
         xdg().remove()
         assertFalse(xdg().isOn())
         xdg().remove()
@@ -67,7 +68,7 @@ class SystemAutostartTest {
         val arguments = plist.inputStream().use { factory.newDocumentBuilder().parse(it) }.getElementsByTagName("array").item(0)
         val texts = (0 until arguments.childNodes.length).map { arguments.childNodes.item(it).textContent.trim() }
         assertEquals(
-            listOf("/usr/bin/open", "-a", "/Applications/A & B/YapYap.app", "--args", "--hidden"),
+            listOf("/usr/bin/open", "-a", Path.of("/Applications/A & B/YapYap.app").toString(), "--args", "--hidden"),
             texts.filter { it.isNotEmpty() },
         )
         agent.remove()

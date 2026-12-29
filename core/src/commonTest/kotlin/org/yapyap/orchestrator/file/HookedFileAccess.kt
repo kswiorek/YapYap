@@ -36,7 +36,7 @@ internal class HookedFileAccess(private val real: FileAccess = testFileAccess())
 
     /** The path of every [openAppendWriter]. */
     val writerOpens = mutableListOf<Path>()
-    private val openWriters = mutableListOf<Path>()
+    private val openWriters = mutableMapOf<AppendHandle, Path>()
     var syncs = 0
     var reads = 0
     var bytesRead = 0L
@@ -93,10 +93,8 @@ internal class HookedFileAccess(private val real: FileAccess = testFileAccess())
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
         writerOpens += path
         val inner = real.openAppendWriter(path, truncateToLength)
-        openWriters += path
+        openWriters[inner] = path
         return object : AppendHandle by inner {
-            private var closed = false
-
             override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
                 val budget = writeBudget ?: return inner.write(bytes, offset, length)
                 val allowed = minOf(length.toLong(), budget).toInt()
@@ -112,23 +110,26 @@ internal class HookedFileAccess(private val real: FileAccess = testFileAccess())
             }
 
             override fun close() {
-                if (!closed) {
-                    closed = true
-                    openWriters.remove(path)
-                }
+                openWriters.remove(inner)
                 inner.close()
             }
         }
     }
 
+    /** Closes the append handles left open, as the process's end would: Windows keeps their files until then. */
+    fun closeWriters() {
+        openWriters.keys.forEach { it.close() }
+        openWriters.clear()
+    }
+
     override suspend fun move(source: Path, target: Path) {
-        check(source !in openWriters) { "move of $source while its append handle is open" }
+        check(source !in openWriters.values) { "move of $source while its append handle is open" }
         onMove(source, target)
         real.move(source, target)
     }
 
     override suspend fun delete(path: Path, mustExist: Boolean) {
-        check(path !in openWriters) { "delete of $path while its append handle is open" }
+        check(path !in openWriters.values) { "delete of $path while its append handle is open" }
         onDelete(path)
         real.delete(path, mustExist)
     }

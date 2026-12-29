@@ -30,6 +30,8 @@ class FileKeyringSessionFactoryTest {
 
         assertEquals("two", session.getPassword("s", "a"))
         assertEquals(listOf(file), Files.list(directory).use { it.toList() })
+        // Windows has no such permissions.
+        if ("posix" !in file.fileSystem.supportedFileAttributeViews()) return
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
     }
 
