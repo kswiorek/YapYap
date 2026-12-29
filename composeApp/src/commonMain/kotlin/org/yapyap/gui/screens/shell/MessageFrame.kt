@@ -29,7 +29,6 @@ import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.prefs.MessageDisplay
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
@@ -115,9 +114,11 @@ internal fun MessageFrame(
 
 @Composable
 private fun AuthorAvatar(accountId: AccountId, name: String, context: MessageContext) {
-    val online = context.availability[accountId]?.let { it == AvailabilityLabel.ONLINE }
     AccountMenuArea(accountId) {
-        StatusAvatar(accountId, name, online, AVATAR, 12.dp, Modifier.padding(top = AVATAR_INSET - HEADER_TOP))
+        StatusAvatar(
+            accountId, name, context.availability[accountId], AVATAR, 12.dp,
+            Modifier.padding(top = AVATAR_INSET - HEADER_TOP),
+        )
     }
 }
 

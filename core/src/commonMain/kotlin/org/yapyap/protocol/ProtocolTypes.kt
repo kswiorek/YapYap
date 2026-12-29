@@ -41,6 +41,20 @@ public value class SpaceId(public val roomId: RoomId)
 @JvmInline
 public value class RoleId(public val value: Uuid)
 
+/**
+ * What a user is shown to others as (docs/modules/shown-status.md): information from their devices, not whether they
+ * can be reached. The best comes first, and an account shows the best of its devices.
+ */
+public enum class ShownStatus(internal val wireValue: Byte) {
+    ONLINE(1),
+    AWAY(2),
+    OFFLINE(3);
+
+    internal companion object {
+        fun fromWireValue(value: Byte): ShownStatus? = entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 /** Whether an account can join a space without an invitation. */
 public enum class JoinPolicy {
     OPEN,

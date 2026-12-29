@@ -6,10 +6,10 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
-import kotlin.time.Instant
 
 /** GUI-facing snapshot of one known account and its devices. */
 public data class AccountView(
@@ -20,7 +20,8 @@ public data class AccountView(
     /** Chain-derived membership status (ACTIVE / BANNED / UNBOUND). */
     val status: IdentityStatus,
     val isLocal: Boolean,
-    val availability: AccountAvailability,
+    /** What the account shows; for the local one, what this device says of its user. */
+    val availability: ShownStatus,
     val devices: List<DeviceView>,
 )
 
@@ -38,21 +39,6 @@ public data class DeviceView(
     /** The STUN/TURN urls the device offers the network (docs/modules/headless/plan.md §9.2); empty when it offers none. */
     val offeredIceServerUrls: List<String>,
 )
-
-/** Account-level presence, aggregated from the account's devices. The GUI sorts
- *  by [AccountAvailability.lastSeen] for finer gradations — recency buckets are
- *  a display concern, not a backend one. */
-public data class AccountAvailability(
-    val label: AvailabilityLabel,
-    /** Most recent device sighting; null when never seen. */
-    val lastSeen: Instant?,
-)
-
-public enum class AvailabilityLabel {
-    ONLINE,
-    OFFLINE,
-    UNKNOWN,
-}
 
 /**
  * An account's committed profile: the display name from the account row, the free-text [fields]

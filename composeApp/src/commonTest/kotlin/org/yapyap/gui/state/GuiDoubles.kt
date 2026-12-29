@@ -23,6 +23,7 @@ import org.yapyap.gui.session.NotificationKind
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
 import org.yapyap.media.Media
+import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
@@ -221,4 +222,11 @@ class FakeOrchestratorRuntime(
     override val hosting: HostingService get() = error(UNUSED)
     override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
     override val activity: StateFlow<NodeActivity> get() = givenActivity ?: error(UNUSED)
+
+    /** Every use of the device reported, in order. */
+    val uses = mutableListOf<DeviceUse>()
+
+    override fun reportDeviceUse(use: DeviceUse) {
+        uses += use
+    }
 }

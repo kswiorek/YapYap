@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.runtime.settings
 
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceRailEntry
 import kotlin.time.Instant
 
@@ -17,6 +18,8 @@ public data class AccountSettings(
     val friendRequestCooldownDays: Int? = null,
     /** When the newest friend request the user has seen of an account was sent. */
     val seenFriendRequests: Map<AccountId, Instant> = emptyMap(),
+    /** What the user chose to be shown to others as; [ShownStatus.ONLINE] unless they did, which follows how the devices are used. */
+    val chosenStatus: ShownStatus = ShownStatus.ONLINE,
 )
 
 public enum class AccountSettingsRefusal {

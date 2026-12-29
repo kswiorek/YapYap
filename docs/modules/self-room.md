@@ -55,12 +55,13 @@ kind byte, the length of its value and the value:
 | `SpaceRail`             | 4    | the spaces in order, with their folders (name, colour, spaces) | one              |
 | `FriendRequestCooldown` | 5    | days a further request of a declined account is held back      | one              |
 | `FriendRequestSeen`     | 6    | account id, when its newest request shown to the user was sent | account          |
+| `ChosenStatus`          | 7    | shown to others as online, away or offline ([shown-status.md](shown-status.md) §3); online takes a choice back | one |
 
 The fold and the table tell settings apart by the key, a text derived from the setting; it is not on the wire.
 
 - **The last write wins**, per key, in canonical order. All devices end with the same settings.
 - **An unknown kind** is skipped by its length and has no effect. After an update that knows it, the fold at start reads it
-  from the log.
+  from the log. So is a status this version does not know.
 - **Bounds.** The number of settings in one event and of spaces and folders in a rail, and the size of a folder's name and
   colour, are protocol constants checked at decode. A writer with more than fits one message splits it.
 - **Every write is kept forever**, so only what changes rarely belongs here. A write that changes nothing is not sent, a

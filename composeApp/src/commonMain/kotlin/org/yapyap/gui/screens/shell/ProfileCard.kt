@@ -62,7 +62,6 @@ import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
@@ -224,7 +223,7 @@ fun ProfileHeader(
                 Modifier.align(Alignment.BottomEnd).padding(STATUS_DOT_RING).clip(CircleShape).background(ringColor)
                     .padding(STATUS_DOT_RING),
             ) {
-                StatusDot(account.availability.label == AvailabilityLabel.ONLINE, size = STATUS_DOT_SIZE)
+                StatusDot(account.availability, size = STATUS_DOT_SIZE)
             }
         },
     )
@@ -256,7 +255,7 @@ fun ProfileDetails(
             trailing()
         }
         BasicText(
-            listOfNotNull(pronouns, AccountText.availability(account.availability.label)).joinToString(" · "),
+            listOfNotNull(pronouns, AccountText.availability(account.availability)).joinToString(" · "),
             style = yapType.bodySm.copy(color = colors.textSubtle),
             modifier = Modifier.padding(top = 2.dp),
         )

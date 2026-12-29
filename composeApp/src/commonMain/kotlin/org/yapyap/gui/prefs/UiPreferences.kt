@@ -12,6 +12,8 @@ import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.yapyap.gui.state.CallLayout
 import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
 import org.yapyap.gui.state.SmallCallSpot
@@ -41,6 +43,7 @@ import org.yapyap.protocol.envelopes.VideoLimit
 data class UiPreferences(
     val appearance: AppearancePrefs = AppearancePrefs(),
     val notifications: NotificationPrefs = NotificationPrefs(),
+    val away: AwayPrefs = AwayPrefs(),
     val push: PushPrefs = PushPrefs(),
     val chat: ChatPrefs = ChatPrefs(),
     val embeds: EmbedPrefs = EmbedPrefs(),
@@ -122,9 +125,15 @@ data class UiPreferences(
 
         /** A file that does not parse, or comes from a newer schema, yields the defaults: nothing here is worth failing startup. */
         fun decode(raw: String): UiPreferences =
-            runCatching { json.decodeFromString(serializer(), raw) }
+            runCatching { json.decodeFromJsonElement(serializer(), withAway(json.parseToJsonElement(raw).jsonObject)) }
                 .getOrDefault(DEFAULT)
                 .let { if (it.schemaVersion > CURRENT_SCHEMA) DEFAULT else it }
+
+        /** [saved] with its [away] group, which older versions kept among the notification settings. */
+        private fun withAway(saved: JsonObject): JsonObject {
+            val old = saved["notifications"]
+            return if ("away" in saved || old == null) saved else JsonObject(saved + ("away" to old))
+        }
     }
 }
 
@@ -184,10 +193,6 @@ data class NotificationPrefs(
      * its mode, since every saved file holds one.
      */
     val background: BackgroundMode = BackgroundMode.PUSH,
-    /** Minutes without input after which the user counts as away from this computer. Desktop. */
-    val awayAfterMinutes: Int = 2,
-    /** Whether a locked screen counts as away at once. Desktop. */
-    val lockCountsAsAway: Boolean = true,
     /** Whether this phone stays quiet while the user is active on one of their desktops. Phone. */
     val quietWhileActiveOnPc: Boolean = true,
     /** Which messages alert on this phone. Phone. */
@@ -207,7 +212,19 @@ data class NotificationPrefs(
 ) {
     /** [readCatchUpSeconds] as a duration. */
     val readCatchUpWait: Duration get() = readCatchUpSeconds.coerceAtLeast(0).seconds
+}
 
+/**
+ * When the user counts as away from this computer. Others see it, and messages then go to the user's phones. The fields
+ * have the names they had in [NotificationPrefs] ([UiPreferences.decode]). Desktop.
+ */
+@Serializable
+data class AwayPrefs(
+    /** Minutes without input after which the user counts as away. */
+    val awayAfterMinutes: Int = 2,
+    /** Whether a locked screen counts as away at once. */
+    val lockCountsAsAway: Boolean = true,
+) {
     /** [awayAfterMinutes] as a duration; at least a minute, whatever the file says. */
     val awayAfter: Duration get() = awayAfterMinutes.coerceAtLeast(1).minutes
 }

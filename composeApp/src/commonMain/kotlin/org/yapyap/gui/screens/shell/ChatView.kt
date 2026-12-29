@@ -73,11 +73,11 @@ import org.yapyap.gui.state.seesNewest
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_unblock
 import yapyap.composeapp.generated.resources.chat_dismiss
@@ -113,7 +113,7 @@ fun ChatView(
     names: Map<AccountId, String>,
     /** The name colours the roles of a space give their holders; empty outside a space. */
     nameColours: Map<AccountId, Color>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     maxBytes: Int,
     keepCopyMaxBytes: Long,
     onError: (String) -> Unit,

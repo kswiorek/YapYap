@@ -2,7 +2,6 @@ package org.yapyap.orchestrator.runtime.identity
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,7 +9,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.Account
@@ -21,9 +19,9 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.MetadataBounds
-import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Presence
 
 /**
@@ -31,8 +29,7 @@ import org.yapyap.routing.router.Presence
  * their devices, account-level presence, and the local account. No mutations,
  * no pre-checks, no outcomes — pure reads assembled from the identity rows,
  * refreshed off the projector's stateChanges (roster), the router's
- * onlineAccounts (presence flips), and a slow ticker (silent lastSeen aging —
- * markSeen emits nothing).
+ * accountStatuses and this device's own status.
  *
  * Provisional rows are included unflagged (the established-node invariant says
  * they don't exist outside onboarding); BANNED rows stay visible with their
@@ -42,7 +39,8 @@ internal class DefaultIdentityService(
     private val identityReader: IdentityReader,
     private val presence: Presence,
     private val projector: GlobalEventProjector,
-    private val orchestratorConfig: StateFlow<OrchestratorConfig>,
+    /** What this device says of its user; the router reports the other accounts only. */
+    private val ownStatus: StateFlow<ShownStatus?>,
     private val metadata: MetadataReader,
 ) : IdentityService {
 
@@ -52,7 +50,7 @@ internal class DefaultIdentityService(
     private val _localAccount = MutableStateFlow<AccountView?>(null)
     override val localAccount: StateFlow<AccountView?> = _localAccount.asStateFlow()
 
-    private val _onlineAccounts = MutableStateFlow<Set<AccountId>>(emptySet())
+    private val statuses = MutableStateFlow<Map<AccountId, ShownStatus>>(emptyMap())
 
     private var collectJob: Job? = null
 
@@ -61,21 +59,13 @@ internal class DefaultIdentityService(
         collectJob = scope.launch {
             refresh()
             launch {
-                presence.onlineAccounts.collect { online ->
-                    _onlineAccounts.value = online
+                presence.accountStatuses.collect {
+                    statuses.value = it
                     refresh()
                 }
             }
+            launch { ownStatus.collect { refresh() } }
             launch { projector.stateChanges.collect { refresh() } }
-            // Silence otherwise: lastSeen ages without emitting, so the
-            // "last seen X ago" labels would drift without a periodic re-read.
-            // The interval is re-read so hot config reloads take effect.
-            launch {
-                while (true) {
-                    delay(orchestratorConfig.value.identityRefreshInterval)
-                    refresh()
-                }
-            }
         }
     }
 
@@ -86,8 +76,7 @@ internal class DefaultIdentityService(
 
     override suspend fun account(accountId: AccountId): AccountView? {
         val row = identityReader.getAllAccounts().firstOrNull { it.accountId == accountId } ?: return null
-        val reach = presence.accountReach(listOf(accountId))[accountId]
-        return viewOf(row, _onlineAccounts.value, reach, identityReader.getActiveDeviceServices())
+        return viewOf(row, identityReader.getActiveDeviceServices())
     }
 
     override val profileChanges: Flow<AccountId> = projector.stateChanges
@@ -108,12 +97,10 @@ internal class DefaultIdentityService(
     }
 
     private suspend fun refresh() {
-        val online = _onlineAccounts.value
         val rows = identityReader.getAllAccounts()
-        val reach = presence.accountReach(rows.map { it.accountId })
         val services = identityReader.getActiveDeviceServices()
         val views = rows
-            .map { row -> viewOf(row, online, reach[row.accountId], services) }
+            .map { row -> viewOf(row, services) }
             .sortedWith(compareBy({ it.displayName }, { it.accountId.id }))
         _accounts.value = views
         _localAccount.value = views.firstOrNull { it.isLocal }
@@ -121,8 +108,6 @@ internal class DefaultIdentityService(
 
     private fun viewOf(
         row: Account,
-        online: Set<AccountId>,
-        reach: AccountReach?,
         services: Map<PeerId, List<DeviceService>>,
     ): AccountView {
         val deviceViews = row.devices
@@ -145,21 +130,13 @@ internal class DefaultIdentityService(
                 )
             }
             .sortedBy { it.deviceId.id }
-        val seen = reach?.lastSeen
-        val label = when {
-            // The running app is its own presence proof — self-presence is not
-            // peer presence, so the router never reports the local account.
-            row.isLocal || row.accountId in online -> AvailabilityLabel.ONLINE
-            seen != null -> AvailabilityLabel.OFFLINE
-            else -> AvailabilityLabel.UNKNOWN
-        }
         return AccountView(
             accountId = row.accountId,
             displayName = row.displayName,
             role = row.role,
             status = row.status,
             isLocal = row.isLocal,
-            availability = AccountAvailability(label, seen),
+            availability = (if (row.isLocal) ownStatus.value else statuses.value[row.accountId]) ?: ShownStatus.OFFLINE,
             devices = deviceViews,
         )
     }

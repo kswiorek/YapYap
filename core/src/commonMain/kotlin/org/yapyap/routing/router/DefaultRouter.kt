@@ -54,6 +54,7 @@ import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.presence.PingProvider
 import org.yapyap.routing.presence.PresenceService
+import org.yapyap.routing.presence.ShownStatusService
 import org.yapyap.routing.push.DefaultPushGatewayService
 import org.yapyap.routing.push.DefaultPushWakes
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
@@ -284,11 +285,12 @@ internal class DefaultRouter(
         outboxProcessor = outboxProcessor,
     )
 
+    private val shownStatusService = ShownStatusService(ctx, systemSender)
+
     private val presenceService = PresenceService(
         ctx = ctx,
         lifecycle = lifecycle,
-        peerAvailabilityRegistry = peerAvailabilityRegistry,
-        peerAvailabilityStore = peerAvailabilityStore,
+        shownStatuses = shownStatusService,
         linkKeepers = listOf(torLinkKeeper, webRtcLinkKeeper),
         pingProvider = pingProvider,
         syncing = messageService.syncing,
@@ -335,7 +337,7 @@ internal class DefaultRouter(
      * transports (see [start]).
      */
     private val services: List<RouterService> =
-        listOf(messageService, bootstrapService, fileService, callService, pushWakes, ownDeviceService)
+        listOf(messageService, bootstrapService, fileService, callService, pushWakes, ownDeviceService, shownStatusService)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -352,7 +354,9 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGatewayService, ownDeviceService),
+            PacketType.SYSTEM to SystemInboundHandler(
+                messageService, callService, pushGatewayService, ownDeviceService, shownStatusService,
+            ),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,
@@ -478,6 +482,7 @@ internal class DefaultRouter(
         pingProvider.stop()
         peerAvailabilityRegistry.stop()
         ownDeviceService.stopTelling()
+        shownStatusService.stopTelling()
         // Bounded: logOff only goes to linked peers, but a stalled stream write
         // must still never burn the shutdown budget (and the UI-thread wait above
         // it) and starve the Tor stop below, orphaning the daemon. Peers expire

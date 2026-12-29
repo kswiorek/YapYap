@@ -74,8 +74,8 @@ too: it has no calls yet.
 
 | Feature                               | State               | Alpha behaviour                                                   | Stub content                         | Seam                            |
 |---------------------------------------|---------------------|-------------------------------------------------------------------|--------------------------------------|---------------------------------|
-| Presence (online/offline/unknown)     | **READY**           | Real                                                              | —                                    | `AvailabilityLabel`             |
-| Idle / DND / custom status / activity | **STUB**            | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
+| Presence (online/away/offline)        | **READY**           | Real                                                              | —                                    | `ShownStatus`                   |
+| DND / custom status / activity        | **STUB**            | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
 | Typing                                | **READY**           | Real                                                              | —                                    | —                               |
 | Unread / read state | **READY** | `MessagingService.unread` / `markRead`, shared by the account's devices; dot only | — | — |
 | Mention badges | **READY** | The rail and the inbox count rooms with a mention | — | `RailBadge`, `InboxPopout` |

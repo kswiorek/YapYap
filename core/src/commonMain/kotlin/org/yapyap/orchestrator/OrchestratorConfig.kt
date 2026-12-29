@@ -38,8 +38,8 @@ internal data class OrchestratorConfig(
     val fileCheckpointBytes: Long = 8L * 1024L * 1024L,
     /** or per this long, whichever comes first. */
     val fileCheckpointInterval: Duration = 2.seconds,
-    /** Roster re-read cadence for the identity service (silent lastSeen aging emits nothing). */
-    val identityRefreshInterval: Duration = 60.seconds,
+    /** How long a phone that left the screen is still shown to others as in use, so that switching apps doesn't show. */
+    val statusLeaveDelay: Duration = 60.seconds,
     /** Max messages returned per sync response (responder-side page size). */
     val syncMaxMessages: Int = 50,
     /**
@@ -147,7 +147,7 @@ internal data class OrchestratorConfig(
         require(fileCheckpointBytes > 0) { "fileCheckpointBytes must be > 0" }
         require(fileCheckpointInterval > Duration.ZERO) { "fileCheckpointInterval must be > 0" }
         require(maxStagedBytes >= fileCheckpointBytes) { "maxStagedBytes must hold a checkpoint's worth" }
-        require(identityRefreshInterval > Duration.ZERO) { "identityRefreshInterval must be > 0" }
+        require(statusLeaveDelay >= Duration.ZERO) { "statusLeaveDelay must be >= 0" }
         require(syncMaxMessages > 0) { "syncMaxMessages must be > 0" }
         require(syncMaxKnownIds > 0) { "syncMaxKnownIds must be > 0" }
         require(removalRePushBackoff > Duration.ZERO) { "removalRePushBackoff must be > 0" }

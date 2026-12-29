@@ -203,6 +203,18 @@ internal class SystemSender(
         )
     }
 
+    /** Tells [target], a device of another account, [payload] over the preferred open link, like [sendCallPresence]. */
+    suspend fun sendShownStatus(target: PeerId, payload: SystemPayload.ShownStatusState) {
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksToSendOn(target), retries = 0).transport ?: return
+        sendSystemEnvelope(payload, target, transport)
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.SHOWN_STATUS_SENT,
+            message = "Shown status sent",
+            fields = mapOf("target" to target, "transport" to transport, "status" to payload.status),
+        )
+    }
+
     /** SYSTEM packets are header-only and hop-signed: the payload is the routing header. */
     private suspend fun sendSystemEnvelope(
         payload: SystemPayload,

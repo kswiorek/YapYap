@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
@@ -15,7 +16,6 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.ReadStatePayload
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.router.AccountPushReport
-import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapCarrier
@@ -77,14 +77,14 @@ internal open class NoopBootstrapCarrier : BootstrapCarrier {
     ) = Unit
 }
 
-/** [Presence] with nobody online. */
+/** [Presence] with nobody shown online. */
 internal open class NoopPresence : Presence {
-    override val onlineAccounts: Flow<Set<AccountId>> = emptyFlow()
+    override val accountStatuses: Flow<Map<AccountId, ShownStatus>> = emptyFlow()
+    override fun show(status: ShownStatus) = Unit
     override val localTransportStatus: StateFlow<LocalTransportStatus> =
         MutableStateFlow(LocalTransportStatus.WarmingUp(linked = false))
     override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNKNOWN)
     override val activity: StateFlow<NodeActivity> = MutableStateFlow(NodeActivity())
-    override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()
     override fun localTorEndpoint(): TorEndpoint = TorEndpoint("local.onion", 80)
     override suspend fun announceOnline() = Unit
 }

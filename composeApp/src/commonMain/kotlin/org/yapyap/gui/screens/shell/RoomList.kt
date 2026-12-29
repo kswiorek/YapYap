@@ -72,12 +72,12 @@ import org.yapyap.gui.state.unreadArchivedCount
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
@@ -192,7 +192,7 @@ fun RoomList(
     onToggleArchived: () -> Unit,
     selectedId: RoomId?,
     localId: AccountId?,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     onSelect: (RoomId) -> Unit,
     actions: RoomListActions,
     onNewRoom: () -> Unit,
@@ -402,7 +402,7 @@ fun RoomRow(
     liveCall: Boolean,
     selected: Boolean,
     localId: AccountId?,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     onClick: () -> Unit,
     compact: Boolean,
 ) {
@@ -441,8 +441,7 @@ fun RoomRow(
                 .map { it.accountId }
             GroupAvatar(others, item.title, bg.compositeOver(colors.bgApp), avatar)
         } else {
-            val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
-            StatusAvatar(otherId, item.title, online, avatar, 12.dp)
+            StatusAvatar(otherId, item.title, availability[otherId], avatar, 12.dp)
         }
         Spacer(Modifier.width(if (compact) 12.dp else 8.dp))
         Column(Modifier.weight(1f)) {

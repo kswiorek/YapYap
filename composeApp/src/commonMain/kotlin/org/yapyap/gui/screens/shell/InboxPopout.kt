@@ -58,10 +58,10 @@ import org.yapyap.gui.state.audibleRooms
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.space.SpaceOfferView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.inbox_invitations_body
 import yapyap.composeapp.generated.resources.inbox_invitations_headline
@@ -249,7 +249,7 @@ fun InboxPage(
 class InboxRoomsState(
     val items: List<RoomListItem>,
     val localId: AccountId?,
-    val availability: Map<AccountId, AvailabilityLabel>,
+    val availability: Map<AccountId, ShownStatus>,
     val onOpen: (RoomId) -> Unit,
 )
 

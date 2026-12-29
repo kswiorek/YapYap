@@ -118,13 +118,13 @@ import org.yapyap.gui.state.roomRingingHere
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import yapyap.composeapp.generated.resources.Res
@@ -226,6 +226,8 @@ private fun ShellContent(
     val accountSettings = remember(runtime) {
         AccountSettingsController(scope, runtime.accountSettings) { text, kind -> session.showToast(text, kind) }
     }
+    val heldSettings by accountSettings.settings.collectAsState()
+    val chosenStatus = heldSettings?.chosenStatus?.takeIf { !LocalReadOnly.current }
     val friendsController = remember(runtime) {
         FriendsController(
             scope, runtime.friends, runtime.identity.accounts, runtime.accountSettings,
@@ -296,7 +298,7 @@ private fun ShellContent(
     val localId = local?.accountId
     val readOnly = isReadOnly(local)
     val names = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
-    val availability = remember(accounts) { accounts.associate { it.accountId to it.availability.label } }
+    val availability = remember(accounts) { accounts.associate { it.accountId to it.availability } }
     val accountMap = remember(accounts) { accounts.associateBy { it.accountId } }
 
     val unknownUser = stringResource(Res.string.room_unknown_user)
@@ -875,6 +877,8 @@ private fun ShellContent(
                     local = local,
                     onSettings = { dialog = ShellDialog.Settings },
                     onEditProfile = { dialog = ShellDialog.EditProfile },
+                    chosenStatus = chosenStatus,
+                    onChooseStatus = accountSettings::setChosenStatus,
                     callBar = callBar,
                     modifier = panesModifier,
                 )
@@ -1236,6 +1240,8 @@ private fun ShellContent(
                 local = local,
                 onEditProfile = { dialog = ShellDialog.EditProfile },
                 onSettings = { dialog = ShellDialog.Settings },
+                chosenStatus = chosenStatus,
+                onChooseStatus = accountSettings::setChosenStatus,
                 onDismiss = { youOpen = false },
             )
         }
@@ -1326,12 +1332,12 @@ private fun roomListEntries(items: List<RoomListItem>): List<RoomListEntry> {
 private fun headerPerson(
     details: RoomDetails,
     localId: AccountId?,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
 ): HeaderPerson? =
     if (details.type == RoomType.SELF) {
-        localId?.let { HeaderPerson(it, online = null) }
+        localId?.let { HeaderPerson(it, status = null) }
     } else {
-        details.directAccount?.let { id -> HeaderPerson(id, availability[id]?.let { it == AvailabilityLabel.ONLINE }) }
+        details.directAccount?.let { id -> HeaderPerson(id, availability[id]) }
     }
 
 /** The [count] rooms with the newest messages that can be opened from here. */

@@ -17,9 +17,9 @@ import kotlin.time.Instant
 /**
  * Owns everything about a peer's availability — and our own:
  *
- * - Instantaneous online/offline of peers: [onlineDevices], [isOnline], driven by inbound traffic
+ * - Instantaneous online/offline of peers: [isOnline], [onlineEvents], driven by inbound traffic
  *   via [markReachable], with pings guaranteeing there is always *some* traffic. A peer is offline
- *   once silent for two `pingInterval`s, and leaves [onlineDevices] then.
+ *   once silent for two `pingInterval`s.
  * - Per-peer reliability: the **measured** score (advanced every [RouterConfig.sweepInterval] by the
  *   sweep, converging on the peer's availability fraction as judged from our vantage point) and the
  *   peer's **self-reported** score (carried on its pings). [reliabilityScore] blends the two with a
@@ -48,7 +48,8 @@ internal class PeerAvailabilityRegistry(
     private val reported = mutableMapOf<PeerId, Double>()
     private val lastPingAt = mutableMapOf<PeerId, Instant>()
 
-    private val onlineDevicesFlow = MutableStateFlow<Set<PeerId>>(emptySet())
+    /** The peers heard from that have not logged off since. Under [lock]. */
+    private val present = mutableSetOf<PeerId>()
     private val onlineEventsFlow = MutableSharedFlow<PeerId>(extraBufferCapacity = 64)
 
     private var localDeviceId: PeerId? = null
@@ -58,9 +59,7 @@ internal class PeerAvailabilityRegistry(
 
     private var lastSweepAt: Instant = Instant.DISTANT_PAST
     private var sweepJob: Job? = null
-    private var expiryJob: Job? = null
 
-    val onlineDevices: Flow<Set<PeerId>> = onlineDevicesFlow.asStateFlow()
     val onlineEvents: Flow<PeerId> = onlineEventsFlow.asSharedFlow()
 
     private fun now(): Instant = clock.now()
@@ -88,17 +87,12 @@ internal class PeerAvailabilityRegistry(
                     }
                 }
         }
-        expiryJob = scope.launch {
-            while (true) delay(dropSilentPeers())
-        }
     }
 
     /** Stops the sweep and persists the current self-score so a graceful shutdown bills no downtime. */
     suspend fun stop() {
         sweepJob?.cancel()
         sweepJob = null
-        expiryJob?.cancel()
-        expiryJob = null
         val local = localDeviceId ?: return
         val selfScore = this.selfScore
         val lastActive = this.lastSelfActiveAt
@@ -107,7 +101,7 @@ internal class PeerAvailabilityRegistry(
 
     /**
      * Loads persisted availability for all known devices into memory. Peers go into the peer maps;
-     * our own device seeds the self-filter. Fresh peers are added to [onlineDevices] optimistically
+     * our own device seeds the self-filter. Fresh peers are counted as online optimistically
      * (without emitting [onlineEvents], which are transition signals). Best-effort.
      */
     @OptIn(InternalCoroutinesApi::class)
@@ -132,7 +126,7 @@ internal class PeerAvailabilityRegistry(
                     reliability[row.deviceId] = row.reliabilityScore
                     if (now - seen < offlineAfter) fresh.add(row.deviceId)
                 }
-                if (fresh.isNotEmpty()) onlineDevicesFlow.value += fresh
+                present += fresh
             }
             seededSelfScore?.let {
                 synchronized(lock) { selfScore = it.coerceIn(0.0, 1.0) }
@@ -190,7 +184,7 @@ internal class PeerAvailabilityRegistry(
             lastSeen[deviceId] = at
             if (!wasOnline) {
                 transitioned = true
-                onlineDevicesFlow.value += deviceId
+                present += deviceId
             }
         }
         // Emit outside the lock to avoid side-effects inside synchronized.
@@ -202,7 +196,7 @@ internal class PeerAvailabilityRegistry(
     @OptIn(InternalCoroutinesApi::class)
     fun markOffline(deviceId: PeerId) {
         synchronized(lock) {
-            onlineDevicesFlow.value -= deviceId
+            present -= deviceId
         }
     }
 
@@ -271,27 +265,13 @@ internal class PeerAvailabilityRegistry(
     }
 
     private fun isOnlineLocked(deviceId: PeerId, at: Instant): Boolean {
-        val last = lastSeen[deviceId]?.takeIf { deviceId in onlineDevicesFlow.value } ?: return false
+        val last = lastSeen[deviceId]?.takeIf { deviceId in present } ?: return false
         return at - last < offlineAfter()
     }
 
     /** A peer is considered offline once it has missed two consecutive pings. */
     private fun offlineAfter(): Duration =
         (routerConfig.value.pingInterval * 2).coerceAtLeast(1.seconds)
-
-    /**
-     * Takes the peers that went silent out of [onlineDevices]. Returns how long until the next one can be due: one heard
-     * from later than now stays for at least [offlineAfter].
-     */
-    @OptIn(InternalCoroutinesApi::class)
-    private fun dropSilentPeers(): Duration = synchronized(lock) {
-        val now = now()
-        onlineDevicesFlow.value = onlineDevicesFlow.value.filterTo(mutableSetOf()) { isOnlineLocked(it, now) }
-        val offlineAfter = offlineAfter()
-        onlineDevicesFlow.value.minOfOrNull { lastSeen.getValue(it) + offlineAfter - now }
-            ?.coerceAtMost(offlineAfter)
-            ?: offlineAfter
-    }
 
     @OptIn(InternalCoroutinesApi::class)
     internal suspend fun sweep() {

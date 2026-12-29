@@ -41,12 +41,12 @@ import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
@@ -175,8 +175,8 @@ private fun MemberList(
 ) {
     // ACTIVE only — REMOVED rows are fold history, never listed.
     val visible = details.members.filter { it.status == RoomMemberStatus.ACTIVE }
-    val (online, offline) = visible.partition {
-        accounts[it.accountId]?.availability?.label == AvailabilityLabel.ONLINE
+    val (offline, online) = visible.partition {
+        (accounts[it.accountId]?.availability ?: ShownStatus.OFFLINE) == ShownStatus.OFFLINE
     }
     val sections = listOf(
         MemberSection("online", Res.string.room_online_count, online),
@@ -237,7 +237,7 @@ fun MemberRow(
                 StatusAvatar(
                     id,
                     name,
-                    view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
+                    view?.availability,
                     size = 32.dp,
                     dotSize = 10.dp,
                 )
@@ -257,7 +257,7 @@ fun MemberRow(
             }
             view?.let {
                 BasicText(
-                    AccountText.availability(it.availability.label),
+                    AccountText.availability(it.availability),
                     style = yapType.bodyXs.copy(color = colors.textMuted),
                 )
             }
