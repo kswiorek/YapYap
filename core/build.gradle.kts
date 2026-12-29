@@ -265,6 +265,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*CallAudioLiveIntegrationTest")
             excludeTestsMatching("*MicTestIntegrationTest")
             excludeTestsMatching("*ChosenAudioDeviceIntegrationTest")
+            excludeTestsMatching("*WindowsMicrophoneIntegrationTest")
             excludeTestsMatching("*TurnedFrameIntegrationTest")
             excludeTestsMatching("*VideoSenderTuningIntegrationTest")
             excludeTestsMatching("*StillScreenIntegrationTest")

@@ -332,7 +332,11 @@ internal class DefaultMedia(
         // Before the source: their tracks take its frames.
         limitedSources.filterValues { it.source == source }.keys.forEach(::dropLimited)
         removeRenderers(track)
-        queue.later { track.close() }
+        val microphone = track.id == SourceKind.MIC.trackId
+        queue.later {
+            track.close()
+            if (microphone && !receivesAudio()) native.stopIdlePlayout()
+        }
         true
     }
 
@@ -433,10 +437,12 @@ internal class DefaultMedia(
 
     override fun setPlayoutDevice(device: MediaDeviceId?) {
         queue.later {
-            val active = synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
-            native.setPlayoutDevice(device, active)
+            native.setPlayoutDevice(device, active = receivesAudio())
         }
     }
+
+    private fun receivesAudio(): Boolean =
+        synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
 
     override fun setDialingTone(on: Boolean) {
         queue.later { native.playTone(if (on) dialingTone() else null) }
