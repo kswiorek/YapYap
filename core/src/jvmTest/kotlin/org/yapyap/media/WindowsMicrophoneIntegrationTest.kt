@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class WindowsMicrophoneIntegrationTest {
 
-    /** Nothing plays then, and Windows' own echo canceller, which libwebrtc records through, starts only while something does. */
+    /** Nothing plays then, and Windows' own echo canceller, which libwebrtc prefers, would start only while something does. */
     @Test
     fun openMic_otherSideSendsNoSound_microphoneRecords() {
         assumeTrue(DesktopOs.current == DesktopOs.WINDOWS)

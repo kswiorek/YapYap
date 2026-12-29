@@ -77,6 +77,13 @@ internal class JvmMediaNative(
         .setVideoEncoderFactory(videoEncoders)
         .build()
 
+    // On Windows libwebrtc records through the system's own echo canceller unless recording is initialized before its
+    // engine starts, with the first connection. Where it does, recording starts only while something plays, and
+    // webrtc-java does not try again: an open microphone then records from the start, with playout started first, and
+    // once it records, playout may stop.
+    private val recordsWhileOpen =
+        DesktopOs.current == DesktopOs.WINDOWS && audioModule !is HeadlessAudioDeviceModule && !initRecordingEarly()
+
     // Never connects anywhere. libwebrtc shuts the audio module down with the last connection, after which every call
     // to it fails, and puts it back on the default devices with the next first one; this one keeps it running. Null for
     // the headless module, which has no devices.
@@ -87,6 +94,8 @@ internal class JvmMediaNative(
     init {
         // Only now: the connection has just put the module on libwebrtc's own defaults.
         if (audioModule !is HeadlessAudioDeviceModule) {
+            // Ends what [initRecordingEarly] began: the module takes another device only while stopped.
+            audioModule.stopRecording()
             MediaDevices.getDefaultAudioCaptureDevice()?.let { audioModule.setRecordingDevice(it) }
             MediaDevices.getDefaultAudioRenderDevice()?.let { audioModule.setPlayoutDevice(it) }
         }
@@ -101,12 +110,6 @@ internal class JvmMediaNative(
     // The microphone chosen for calls, null for the system's default. Written on the media queue, like [openMics].
     private var chosenMicrophone: MediaDeviceId? = null
     private var openMics = 0
-
-    // On Windows libwebrtc records through the system's own echo canceller, which starts only while something plays, and
-    // it does not try again. So an open microphone records from the start there, with playout started first; once it
-    // records, playout may stop.
-    private val recordsWhileOpen =
-        DesktopOs.current == DesktopOs.WINDOWS && audioModule !is HeadlessAudioDeviceModule
 
     // The microphone the audio module records from, once a call or a choice set it; the device listeners read it.
     @Volatile
@@ -369,6 +372,25 @@ internal class JvmMediaNative(
             recordingFrom = microphone
         } finally {
             if (active) startRecording()
+        }
+    }
+
+    /** Initializes recording from the default microphone; false when none is connected or it cannot be used. */
+    private fun initRecordingEarly(): Boolean {
+        val microphone = MediaDevices.getDefaultAudioCaptureDevice() ?: return false
+        return try {
+            audioModule.setRecordingDevice(microphone)
+            audioModule.initRecording()
+            true
+        } catch (e: Error) {
+            if (!isNativeFailure(e)) throw e
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Recording goes through Windows' echo canceller: the microphone was not ready at the start",
+                fields = mapOf("error" to e.toString()),
+            )
+            false
         }
     }
 
