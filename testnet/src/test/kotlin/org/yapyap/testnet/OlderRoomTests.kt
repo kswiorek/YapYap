@@ -96,8 +96,8 @@ class OlderRoomTests {
         await("the settings and the note after the update", 5.minutes) {
             alice.command("archived") == "club" && alice.command("muted") == "@bob" && alice.has("@alice", "milk and bread")
         }
-        assertEquals(true, alice.has("club", "before the second desktop"))
-        assertEquals(true, alice.has("@bob", "from the second desktop"))
+        awaitText(alice, "club", "before the second desktop")
+        awaitText(alice, "@bob", "from the second desktop")
 
         sandbox.note("the updated one writes for itself too")
         alice.send("@alice", "and butter")
