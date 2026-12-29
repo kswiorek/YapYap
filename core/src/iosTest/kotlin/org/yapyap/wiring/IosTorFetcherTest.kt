@@ -15,15 +15,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
-import org.yapyap.transport.network.interfaceKeys
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+
+/** A port nothing listens on: only root may. */
+private const val CLOSED_PORT = 1
 
 /** The system's HTTP client has no way out but the SOCKS proxy. */
 class IosTorFetcherTest {
@@ -45,21 +44,15 @@ class IosTorFetcherTest {
         proxy.await()
     }
 
+    /**
+     * A fetch around the proxy would look the host name up and fail for that, so the reason tells which way was tried.
+     * A server of the test's own cannot tell: the system may connect to this device's addresses past any proxy.
+     */
     @Test
-    fun fetch_proxyDown_failsWithoutConnectingDirectly() = withServer { server ->
-        // The system never sends a loopback address to a proxy, so the server is asked for by the network's.
-        val address = interfaceKeys().orEmpty().map { it.substringAfter('/') }.firstOrNull { ':' !in it }
-        assertNotNull(address, "this test needs a network with an IPv4 address")
-        val direct = async(Dispatchers.IO) { server.accept() }
-        val closedPort = aSocket(SelectorManager(Dispatchers.IO)).tcp().bind("127.0.0.1", 0).run {
-            port(this).also { close() }
-        }
+    fun fetch_proxyDown_failsWithoutConnectingDirectly() = runBlocking {
+        val result = torFetcher().fetch("http://no-such-host.invalid/", CLOSED_PORT, maxBytes = 100, 10.seconds)
 
-        val result = torFetcher().fetch("http://$address:${port(server)}/", closedPort, maxBytes = 100, 5.seconds)
-
-        assertIs<TorFetch.Failed>(result)
-        assertTrue(direct.isActive, "the server was reached without the proxy")
-        direct.cancelAndJoin()
+        assertEquals(TorFetch.Failed("Could not connect to the server."), result)
     }
 
     /** Takes one connection as a SOCKS5 proxy, answers the request sent through it with [body]; the host asked for. */
