@@ -49,6 +49,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.orchestrator.SetupIntent",
         "org.yapyap.orchestrator.SetupResult",
         "org.yapyap.orchestrator.BootstrapEndpoint",
+        "org.yapyap.orchestrator.DeviceUse",
         "org.yapyap.orchestrator.OnboardingState",
         "org.yapyap.orchestrator.ResetReason",
         "org.yapyap.protocol.PeerId",

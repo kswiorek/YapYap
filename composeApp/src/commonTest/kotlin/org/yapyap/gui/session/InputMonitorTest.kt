@@ -4,11 +4,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.NotificationPrefs
-import org.yapyap.gui.screens.settings.FakePushService
+import org.yapyap.gui.state.FakeOrchestratorRuntime
+import org.yapyap.orchestrator.DeviceUse
 
 class InputMonitorTest {
     private val monitor = FakeInputMonitor()
@@ -39,19 +41,37 @@ class InputMonitorTest {
     }
 
     @Test
-    fun tellActive_userAwayWhenTheNodeRestarts_isToldAgain() = runTest {
+    fun deviceUse_desktop_goesByTheUserNotTheWindow() = runTest {
         val away = MutableStateFlow(false)
-        val first = FakePushService()
-        val running = backgroundScope.launch { tellActive(away, first) }
-        runCurrent()
+        val onScreen = MutableStateFlow(false)
+        assertEquals(DeviceUse.IN_USE, deviceUse(away, onScreen).first())
         away.value = true
+        onScreen.value = true
+        assertEquals(DeviceUse.IDLE, deviceUse(away, onScreen).first())
+    }
+
+    @Test
+    fun deviceUse_phone_goesByWhetherTheAppIsOnScreen() = runTest {
+        val onScreen = MutableStateFlow(false)
+        assertEquals(DeviceUse.BACKGROUND, deviceUse(null, onScreen).first())
+        onScreen.value = true
+        assertEquals(DeviceUse.IN_USE, deviceUse(null, onScreen).first())
+    }
+
+    @Test
+    fun reportUse_awayWhenTheNodeRestarts_isReportedAgain() = runTest {
+        val use = MutableStateFlow(DeviceUse.IN_USE)
+        val first = FakeOrchestratorRuntime()
+        val running = backgroundScope.launch { reportUse(use, first) }
         runCurrent()
-        assertEquals(listOf(true, false), first.activity)
+        use.value = DeviceUse.IDLE
+        runCurrent()
+        assertEquals(listOf(DeviceUse.IN_USE, DeviceUse.IDLE), first.uses)
         running.cancel()
 
-        val restarted = FakePushService()
-        backgroundScope.launch { tellActive(away, restarted) }
+        val restarted = FakeOrchestratorRuntime()
+        backgroundScope.launch { reportUse(use, restarted) }
         runCurrent()
-        assertEquals(listOf(false), restarted.activity)
+        assertEquals(listOf(DeviceUse.IDLE), restarted.uses)
     }
 }

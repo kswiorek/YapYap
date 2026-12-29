@@ -171,6 +171,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.file.FileSource",
         "org.yapyap.orchestrator.file.FileStorage",
         "org.yapyap.orchestrator.runtime.message.PickedFile",
+        "org.yapyap.orchestrator.DeviceUse",
         "org.yapyap.orchestrator.OnboardingState",
         "org.yapyap.orchestrator.ResetReason",
         // --- GUI API: shared vocabulary ----------------------------------------------

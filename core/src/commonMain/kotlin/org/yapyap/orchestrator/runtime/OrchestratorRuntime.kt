@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.runtime
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.NetworkPolicyStatus
@@ -9,6 +10,7 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
+import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DerivedRooms
@@ -131,6 +133,12 @@ public interface OrchestratorRuntime {
 
     /** What the node is busy with, for a shell that stops it once it is idle. */
     public val activity: StateFlow<NodeActivity>
+
+    /**
+     * Says whether somebody uses this device; the app reports it once the node runs, and at every change. On a desktop
+     * the user's going away hands unread messages over to their phones ([PushService.handOver]).
+     */
+    public fun reportDeviceUse(use: DeviceUse)
     // sync added in a later sprint
 }
 
@@ -185,6 +193,13 @@ internal class DefaultOrchestratorRuntime(
 ) : OrchestratorRuntime {
 
     override val activity: StateFlow<NodeActivity> = presence.activity
+
+    /** What the app reported; null until it has. */
+    private val deviceUse = MutableStateFlow<DeviceUse?>(null)
+
+    override fun reportDeviceUse(use: DeviceUse) {
+        deviceUse.value = use
+    }
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
 
@@ -351,7 +366,7 @@ internal class DefaultOrchestratorRuntime(
         push = pushWakes,
         alertEndpoints = alertEndpoints,
         ownDevices = ownDevices,
-        phoneHandover = PhoneHandover(ownDevices, pushWakes, readTracker, orchestratorConfig),
+        phoneHandover = PhoneHandover(ownDevices, pushWakes, readTracker, orchestratorConfig, deviceUse, localDeviceType),
     )
 
     override val hosting = DefaultHostingService(hostedServices, pushGatewayKeys)

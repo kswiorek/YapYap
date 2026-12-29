@@ -103,8 +103,8 @@ is using it. Own devices therefore need no `SHOWN_STATUS`.
   gets a menu for the status, and `StatusDot` takes the label instead of a `Boolean?`, with `statusIdle` for away.
 - **Core.** `DeviceUse` has one input on the runtime and two readers that do not know each other:
     - a new status service applies §2 and hands the result to the router;
-    - `PhoneHandover` takes it in place of `PushService.setActive`, which goes. It runs on desktops only, which it now checks;
-      today it relies on phones never calling `setActive`. When it wakes a phone does not change.
+    - `PhoneHandover` reads it in place of a `setActive` of its own, and checks that it runs on a desktop. When it wakes a
+      phone does not change.
 - **Router.** `routing/presence` sends and keeps the statuses. Telling linked devices a state (one sender per device, trying
   again, dropping what was overtaken) is taken out of `OwnDeviceService` and serves both packets. It does not know what a
   state means.

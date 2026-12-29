@@ -32,6 +32,7 @@ import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.MissingMessagesNotifier
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.callsRingHere
+import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -116,11 +117,15 @@ class YapSession(
     val watched: StateFlow<Boolean> = combine(windowFocused, userAway) { focused, away -> focused && !away }
         .stateIn(scope, SharingStarted.Eagerly, windowFocused.value)
 
+    private val deviceUse: StateFlow<DeviceUse> = deviceUse(userAway.takeIf { onDesktop }, windowFocused)
+        .stateIn(scope, SharingStarted.Eagerly, DeviceUse.IN_USE)
+
     /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
     fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {
-        val activeHere = if (onDesktop) userAway.map { !it } else windowFocused
         return callsRingHere(
-            prefsController.prefs.map { it.notifications.ringHere }, activeHere, runtime.push.activeElsewhere,
+            prefsController.prefs.map { it.notifications.ringHere },
+            deviceUse.map { it == DeviceUse.IN_USE },
+            runtime.push.activeElsewhere,
         )
     }
 
@@ -325,7 +330,7 @@ class YapSession(
     }
 
     /**
-     * The notifiers, one of each per running node, and on a desktop whether its user is active, told to the core: a
+     * The notifiers, one of each per running node, and how this device is used, told to the core: a
      * restart builds a new runtime, and leaving Running cancels them.
      */
     private fun notifyWhileRunning(orch: Orchestrator) {
@@ -334,10 +339,8 @@ class YapSession(
                 if (state != OrchestratorState.Running) return@collectLatest
                 val runtime = runGuarded { orch.runtime() }.getOrNull() ?: return@collectLatest
                 coroutineScope {
-                    if (onDesktop) {
-                        // At once, so that the core takes what the notifier finds.
-                        launch(start = CoroutineStart.UNDISPATCHED) { tellActive(userAway, runtime.push) }
-                    }
+                    // At once, so that the core takes what the notifier finds.
+                    launch(start = CoroutineStart.UNDISPATCHED) { reportUse(deviceUse, runtime) }
                     // Before the notifiers, so that nothing alerts for a room muted in the old preferences.
                     val takeover = SettingsTakeover(runtime.accountSettings, prefsController)
                     if (!takeover.run()) launch { while (!takeover.run()) delay(TAKEOVER_RETRY) }

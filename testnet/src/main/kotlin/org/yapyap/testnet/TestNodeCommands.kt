@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.VoiceGate
+import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.SetupIntent
 import org.yapyap.orchestrator.file.FileSource
@@ -161,7 +162,7 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
      * notifier does.
      */
     private fun setActive(runtime: OrchestratorRuntime, active: Boolean): String {
-        runtime.push.setActive(active)
+        runtime.reportDeviceUse(if (active) DeviceUse.IN_USE else DeviceUse.IDLE)
         if (!alerting) {
             alerting = true
             scope.launch {
