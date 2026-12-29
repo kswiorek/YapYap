@@ -8,6 +8,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SyncId
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -367,6 +368,21 @@ class SystemEnvelopeCodecTest {
         val encoded = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet()).encode()
         assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
         assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded.copyOf().also { it[1] = 2 }) }
+    }
+
+    @Test
+    fun systemPayload_shownStatus_roundTrip() {
+        for (status in ShownStatus.entries) {
+            val payload = SystemPayload.ShownStatusState(status)
+            assertEquals<SystemPayload>(payload, SystemPayload.decode(payload.encode()))
+        }
+    }
+
+    @Test
+    fun systemPayload_shownStatus_decode_rejectsTrailingBytesAndAnUnknownStatus() {
+        val encoded = SystemPayload.ShownStatusState(ShownStatus.AWAY).encode()
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded + byteArrayOf(0)) }
+        assertFailsWith<IllegalArgumentException> { SystemPayload.decode(encoded.copyOf().also { it[1] = 99 }) }
     }
 
     @Test

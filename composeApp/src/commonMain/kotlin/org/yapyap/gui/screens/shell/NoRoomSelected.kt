@@ -27,9 +27,9 @@ import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_new_room
 import yapyap.composeapp.generated.resources.shell_no_room_find
@@ -42,7 +42,7 @@ private val CONTENT_WIDTH = 360.dp
 fun NoRoomSelected(
     recent: List<RoomListItem>,
     localId: AccountId?,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     onOpen: (RoomId) -> Unit,
     onFind: () -> Unit,
     /** Starts a new room; null hides the button (the account may not make one here). */

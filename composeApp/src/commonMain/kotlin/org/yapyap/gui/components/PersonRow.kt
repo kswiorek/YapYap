@@ -18,11 +18,12 @@ import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 
 /**
  * One person in a plain list: avatar of [avatarSize], [name] in [nameStyle] with an optional [subtitle] line under it,
- * and a [trailing] slot for its actions. With [avatarStatus] (true online, false offline) the presence dot sits on
- * the avatar, so a list of people reads at a glance without a dot floating among the row's actions.
+ * and a [trailing] slot for its actions. With [avatarStatus] the status dot sits on the avatar,
+ * so a list of people reads at a glance without a dot floating among the row's actions.
  */
 @Composable
 fun PersonRow(
@@ -32,7 +33,7 @@ fun PersonRow(
     avatarSize: Dp = 28.dp,
     nameStyle: TextStyle = yapType.bodyMd,
     subtitle: String? = null,
-    avatarStatus: Boolean? = null,
+    avatarStatus: ShownStatus? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -9,7 +9,7 @@ interface in `routing/router` (files: `routing/file/port`):
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `endSync`, `reopenSync` |
 | `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                             |
-| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `activity`, `localTorEndpoint`, `announceOnline`                |
+| `Presence`         | `accountStatuses`, `show`, `localTransportStatus`, `directLinkStatus`, `activity`, `localTorEndpoint`, `announceOnline`                       |
 | `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                                         |
 | `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                                 |
 
@@ -39,8 +39,9 @@ routing/
                           kernel-owned family handlers: SystemInboundHandler, SignalInboundHandler
   outbound/               EnvelopeDispatcher, OutboxProcessor (incl. relay copies), RetryLoop,
                           SystemSender, WebRtcSignaler
-  presence/               PresenceService, PingProvider, PeerAvailabilityRegistry
-  link/                   PeerLinks (device-keyed links over every transport), TorPeerSessions
+  presence/               PresenceService, PingProvider, PeerAvailabilityRegistry, ShownStatusService
+  link/                   PeerLinks (device-keyed links over every transport), TorPeerSessions, LinkedStateTeller and
+                          LinkedStates (a state devices tell each other over their links)
                           (Tor's endpoint-keyed sessions re-keyed by device id), LinkKeeper
   policy/                 outbound/relay/sync policies
   candidate/              shared candidate-asking loop: CandidateStrategy (what every loop
@@ -250,9 +251,8 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 
 A device of type `HEADLESS` has the role `RELAY` (`DeviceDirectory.getDeviceRole`). The directory's device reads take
 an `Audience` and filter in SQL, so every caller says whether relays are included. `MessageCarrier.sendMessage(target, payload, audience)` fans out to the devices the audience includes;
-the orchestrator chooses it (`audienceOf`). Always `USERS`: typing indicators, call presence, file seals, space
-offers, the WebRTC link keeper's targets and `accountReach`'s last seen (an always-on relay would make its owner look
-online). The role of the pinged device goes to `FrontierSnapshotProvider`, the requester's to `SyncPayloadProvider`,
+the orchestrator chooses it (`audienceOf`). Always `USERS`: typing indicators, call presence, shown statuses (an
+always-on relay would make its owner look online), file seals, space offers and the WebRTC link keeper's targets. The role of the pinged device goes to `FrontierSnapshotProvider`, the requester's to `SyncPayloadProvider`,
 so a relay hears of and is served the global chain only. A relay node itself builds `NoWebRtcTransport`: its
 reachability reads as no candidate, so its direct path is `UNAVAILABLE` and no session is ever opened
 (docs/modules/headless/plan.md §4–5).

@@ -11,6 +11,7 @@ import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SpaceRailEntry
@@ -20,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
@@ -83,6 +85,18 @@ class SelfRoomServicesTest {
         assertEquals(Outcome.Published, phone.settings.markFriendRequestsSeen(emptyMap()))
 
         assertEquals(before, phone.sent.size)
+    }
+
+    @Test
+    fun chosenStatus_onlineTakesItBack() = runTest {
+        phone.boot(this)
+        assertEquals(Outcome.Published, phone.settings.setChosenStatus(ShownStatus.ONLINE))
+        assertTrue(phone.sent.isEmpty(), "nothing was chosen before")
+
+        phone.settings.setChosenStatus(ShownStatus.AWAY)
+        assertEquals(ShownStatus.AWAY, phone.settings.settings.value?.chosenStatus)
+        phone.settings.setChosenStatus(ShownStatus.ONLINE)
+        assertEquals(ShownStatus.ONLINE, phone.settings.settings.value?.chosenStatus)
     }
 
     @Test

@@ -9,6 +9,7 @@ import org.yapyap.orchestrator.runtime.settings.AccountSettingsRefusal
 import org.yapyap.orchestrator.runtime.settings.AccountSettingsService
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceRailEntry
 
 /** Holds the settings in memory, null until read; every write lands at once unless [refusal] is set. */
@@ -45,6 +46,8 @@ class FakeAccountSettingsService(initial: AccountSettings? = AccountSettings()) 
 
     override suspend fun markFriendRequestsSeen(requests: Map<AccountId, Instant>) =
         write { it.copy(seenFriendRequests = it.seenFriendRequests + requests) }
+
+    override suspend fun setChosenStatus(status: ShownStatus) = write { it.copy(chosenStatus = status) }
 
     override suspend fun takeOver(old: AccountSettings): Outcome<AccountSettingsRefusal> {
         takenOver += old

@@ -40,10 +40,10 @@ import org.yapyap.gui.state.SearchScope
 import org.yapyap.gui.state.SearchUiState
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_clear_search
 import yapyap.composeapp.generated.resources.mention_unknown_room
@@ -71,7 +71,7 @@ fun SearchPanel(
     controller: SearchController,
     quotes: QuoteCache,
     names: Map<AccountId, String>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     localId: AccountId?,
     roomNames: Map<RoomId, String>,
     timestamps24h: Boolean,
@@ -151,7 +151,7 @@ private fun SearchResults(
     controller: SearchController,
     quotes: QuoteCache,
     names: Map<AccountId, String>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     localId: AccountId?,
     roomNames: Map<RoomId, String>,
     timestamps24h: Boolean,

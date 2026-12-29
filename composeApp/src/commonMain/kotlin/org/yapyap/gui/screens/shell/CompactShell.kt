@@ -69,7 +69,7 @@ import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SpaceRailEntry
 import yapyap.composeapp.generated.resources.Res
@@ -188,7 +188,7 @@ fun CompactNavBar(
                             StatusAvatar(
                                 local.accountId,
                                 local.displayName,
-                                local.availability.label == AvailabilityLabel.ONLINE,
+                                local.availability,
                                 size = 24.dp,
                                 dotSize = 9.dp,
                             )
@@ -428,10 +428,19 @@ private fun DrawerSpaceRow(
 
 /**
  * The account sheet the Compact shell's You tab opens, in place of the desktop's user panel: the local account
- * ([local], null while it loads) with its presence, then edit profile and settings. A pick closes it first.
+ * ([local], null while it loads) with its status, then the statuses to choose from, edit profile and settings. A pick
+ * closes it first.
  */
 @Composable
-fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+fun YouSheet(
+    local: AccountView?,
+    onEditProfile: () -> Unit,
+    onSettings: () -> Unit,
+    /** The status the user chose, null while none can be chosen, and [onChooseStatus] to choose another. */
+    chosenStatus: ShownStatus?,
+    onChooseStatus: (ShownStatus) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = yapColors
     YapBottomSheet(onDismiss) {
         if (local != null) {
@@ -442,7 +451,7 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
                 StatusAvatar(
                     local.accountId,
                     local.displayName,
-                    local.availability.label == AvailabilityLabel.ONLINE,
+                    local.availability,
                     size = 48.dp,
                     dotSize = 14.dp,
                 )
@@ -455,7 +464,7 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
                         overflow = TextOverflow.Ellipsis,
                     )
                     BasicText(
-                        AccountText.availability(local.availability.label),
+                        AccountText.availability(local.availability),
                         style = yapType.bodySm.copy(color = colors.textMuted),
                         maxLines = 1,
                     )
@@ -464,6 +473,15 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
             Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal))
         }
         Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+            if (chosenStatus != null) {
+                ShownStatus.entries.forEach { status ->
+                    DrawerRow(statusIcon(status), AccountText.statusChoice(status), status == chosenStatus) {
+                        onDismiss()
+                        onChooseStatus(status)
+                    }
+                }
+                Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal))
+            }
             if (local != null && !LocalReadOnly.current) {
                 DrawerRow(FontAwesomeIcons.Solid.Pen, stringResource(Res.string.desc_edit_profile), false) {
                     onDismiss()

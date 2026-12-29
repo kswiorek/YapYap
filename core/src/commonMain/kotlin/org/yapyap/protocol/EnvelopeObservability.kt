@@ -64,7 +64,7 @@ internal object EnvelopeObservability {
     /**
      * SYSTEM packets are header-only and only hop-signed: ACK/NACK, pings with their room
      * frontiers, typing, log-off, call presence (who is in a room's call, their flags and
-     * who watches whom) and push wakes (the device to wake, why, and an optional sealed
+     * who watches whom), what a user is shown as and push wakes (the device to wake, why, and an optional sealed
      * payload that is opaque bytes to the gateway) are all readable by the hop's receiver,
      * which is always the packet's target (SYSTEM is never relayed).
      */
@@ -88,6 +88,7 @@ internal object EnvelopeObservability {
             "targetDeviceId" to FieldSensitivity.ROUTING_VISIBLE,
             "urgency" to FieldSensitivity.ROUTING_VISIBLE,
             "sealedPayload" to FieldSensitivity.ROUTING_VISIBLE,
+            "shownStatus" to FieldSensitivity.ROUTING_VISIBLE,
         ),
     )
 

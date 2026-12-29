@@ -68,8 +68,7 @@ internal class PeerPacketHarness(
     fun presence() = PresenceService(
         ctx = ctx,
         lifecycle = RouterLifecycle(),
-        peerAvailabilityRegistry = registry,
-        peerAvailabilityStore = kernel.availabilityStore,
+        shownStatuses = ShownStatusService(ctx, kernel.systemSender),
         linkKeepers = emptyList(),
         pingProvider = pingProvider(),
         syncing = flowOf(false),

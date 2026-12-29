@@ -40,13 +40,6 @@ class FakePushService(gateways: List<PushGatewayView>? = emptyList()) : PushServ
     override val activeElsewhere = MutableStateFlow(false)
     override val unwakeableAccounts = MutableStateFlow<Set<AccountId>>(emptySet())
 
-    /** Every activity told, in order. */
-    val activity = mutableListOf<Boolean>()
-
-    override fun setActive(active: Boolean) {
-        activity += active
-    }
-
     override suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>) = error("only the notifier does")
 
     var target: PublishedTarget = PublishedTarget.None

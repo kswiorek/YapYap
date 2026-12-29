@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.ReadStatePayload
@@ -13,6 +14,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.CallPresenceInbound
 import org.yapyap.routing.message.MessageInbound
 import org.yapyap.routing.own.OwnDeviceInbound
+import org.yapyap.routing.presence.ShownStatusInbound
 import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.testfixtures.FakePushGatewayService
@@ -71,6 +73,19 @@ class SystemInboundHandlerTest {
         }
     }
 
+    /** What reached the shown-status service, in order. */
+    private class RecordingShownStatuses : ShownStatusInbound {
+        val heard = mutableListOf<Any>()
+
+        override suspend fun onShownStatus(source: PeerId, status: ShownStatus, sentAt: Instant) {
+            heard += Triple(source, status, sentAt)
+        }
+
+        override suspend fun onLogOff(source: PeerId, sentAt: Instant) {
+            heard += source to sentAt
+        }
+    }
+
     private object IgnoringCalls : CallPresenceInbound {
         override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) = Unit
 
@@ -82,13 +97,26 @@ class SystemInboundHandlerTest {
     @Test
     fun handle_ownDeviceStateAndLogOff_reachTheOwnDeviceService() = runTest {
         val ownDevices = RecordingOwnDevices()
-        val handler = SystemInboundHandler(UnusedMessages, IgnoringCalls, FakePushGatewayService(), ownDevices)
+        val handler = SystemInboundHandler(UnusedMessages, IgnoringCalls, FakePushGatewayService(), ownDevices, RecordingShownStatuses())
         val state = SystemPayload.OwnDeviceState(active = true, declinedCalls = emptySet())
 
         handler.handle(systemEnvelope(state))
         handler.handle(systemEnvelope(SystemPayload.LogOff))
 
         assertEquals(listOf<Any>(Triple(source, state, epochSeconds(10_000L)), source to epochSeconds(10_000L)), ownDevices.heard)
+    }
+
+    @Test
+    fun handle_shownStatusAndLogOff_reachTheShownStatusService() = runTest {
+        val statuses = RecordingShownStatuses()
+        val handler =
+            SystemInboundHandler(UnusedMessages, IgnoringCalls, FakePushGatewayService(), RecordingOwnDevices(), statuses)
+
+        handler.handle(systemEnvelope(SystemPayload.ShownStatusState(ShownStatus.AWAY)))
+        handler.handle(systemEnvelope(SystemPayload.LogOff))
+
+        val sentAt = epochSeconds(10_000L)
+        assertEquals(listOf<Any>(Triple(source, ShownStatus.AWAY, sentAt), source to sentAt), statuses.heard)
     }
 
     private fun systemEnvelope(payload: SystemPayload): BinaryEnvelope = BinaryEnvelope(
@@ -107,7 +135,7 @@ class SystemInboundHandlerTest {
     @Test
     fun handle_pushWake_answersWithWhatThePushServiceSaid() = runTest {
         val gateway = FakePushGatewayService()
-        val handler = SystemInboundHandler(UnusedMessages, UnusedCalls, gateway, UnusedOwnDevices)
+        val handler = SystemInboundHandler(UnusedMessages, UnusedCalls, gateway, UnusedOwnDevices, RecordingShownStatuses())
         val answers = mapOf(
             WakeAnswer.ACCEPTED to InboundHandleResult.Success(),
             WakeAnswer.DECLINED to InboundHandleResult.Rejected(PacketNackReason.DECLINED),

@@ -61,7 +61,10 @@ class DefaultPushServiceTest {
         push = push,
         alertEndpoints = alertEndpoints,
         ownDevices = ownDevices,
-        phoneHandover = PhoneHandover(ownDevices, push, quietReadTracker(), MutableStateFlow(OrchestratorConfig())),
+        phoneHandover = PhoneHandover(
+            ownDevices, push, quietReadTracker(), MutableStateFlow(OrchestratorConfig()), MutableStateFlow(null),
+            DeviceType.ANDROID,
+        ),
     )
 
     @AfterTest

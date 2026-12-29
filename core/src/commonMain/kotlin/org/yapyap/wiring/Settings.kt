@@ -530,6 +530,33 @@ internal val FIELDS: List<Field> = listOf(
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(typingIndicatorInterval = v)) },
     ),
     PeriodField(
+        id = "statusLeaveDelay",
+        title = "Leaving delay",
+        description = "How long a phone that left the screen still shows its user as online.",
+        group = "Presence",
+        source = FieldSource.NETWORK,
+        readValue = { it.orchestrator.statusLeaveDelay },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(statusLeaveDelay = v)) },
+    ),
+    PeriodField(
+        id = "statusLinkGrace",
+        title = "Status grace",
+        description = "How long a user still shows what their device said last after its last link closed.",
+        group = "Presence",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.statusLinkGrace },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(statusLinkGrace = v)) },
+    ),
+    PeriodField(
+        id = "statusSilenceWait",
+        title = "Silent device wait",
+        description = "How long a linked device may say no status before it counts as an older version and as online.",
+        group = "Presence",
+        source = FieldSource.NETWORK,
+        readValue = { it.router.statusSilenceWait },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(statusSilenceWait = v)) },
+    ),
+    PeriodField(
         id = "callPresenceInterval",
         title = "Call presence interval",
         description = "How often call presence is refreshed while in a call; it expires at about two and a half times this.",
@@ -740,11 +767,11 @@ internal val FIELDS: List<Field> = listOf(
     PeriodField(
         id = "ownDeviceRetryDelay",
         title = "Device state retry delay",
-        description = "Wait before a state that could not be sent to an own device is tried again.",
+        description = "Wait before a state of this device that could not be sent to another one is tried again.",
         group = "Own devices",
         source = FieldSource.NETWORK,
-        readValue = { it.router.ownDeviceRetryDelay },
-        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(ownDeviceRetryDelay = v)) },
+        readValue = { it.router.deviceStateRetryDelay },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(deviceStateRetryDelay = v)) },
     ),
 
 )

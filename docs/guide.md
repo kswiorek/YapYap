@@ -64,8 +64,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   state, and **sync**
   (working out what is missing, serving sync requests, retrying them).
 - Hands a payload to the router addressed to an account and gets back an account-level report. Its own onion
-  endpoint (for invites and its own AddDevice) comes from `Router.localTorEndpoint()`; the roster's "last seen"
-  comes from `Router.accountReach()`, per account and for display only. Other devices' endpoints in the roster are
+  endpoint (for invites and its own AddDevice) comes from `Router.localTorEndpoint()`; what the roster shows an account as
+  comes from `Presence.accountStatuses`, per account and for display only. Other devices' endpoints in the roster are
   the ones they declared on the chain.
 - Models devices only as **members of an account**: an `Account` carries its `AccountDevice`s, which hold
   identity facts (keys, type, status, provisional, declared endpoint) and nothing the router learned about reaching
@@ -83,6 +83,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   ([`mobile/push-notifications.md`](modules/mobile/push-notifications.md) §2).
 - Hands messages over to the account's own phones when a desktop's user is away (`orchestrator/push/PhoneHandover`, §5.3
   there). It names messages only; which devices are phones and how they are woken is the router's (`OwnDevices`).
+- Says what the user is shown to others as, from how the device is used, calls and the status they chose
+  (`orchestrator/status/OwnStatus`, [`shown-status.md`](modules/shown-status.md)).
 - Keeps what the account has read (`orchestrator/read`, §4 there) and exchanges it with the account's other devices, so
   that a phone woken for a message read elsewhere stays quiet.
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
@@ -100,8 +102,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
-- Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per account
-  only** (`onlineAccounts`, which leaves relays out); which device carries an account stays inside the router.
+- Keeps links alive, sends pings, and tracks peer availability, which stays its own. What accounts are shown as is
+  another thing, said by their devices ([`shown-status.md`](modules/shown-status.md)): it exposes that **per account
+  only** (`accountStatuses`, which leaves relays out); which device carries an account stays inside the router.
 - Reads accounts and devices through `DeviceDirectory` (account → devices, status, the endpoint a device
   declared), a read-only view it declares, and who it is through crypto's `LocalIdentity`. What it learns about
   reaching peers (proven endpoints, reliability, last seen) is its own state, in its own table (§4).
@@ -252,8 +255,7 @@ Rules:
 - The folds are the only writers of state derived from the event chains. Services that act on the user's behalf (add a
   member, remove a device) **publish an event**; they never write the projected tables directly.
 - What the router learns about reaching a device (proven endpoint, availability, last seen) is never part of the
-  orchestrator's identity model. The router reports it only per account (`onlineAccounts`, `Router.accountReach()`),
-  never per device. The endpoint a device declared on the chain is identity data and stays with the orchestrator.
+  orchestrator's identity model, nor shown as a person's presence. The endpoint a device declared on the chain is identity data and stays with the orchestrator.
 - A room's `space_id` is the claim its genesis made, not a reference: there is no foreign key and no `spaces` table.
   Whether a room belongs to a space is the link rule, checked at read from the control room's catalog
   (`orchestrator/space`, [`spaces/spaces.md`](modules/spaces/spaces.md) §C.1).
@@ -464,7 +466,8 @@ desktop of the account says its user is active.
   on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads. The rule
   covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping or a log-off
   takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing
-  indicator, call presence and what the account's own devices tell each other (`OWN_DEVICE_STATE`) go only over an open
+  indicator, call presence, what the account's own devices tell each other (`OWN_DEVICE_STATE`) and what a user is shown as
+  (`SHOWN_STATUS`) go only over an open
   link, or not at all. An ACK or NACK answers over the link
   the packet came in on.
 - Unknown devices: an ACK/NACK from a device with no row is accepted only when it refers to a bootstrap packet

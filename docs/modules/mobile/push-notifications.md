@@ -300,7 +300,7 @@ optimized as I mentioned". On the swallowed call wake: "We do need to address th
 *Agreed refinements:* "online" means a desktop **ACKed** the message, since a link can look open after the PC died; and
 only desktops count, since a tablet awake for 30 seconds must not take responsibility for the phone. *Rejected:* telling
 friends whether you are away. They would learn when you are at your PC, and pings are 5 minutes
-apart. *Exception (Agreed):* calls ring everywhere at once, because waiting uses up the ring.
+apart. (*Replaced* 2026-12-29: friends do see it, by a packet of its own; [`shown-status.md`](../shown-status.md) §8.) *Exception (Agreed):* calls ring everywhere at once, because waiting uses up the ring.
 
 **D20. Own devices do tell each other about activity and reading.** *Agreed.* The owner asked whether it could be
 avoided:
@@ -768,7 +768,8 @@ the sync goes on, the 10-second wait of §3.3, and "You may have new messages".
 
 ### 5.1 Active or away
 
-Desktops only. The GUI decides and tells the core one thing, active or away. Away means the screen is locked, or there
+Desktops only. The GUI reports how the device is used, its `DeviceUse`, and a desktop that is `IDLE` is away; what others
+are shown reads the same report on its own ([`shown-status.md`](../shown-status.md) §2). Away means the screen is locked, or there
 was no input anywhere on the computer for the set time (2 min by default). Playing a game with YapYap in the background
 is active.
 
@@ -874,7 +875,7 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
 | `ownDeviceDeclinesKept`                  | 90 s, at least `callRingWindow`  | router        |
-| `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
+| `deviceStateReorderSpan`, `deviceStateRetryDelay` | 5 s, 10 s                   | router        |
 | `unwakeableAfter`, `unwakeableRecheck`   | 1 min, 1 min                     | router        |
 | `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
 | `readCatchUpWait`                        | 10 s                             | GUI           |

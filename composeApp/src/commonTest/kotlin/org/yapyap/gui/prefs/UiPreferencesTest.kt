@@ -22,6 +22,17 @@ class UiPreferencesTest {
     }
 
     @Test
+    fun decode_awaySettingsOfAnEarlierVersion_areKept() {
+        val saved = """{"notifications":{"sound":false,"awayAfterMinutes":10,"lockCountsAsAway":false}}"""
+        val prefs = UiPreferences.decode(saved)
+        assertEquals(AwayPrefs(awayAfterMinutes = 10, lockCountsAsAway = false), prefs.away)
+        assertEquals(false, prefs.notifications.sound)
+
+        val changed = prefs.copy(away = AwayPrefs(awayAfterMinutes = 5))
+        assertEquals(changed, UiPreferences.decode(changed.encode()))
+    }
+
+    @Test
     fun decode_videoQualityAndData_asSaved() {
         for (limit in DATA_LIMITS + null) {
             val voice = VoicePrefs(
