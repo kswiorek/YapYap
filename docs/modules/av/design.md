@@ -407,6 +407,11 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   the audio module with it. Every call to the module then fails ("Stop recording failed"), so joining a call with no
   open link left it without a microphone, and the next connection put it back on the default devices. `JvmMediaNative`
   holds one idle connection, which never negotiates, for as long as it lives.
+- **Recording on Windows:** libwebrtc records through Windows' own echo canceller there, which webrtc-java cannot switch
+  off, at 16 kHz in one channel. It refuses to start while nothing plays, as when the others send no sound, and
+  webrtc-java does not try again. So on Windows `JvmMediaNative` starts playout and then recording as a microphone opens,
+  and records until the last one closes; playout nobody needs any more ends with it (`stopIdlePlayout`). libwebrtc's own
+  canceller runs after Windows': over a remote desktop, Windows' alone left the echo almost as it was.
 - **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
   so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
   `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,

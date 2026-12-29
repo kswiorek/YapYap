@@ -206,6 +206,24 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun closeSource_microphone_stopsIdlePlayoutOnlyWhileNoAudioIsReceived() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val duringSound = media.addLocal(FakeTrack("mic"))
+        val afterSound = media.addLocal(FakeTrack("mic"))
+        val stream = media.remoteAdded(FakeTrack("remote-audio"), "remote-audio")
+
+        media.closeSource(duringSound)
+        runCurrent()
+        assertEquals(0, native.idlePlayoutStops)
+
+        media.remoteEnded(stream)
+        media.closeSource(afterSound)
+        runCurrent()
+        assertEquals(1, native.idlePlayoutStops)
+    }
+
+    @Test
     fun openMic_returnsIdWhoseLocalIsTheNativeTrack() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
