@@ -1,6 +1,6 @@
 # Shown status: online, away and offline
 
-**Status: approved (2026-12-29), being built.** Issues
+**Status: built (2026-12-29).** Issues
 [#65](https://github.com/kswiorek/YapYap/issues/65) (a status the user sets) and
 [#47](https://github.com/kswiorek/YapYap/issues/47) (a phone woken by a push shows its owner as online).
 
@@ -45,7 +45,7 @@ From that, a device says to others, the first row that applies:
 | `BACKGROUND`, or nothing was reported yet    | Offline                    |
 
 - **"Away after" and "Locking the screen counts as away" are the ones the phone handover uses**
-  ([push-notifications.md](../modules/mobile/push-notifications.md) §5.1). Away then means that nobody is at the PC, which
+  ([push-notifications.md](mobile/push-notifications.md) §5.1). Away then means that nobody is at the PC, which
   is also when messages go to the phone. The app promises no notification: the user may have chosen Away, have no phone,
   or have the handover off.
 - **A phone that leaves the screen** keeps what it said for `statusLeaveDelay` (1 minute), so that switching apps does not
@@ -54,7 +54,7 @@ From that, a device says to others, the first row that applies:
 
 ## 3. The chosen status
 
-A new `AccountSetting` in the self room ([self-room.md](../modules/self-room.md) §3): `ChosenStatus`, kind 7, one byte,
+A new `AccountSetting` in the self room ([self-room.md](self-room.md) §3): `ChosenStatus`, kind 7, one byte,
 with a key of its own. Online is the setting taken back (`isSet` is false). A value this version does not know is read as
 `Unknown`, so that it does not make the event invalid.
 
@@ -117,10 +117,12 @@ is using it. Own devices therefore need no `SHOWN_STATUS`.
 - **The "last seen" of an account**: `Presence.accountReach`, `AccountReach` and `AccountAvailability.lastSeen`. No screen
   shows the time. Its only use is to tell `OFFLINE` from `UNKNOWN`, and it would give away background wakes.
 - **`AvailabilityLabel.UNKNOWN`** ("Last seen unknown") with it: such an account shows as offline. `AccountView.availability`
-  is then the label alone: `ONLINE`, `AWAY` or `OFFLINE`.
-- **`identityRefreshInterval`** and the timer that re-reads the roster every minute, which is there for "last seen". It also
-  picks up anything else that changed without a signal, such as this device's own Tor address. Before it goes, check that
-  the roster is read again once that address is known.
+  is then a `ShownStatus`: `ONLINE`, `AWAY` or `OFFLINE`, the same type the packet and the setting carry.
+- **`identityRefreshInterval`** and the timer that re-read the roster every minute, which was there for "last seen". This
+  device's own Tor address, the other thing it picked up, is known before the roster is first read: the router has started
+  by then.
+- **`PeerAvailabilityRegistry.onlineDevices`** and the timer that kept it current, which only `onlineAccounts` read.
+  `isOnline` goes by the time a device was last heard from, as before.
 
 **The last-seen time of a device stays**, in `PeerAvailabilityRegistry` and `device_routes`. The router needs it for the
 online state itself, the uptime score, push wakes and looking up stale addresses. The schema does not change.
@@ -160,18 +162,18 @@ Rejected:
 - **Pinging more often, or shorter Tor keepalives**, to notice a lost device sooner: both cost phones battery.
 - **A longer time for away than for the handover.** Others would see online while the phone is already being woken.
 
-## 9. Steps
+## 9. Where it is
 
-1. `DeviceUse` and its two readers' input; `PhoneHandover` moves to it, with no change in behaviour.
-2. Telling linked devices taken out of `OwnDeviceService`, with no change in behaviour.
-3. `SHOWN_STATUS`: codec, sending, keeping, `accountStatuses`; §6.1 goes in the same step.
-4. `ChosenStatus` in the self room and its function on `AccountSettingsService`.
-5. The GUI: the menu, the dot, the settings' new place and text.
+| Part                                                          | Code                                                    |
+|---------------------------------------------------------------|---------------------------------------------------------|
+| How the device is used, found out and reported                | `gui/session/InputMonitor.kt`, `YapSession.deviceUse`   |
+| What this device says (§2)                                    | `orchestrator/status/OwnStatus`                         |
+| Sending, keeping and adding up by account (§4, §5)            | `routing/presence/ShownStatusService`                   |
+| Telling linked devices a state, and keeping what they said    | `routing/link/LinkedStateTeller`, `LinkedStates`        |
+| The chosen status (§3)                                        | `AccountSetting.ChosenStatus`, `AccountSettingsService` |
 
-**Checked by:** the codecs' round trips; the table of §2 as unit tests; receivers with several devices, a relay, a silent
-device and an overtaken packet; and in the [sandbox](../modules/testnet.md): a phone woken by a push stays offline to others
-while its messages arrive, and a status chosen on one device is said by the other.
+**Limits:** `statusLeaveDelay` (orchestrator), `statusLinkGrace` and `statusSilenceWait` (router) are network settings;
+`deviceStateRetryDelay` and `deviceStateReorderSpan` serve this packet and `OWN_DEVICE_STATE` alike.
 
-**Docs that change with it:** `guide.md` §2, §4 and §6, `router.md`, `gui-api.md`, `self-room.md`, `push-notifications.md` (D19,
-§5), `updates.md` (the removed timer), `gui/03-ux-patterns.md` §6, `gui/06-yapyap-mapping.md`, and the standard
-`architecture/data-ownership.md`.
+**Checked by** `OwnStatusTest` (the table of §2), `ShownStatusServiceTest` (several devices, a relay, a silent device, an
+overtaken packet) and in the [sandbox](testnet.md) `ShownStatusTests`.

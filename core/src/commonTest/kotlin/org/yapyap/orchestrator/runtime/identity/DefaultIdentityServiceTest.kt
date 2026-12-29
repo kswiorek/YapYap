@@ -5,9 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.ServiceWorld
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
@@ -19,26 +17,20 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
-import org.yapyap.routing.router.AccountReach
 import org.yapyap.testfixtures.NoopPresence
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 
 private class FakeRouter : NoopPresence() {
-    val onlineAccountsFlow = MutableStateFlow<Set<AccountId>>(emptySet())
-    override val onlineAccounts: Flow<Set<AccountId>> = onlineAccountsFlow
-
-    val reach = mutableMapOf<AccountId, AccountReach>()
-    override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> =
-        accounts.associateWith { reach[it] ?: AccountReach(lastSeen = null) }
+    val statuses = MutableStateFlow<Map<AccountId, ShownStatus>>(emptyMap())
+    override val accountStatuses: Flow<Map<AccountId, ShownStatus>> = statuses
 }
 
 class DefaultIdentityServiceTest {
@@ -49,18 +41,15 @@ class DefaultIdentityServiceTest {
     private val bannedAccount = AccountId("banned-account")
     private val ghostAccount = AccountId("ghost-account")
     private val memberDevice = PeerId("member-device")
-    private val memberDevice2 = PeerId("member-device-2")
     private val ownerDevice = PeerId("owner-device")
     private val bannedDevice = PeerId("banned-device")
 
-    private val seenAt = Instant.parse("2026-05-01T12:00:00Z")
-    private val earlierAt = Instant.parse("2026-04-01T12:00:00Z")
 
     private val world = ServiceWorld()
     private val router = FakeRouter()
-    private val config = MutableStateFlow(OrchestratorConfig())
+    private val ownStatus = MutableStateFlow<ShownStatus?>(null)
     private val service = DefaultIdentityService(
-        world.stores.identity, router, world.globalEvents, config, world.stores.metadata,
+        world.stores.identity, router, world.globalEvents, ownStatus, world.stores.metadata,
     )
 
     @AfterTest
@@ -77,12 +66,8 @@ class DefaultIdentityServiceTest {
         account: AccountId,
         device: PeerId,
         provisional: Boolean = false,
-        lastSeen: Instant? = null,
     ) {
         world.device(account, device, provisional = provisional)
-        // The router reports the latest device per account; mirror that here.
-        val previous = router.reach[account]?.lastSeen
-        router.reach[account] = AccountReach(listOfNotNull(previous, lastSeen).maxOrNull())
     }
 
     @Test
@@ -98,7 +83,7 @@ class DefaultIdentityServiceTest {
     fun accounts_assemblesRosterSortedByDisplayName() = runTest(UnconfinedTestDispatcher()) {
         world.local()
         seedAccount(memberAccount, displayName = "Amy")
-        seedDevice(memberAccount, memberDevice, lastSeen = seenAt)
+        seedDevice(memberAccount, memberDevice)
         seedAccount(adminAccount, displayName = "Mike", role = AccountRole.ADMIN)
         service.start(backgroundScope)
 
@@ -111,7 +96,7 @@ class DefaultIdentityServiceTest {
                 role = AccountRole.MEMBER,
                 status = IdentityStatus.ACTIVE,
                 isLocal = false,
-                availability = AccountAvailability(AvailabilityLabel.OFFLINE, seenAt),
+                availability = ShownStatus.OFFLINE,
                 devices = listOf(
                     DeviceView(
                         deviceId = memberDevice,
@@ -147,58 +132,29 @@ class DefaultIdentityServiceTest {
     }
 
     @Test
-    fun availability_onlineWhenInOnlineSet() = runTest(UnconfinedTestDispatcher()) {
-        world.local()
-        seedAccount(memberAccount, displayName = "Amy")
-        seedDevice(memberAccount, memberDevice, lastSeen = seenAt)
-        service.start(backgroundScope)
-        assertEquals(AvailabilityLabel.OFFLINE, service.account(memberAccount)?.availability?.label)
-
-        router.onlineAccountsFlow.value = setOf(memberAccount)
-
-        assertEquals(AvailabilityLabel.ONLINE, service.account(memberAccount)?.availability?.label)
-        service.stop()
-    }
-
-    @Test
-    fun availability_unknownWhenNeverSeen() = runTest(UnconfinedTestDispatcher()) {
+    fun availability_ofAnotherAccount_isWhatTheRouterReports_offlineWithoutAny() = runTest(UnconfinedTestDispatcher()) {
         world.local()
         seedAccount(memberAccount, displayName = "Amy")
         seedDevice(memberAccount, memberDevice)
         service.start(backgroundScope)
+        assertEquals(ShownStatus.OFFLINE, service.account(memberAccount)?.availability)
 
-        val view = service.account(memberAccount)
-        assertEquals(AvailabilityLabel.UNKNOWN, view?.availability?.label)
-        assertNull(view?.availability?.lastSeen)
+        router.statuses.value = mapOf(memberAccount to ShownStatus.AWAY)
+
+        assertEquals(ShownStatus.AWAY, service.account(memberAccount)?.availability)
+        assertEquals(ShownStatus.AWAY, service.accounts.value.first { it.accountId == memberAccount }.availability)
         service.stop()
     }
 
     @Test
-    fun availability_localAlwaysOnline() = runTest(UnconfinedTestDispatcher()) {
+    fun availability_ofTheLocalAccount_isWhatThisDeviceSays() = runTest(UnconfinedTestDispatcher()) {
         world.local()
-        seedAccount(memberAccount, displayName = "Amy")
-        seedDevice(memberAccount, memberDevice)
         service.start(backgroundScope)
+        assertEquals(ShownStatus.OFFLINE, service.localAccount.value?.availability)
 
-        // The router never reports the local account — the service labels it
-        // ONLINE unconditionally.
-        assertTrue(router.onlineAccountsFlow.value.isEmpty())
-        assertEquals(AvailabilityLabel.ONLINE, service.localAccount.value?.availability?.label)
-        service.stop()
-    }
+        ownStatus.value = ShownStatus.ONLINE
 
-    @Test
-    fun availability_lastSeenComesFromAccountReach() = runTest(UnconfinedTestDispatcher()) {
-        world.local()
-        seedAccount(memberAccount, displayName = "Amy")
-        seedDevice(memberAccount, memberDevice, lastSeen = earlierAt)
-        seedDevice(memberAccount, memberDevice2, lastSeen = seenAt)
-        service.start(backgroundScope)
-
-        val view = service.account(memberAccount)
-        assertEquals(AvailabilityLabel.OFFLINE, view?.availability?.label)
-        assertEquals(seenAt, view?.availability?.lastSeen)
-        assertEquals(listOf(memberDevice, memberDevice2), view?.devices?.map { it.deviceId })
+        assertEquals(ShownStatus.ONLINE, service.localAccount.value?.availability)
         service.stop()
     }
 
@@ -211,7 +167,6 @@ class DefaultIdentityServiceTest {
 
         val view = service.account(memberAccount)
         assertEquals(true, view?.devices?.single()?.provisional)
-        assertEquals(AvailabilityLabel.UNKNOWN, view?.availability?.label)
         service.stop()
     }
 
@@ -234,22 +189,6 @@ class DefaultIdentityServiceTest {
     }
 
     @Test
-    fun refresh_onTickerInterval() = runTest(UnconfinedTestDispatcher()) {
-        config.value = OrchestratorConfig(identityRefreshInterval = 5.seconds)
-        world.local()
-        service.start(backgroundScope)
-        assertEquals(1, service.accounts.value.size)
-
-        // No stateChanges emission and no presence flip — the ticker alone
-        // picks up the new row, proving the configured interval drives it.
-        seedAccount(memberAccount, displayName = "Amy")
-        advanceTimeBy(6.seconds)
-
-        assertEquals(2, service.accounts.value.size)
-        service.stop()
-    }
-
-    @Test
     fun account_unknownReturnsNull() = runTest(UnconfinedTestDispatcher()) {
         world.local()
         service.start(backgroundScope)
@@ -262,7 +201,7 @@ class DefaultIdentityServiceTest {
     fun account_resolvesBannedAuthor() = runTest(UnconfinedTestDispatcher()) {
         world.local()
         seedAccount(ownerAccount, displayName = "Otto", role = AccountRole.OWNER)
-        seedDevice(ownerAccount, ownerDevice, lastSeen = seenAt)
+        seedDevice(ownerAccount, ownerDevice)
         seedAccount(bannedAccount, displayName = "Boris", status = IdentityStatus.BANNED)
         seedDevice(bannedAccount, bannedDevice)
         service.start(backgroundScope)

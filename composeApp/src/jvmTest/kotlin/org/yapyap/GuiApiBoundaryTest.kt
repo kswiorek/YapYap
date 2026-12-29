@@ -58,6 +58,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.protocol.SpaceRailEntry",
         "org.yapyap.protocol.RoleId",
         "org.yapyap.protocol.JoinPolicy",
+        "org.yapyap.protocol.ShownStatus",
         "org.yapyap.protocol.AccessBit",
         "org.yapyap.protocol.MessageId",
         "org.yapyap.protocol.Base64Url",

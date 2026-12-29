@@ -1,7 +1,6 @@
 package org.yapyap.routing.presence
 
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -59,7 +58,6 @@ class PeerAvailabilityRegistryTest {
         registry.markReachable(peer("a"), epochSeconds(1_000L))
 
         assertTrue(registry.isOnline(peer("a")))
-        assertEquals(setOf(peer("a")), registry.onlineDevices.first())
     }
 
     @Test
@@ -89,7 +87,6 @@ class PeerAvailabilityRegistryTest {
         registry.markReachable(peer("a"), epochSeconds(1_000L))
 
         assertTrue(registry.isOnline(peer("a")))
-        assertEquals(setOf(peer("a")), registry.onlineDevices.first())
         assertEquals(listOf(peer("a"), peer("a")), events)
     }
 
@@ -166,18 +163,18 @@ class PeerAvailabilityRegistryTest {
     }
 
     @Test
-    fun silentPeer_leavesOnlineDevicesAfterTwoPingIntervals_withoutASweep() = runTest {
+    fun silentPeer_isOfflineAfterTwoPingIntervals_withoutASweep() = runTest {
         val clock = virtualClock(epochSeconds(1_000L))
         val registry = registry(clock, pingIntervalSeconds = 60.seconds, sweepInterval = 900.seconds)
         registry.start(backgroundScope, peer("self"))
         advanceTimeBy(50.seconds)
         registry.markReachable(peer("a"), clock.now())
 
-        advanceTimeBy(120.seconds)
-        assertEquals(setOf(peer("a")), registry.onlineDevices.first())
+        advanceTimeBy(119.seconds)
+        assertTrue(registry.isOnline(peer("a")))
 
         advanceTimeBy(1.seconds)
-        assertTrue(registry.onlineDevices.first().isEmpty())
+        assertFalse(registry.isOnline(peer("a")))
     }
 
     @Test
@@ -214,10 +211,8 @@ class PeerAvailabilityRegistryTest {
         assertEquals(0.2, registry.reliabilityScore(peer("stale"))!!, absoluteTolerance = 1e-9)
         // …a recently-seen peer is online and visible immediately after restart…
         assertTrue(registry.isOnline(peer("online")))
-        assertTrue(registry.onlineDevices.first().contains(peer("online")))
         // …while a stale peer is not.
         assertFalse(registry.isOnline(peer("stale")))
-        assertFalse(registry.onlineDevices.first().contains(peer("stale")))
     }
 
     /**

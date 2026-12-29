@@ -30,6 +30,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.envelopes.FcmClientConfig
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -72,7 +73,7 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
         when (command) {
             "sponsor" -> runtime.onboarding.sponsorNewcomer(Base64.decode(lines.single())).toString()
             "accounts" -> runtime.identity.accounts.value
-                .joinToString("\n") { "${it.displayName} ${it.availability.label} ${it.devices.size}" }
+                .joinToString("\n") { "${it.displayName} ${it.availability} ${it.devices.size}" }
 
             "befriend" -> done(runtime.friends.request(accountNamed(lines.single())))
             "friends" -> runtime.friends.relations.value.friends.joinToString("\n") { nameOf(it) }
@@ -93,6 +94,8 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
             "mute-room" -> done(runtime.accountSettings.setRoomMuted(roomNamed(lines.single()), true))
             "archived" -> namesOf(runtime.accountSettings.settings.value?.hiddenRooms)
             "muted" -> namesOf(runtime.accountSettings.settings.value?.mutedRooms)
+
+            "choose-status" -> done(runtime.accountSettings.setChosenStatus(ShownStatus.valueOf(lines.single())))
 
             "send-file" -> sendFile(roomNamed(lines[0]), Path(lines[1]))
             "files" -> shownIn(roomNamed(lines.single())).flatMap { it.attachments }.joinToString("\n") { it.fileId.value }

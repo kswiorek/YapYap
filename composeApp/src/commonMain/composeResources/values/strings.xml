@@ -82,8 +82,11 @@
     <string name="room_online_count">ONLINE — %1$d</string>
     <string name="room_offline_count">OFFLINE — %1$d</string>
     <string name="presence_online">Online</string>
+    <string name="presence_away">Away</string>
     <string name="presence_offline">Offline</string>
-    <string name="presence_unknown">Last seen unknown</string>
+    <string name="status_choose_online">Online while I'm here</string>
+    <string name="status_choose_away">Appear away</string>
+    <string name="status_choose_offline">Appear offline</string>
     <string name="member_you_suffix">%1$s (you)</string>
     <string name="member_role_owner">Owner</string>
     <string name="member_role_admin">Admin</string>

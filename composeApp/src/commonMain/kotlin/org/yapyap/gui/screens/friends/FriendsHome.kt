@@ -79,7 +79,6 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_add_friend
@@ -404,7 +403,6 @@ private fun Person(
     onProfile: (AccountId) -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
-    val online = account.availability.label == AvailabilityLabel.ONLINE
     AccountMenuArea(account.accountId) {
         // The hover highlight is a rounded card around the row's content, like the room list's rows.
         PersonRow(
@@ -414,8 +412,8 @@ private fun Person(
                 .yapClickable(RoundedCornerShape(YapRadius.md)) { onProfile(account.accountId) }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             avatarSize = 36.dp,
-            subtitle = subtitle ?: AccountText.availability(account.availability.label),
-            avatarStatus = online,
+            subtitle = subtitle ?: AccountText.availability(account.availability),
+            avatarStatus = account.availability,
             trailing = { actions() },
         )
     }

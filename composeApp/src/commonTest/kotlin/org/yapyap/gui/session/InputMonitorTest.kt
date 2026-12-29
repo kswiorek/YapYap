@@ -8,13 +8,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.prefs.AwayPrefs
 import org.yapyap.gui.state.FakeOrchestratorRuntime
 import org.yapyap.orchestrator.DeviceUse
 
 class InputMonitorTest {
     private val monitor = FakeInputMonitor()
-    private val prefs = MutableStateFlow(NotificationPrefs())
+    private val prefs = MutableStateFlow(AwayPrefs())
 
     @Test
     fun away_noInputForTheSetTime_followsTheSetting() = runTest {
@@ -23,7 +23,7 @@ class InputMonitorTest {
         monitor.idleFor.value = 3.minutes
         runCurrent()
         assertEquals(true, away)
-        prefs.value = NotificationPrefs(awayAfterMinutes = 5)
+        prefs.value = AwayPrefs(awayAfterMinutes = 5)
         runCurrent()
         assertEquals(false, away)
     }
@@ -35,7 +35,7 @@ class InputMonitorTest {
         monitor.locked.value = true
         runCurrent()
         assertEquals(true, away)
-        prefs.value = NotificationPrefs(lockCountsAsAway = false)
+        prefs.value = AwayPrefs(lockCountsAsAway = false)
         runCurrent()
         assertEquals(false, away)
     }

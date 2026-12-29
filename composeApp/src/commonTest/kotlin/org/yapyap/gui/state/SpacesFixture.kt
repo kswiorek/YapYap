@@ -16,9 +16,7 @@ import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -35,6 +33,7 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -180,7 +179,7 @@ class SpacesFixture(private val scope: TestScope) {
         role = AccountRole.MEMBER,
         status = IdentityStatus.ACTIVE,
         isLocal = id == local,
-        availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
+        availability = ShownStatus.ONLINE,
         devices = emptyList(),
     )
 

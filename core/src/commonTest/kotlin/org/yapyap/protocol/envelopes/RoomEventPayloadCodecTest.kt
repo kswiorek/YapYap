@@ -11,6 +11,7 @@ import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SpaceRailEntry
@@ -46,6 +47,9 @@ class RoomEventPayloadCodecTest {
         ),
         AccountSetting.FriendRequestCooldown(30),
         AccountSetting.FriendRequestSeen(AccountId("ab".repeat(32)), Instant.fromEpochMilliseconds(1_700_000_000_123)),
+        AccountSetting.ChosenStatus(ShownStatus.ONLINE),
+        AccountSetting.ChosenStatus(ShownStatus.AWAY),
+        AccountSetting.ChosenStatus(ShownStatus.OFFLINE),
         AccountSetting.Unknown(0x55, byteArrayOf(1, 2, 3)),
     )
 
@@ -173,6 +177,12 @@ class RoomEventPayloadCodecTest {
         val decoded = RoomEventPayload.RoomCreated.decode(roomCreatedWithTypeByte(RoomType.SELF.wireValue))
 
         assertEquals(RoomType.UNSUPPORTED, decoded.roomType)
+    }
+
+    @Test
+    fun accountSettingDecode_statusOfALaterVersion_isUnknown() {
+        val setting = byteArrayOf(7, 0, 1, 99)
+        assertEquals(AccountSetting.Unknown(7, byteArrayOf(99)), AccountSetting.read(ByteReader(setting)))
     }
 
     @Test

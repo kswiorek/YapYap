@@ -11,6 +11,7 @@ import org.yapyap.routing.message.MessageInbound
 import org.yapyap.routing.own.OwnDeviceInbound
 import org.yapyap.routing.policy.NackAction
 import org.yapyap.routing.policy.nackActionFor
+import org.yapyap.routing.presence.ShownStatusInbound
 import org.yapyap.routing.push.PushGatewayService
 import org.yapyap.routing.push.WakeAnswer
 import org.yapyap.routing.router.InboundHandleResult
@@ -18,12 +19,12 @@ import org.yapyap.routing.router.InboundSideEffect
 
 /**
  * The header-only, hop-signed SYSTEM family: fire-and-forget control traffic, never an outbox row. ACK/NACK
- * dispositions, pings, log-off, typing, call presence, push wakes and own-device state.
+ * dispositions, pings, log-off, typing, call presence, push wakes, own-device state and shown statuses.
  *
  * This handler sits with the kernel's inbound pipeline rather than in a service package: SYSTEM
  * is a family whose meaning the kernel owns (ACK/NACK are outbox obligations; ping/log-off are
  * availability obligations). Every branch either maps to a kernel side effect or delegates to
- * the owning service's inbound face: typing, call presence, own-device state, and push wakes to this
+ * the owning service's inbound face: typing, call presence, own-device state, shown statuses, and push wakes to this
  * device's push gateway. Sync requests are sealed MESSAGE-family content (`SyncPayload.Request`) and never reach
  * this handler.
  */
@@ -32,6 +33,7 @@ internal class SystemInboundHandler(
     private val calls: CallPresenceInbound,
     private val pushGateway: PushGatewayService,
     private val ownDevices: OwnDeviceInbound,
+    private val shownStatuses: ShownStatusInbound,
 ) : InboundEnvelopeHandler {
     override suspend fun handle(env: BinaryEnvelope): InboundHandleResult {
         val payload = runCatching { SystemPayload.decode(env.routingHeader) }.getOrNull() ?: run {
@@ -144,6 +146,7 @@ internal class SystemInboundHandler(
 
                 calls.onLogOff(env.source)
                 ownDevices.onOwnDeviceLogOff(env.source, sentAt = env.createdAt)
+                shownStatuses.onLogOff(env.source, sentAt = env.createdAt)
                 InboundHandleResult.Success(
                     listOf(InboundSideEffect.PeerOffline(env.source)),
                 )
@@ -171,6 +174,17 @@ internal class SystemInboundHandler(
                     fields = mapOf("source" to env.source, "active" to payload.active),
                 )
                 ownDevices.onOwnDeviceState(env.source, payload, sentAt = env.createdAt)
+                InboundHandleResult.Success()
+            }
+
+            is SystemPayload.ShownStatusState -> {
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.SHOWN_STATUS_RECEIVED,
+                    message = "Shown status received",
+                    fields = mapOf("source" to env.source, "status" to payload.status),
+                )
+                shownStatuses.onShownStatus(env.source, payload.status, sentAt = env.createdAt)
                 InboundHandleResult.Success()
             }
 

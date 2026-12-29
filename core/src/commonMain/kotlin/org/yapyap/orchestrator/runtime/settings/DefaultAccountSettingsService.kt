@@ -19,6 +19,7 @@ import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.AccountSettingsReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceRailEntry
 import org.yapyap.protocol.envelopes.AccountSetting
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -67,6 +68,7 @@ internal class DefaultAccountSettingsService(
             friendRequestCooldownDays = stored.filterIsInstance<AccountSetting.FriendRequestCooldown>().singleOrNull()?.days,
             seenFriendRequests = stored.filterIsInstance<AccountSetting.FriendRequestSeen>()
                 .associate { it.accountId to it.sentAt },
+            chosenStatus = stored.filterIsInstance<AccountSetting.ChosenStatus>().singleOrNull()?.status ?: ShownStatus.ONLINE,
         )
     }
 
@@ -87,6 +89,9 @@ internal class DefaultAccountSettingsService(
 
     override suspend fun markFriendRequestsSeen(requests: Map<AccountId, Instant>): Outcome<AccountSettingsRefusal> =
         write(seenOf(requests))
+
+    override suspend fun setChosenStatus(status: ShownStatus): Outcome<AccountSettingsRefusal> =
+        write(listOf(AccountSetting.ChosenStatus(status)))
 
     override suspend fun takeOver(old: AccountSettings): Outcome<AccountSettingsRefusal> {
         val settings = buildList {

@@ -4,6 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SpaceRailEntry
 import kotlin.time.Instant
@@ -62,7 +63,13 @@ internal sealed interface AccountSetting {
         override val isSet: Boolean get() = true
     }
 
-    /** A setting of a kind this version does not know; read again from the log once an update knows it. */
+    /** What the user chose to be shown to others as; [ShownStatus.ONLINE] is the automatic one, and takes a choice back. */
+    data class ChosenStatus(val status: ShownStatus) : AccountSetting {
+        override val key: String get() = "status"
+        override val isSet: Boolean get() = status != ShownStatus.ONLINE
+    }
+
+    /** A setting of a kind, or with a status, this version does not know; read again from the log once an update knows it. */
     class Unknown(val kindWire: Byte, value: ByteArray) : AccountSetting {
         val value: ByteArray = value.copyOf()
         override val key: String? get() = null
@@ -101,6 +108,11 @@ internal sealed interface AccountSetting {
                 KIND_SEEN
             }
 
+            is ChosenStatus -> {
+                body.writeByte(status.wireValue)
+                KIND_STATUS
+            }
+
             is Unknown -> {
                 body.writeBytes(value)
                 kindWire
@@ -124,6 +136,7 @@ internal sealed interface AccountSetting {
         private const val KIND_RAIL: Byte = 4
         private const val KIND_COOLDOWN: Byte = 5
         private const val KIND_SEEN: Byte = 6
+        private const val KIND_STATUS: Byte = 7
 
         private const val ENTRY_SPACE = 0
         private const val ENTRY_FOLDER = 1
@@ -144,6 +157,7 @@ internal sealed interface AccountSetting {
                     Instant.fromEpochMilliseconds(value.readLong()),
                 )
 
+                kind == KIND_STATUS -> ChosenStatus(ShownStatus.fromWireValue(value.readByte()) ?: return Unknown(kind, bytes))
                 else -> return Unknown(kind, bytes)
             }
             value.requireFullyRead()

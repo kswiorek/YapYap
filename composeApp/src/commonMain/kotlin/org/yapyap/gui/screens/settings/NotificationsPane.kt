@@ -11,6 +11,7 @@ import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.prefs.AlertFor
+import org.yapyap.gui.prefs.AwayPrefs
 import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.prefs.MessageTextShown
 import org.yapyap.gui.prefs.NotificationPrefs
@@ -125,7 +126,9 @@ fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
             onSelect = { choice -> update { it.copy(ringHere = choice) } },
         )
     }
-    if (session.onDesktop) DesktopRows(session, runtime, notifications, update)
+    if (session.onDesktop) DesktopRows(session, runtime, prefs.away) { change ->
+        session.prefsController.update { it.copy(away = change(it.away)) }
+    }
     if (LocalCapabilities.current.pushNotifications) PhoneRows(notifications, update)
     if (backgroundModeChoice()) {
         SettingsRow(
@@ -151,13 +154,13 @@ fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     }
 }
 
-/** When the user counts as away from this computer, and what it then does for their phones. */
+/** When the user counts as away from this computer, which others see, and what this computer then does for their phones. */
 @Composable
 private fun DesktopRows(
     session: YapSession,
     runtime: OrchestratorRuntime,
-    notifications: NotificationPrefs,
-    update: ((NotificationPrefs) -> NotificationPrefs) -> Unit,
+    away: AwayPrefs,
+    update: ((AwayPrefs) -> AwayPrefs) -> Unit,
 ) {
     val settings by runtime.config.settings.collectAsState(initial = emptyList())
     settings.filter { it.group == SettingGroups.MY_PHONE }.forEach { BackendRow(session, runtime, it) }
@@ -168,7 +171,7 @@ private fun DesktopRows(
     ) {
         YapChipChoice(
             options = AWAY_AFTER_MINUTES.map { stringResource(Res.string.settings_minutes, it) to it },
-            selected = notifications.awayAfterMinutes,
+            selected = away.awayAfterMinutes,
             onSelect = { minutes -> update { it.copy(awayAfterMinutes = minutes) } },
         )
     }
@@ -177,7 +180,7 @@ private fun DesktopRows(
         stringResource(Res.string.settings_lock_is_away_desc),
     ) {
         YapSwitch(
-            checked = notifications.lockCountsAsAway,
+            checked = away.lockCountsAsAway,
             onCheckedChange = { v -> update { it.copy(lockCountsAsAway = v) } },
             label = stringResource(Res.string.settings_lock_is_away),
         )

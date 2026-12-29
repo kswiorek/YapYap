@@ -2,10 +2,10 @@ package org.yapyap.gui.state
 
 import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.ShownStatus
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -27,7 +27,7 @@ data class FriendsListing(
     val rejected: List<RejectedRequest>,
     val blocked: List<AccountView>,
 ) {
-    val online: List<AccountView> get() = friends.filter { it.availability.label == AvailabilityLabel.ONLINE }
+    val online: List<AccountView> get() = friends.filter { it.availability != ShownStatus.OFFLINE }
 
     /** What the Pending tab lists. */
     val pendingCount: Int get() = incoming.size + outgoing.size + rejected.size

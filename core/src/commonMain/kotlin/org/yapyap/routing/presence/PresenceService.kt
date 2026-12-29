@@ -7,15 +7,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
-import org.yapyap.routing.router.AccountReach
-import org.yapyap.routing.router.Audience
-import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NodeActivity
@@ -25,19 +21,16 @@ import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.directLinkStatus
 import org.yapyap.routing.router.localTransportStatus
-import org.yapyap.routing.store.PeerAvailabilityStore
-import kotlin.time.Instant
 
 /**
- * Presence, both directions: what other accounts look like to us ([onlineAccounts],
- * [accountReach], [localTransportStatus], [activity]) and us telling them what we look like ([announceOnline]).
- * The device-level registry stays internal; the orchestrator only ever sees accounts.
+ * The orchestrator's view of presence: the statuses accounts show each other ([ShownStatusService]), this device's own
+ * connectivity ([localTransportStatus], [activity]) and announcing it ([announceOnline]). Which devices can be reached
+ * stays inside the router ([PeerAvailabilityRegistry]); the orchestrator only ever sees accounts.
  */
 internal class PresenceService(
     private val ctx: RoutingContext,
     private val lifecycle: RouterLifecycle,
-    private val peerAvailabilityRegistry: PeerAvailabilityRegistry,
-    private val peerAvailabilityStore: PeerAvailabilityStore,
+    private val shownStatuses: ShownStatusService,
     /** Every transport's keeper; [announceOnline] clears their backoff. */
     private val linkKeepers: List<LinkKeeper>,
     private val pingProvider: PingProvider,
@@ -46,18 +39,9 @@ internal class PresenceService(
     private val delivering: Flow<Boolean>,
 ) : Presence, RouterService {
 
-    // Account-level by design: the resolver maps each online device to its account here, so
-    // device-level presence never leaves the router. Unknown devices (no row yet) are dropped;
-    // absence asserts nothing. Intra-account device flaps re-emit the same set and are deduped.
-    // A person's devices only: an always-on relay would make its owner look online.
-    override val onlineAccounts: Flow<Set<AccountId>> =
-        peerAvailabilityRegistry.onlineDevices
-            .map { online ->
-                online.filter { ctx.devices.getDeviceRole(it) == DeviceRole.USER }
-                    .mapNotNull { ctx.devices.getAccountIdForDevice(it) }
-                    .toSet()
-            }
-            .distinctUntilChanged()
+    override val accountStatuses: Flow<Map<AccountId, ShownStatus>> = shownStatuses.accountStatuses
+
+    override fun show(status: ShownStatus) = shownStatuses.show(status)
 
     private val localTransportStatusFlow = MutableStateFlow(
         localTransportStatus(
@@ -93,20 +77,6 @@ internal class PresenceService(
                 .collect { activityFlow.value = it }
         },
     )
-
-    override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> {
-        val lastSeen = peerAvailabilityStore.availabilityForAll()
-            .filter { it.lastSeen != Instant.DISTANT_PAST }
-            .associate { it.deviceId to it.lastSeen }
-        return accounts.associateWith { account ->
-            AccountReach(
-                // Without relays, as in [onlineAccounts].
-                lastSeen = ctx.devices.getAllPeerDevicesForAccount(account, Audience.USERS)
-                    .mapNotNull { lastSeen[it] }
-                    .maxOrNull(),
-            )
-        }
-    }
 
     override fun localTorEndpoint(): TorEndpoint =
         checkNotNull(ctx.torTransport.localTorEndpoint) { "Router not started: local Tor endpoint unknown" }

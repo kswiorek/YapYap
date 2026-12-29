@@ -110,15 +110,15 @@ class YapSession(
 
     /** Whether the user is away from this desktop, by its input and lock; never on a phone. */
     private val userAway: StateFlow<Boolean> =
-        inputMonitor?.let { monitor -> userAway(monitor, prefsController.prefs.map { it.notifications }) }
+        inputMonitor?.let { monitor -> userAway(monitor, prefsController.prefs.map { it.away }) }
             ?.stateIn(scope, SharingStarted.Eagerly, false) ?: MutableStateFlow(false)
 
     /** Whether somebody looks at the app: its window has focus and the user is not away. Nothing notifies meanwhile. */
     val watched: StateFlow<Boolean> = combine(windowFocused, userAway) { focused, away -> focused && !away }
         .stateIn(scope, SharingStarted.Eagerly, windowFocused.value)
 
-    private val deviceUse: StateFlow<DeviceUse> = deviceUse(userAway.takeIf { onDesktop }, windowFocused)
-        .stateIn(scope, SharingStarted.Eagerly, DeviceUse.IN_USE)
+    /** Begins with how the device is used at that moment: a phone woken by a push must never report itself in use. */
+    private val deviceUse: Flow<DeviceUse> = deviceUse(userAway.takeIf { onDesktop }, windowFocused)
 
     /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
     fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.protocol.ShownStatus
 
 /** The space around a [bottomCard], the same for the user panel and the message box, so the two line up. */
 internal val BOTTOM_CARD_INSET = 8.dp
@@ -56,6 +57,9 @@ internal fun LeftPanes(
     local: AccountView?,
     onSettings: () -> Unit,
     onEditProfile: () -> Unit,
+    /** The status the user chose, null while none can be chosen, and [onChooseStatus] to choose another. */
+    chosenStatus: ShownStatus?,
+    onChooseStatus: (ShownStatus) -> Unit,
     /** The call this device is in, above the user panel; null when not in one. */
     callBar: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
@@ -71,7 +75,7 @@ internal fun LeftPanes(
                 it()
                 Box(Modifier.fillMaxWidth().height(LINE).background(colors.borderNormal))
             }
-            UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)
+            UserPanel(local, onSettings, onEditProfile, chosenStatus, onChooseStatus)
         }
     }
 }

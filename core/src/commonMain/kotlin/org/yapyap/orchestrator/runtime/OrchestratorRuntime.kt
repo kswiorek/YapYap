@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.crypto.identity.IdentityProvisioning
@@ -11,6 +12,8 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.DeviceUse
+import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.status.OwnStatus
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DerivedRooms
@@ -136,7 +139,8 @@ public interface OrchestratorRuntime {
 
     /**
      * Says whether somebody uses this device; the app reports it once the node runs, and at every change. On a desktop
-     * the user's going away hands unread messages over to their phones ([PushService.handOver]).
+     * the user's going away hands unread messages over to their phones ([PushService.handOver]). What others are shown of the
+     * user follows it too ([AccountView.availability]).
      */
     public fun reportDeviceUse(use: DeviceUse)
     // sync added in a later sprint
@@ -280,6 +284,14 @@ internal class DefaultOrchestratorRuntime(
 
     override val accountSettings = DefaultAccountSettingsService(accountSettingsReader, roomEventProjector)
 
+    private val ownStatus = OwnStatus(
+        presence = presence,
+        deviceUse = deviceUse,
+        chosen = accountSettings.settings.map { it?.chosenStatus },
+        inCall = calls.current.map { it != null },
+        config = orchestratorConfig,
+    )
+
     override val friends = DefaultFriendService(
         roomRepository = roomRepository,
         messageRepository = messageRepository,
@@ -376,7 +388,7 @@ internal class DefaultOrchestratorRuntime(
         identityReader = identityReader,
         presence = presence,
         projector = globalEventProjector,
-        orchestratorConfig = orchestratorConfig,
+        ownStatus = ownStatus.status,
         metadata = metadata,
     )
 
@@ -392,11 +404,13 @@ internal class DefaultOrchestratorRuntime(
         spaces.start(scope)
         friends.start(scope)
         accountSettings.start(scope)
+        ownStatus.start(scope)
         push.start(scope)
         hosting.start(scope)
     }
 
     suspend fun stop() {
+        ownStatus.stop()
         calls.stop()
         push.stop()
         messaging.stop()

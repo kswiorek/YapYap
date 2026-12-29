@@ -2,12 +2,11 @@ package org.yapyap.gui.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.prefs.AwayPrefs
 import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import kotlin.time.Duration
@@ -29,7 +28,7 @@ interface InputMonitor {
 
 /** Whether the user is away from the computer [monitor] watches, by what [prefs] count as away. */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun userAway(monitor: InputMonitor, prefs: Flow<NotificationPrefs>): Flow<Boolean> = combine(
+internal fun userAway(monitor: InputMonitor, prefs: Flow<AwayPrefs>): Flow<Boolean> = combine(
     prefs.map { it.awayAfter }.distinctUntilChanged().flatMapLatest(monitor::idle),
     monitor.locked,
     prefs.map { it.lockCountsAsAway }.distinctUntilChanged(),
@@ -44,5 +43,4 @@ internal fun deviceUse(away: Flow<Boolean>?, onScreen: Flow<Boolean>): Flow<Devi
         ?: onScreen.map { if (it) DeviceUse.IN_USE else DeviceUse.BACKGROUND }
 
 /** Tells the core how this device is used: at first, so that a restarted node knows, and at every change. */
-internal suspend fun reportUse(use: StateFlow<DeviceUse>, runtime: OrchestratorRuntime): Nothing =
-    use.collect(runtime::reportDeviceUse)
+internal suspend fun reportUse(use: Flow<DeviceUse>, runtime: OrchestratorRuntime) = use.collect(runtime::reportDeviceUse)

@@ -52,12 +52,6 @@ internal data class AccountPushReport(
     val devicesFailed: Int,
 )
 
-/** What the router knows about reaching one account, for display only; see [Presence.accountReach]. */
-internal data class AccountReach(
-    /** When any of the account's devices was last heard from; null when none ever was. */
-    val lastSeen: Instant?,
-)
-
 /**
  * A received typing indicator, already resolved from a source [PeerId] to the author's
  * [senderAccountId]. Emitted per-account (multiple devices of the same account collapse here);
@@ -256,8 +250,8 @@ internal enum class DeviceRole {
 
 /**
  * Which devices of an account a send reaches. The orchestrator picks it per payload ([EVERYONE] for the global
- * chain); the router only filters devices by [DeviceRole]. Typing, call presence, file seals, space offers and direct
- * links are always [USERS].
+ * chain); the router only filters devices by [DeviceRole]. Typing, call presence, shown statuses, file seals, space offers
+ * and direct links are always [USERS].
  */
 internal enum class Audience {
     USERS,

@@ -303,6 +303,13 @@ internal data class RouterConfig(
      * `OrchestratorConfig.callRingWindow`, so that a device that quits takes no decline back.
      */
     val ownDeviceDeclinesKept: Duration = 90.seconds,
+    /**
+     * How long an account still shows the status of a device whose last link closed, so that a phone changing networks
+     * doesn't flicker.
+     */
+    val statusLinkGrace: Duration = 1.minutes,
+    /** How long a linked device may say no status before it counts as one of a version without any, and as online. */
+    val statusSilenceWait: Duration = 10.seconds,
     /** How long after what a device said something it sent earlier counts as overtaken, not as its clock set back. */
     val deviceStateReorderSpan: Duration = 5.seconds,
     /** How long until a state of this device that couldn't be sent to another one is tried again, unless something changes first. */
@@ -408,6 +415,8 @@ internal data class RouterConfig(
         require(pushWakeCallRetryDelay > Duration.ZERO) { "pushWakeCallRetryDelay must be > 0" }
         require(ownDeviceGrace >= Duration.ZERO) { "ownDeviceGrace must be >= 0" }
         require(ownDeviceDeclinesKept >= ownDeviceGrace) { "ownDeviceDeclinesKept must be >= ownDeviceGrace" }
+        require(statusLinkGrace > Duration.ZERO) { "statusLinkGrace must be > 0" }
+        require(statusSilenceWait > Duration.ZERO) { "statusSilenceWait must be > 0" }
         require(deviceStateReorderSpan >= Duration.ZERO) { "deviceStateReorderSpan must be >= 0" }
         require(deviceStateRetryDelay > Duration.ZERO) { "deviceStateRetryDelay must be > 0" }
         require(closingHandOverBudget >= Duration.ZERO) { "closingHandOverBudget must be >= 0" }

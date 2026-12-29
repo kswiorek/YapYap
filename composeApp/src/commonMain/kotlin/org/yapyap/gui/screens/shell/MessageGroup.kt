@@ -23,12 +23,12 @@ import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_date_at
 import yapyap.composeapp.generated.resources.chat_new_divider
@@ -42,7 +42,7 @@ import kotlin.time.Instant
 /** What every message of a [surface] needs to draw itself. */
 internal class MessageContext(
     val names: Map<AccountId, String>,
-    val availability: Map<AccountId, AvailabilityLabel>,
+    val availability: Map<AccountId, ShownStatus>,
     val localId: AccountId?,
     val roomNames: Map<RoomId, String>,
     val timestamps24h: Boolean,

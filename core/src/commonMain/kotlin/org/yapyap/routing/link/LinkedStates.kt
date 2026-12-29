@@ -66,10 +66,10 @@ internal class LinkedStates<T : Any>(
         changed()
     }
 
-    /** Takes [state] for the word of [device], unless it said something after [since] or has no link. */
-    suspend fun assume(device: PeerId, state: T, since: Instant) = lock.withLock {
-        val last = heard[device]
-        if (last != null && last.heardAt >= since || ctx.peerLinks.linksOf(device).isEmpty()) return@withLock
+    /** Takes what [next] makes of the last word of [device] for its word, though it didn't say so. Null, or no link, changes nothing. */
+    suspend fun assume(device: PeerId, next: (last: T?) -> T?) = lock.withLock {
+        if (ctx.peerLinks.linksOf(device).isEmpty()) return@withLock
+        val state = next(heard[device]?.state) ?: return@withLock
         // Whatever it says itself, however its clock goes, comes after this.
         heard[device] = Heard(state, Instant.DISTANT_PAST, ctx.clock.now())
         changed()

@@ -24,8 +24,9 @@ Source: guide.md §4.
 ### Router reachability data never enters the identity model
 
 What the router learns about reaching a device (proven endpoint, availability, last seen) is router state in routing's
-own tables (`device_routes`), never part of the orchestrator's identity model. The router reports it only per account
-(`onlineAccounts`, `Router.accountReach()`), never per device. The endpoint a device declared on the chain is identity
+own tables (`device_routes`), never part of the orchestrator's identity model, and never shown as a person's presence: what
+an account shows is what its devices say (`Presence.accountStatuses`, docs/modules/shown-status.md), reported per account,
+never per device. The endpoint a device declared on the chain is identity
 data and stays with the orchestrator; a proven endpoint overrides the declared one in routing's `device_routes`.
 
 Source: guide.md §4.
