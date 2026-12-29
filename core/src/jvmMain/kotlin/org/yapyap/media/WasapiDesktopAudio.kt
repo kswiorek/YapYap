@@ -6,6 +6,7 @@ import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
+import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
@@ -204,7 +205,8 @@ private fun activateLoopbackClient(pid: Int, mode: Int, config: MediaConfig): Co
         NativeLibrary.getInstance("Mmdevapi").getFunction("ActivateAudioInterfaceAsync", Function.ALT_CONVENTION)
     activate.invokeInt(
         arrayOf(
-            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            // JNA hands a plain String over as single-byte text; Windows wants wide.
+            WString(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK),
             guid(IID_IAUDIOCLIENT),
             propVariant,
             handler.self,
