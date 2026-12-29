@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import com.sun.jna.Pointer
+import org.yapyap.config.DesktopOs
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -46,11 +47,11 @@ internal class PulseCallRouting private constructor(private val server: PulseCon
             when (type and PA_SUBSCRIPTION_EVENT_FACILITY_MASK) {
                 PA_SUBSCRIPTION_EVENT_SINK_INPUT ->
                     if (removed) playout.placed -= index
-                    else server.start(pa.pa_context_get_sink_input_info(server.context, index, onPlayout, null))
+                    else server.release(pa.pa_context_get_sink_input_info(server.context, index, onPlayout, null))
 
                 PA_SUBSCRIPTION_EVENT_SOURCE_OUTPUT ->
                     if (removed) recording.placed -= index
-                    else server.start(pa.pa_context_get_source_output_info(server.context, index, onRecording, null))
+                    else server.release(pa.pa_context_get_source_output_info(server.context, index, onRecording, null))
             }
         }
     }
@@ -65,7 +66,7 @@ internal class PulseCallRouting private constructor(private val server: PulseCon
     fun playOn(sink: String) {
         server.locked {
             playout.choose(sink)
-            server.start(pa.pa_context_get_sink_input_info_list(server.context, onPlayout, null))
+            server.release(pa.pa_context_get_sink_input_info_list(server.context, onPlayout, null))
         }
     }
 
@@ -73,7 +74,7 @@ internal class PulseCallRouting private constructor(private val server: PulseCon
     fun recordFrom(source: String) {
         server.locked {
             recording.choose(source)
-            server.start(pa.pa_context_get_source_output_info_list(server.context, onRecording, null))
+            server.release(pa.pa_context_get_source_output_info_list(server.context, onRecording, null))
         }
     }
 
@@ -110,7 +111,7 @@ internal class PulseCallRouting private constructor(private val server: PulseCon
             val wanted = chosen ?: return
             if (device == PA_INVALID_INDEX || index in placed || !isOurs(name, properties)) return
             placed += index
-            server.start(move(index, wanted))
+            server.release(move(index, wanted))
         }
 
         /** Not the app's other sounds, nor another YapYap's call. */
@@ -125,18 +126,25 @@ internal class PulseCallRouting private constructor(private val server: PulseCon
          * without a sound server too: a call on the system's default devices is better than none.
          */
         fun forThisPlatform(): PulseCallRouting? {
-            if ("linux" !in System.getProperty("os.name").orEmpty().lowercase()) return null
+            if (DesktopOs.current != DesktopOs.LINUX) return null
             return try {
                 PulseCallRouting(PulseConnection())
             } catch (e: IllegalStateException) {
-                AppLog.warn(
-                    component = LogComponent.MEDIA,
-                    event = LogEvent.MEDIA_SOURCE_FAILED,
-                    message = "No connection to the sound server: calls use the system's default devices",
-                    fields = mapOf("error" to e.message),
-                )
-                null
+                logUnavailable(e)
+            } catch (e: LinkageError) {
+                // No libpulse here.
+                logUnavailable(e)
             }
+        }
+
+        private fun logUnavailable(error: Throwable): PulseCallRouting? {
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "No connection to the sound server: calls use the system's default devices",
+                fields = mapOf("error" to error.message),
+            )
+            return null
         }
     }
 }

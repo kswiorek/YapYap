@@ -11,16 +11,15 @@ internal class PulseConnection(private val lost: () -> Unit = {}) : AutoCloseabl
     private val loop: Pointer = checkNotNull(pa.pa_threaded_mainloop_new()) { "pa_threaded_mainloop_new failed" }
     val context: Pointer
     private var ready = false
-    private val onState = ContextNotifyCallback { context, _ ->
-        if (ready && context != null && pa.pa_context_get_state(context) in PA_CONTEXT_GONE) lost()
+    private val onState = ContextNotifyCallback { changed, _ ->
+        if (ready && changed != null && pa.pa_context_get_state(changed) in PA_CONTEXT_GONE) lost()
         pa.pa_threaded_mainloop_signal(loop, 0)
     }
 
     init {
-        context = checkNotNull(pa.pa_context_new(pa.pa_threaded_mainloop_get_api(loop), "YapYap")) {
-            pa.pa_threaded_mainloop_free(loop)
-            "pa_context_new failed"
-        }
+        val created = pa.pa_context_new(pa.pa_threaded_mainloop_get_api(loop), "YapYap")
+        if (created == null) pa.pa_threaded_mainloop_free(loop)
+        context = checkNotNull(created) { "pa_context_new failed" }
         try {
             pa.pa_context_set_state_callback(context, onState, null)
             check(pa.pa_context_connect(context, null, 0, null) >= 0) { "pa_context_connect failed" }
@@ -52,11 +51,11 @@ internal class PulseConnection(private val lost: () -> Unit = {}) : AutoCloseabl
     /** Has [onEvent] called on the loop's thread for what [mask] names from here on. Runs under the lock. */
     fun subscribe(mask: Int, onEvent: SubscribeCallback) {
         pa.pa_context_set_subscribe_callback(context, onEvent, null)
-        start(pa.pa_context_subscribe(context, mask, null, null))
+        release(pa.pa_context_subscribe(context, mask, null, null))
     }
 
-    /** Lets [operation] run its course: what it answers goes to its own callback. */
-    fun start(operation: Pointer?) {
+    /** Drops our reference to [operation], which runs its course: what it answers goes to its own callback. */
+    fun release(operation: Pointer?) {
         operation?.let(pa::pa_operation_unref)
     }
 

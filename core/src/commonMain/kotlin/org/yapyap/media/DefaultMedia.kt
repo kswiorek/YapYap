@@ -151,8 +151,8 @@ internal class DefaultMedia(
     override val uploadBudget: StateFlow<Int?> = uploadBudgetFlow.asStateFlow()
     private val voiceLimitFlow = MutableStateFlow<VoiceLimit?>(null)
     override val voiceLimit: StateFlow<VoiceLimit?> = voiceLimitFlow.asStateFlow()
-    private val ended = MutableSharedFlow<LocalSourceId>()
-    override val endedSources: Flow<LocalSourceId> = ended.asSharedFlow()
+    private val sourceEnded = MutableSharedFlow<LocalSourceId>()
+    override val endedSources: Flow<LocalSourceId> = sourceEnded.asSharedFlow()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
 
     // What each shared screen shows, ours and received; one of its [renderers] fills it.
@@ -283,7 +283,7 @@ internal class DefaultMedia(
                     message = "The system ended a source",
                     fields = mapOf("source" to source.value),
                 )
-                ended.emit(source)
+                sourceEnded.emit(source)
             }
         }
         return add(track).also { opened.complete(it) }
@@ -478,7 +478,7 @@ internal class DefaultMedia(
         }
     }
 
-    override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
+    override fun setPlayoutDevice(device: MediaDeviceId?) {
         later {
             val active = synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
             native.setPlayoutDevice(device, active)
@@ -522,7 +522,11 @@ internal class DefaultMedia(
                 null
             }) { DefaultMicTest.connect(this, native.engine, source, track, gate, scope) } ?: return@onQueue null
             val kept = synchronized(lock) { !closed && micTests.add(connected) }
-            if (kept) connected else null.also { connected.release() }
+            if (!kept) {
+                connected.release()
+                return@onQueue null
+            }
+            connected
         }
         // Without a test, the microphone goes (a released test took it already).
         if (test == null) closeSource(source)
@@ -737,6 +741,9 @@ internal inline fun <T> failingAs(failed: (Throwable) -> T, block: () -> T): T =
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        if (e !is Exception && e::class != Error::class) throw e
+        if (!isNativeFailure(e)) throw e
         failed(e)
     }
+
+/** Whether [error] is an exception or the native library's own failure, which it throws as a plain [Error]. */
+internal fun isNativeFailure(error: Throwable): Boolean = error is Exception || error::class == Error::class

@@ -104,11 +104,19 @@ internal class DefaultAccountSettingsService(
     private fun seenOf(requests: Map<AccountId, Instant>): List<AccountSetting> =
         requests.map { (account, sentAt) -> AccountSetting.FriendRequestSeen(account, sentAt) }
 
+    /** Whether [setting] says anything new beside the [held] ones; one that takes a value back does only where there is one. */
+    private fun changes(held: Map<String?, AccountSetting>, setting: AccountSetting): Boolean =
+        if (setting.isSet) held[setting.key] != setting else setting.key in held
+
     private suspend fun write(settings: List<AccountSetting>): Outcome<AccountSettingsRefusal> {
         val held = store.all().associateBy { it.key }
-        return publish(settings.filter { if (it.isSet) held[it.key] != it else it.key in held }, initial = false)
+        return publish(settings.filter { changes(held, it) }, initial = false)
     }
 
+    /**
+     * Writes [settings], split over as many events as they need. A refusal may come after some were written: those are in
+     * [AccountSettingsService.settings] all the same, and a repeated call writes only what is missing.
+     */
     private suspend fun publish(settings: List<AccountSetting>, initial: Boolean): Outcome<AccountSettingsRefusal> =
         try {
             settings.chunked(RoomEventPayload.AccountSettingsSet.MAX_SETTINGS)

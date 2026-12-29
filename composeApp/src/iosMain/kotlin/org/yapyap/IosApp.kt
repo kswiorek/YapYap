@@ -2,11 +2,12 @@ package org.yapyap
 
 import org.yapyap.gui.platform.PickedFiles
 import org.yapyap.gui.platform.PrefsFile
-import org.yapyap.gui.session.IosCallRinger
+import org.yapyap.gui.session.BundledCallRinger
 import org.yapyap.gui.session.IosCallSink
 import org.yapyap.gui.session.IosNotifications
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
+import org.yapyap.gui.session.playSound
 import org.yapyap.gui.session.resolveDataDirectory
 import org.yapyap.wiring.OrchestratorFactory
 
@@ -25,7 +26,7 @@ object IosApp {
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = callSink,
-            callRinger = IosCallRinger(),
+            callRinger = BundledCallRinger(::playSound),
             readPrefs = prefs::read,
             writePrefs = prefs::write,
         ).also {

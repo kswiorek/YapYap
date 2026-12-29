@@ -161,9 +161,9 @@ internal class DefaultRoomService(
                 null
             }
         }
-        val listsSelf = stored.any { it.type == RoomType.SELF } ||
-                identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())
-        _rooms.value = if (listsSelf) stored else stored + unwrittenSelfRoom(local)
+        val addsSelf = stored.none { it.type == RoomType.SELF } &&
+                !identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())
+        _rooms.value = if (addsSelf) stored + unwrittenSelfRoom(local) else stored
     }
 
     override suspend fun room(roomId: RoomId): RoomDetails? {

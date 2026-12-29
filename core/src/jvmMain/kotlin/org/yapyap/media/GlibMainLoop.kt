@@ -3,6 +3,7 @@ package org.yapyap.media
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import kotlin.time.Duration
+import org.yapyap.config.DesktopOs
 
 /**
  * Runs GLib's default main context on a thread of its own, on Linux. libwebrtc's Wayland screen capture talks to the
@@ -18,7 +19,7 @@ internal class GlibMainLoop(private val quitRetry: Duration) {
 
     @Synchronized
     fun start() {
-        if (loop != null || !isLinux()) return
+        if (loop != null || DesktopOs.current != DesktopOs.LINUX) return
         val glib = try {
             NativeLibrary.getInstance("glib-2.0")
         } catch (_: UnsatisfiedLinkError) {
@@ -47,6 +48,4 @@ internal class GlibMainLoop(private val quitRetry: Duration) {
         loop = null
         thread = null
     }
-
-    private fun isLinux() = "linux" in System.getProperty("os.name").orEmpty().lowercase()
 }

@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import java.util.concurrent.locks.LockSupport
+import org.yapyap.config.DesktopOs
 
 /**
  * Our own capture of what the desktop plays, for a screen share's sound (docs/history/av/plan.md 3.13): the audio module
@@ -24,14 +25,11 @@ internal interface DesktopAudioCapture {
 
     companion object {
         /** The capture this OS has: libpulse on Linux, WASAPI process loopback on Windows, a Core Audio tap on macOS; null elsewhere. */
-        fun forThisPlatform(config: MediaConfig): DesktopAudioCapture? {
-            val os = System.getProperty("os.name").orEmpty().lowercase()
-            return when {
-                "linux" in os -> PulseDesktopAudio(config)
-                "windows" in os -> WasapiDesktopAudio(config)
-                "mac" in os && CoreAudioDesktopAudio.available() -> CoreAudioDesktopAudio(config)
-                else -> null
-            }
+        fun forThisPlatform(config: MediaConfig): DesktopAudioCapture? = when (DesktopOs.current) {
+            DesktopOs.LINUX -> PulseDesktopAudio(config)
+            DesktopOs.WINDOWS -> WasapiDesktopAudio(config)
+            DesktopOs.MACOS -> if (CoreAudioDesktopAudio.available()) CoreAudioDesktopAudio(config) else null
+            DesktopOs.OTHER -> null
         }
     }
 }

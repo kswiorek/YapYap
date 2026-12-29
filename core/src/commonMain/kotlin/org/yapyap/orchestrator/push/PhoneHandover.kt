@@ -94,13 +94,16 @@ internal class PhoneHandover(
             guard("Forgetting messages read since") { forgetRead(roomId) }
         }
         val now = situation()
-        if (wanted(now)) return handOver()
-        AppLog.info(
-            LogComponent.ORCHESTRATOR,
-            LogEvent.PHONE_HANDOVER,
-            "Messages stay on this desktop for now",
-            now.logFields() + ("messages" to messages.size),
-        )
+        if (wanted(now)) {
+            handOver()
+        } else {
+            AppLog.info(
+                LogComponent.ORCHESTRATOR,
+                LogEvent.PHONE_HANDOVER,
+                "Messages stay on this desktop for now",
+                now.logFields() + ("messages" to messages.size),
+            )
+        }
     }
 
     /**

@@ -63,6 +63,7 @@ import kotlinx.io.files.SystemFileSystem
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.logBootPhase
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkMonitor
@@ -272,11 +273,11 @@ internal class KmpTorBackend(
     }
 
     private suspend fun launchDaemon(runtime: TorRuntime, listener: ServerSocket): Boolean {
-        logBootPhase("Launching the Tor daemon")
+        logBootPhase(LogComponent.TOR_BACKEND, "Launching the Tor daemon")
         runtime.startDaemonAsync()
-        logBootPhase("Tor daemon launched")
+        logBootPhase(LogComponent.TOR_BACKEND, "Tor daemon launched")
         waitForSocksListener(runtime)
-        logBootPhase("Tor SOCKS listener open")
+        logBootPhase(LogComponent.TOR_BACKEND, "Tor SOCKS listener open")
         seedBootstrapStatus(runtime)
         if (networkMonitor?.state?.value?.online == false) updateHealth { TorHealth.NoNetwork }
 
@@ -291,10 +292,6 @@ internal class KmpTorBackend(
         publishedLocalEndpoint = TorEndpoint(onionAddress = onionAddress, port = TOR_ONION_PORT)
         restartPublishVerification()
         return onionReused
-    }
-
-    private fun logBootPhase(reached: String) {
-        AppLog.info(component = LogComponent.TOR_BACKEND, event = LogEvent.BOOT_PHASE, message = reached)
     }
 
     private fun startSupervisor(owner: CoroutineScope) {

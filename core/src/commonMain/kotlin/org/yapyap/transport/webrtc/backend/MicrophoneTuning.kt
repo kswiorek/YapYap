@@ -28,13 +28,30 @@ internal fun sendsMicrophone(sdp: String): Boolean = mediaSections(sdp).any(::is
 private fun isMicrophone(section: MediaSection): Boolean = section.trackId == SourceKind.MIC.trackId
 
 private fun tuned(section: String, opus: String, limit: VoiceLimit?): String {
-    val asked = section.replace(Regex("(?m)^(a=fmtp:$opus )([^\r\n]*)")) { line ->
-        val (name, parameters) = line.destructured
-        name + withVoiceParameters(parameters.split(';'), limit).joinToString(";")
-    }
-    if (limit == null) return asked
-    val packet = maxOf(PACKET_TIME.find(section)?.groupValues?.get(1)?.toLongOrNull() ?: 0, limit.packet.inWholeMilliseconds)
-    return asked.replace(PACKET_TIME, "").replace(Regex("(?m)^a=rtpmap:$opus [^\r\n]*\r?\n")) { "${it.value}a=ptime:$packet\r\n" }
+    val asked = PACKET_TIME.find(section)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+    val packet = limit?.let { maxOf(asked, it.packet.inWholeMilliseconds) }
+    val parameters = "a=fmtp:$opus "
+    val codec = "a=rtpmap:$opus "
+    return buildList {
+        for (line in section.split('\n')) {
+            when {
+                line.startsWith(parameters) -> {
+                    val end = if (line.endsWith('\r')) "\r" else ""
+                    val values = line.removePrefix(parameters).removeSuffix(end).split(';')
+                    add(parameters + withVoiceParameters(values, limit).joinToString(";") + end)
+                }
+
+                // Said once, right after the codec.
+                packet != null && line.startsWith(PACKET_TIME_LINE) -> Unit
+                packet != null && line.startsWith(codec) -> {
+                    add(line)
+                    add("$PACKET_TIME_LINE$packet\r")
+                }
+
+                else -> add(line)
+            }
+        }
+    }.joinToString("\n")
 }
 
 private fun withVoiceParameters(parameters: List<String>, limit: VoiceLimit?): List<String> {
@@ -47,4 +64,5 @@ private fun withVoiceParameters(parameters: List<String>, limit: VoiceLimit?): L
 
 private const val MAX_BITRATE = "maxaveragebitrate="
 private val OPUS_PAYLOAD = Regex("(?m)^a=rtpmap:(\\d+) opus/", RegexOption.IGNORE_CASE)
-private val PACKET_TIME = Regex("(?m)^a=ptime:(\\d+)[^\n]*\n")
+private const val PACKET_TIME_LINE = "a=ptime:"
+private val PACKET_TIME = Regex("(?m)^$PACKET_TIME_LINE(\\d+)")

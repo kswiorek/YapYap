@@ -230,7 +230,7 @@ internal class JvmMediaNative(
         val camera = MediaDevices.getVideoCaptureDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
             ?: throw MediaDeviceGoneException(device)
         val source = VideoDeviceSource()
-        try {
+        return releasingOnFailure(source::dispose) {
             source.setVideoCaptureDevice(camera)
             source.setVideoCaptureCapability(capability(camera, format))
             source.start()
@@ -244,15 +244,12 @@ internal class JvmMediaNative(
                 }
             }
             MediaDevices.addDeviceChangeListener(unplugged)
-            return JvmVideoTrack(track, onDispose = {
+            JvmVideoTrack(track, onDispose = {
                 MediaDevices.removeDeviceChangeListener(unplugged)
                 release(track)
                 source.stop()
                 source.dispose()
             })
-        } catch (e: Exception) {
-            source.dispose()
-            throw e
         }
     }
 
@@ -278,15 +275,12 @@ internal class JvmMediaNative(
         val portal = if (listed.systemPicker) PortalResponses() else null
         try {
             val source = VideoDesktopSource()
-            val captured = try {
+            val captured = releasingOnFailure(source::dispose) {
                 source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
                 source.setFrameRate(format.frameRate.takeIf { it < VideoFormat.MAX_FRAME_RATE } ?: displayFrameRate())
                 format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
                 factory.createVideoTrack(SourceKind.SCREEN.trackId, source)
-            } catch (e: Exception) {
-                source.dispose()
-                throw e
             }
             val stopCapture = {
                 release(captured)
@@ -377,24 +371,19 @@ internal class JvmMediaNative(
             ?: throw UnsupportedOperationException("No desktop sound capture on ${System.getProperty("os.name")}")
         val source = CustomAudioSource()
         val track = factory.createAudioTrack(SourceKind.SCREEN_AUDIO.trackId, source)
-        val running = try {
+        val releaseTrack = {
+            release(track)
+            source.dispose()
+        }
+        val running = releasingOnFailure(releaseTrack) {
             // The source guards its sinks itself, so senders may take or drop the track while it pushes.
             capture.start(target, ProcessHandle.current(), ended) { block ->
                 source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
             }
-        } catch (e: Exception) {
-            release(track)
-            source.dispose()
-            throw e
-        } catch (e: Error) {
-            release(track)
-            source.dispose()
-            throw e
         }
         return JvmAudioTrack(track, onDispose = {
             running.close()
-            release(track)
-            source.dispose()
+            releaseTrack()
         })
     }
 
@@ -547,7 +536,7 @@ internal class JvmMediaNative(
         try {
             track.dispose()
         } catch (e: Error) {
-            if (e::class != Error::class) throw e
+            if (!isNativeFailure(e)) throw e
             AppLog.debug(
                 component = LogComponent.MEDIA,
                 event = LogEvent.MEDIA_SOURCE_CLOSED,
@@ -589,3 +578,12 @@ internal fun isSystemPickerSource(title: String?, pickerAvailable: Boolean): Boo
 internal fun systemPickerAvailable(): Boolean =
     System.getenv("XDG_SESSION_TYPE").orEmpty().contains("wayland", ignoreCase = true) &&
             !System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()
+
+/** Runs [block]; when it fails in any way, a native [Error] included, [release] runs before the failure goes on. */
+private inline fun <T> releasingOnFailure(release: () -> Unit, block: () -> T): T =
+    try {
+        block()
+    } catch (e: Throwable) {
+        release()
+        throw e
+    }

@@ -59,7 +59,10 @@ internal class KeptPicture(private val every: Duration, private val timeSource: 
         copied = timeSource.markNow()
     }
 
-    /** Hands the picture to [frames], if there is one yet. */
+    /**
+     * Hands the picture to [frames], if there is one yet. As every [VideoFrame] it is valid only during that call, which
+     * holds the lock: the next [offer] writes over it.
+     */
     fun show(frames: (VideoFrame) -> Unit): Unit = synchronized(lock) {
         if (copied != null) frames(Copy())
     }

@@ -496,8 +496,7 @@ internal class DefaultWebRtcBackend(
                 ?: (addTrackOnOwnTransceiver(session.peerConnection, track) ?: session.peerConnection.addTrack(track))
                     .also { session.senders[track.id] = it }
             if (existing != null) sender.replaceTrack(track)
-            session.sending[source] = track.id
-            session.sending.entries.removeAll { (other, id) -> id == track.id && other != source }
+            session.sending[track.id] = source
             // Before negotiation when the sender is new: the codec preferences must be in the first offer.
             if (encoding != null) {
                 tuneSenderSafely(
@@ -535,7 +534,8 @@ internal class DefaultWebRtcBackend(
         session.signalMutex.withLock {
             if (session.disposed.value) return
             // A source another one already replaced sends nothing here to pause.
-            val id = session.sending.remove(source) ?: return
+            val id = session.sending.entries.firstOrNull { it.value == source }?.key ?: return
+            session.sending.remove(id)
             session.senders[id]?.replaceTrack(null)
         }
         if (mediaTracks.uploadBudget.value != null) shareBudget()
@@ -551,7 +551,7 @@ internal class DefaultWebRtcBackend(
     private suspend fun sentVideos(): List<SentVideo> = sessions.value.values.flatMap { session ->
         session.signalMutex.withLock {
             if (session.disposed.value) return@withLock emptyList()
-            session.sending.filterKeys { mediaTracks.encoding(it) != null }.values.map { SentVideo(session, it) }
+            session.sending.filterValues { mediaTracks.encoding(it) != null }.keys.map { SentVideo(session, it) }
         }
     }
 
@@ -562,7 +562,7 @@ internal class DefaultWebRtcBackend(
             val session = video.session
             session.signalMutex.withLock {
                 if (session.disposed.value) return@withLock
-                val source = session.sending.entries.firstOrNull { it.value == video.role }?.key ?: return@withLock
+                val source = session.sending[video.role] ?: return@withLock
                 val sender = session.senders[video.role] ?: return@withLock
                 val encoding = mediaTracks.encoding(source) ?: return@withLock
                 tuneSenderSafely(session, sender, encoding, budgetShare(encoding, videos.size), preferCodecs = false)
@@ -1545,8 +1545,8 @@ internal class DefaultWebRtcBackend(
         /** Our senders by the id of the tracks they send (one per role), kept while paused. Guarded by signalMutex. */
         val senders = mutableMapOf<String, WebRtc.RtpSender>()
 
-        /** The local source each sender sends now, as source to track id; a paused sender has none. Guarded by signalMutex. */
-        val sending = mutableMapOf<LocalSourceId, String>()
+        /** The local source each sender sends now, by its track id; a paused sender has none. Guarded by signalMutex. */
+        val sending = mutableMapOf<String, LocalSourceId>()
 
         /** The peer's live streams by its track id. Written by the track collector, emptied by [dispose]. */
         val remoteStreams = MutableStateFlow<Map<String, RemoteStreamId>>(emptyMap())

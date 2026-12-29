@@ -9,9 +9,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -48,7 +49,6 @@ import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.SyncAttemptStore
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -222,18 +222,13 @@ internal class MessageService(
     override suspend fun relayStatus(): RelayStatus = outboxProcessor.relayStatus()
 
     private suspend fun sendSessionRestart(peer: PeerId) {
-        try {
-            outboundMessenger.sendSessionRestart(peer)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ROUTER,
-                event = LogEvent.SESSION_FAILED,
-                message = "New crypto session not sent to the peer; its next message brings it up again",
-                fields = mapOf("peer" to peer, "error" to e.toString()),
-            )
-        }
+        guarded(
+            LogComponent.ROUTER,
+            LogEvent.SESSION_FAILED,
+            "New crypto session not sent to the peer; its next message brings it up again",
+            fields = mapOf("peer" to peer),
+            level = LogLevel.WARN,
+        ) { outboundMessenger.sendSessionRestart(peer) }
     }
 
     // --- kernel seams -------------------------------------------------------------------

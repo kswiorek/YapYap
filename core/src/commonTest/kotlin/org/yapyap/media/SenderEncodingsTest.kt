@@ -208,6 +208,22 @@ class SenderEncodingsTest {
         assertEquals(4_000_000, encoding.maxBitrateBps)
     }
 
+    @Test
+    fun within_uprightLimitOfTheSameHeight_isTheSmallerSize() {
+        val upright = MediaSize(720, 1280)
+
+        assertEquals(upright, p1080.within(VideoLimit(upright)).maxSize)
+        assertEquals(p720.maxSize, p720.within(VideoLimit(MediaSize(1080, 1920))).maxSize)
+    }
+
+    @Test
+    fun effectiveLimit_uprightLimit_comparesTheShorterSides() {
+        val smaller = VideoLimit(MediaSize(360, 640))
+
+        assertEquals(smaller, effectiveLimit(SourceKind.SCREEN, p360.copy(maxSize = MediaSize(854, 480)), smaller))
+        assertEquals(VideoLimit.NONE, effectiveLimit(SourceKind.SCREEN, p720, VideoLimit(MediaSize(720, 1280))))
+    }
+
     private fun limitedShare(limit: VideoLimit) =
         senderEncoding(SourceKind.SCREEN, p1080, VideoContent.DETAIL, VideoSettings(), emptySet(), limit)
 

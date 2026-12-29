@@ -31,7 +31,10 @@ data class IdleTimes(
  *
  * @property restarts how often a wake or leaving the app asked for the time to start again.
  */
-data class IdleInputs(val activity: NodeActivity, val ringing: Boolean, val restarts: Int)
+data class IdleInputs(val activity: NodeActivity, val ringing: Boolean, val restarts: Int) {
+    /** Something under way holds the node open. */
+    internal val held: Boolean get() = activity.syncing || activity.delivering
+}
 
 /** One background run's timer: [update] it with every change, and the run is over once [left] has passed. */
 class IdleTimer(private val times: IdleTimes, private val timeSource: TimeSource.WithComparableMarks) {
@@ -70,6 +73,4 @@ class IdleTimer(private val times: IdleTimes, private val timeSource: TimeSource
         if (inputs == null || inputs.held || !wasLinked) return untilGivenUp
         return minOf(untilGivenUp, times.idle - changedAt.elapsedNow())
     }
-
-    private val IdleInputs.held: Boolean get() = activity.syncing || activity.delivering
 }

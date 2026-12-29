@@ -411,11 +411,10 @@ class CallController(
     fun hardwareEncoding(): Boolean = media.hardwareVideoCodecs().isNotEmpty()
 
     /**
-     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality]. Only
-     * its priority is saved: its size and frame rate are this share's, since the saved ones also say what this device
-     * receives. Then the saved
-     * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
-     * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (a phone, an older macOS) the
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality]. Of the
+     * quality only the priority is saved: the size and frame rate hold for this share, as the saved ones also say what
+     * this device receives. The saved [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop
+     * sound sent with the share: everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (a phone, an older macOS) the
      * share goes out silent; other capture failures keep the screen shared and toast.
      */
     fun shareScreen(device: MediaDeviceId, quality: StreamQuality, audioApp: AudioAppId? = null) = act {

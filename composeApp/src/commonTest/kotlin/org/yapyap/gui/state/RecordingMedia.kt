@@ -94,7 +94,7 @@ class RecordingMedia : Media {
         closed += source
     }
 
-    override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
+    override fun setPlayoutDevice(device: MediaDeviceId?) {
         playoutDevices += device
     }
 }

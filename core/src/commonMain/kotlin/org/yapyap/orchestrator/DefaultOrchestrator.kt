@@ -15,6 +15,7 @@ import kotlinx.io.files.SystemFileSystem
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.logBootPhase
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.BootDiagnosis
 import org.yapyap.orchestrator.boot.DataDirLock
@@ -93,7 +94,7 @@ internal class DefaultOrchestrator(
         markStarting()
         try {
             assembler.prepareDataDirectory()
-            logBootPhase("Node starting")
+            logBootPhase(LogComponent.ORCHESTRATOR, "Node starting")
 
             // Single-instance guard: a held lock means a *live* holder (the OS releases it on
             // process death), so fail fast — through the standard catch below, which logs and
@@ -107,7 +108,7 @@ internal class DefaultOrchestrator(
             val current = Session(scope, vault)
             session = current
             val diagnosis = vault.bootDiagnoser.diagnose(storeIsNew = vault.storeIsNew)
-            logBootPhase("Vault open")
+            logBootPhase(LogComponent.ORCHESTRATOR, "Vault open")
             if (diagnosis !is BootDiagnosis.Healthy) vault.leaveNetwork()
             if (diagnosis is BootDiagnosis.ResetRequired) {
                 AppLog.warn(
@@ -122,7 +123,7 @@ internal class DefaultOrchestrator(
                     markStarting()
                     startNode(current)
                     _state.value = OrchestratorState.Running
-                    logBootPhase("Node running")
+                    logBootPhase(LogComponent.ORCHESTRATOR, "Node running")
                 }
 
                 is BootDiagnosis.SetupRequired -> _state.value = OrchestratorState.SetupRequired
@@ -155,11 +156,6 @@ internal class DefaultOrchestrator(
         node.setup.anchor(prepared)
         _state.value = OrchestratorState.Running
         return node.setup.complete(prepared)
-    }
-
-    /** Start-up times are read from these lines (docs/modules/startup.md). */
-    private fun logBootPhase(reached: String) {
-        AppLog.info(component = LogComponent.ORCHESTRATOR, event = LogEvent.BOOT_PHASE, message = reached)
     }
 
     /** Assembles and starts the node on [current]'s vault, mirroring its flows into the stable ones. */

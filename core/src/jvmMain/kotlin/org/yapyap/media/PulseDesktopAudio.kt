@@ -55,26 +55,26 @@ private class PulseCapture(
 
     private val onEvent = SubscribeCallback { _, type, index, _ ->
         guarded(
-        LogComponent.MEDIA,
-        LogEvent.MEDIA_SOURCE_FAILED,
-        "Desktop sound capture callback failed",
-        level = LogLevel.WARN,
-    ) {
+            LogComponent.MEDIA,
+            LogEvent.MEDIA_SOURCE_FAILED,
+            "Desktop sound capture callback failed",
+            level = LogLevel.WARN,
+        ) {
             if (type and PA_SUBSCRIPTION_EVENT_FACILITY_MASK != PA_SUBSCRIPTION_EVENT_SINK_INPUT) return@guarded
             when (type and PA_SUBSCRIPTION_EVENT_TYPE_MASK) {
                 PA_SUBSCRIPTION_EVENT_REMOVE -> recording.remove(index)?.stop()
-                else -> connection.start(pa.pa_context_get_sink_input_info(connection.context, index, onInfo, null))
+                else -> connection.release(pa.pa_context_get_sink_input_info(connection.context, index, onInfo, null))
             }
         }
     }
 
     private val onInfo = SinkInputInfoCallback { _, info, eol, _ ->
         guarded(
-        LogComponent.MEDIA,
-        LogEvent.MEDIA_SOURCE_FAILED,
-        "Desktop sound capture callback failed",
-        level = LogLevel.WARN,
-    ) {
+            LogComponent.MEDIA,
+            LogEvent.MEDIA_SOURCE_FAILED,
+            "Desktop sound capture callback failed",
+            level = LogLevel.WARN,
+        ) {
             if (eol != 0 || info == null) return@guarded
             val input = readSinkInput(pa, info)
             // YapYap's own playout never: it would echo the call back to the others.
@@ -94,7 +94,7 @@ private class PulseCapture(
         try {
             connection.locked {
                 connection.subscribe(PA_SUBSCRIPTION_MASK_SINK_INPUT, onEvent)
-                connection.start(pa.pa_context_get_sink_input_info_list(connection.context, onInfo, null))
+                connection.release(pa.pa_context_get_sink_input_info_list(connection.context, onInfo, null))
             }
         } catch (e: Throwable) {
             close()
@@ -122,11 +122,11 @@ private class PulseCapture(
 
         private val onRead = StreamRequestCallback { stream, _, _ ->
             guarded(
-        LogComponent.MEDIA,
-        LogEvent.MEDIA_SOURCE_FAILED,
-        "Desktop sound capture callback failed",
-        level = LogLevel.WARN,
-    ) {
+            LogComponent.MEDIA,
+            LogEvent.MEDIA_SOURCE_FAILED,
+            "Desktop sound capture callback failed",
+            level = LogLevel.WARN,
+        ) {
                 while (pa.pa_stream_readable_size(stream).toLong() > 0) {
                     if (pa.pa_stream_peek(stream, data, length) < 0) return@guarded
                     val size = length.value.toInt()

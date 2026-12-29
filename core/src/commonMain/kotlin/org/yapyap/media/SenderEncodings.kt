@@ -46,7 +46,7 @@ internal fun senderEncoding(
 internal fun effectiveLimit(role: SourceKind, format: VideoFormat, limit: VideoLimit): VideoLimit {
     val bitrate = videoBitrate(role, format.within(limit))
     return VideoLimit(
-        maxSize = limit.maxSize?.takeIf { it.height < (format.maxSize?.height ?: Int.MAX_VALUE) },
+        maxSize = limit.maxSize?.takeIf { it.shorterSide < (format.maxSize?.shorterSide ?: Int.MAX_VALUE) },
         maxFrameRate = limit.maxFrameRate?.takeIf { it < format.frameRate },
         maxBitrate = limit.maxBitrate?.takeIf { it.bitsPerSecond < bitrate },
     )
@@ -56,10 +56,10 @@ private fun videoBitrate(role: SourceKind, format: VideoFormat): Int =
     if (role == SourceKind.CAMERA) cameraBitrate(format) else screenBitrate(format)
 
 private fun cameraBitrate(format: VideoFormat): Int =
-    if ((format.maxSize?.height ?: Int.MAX_VALUE) <= 360) 600_000 else 1_500_000
+    if ((format.maxSize?.shorterSide ?: Int.MAX_VALUE) <= 360) 600_000 else 1_500_000
 
 private fun screenBitrate(format: VideoFormat): Int {
-    val base = when (format.maxSize?.height) {
+    val base = when (format.maxSize?.shorterSide) {
         in 1..360 -> 1_000_000.0
         in 361..480 -> 1_500_000.0
         in 481..720 -> 2_500_000.0

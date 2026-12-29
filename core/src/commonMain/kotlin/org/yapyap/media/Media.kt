@@ -79,7 +79,7 @@ public interface Media {
      * Plays received audio on [device], a [MediaDeviceKind.SPEAKER] from [devices]; null for the system's
      * default. Takes effect at once, also mid-call. The choice is the GUI's to save; the core forgets it at stop.
      */
-    public suspend fun setPlayoutDevice(device: MediaDeviceId?)
+    public fun setPlayoutDevice(device: MediaDeviceId?)
 
     /**
      * Plays the tone a caller hears while it rings at the other end, over and over until switched off, where received

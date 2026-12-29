@@ -133,7 +133,7 @@ internal class DefaultCryptoSessionManager(
         val inner = try {
             openFrame(remoteDeviceId, frame)
         } catch (error: CryptoSessionException) {
-            if (sessionsDisagree(error)) giveUpSession(remoteDeviceId, frame, error)
+            if (faultOf(error).sessionsDisagree) giveUpSession(remoteDeviceId, frame, error)
             throw error
         }
         if (inner is RatchetInnerPlaintext.WithOpkOffer) {
@@ -150,26 +150,6 @@ internal class DefaultCryptoSessionManager(
             decryptWithExistingSession(remoteDeviceId, frame)
         }
     }
-
-    /** Whether the peer's later frames would fail like this one, rather than only these bytes being old or malformed. */
-    private fun sessionsDisagree(error: CryptoSessionException): Boolean =
-        when (error) {
-            is CryptoSessionException.NoSession,
-            is CryptoSessionException.SessionCannotOpen,
-            is CryptoSessionException.MessageSkipExceeded,
-            is CryptoSessionException.DecryptionFailed,
-            is CryptoSessionException.UnknownSignedPreKey,
-            is CryptoSessionException.UnknownOneTimePreKey,
-            is CryptoSessionException.HandshakeRequired,
-            is CryptoSessionException.HandshakeMismatch,
-            is CryptoSessionException.MissingInitiatorEphemeral,
-                -> true
-
-            is CryptoSessionException.Replay,
-            is CryptoSessionException.SupersededDhChain,
-            is CryptoSessionException.OversizedFrame,
-                -> false
-        }
 
     /**
      * The peer sent [frame] on a session we cannot open, and nothing on that session would ever repair it: gives up
@@ -309,7 +289,7 @@ internal class DefaultCryptoSessionManager(
             val inner = try {
                 decryptRatchet(loaded.session, frame.ratchet)
             } catch (error: CryptoSessionException) {
-                if (!isCandidateMismatch(error)) throw error
+                if (!faultOf(error).maybeOtherSession) throw error
                 mismatches += record to error
                 continue
             }
@@ -328,16 +308,40 @@ internal class DefaultCryptoSessionManager(
         )
     }
 
-    private fun isCandidateMismatch(error: CryptoSessionException): Boolean =
-        when (error) {
-            is CryptoSessionException.Replay,
-            is CryptoSessionException.SupersededDhChain,
-            is CryptoSessionException.MessageSkipExceeded,
-            is CryptoSessionException.DecryptionFailed,
-                -> true
+    /**
+     * Why a frame did not open.
+     *
+     * @property sessionsDisagree the peer's later frames would fail like this one, rather than only these bytes being old
+     *   or malformed.
+     * @property maybeOtherSession the frame may be of another session than the one it was tried on.
+     */
+    private enum class FrameFault(val sessionsDisagree: Boolean, val maybeOtherSession: Boolean) {
+        NOT_OPENED(sessionsDisagree = true, maybeOtherSession = true),
+        NO_COMMON_SESSION(sessionsDisagree = true, maybeOtherSession = false),
+        OLD(sessionsDisagree = false, maybeOtherSession = true),
+        MALFORMED(sessionsDisagree = false, maybeOtherSession = false),
+    }
 
-            else -> false
-        }
+    private fun faultOf(error: CryptoSessionException): FrameFault = when (error) {
+        is CryptoSessionException.MessageSkipExceeded,
+        is CryptoSessionException.DecryptionFailed,
+            -> FrameFault.NOT_OPENED
+
+        is CryptoSessionException.NoSession,
+        is CryptoSessionException.SessionCannotOpen,
+        is CryptoSessionException.UnknownSignedPreKey,
+        is CryptoSessionException.UnknownOneTimePreKey,
+        is CryptoSessionException.HandshakeRequired,
+        is CryptoSessionException.HandshakeMismatch,
+        is CryptoSessionException.MissingInitiatorEphemeral,
+            -> FrameFault.NO_COMMON_SESSION
+
+        is CryptoSessionException.Replay,
+        is CryptoSessionException.SupersededDhChain,
+            -> FrameFault.OLD
+
+        is CryptoSessionException.OversizedFrame -> FrameFault.MALFORMED
+    }
 
     private suspend fun decryptAndPersist(
         remoteDeviceId: PeerId,

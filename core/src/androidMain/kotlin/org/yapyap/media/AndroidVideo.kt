@@ -212,6 +212,7 @@ private class ScreenRecorder(
     private val still: StillPicture,
     private val ended: () -> Unit,
 ) : VideoCapturer {
+    // libwebrtc hands these over in [initialize], before anything else is called.
     private lateinit var textures: SurfaceTextureHelper
     private lateinit var context: Context
     private lateinit var observer: CapturerObserver

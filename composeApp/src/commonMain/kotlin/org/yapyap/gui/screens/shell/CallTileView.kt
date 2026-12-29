@@ -207,7 +207,7 @@ fun CallTileView(
                 )
                 return@BoxWithConstraints
             }
-            if (screen || tile.participant.streaming && tile.unwatched) {
+            if (screen || (tile.participant.streaming && tile.unwatched)) {
                 Box(Modifier.align(Alignment.TopStart).padding(6.dp)) { LiveBadge() }
             }
             Column(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalAlignment = Alignment.End) {

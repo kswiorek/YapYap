@@ -1,6 +1,7 @@
 package org.yapyap.crypto
 
 import com.github.javakeyring.Keyring
+import org.yapyap.config.DesktopOs
 import org.yapyap.crypto.store.KeyringSession
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.crypto.store.keyringServiceName
@@ -8,7 +9,7 @@ import org.yapyap.crypto.store.validateKeyringNamespace
 
 /** This desktop's keyring, its entries under [keyringNamespace] when that is set. */
 internal fun desktopKeyringSessionFactory(keyringNamespace: String? = null): KeyringSessionFactory =
-    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+    if (DesktopOs.current == DesktopOs.MACOS) {
         MacKeychainKeyringSessionFactory(keyringNamespace)
     } else {
         JavaKeyringSessionFactory(keyringNamespace)

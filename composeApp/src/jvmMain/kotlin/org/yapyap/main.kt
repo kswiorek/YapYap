@@ -70,7 +70,7 @@ import org.yapyap.gui.session.DesktopArgs
 import org.yapyap.gui.session.DesktopCallSink
 import org.yapyap.gui.session.DesktopUpdater
 import org.yapyap.gui.session.HIDDEN_FLAG
-import org.yapyap.gui.session.JvmCallRinger
+import org.yapyap.gui.session.BundledCallRinger
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.TrayNotificationSink
@@ -78,6 +78,7 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.parseDesktopArgs
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
+import org.yapyap.gui.session.playSound
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.resolveDarkTheme
@@ -170,7 +171,7 @@ fun main(args: Array<String>) {
         callSink = DesktopCallSink(notificationSink) {
             session.prefsController.prefs.value.notifications.desktopNotifications
         },
-        callRinger = JvmCallRinger(),
+        callRinger = BundledCallRinger(::playSound),
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),
         // Whoever asks for the restart wants the window back.

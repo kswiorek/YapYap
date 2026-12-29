@@ -77,36 +77,36 @@ internal sealed interface AccountSetting {
     }
 
     fun write(writer: ByteWriter) {
-        val value = ByteWriter(32)
+        val body = ByteWriter(32)
         val kind = when (this) {
             is RoomFlagSet -> {
-                value.writeUuid(roomId.value)
-                value.writeByte(if (on) 1 else 0)
+                body.writeUuid(roomId.value)
+                body.writeByte(if (on) 1 else 0)
                 flag.wireValue
             }
 
             is SpaceRail -> {
-                writeRail(value, entries)
+                writeRail(body, entries)
                 KIND_RAIL
             }
 
             is FriendRequestCooldown -> {
-                value.writeShort(days)
+                body.writeShort(days)
                 KIND_COOLDOWN
             }
 
             is FriendRequestSeen -> {
-                value.writeString(accountId.id)
-                value.writeLong(sentAt.toEpochMilliseconds())
+                body.writeString(accountId.id)
+                body.writeLong(sentAt.toEpochMilliseconds())
                 KIND_SEEN
             }
 
             is Unknown -> {
-                value.writeBytes(this.value)
+                body.writeBytes(value)
                 kindWire
             }
         }
-        val bytes = value.toByteArray()
+        val bytes = body.toByteArray()
         writer.writeByte(kind)
         writer.writeShort(bytes.size)
         writer.writeBytes(bytes)

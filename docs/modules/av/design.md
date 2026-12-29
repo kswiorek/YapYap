@@ -808,7 +808,7 @@ public interface Media {
     public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?  // previews (§8.5)
     public fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? // renderers
     public fun close(id: LocalSourceId)
-    public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
+    public fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest?  // the chosen input; null: no microphone
     public fun setVideoSettings(settings: VideoSettings)                // codecs, upload budget (§12.4.11)
     public fun setVoiceLimit(limit: Bitrate?)                           // each voice, both ways (§9); null: no limit

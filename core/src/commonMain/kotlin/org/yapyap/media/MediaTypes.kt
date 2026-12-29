@@ -74,7 +74,7 @@ public data class VideoFormat(val maxSize: MediaSize?, val frameRate: Int) {
 
     /** This format with the size and frame rate [limit] leaves of it. */
     public fun within(limit: VideoLimit): VideoFormat = VideoFormat(
-        listOfNotNull(maxSize, limit.maxSize).minByOrNull { it.height },
+        listOfNotNull(maxSize, limit.maxSize).minByOrNull { it.shorterSide },
         minOf(frameRate, limit.maxFrameRate ?: MAX_FRAME_RATE),
     )
 
