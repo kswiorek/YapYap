@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.io.files.Path
 import org.yapyap.gui.platform.PrefsFile
-import org.yapyap.gui.platform.SystemScreenCapture
+import org.yapyap.gui.platform.ScreenCaptureRequests
 import org.yapyap.gui.session.AndroidCallRinger
 import org.yapyap.gui.session.AndroidCallSink
 import org.yapyap.gui.session.AndroidTelecom
@@ -55,7 +55,7 @@ abstract class YapYapApplication : Application() {
                 this,
                 dataDir,
                 callRouter = AndroidTelecom,
-                screenAccess = SystemScreenCapture,
+                screenAccess = ScreenCaptureRequests,
             ),
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),

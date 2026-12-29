@@ -108,10 +108,9 @@ internal fun CallPane(
     val compact = LocalWidthClass.current == WidthClass.Compact
     val besideFits = splitFits(width.value)
     CallView(
-        shown = calls.shown(item),
-        people = calls.people,
-        videos = calls.videos,
-        screens = calls.screens,
+        calls = calls,
+        roomId = roomId,
+        title = item.title,
         videoActions = CallVideoActions(
             onFocus = controller::toggleFocus,
             onPopOut = if (LocalStreamWindows.current != null) controller::popOut else null,
@@ -124,7 +123,6 @@ internal fun CallPane(
             deafen = controller::toggleDeafen,
             camera = if (calls.cameras) controller::toggleCamera else null,
         ),
-        outputControl = calls.outputControl,
         layout = CallViewLayout(
             onBack = when {
                 state.whole -> null
@@ -157,12 +155,12 @@ internal fun CallPane(
 /** The slim bar over the chat of [item]: back to the call's view where the room has one, else joins the call. */
 @Composable
 internal fun RoomCallBar(calls: ShellCalls, item: RoomListItem, room: CallRoom, onReturn: () -> Unit) {
-    val shown = calls.shown(item)
-    val join: (() -> Unit)? = { calls.controller.join(item.details.roomId); Unit }.takeUnless { LocalReadOnly.current }
+    val roomId = item.details.roomId
+    val join: (() -> Unit)? = { calls.controller.join(roomId); Unit }.takeUnless { LocalReadOnly.current }
     val (label, action) = when {
         room.viewed -> Res.string.call_return to onReturn
-        shown.onOtherDevice(calls.people.localId) -> Res.string.call_join_here to join
+        calls.onOtherDevice(roomId) -> Res.string.call_join_here to join
         else -> Res.string.call_join to join
     }
-    CallRoomBar(shown, calls.people, stringResource(label), action)
+    CallRoomBar(calls, roomId, stringResource(label), action)
 }

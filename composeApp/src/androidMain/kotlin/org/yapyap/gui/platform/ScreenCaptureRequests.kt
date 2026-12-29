@@ -15,10 +15,11 @@ import org.yapyap.media.ScreenCaptureAccess
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The system's "share your screen" dialog, an [IntentRequest] MainActivity registers. A granted recording may start only while a `mediaProjection`
- * foreground service runs, so [NodeService] follows [recording] and answers with [serviceReady].
+ * The system's "share your screen" dialog, an [IntentRequest] on the activity on screen ([registerSystemScreens]). A granted
+ * recording may start only while a `mediaProjection` foreground service runs, so [NodeService] follows [recording] and
+ * answers with [serviceReady].
  */
-object ScreenCaptureRequests {
+internal object ScreenCaptureRequests : ScreenCaptureAccess {
     private val request = IntentRequest()
 
     private val recordingMutable = MutableStateFlow(false)
@@ -36,8 +37,7 @@ object ScreenCaptureRequests {
         service.value = ready
     }
 
-    /** [ScreenCaptureAccess.ask]. */
-    internal suspend fun ask(): Intent? = withContext(Dispatchers.Main) {
+    override suspend fun ask(): Intent? = withContext(Dispatchers.Main) {
         val context = appContext()
         val dialog = context.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent()
         val grant = request.ask(dialog) ?: return@withContext null
@@ -52,17 +52,10 @@ object ScreenCaptureRequests {
         grant
     }
 
-    /** [ScreenCaptureAccess.ended]. */
-    internal fun ended() {
+    override fun ended() {
         recordingMutable.value = false
     }
 
     /** Android's own limit for a started service to come to the foreground is 10 seconds. */
     private val SERVICE_START = 10.seconds
-}
-
-/** [ScreenCaptureRequests] as the core asks for it; apart, since `:androidApp` registers the requests and sees no core type. */
-internal object SystemScreenCapture : ScreenCaptureAccess {
-    override suspend fun ask(): Intent? = ScreenCaptureRequests.ask()
-    override fun ended() = ScreenCaptureRequests.ended()
 }

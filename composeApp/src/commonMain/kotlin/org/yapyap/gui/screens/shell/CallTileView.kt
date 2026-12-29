@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -317,19 +318,8 @@ private fun TileLabel(tile: CallTile, name: String, people: CallPeople) {
             }
         }
     }
-    Row(
-        Modifier.clip(RoundedCornerShape(YapRadius.sm)).background(yapColors.scrim)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
+    Pill(text, yapColors.scrim) {
         if (content !is CallTileContent.OwnScreen) Marks(tile.participant, people)
-        BasicText(
-            text,
-            style = yapType.bodyXsMedium.copy(color = Color.White),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -472,11 +462,36 @@ internal fun CallBadge(
 /** The red LIVE pill of a participant sharing their screen. */
 @Composable
 internal fun LiveBadge() {
-    BasicText(
+    Pill(
         stringResource(Res.string.call_share_live_badge),
-        style = yapType.bodyXsMedium.copy(color = Color.White),
-        modifier = Modifier.clip(RoundedCornerShape(YapRadius.xs)).background(yapColors.danger)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+        yapColors.danger,
+        corner = YapRadius.xs,
+        padding = PaddingValues(horizontal = 6.dp, vertical = 1.dp),
     )
+}
+
+/** A line of white [text] on [color], after what [start] draws. */
+@Composable
+internal fun Pill(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    corner: Dp = YapRadius.sm,
+    padding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+    start: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier.clip(RoundedCornerShape(corner)).background(color).padding(padding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        start()
+        BasicText(
+            text,
+            style = yapType.bodyXsMedium.copy(color = Color.White),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 

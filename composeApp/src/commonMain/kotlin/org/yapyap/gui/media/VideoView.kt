@@ -86,7 +86,7 @@ fun VideoView(
         }
         // Drawn here rather than by Image, which keeps its picture in a layer of its own: a new frame would redraw only
         // that layer, never this draw, which lets the next frame in, and the view would keep its first frame. The draw
-        // reads the frame's size, a new object for each frame, so each new one runs it again.
+        // reads [ShownFrame], which is another one for each frame, so each new one runs it again.
         Spacer(
             modifier.turned(turn).drawBehind {
                 val fit = size.width / frame.width to size.height / frame.height
@@ -125,16 +125,17 @@ fun VideoView(
 @OptIn(InternalCoroutinesApi::class)
 internal class VideoPicture(private val timeSource: TimeSource = TimeSource.Monotonic) {
     private val pixels = videoPixels()
-    private val latestMutable = MutableStateFlow<FrameSize?>(null)
+    private val latestMutable = MutableStateFlow<ShownFrame?>(null)
     private val lock = SynchronizedObject()
     private var image: ImageBitmap? = null
 
     @Volatile
     private var undrawn = false
     private var taken = timeSource.markNow()
+    private var frames = 0L
 
-    /** The size of the frame [draw] draws, a new object for each frame. */
-    val latest: StateFlow<FrameSize?> = latestMutable.asStateFlow()
+    /** The frame [draw] draws. */
+    val latest: StateFlow<ShownFrame?> = latestMutable.asStateFlow()
     val filter: ColorFilter? = pixels.filter
 
     fun offer(frame: VideoFrame) {
@@ -146,7 +147,7 @@ internal class VideoPicture(private val timeSource: TimeSource = TimeSource.Mono
             image = next
             undrawn = true
         }
-        latestMutable.value = FrameSize(frame.width, frame.height)
+        latestMutable.value = ShownFrame(++frames, frame.width, frame.height)
     }
 
     /** Has [onto] draw the newest frame, if there is one, and lets the next one in. */
@@ -156,5 +157,5 @@ internal class VideoPicture(private val timeSource: TimeSource = TimeSource.Mono
     }
 }
 
-/** Compared by identity: two frames of one size are two frames. */
-internal class FrameSize(val width: Int, val height: Int)
+/** The [number]th frame a view shows; the number tells two frames of one size apart. */
+internal data class ShownFrame(val number: Long, val width: Int, val height: Int)

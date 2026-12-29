@@ -21,7 +21,7 @@ import kotlin.coroutines.resume
 
 /**
  * The system screens the file actions run through the activity on screen: the document picker, the save dialog and
- * the app that views a file. MainActivity calls [register] as each instance is created, so the launchers are that
+ * the app that views a file. [registerSystemScreens] calls [register] as each activity is created, so the launchers are that
  * instance's, and a result that lands after the activity was recreated reaches the new instance's launcher.
  *
  * Whoever asked may be gone by then: the composition that waited ended with its activity, or the process died while
@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
  * as a share, so the user picks the room again rather than losing them; a created document is deleted, since nothing
  * will write it. The requests throw while no activity is registered.
  */
-object DocumentRequests {
+internal object DocumentRequests {
     private class Registered(
         val activity: ComponentActivity,
         val open: ActivityResultLauncher<Array<String>>,

@@ -12,17 +12,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.media.Video
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.state.CallController
+import org.yapyap.gui.state.CallTile
+import org.yapyap.gui.state.CallTileContent
 import org.yapyap.gui.state.CallVideoKey
-import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.state.StreamWindowStart
 import org.yapyap.gui.state.shownCameras
 import org.yapyap.media.MediaDevice
+import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.RingOut
 import org.yapyap.orchestrator.runtime.call.RoomCall
+import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SourceKind
@@ -49,17 +54,29 @@ internal class ShellCalls(
     /** A phone's output control ([AudioOutputControl]); null on the desktop. */
     val outputControl: (@Composable (Dp) -> Unit)?,
 ) {
-    fun shown(item: RoomListItem) = CallShown(
-        roomId = item.details.roomId,
-        title = item.title,
-        call = live[item.details.roomId],
-        current = current,
-        speaking = speaking,
-        stalled = stalled,
-        cameras = cameras,
-        focused = focused,
-        poppedOut = poppedOut.keys,
-    )
+    fun participants(roomId: RoomId): List<CallParticipant> = live[roomId]?.participants.orEmpty()
+
+    /** Our state in [roomId]'s call; null where this device is not in it. */
+    fun self(roomId: RoomId): SelfCallState? = currentIn(roomId)?.self
+
+    /** How calling the others goes, in a call we started in [roomId]; null once somebody answered. */
+    fun ringOut(roomId: RoomId): RingOut? = currentIn(roomId)?.ringOut
+
+    /** Our account is in [roomId]'s call, on another device than this one. */
+    fun onOtherDevice(roomId: RoomId): Boolean =
+        self(roomId) == null && participants(roomId).any { it.account == people.localId }
+
+    /** What moves in [tile]; null while nothing does. */
+    fun videoOf(tile: CallTile): Video? = when {
+        !tile.video -> null
+        tile.content is CallTileContent.OwnScreen -> current?.self?.published?.get(SourceKind.SCREEN)?.let(Video::Local)
+        else -> tile.videoKey?.let { videoFor(it, current, people.localId) }
+    }
+
+    fun mirrored(tile: CallTile): Boolean =
+        tile.participant.account == people.localId && tile.content == CallTileContent.Camera && videos.selfMirrored
+
+    private fun currentIn(roomId: RoomId): CurrentCall? = current?.takeIf { it.roomId == roomId }
 }
 
 /** Reads the calls of [controller], and tells it whether the app is on screen. */

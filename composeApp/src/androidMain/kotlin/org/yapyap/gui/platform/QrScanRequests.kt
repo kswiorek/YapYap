@@ -6,8 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yapyap.gui.session.runGuarded
 
-/** The camera scanner, an [IntentRequest] MainActivity registers. A scan that cannot start counts as cancelled. */
-object QrScanRequests {
+/** The camera scanner, an [IntentRequest] on the activity on screen ([registerSystemScreens]). A scan that cannot start counts as cancelled. */
+internal object QrScanRequests {
     private val request = IntentRequest()
 
     /** Call it before the activity starts (in `onCreate`). */

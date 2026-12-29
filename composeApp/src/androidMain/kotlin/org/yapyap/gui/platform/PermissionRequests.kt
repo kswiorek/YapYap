@@ -12,8 +12,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 /**
- * The system's permission dialog, run through the activity on screen like [DocumentRequests]: MainActivity calls
- * [register] as each instance is created. Requests are queued and asked one dialog at a time on the main thread;
+ * The system's permission dialog, run through the activity on screen like [DocumentRequests]:
+ * [registerSystemScreens] calls [register] as each activity is created. Requests are queued and asked one dialog at a time on the main thread;
  * an answer whose caller is gone completes nobody, and activity destruction resumes every waiter (the system has
  * already recorded the answer for a dialog it showed).
  */
@@ -29,7 +29,7 @@ object PermissionRequests {
     private val queue = ArrayDeque<Pending>()
 
     /** Registers [activity]'s launcher; call it before the activity starts (in `onCreate`). */
-    fun register(activity: ComponentActivity) {
+    internal fun register(activity: ComponentActivity) {
         failPending()
         val registered = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             finishAsking()

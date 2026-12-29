@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -40,7 +39,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -87,14 +85,10 @@ import org.yapyap.gui.state.TileScroll
 import org.yapyap.gui.state.TileSizes
 import org.yapyap.gui.state.arrangeTiles
 import org.yapyap.gui.state.callTiles
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.RingOut
-import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
@@ -148,36 +142,6 @@ class CallVideos(
     fun turnOf(key: CallVideoKey?): Turn = turns[key] ?: Turn.None
 }
 
-/** The call a view shows: who is in it, and our own part where this device is. */
-class CallShown(
-    val roomId: RoomId,
-    val title: String,
-    /** Null while nobody is in it (a voice channel). */
-    val call: RoomCall?,
-    /** The call this device is in, of this room or another. */
-    val current: CurrentCall?,
-    val speaking: Speaking,
-    /** The audio or video system stopped responding; the header says to restart. */
-    val stalled: Boolean,
-    /** False hides cameras (no `video` capability). */
-    val cameras: Boolean,
-    /** The video shown large, when it is one of the call's. */
-    val focused: CallVideoKey?,
-    /** Screens shown in windows of their own; a strip stands for each. */
-    val poppedOut: Set<CallVideoKey>,
-) {
-    val participants: List<CallParticipant> get() = call?.participants.orEmpty()
-
-    /** Our state in this very call; null where this device is not in it. */
-    val self: SelfCallState? get() = current?.takeIf { it.roomId == roomId }?.self
-
-    /** How calling the others goes, in the call we started here; null once somebody answered. */
-    val ringOut: RingOut? get() = current?.takeIf { it.roomId == roomId }?.ringOut
-
-    /** Our account [localId] is in this call, on another device than this one. */
-    fun onOtherDevice(localId: AccountId?): Boolean = self == null && participants.any { it.account == localId }
-}
-
 /** What a click on a video and its buttons do. */
 class CallVideoActions(
     /** Makes a video large, or small again. */
@@ -203,166 +167,207 @@ class CallViewLayout(
 )
 
 /**
- * A room's call (docs/modules/gui/12-call-screen.md): its people and videos as tiles, one of them large when focused, over
+ * [roomId]'s call (docs/modules/gui/12-call-screen.md): its people and videos as tiles, one of them large when focused, over
  * this device's buttons and a tray with the volumes. The same view serves a pane, the whole window and a phone. Outside the
  * call it shows who is there, with a button to join.
  */
 @Composable
-fun CallView(
-    shown: CallShown,
-    people: CallPeople,
-    videos: CallVideos,
-    /** Null hides screen sharing (no `screenShare` capability). */
-    screens: CallScreens?,
+internal fun CallView(
+    calls: ShellCalls,
+    roomId: RoomId,
+    title: String,
     videoActions: CallVideoActions,
     actions: CallActions,
-    /** The phone's output control ([AudioOutputControl]); null on the desktop. */
-    outputControl: (@Composable (Dp) -> Unit)?,
     layout: CallViewLayout,
     modifier: Modifier = Modifier,
 ) {
-    val self = shown.self
-    val ownScreen = self?.published?.get(SourceKind.SCREEN)
+    val self = calls.self(roomId)
+    val people = calls.people
     // A new share starts without its preview.
-    var previewing by remember(ownScreen) { mutableStateOf(false) }
+    var previewing by remember(self?.published?.get(SourceKind.SCREEN)) { mutableStateOf(false) }
     val tiles = callTiles(
-        shown.participants,
-        CallTileOptions(self, people.localId, shown.cameras, screens != null, shown.poppedOut, previewing),
+        calls.participants(roomId),
+        CallTileOptions(self, people.localId, calls.cameras, calls.screens != null, calls.poppedOut.keys, previewing),
     )
-    val stage = tiles.firstOrNull { it.video && it.videoKey != null && it.videoKey == shown.focused }
-    val connections = if (self != null) accountConnections(shown.current?.peers.orEmpty()) else emptyMap()
-    val speaking = if (self != null) shown.speaking else Speaking.NONE
-    val videoOf: (CallTile) -> Video? = { tile ->
-        when {
-            !tile.video -> null
-            tile.content is CallTileContent.OwnScreen -> ownScreen?.let(Video::Local)
-            else -> tile.videoKey?.let { videoFor(it, shown.current, people.localId) }
-        }
-    }
-    val mirrored: (CallTile) -> Boolean = { tile ->
-        tile.participant.account == people.localId && tile.content == CallTileContent.Camera && videos.selfMirrored
-    }
-    val drawTile: @Composable (CallTile, Modifier, (Float) -> Unit) -> Unit = { tile, tileModifier, onShape ->
-        val account = tile.participant.account
-        val own = account == people.localId
-        val key = tile.videoKey
-        val watched = tile === stage && tile.content == CallTileContent.Screen
-        val ownWindow = key?.takeIf { watched }?.let { screen ->
-            videoActions.onPopOut?.let { popOut -> { start: StreamWindowStart -> popOut(screen, start) } }
-        }
-        CallTileView(
-            tile = tile,
-            people = people,
-            video = videoOf(tile),
-            show = videos.show,
-            mirrored = mirrored(tile),
-            // Who has two tiles speaks from the first.
-            speaking = tiles.first { it.participant.account == account } === tile &&
-                    (own && speaking.self || account in speaking.accounts),
-            connection = connections[account].takeUnless { own },
-            actions = CallTileActions(
-                onClick = key?.takeIf { tile.video }?.let { { videoActions.onFocus(it) } },
-                onWatch = screens?.takeIf { tile.unwatched && self != null }?.let { { it.watch(account) } },
-                onSwitchCamera = videos.onSwitchCamera.takeIf { own && tile.content == CallTileContent.Camera },
-                onPreview = { previewing = !previewing },
-                onStopSharing = screens?.stop,
-                onTurn = key?.takeIf { tile === stage }?.let { { clockwise -> videos.onTurn(it, clockwise) } },
-                onPopOut = ownWindow?.let { { it(StreamWindowStart.Window) } },
-                onFullscreen = layout.onToggleFullscreen.takeIf { tile === stage }
-                    ?: ownWindow?.let { { it(StreamWindowStart.Fullscreen) } },
-            ),
-            modifier = tileModifier,
-            stage = tile === stage,
-            turn = videos.turnOf(key),
-            stream = if (watched) streamActions(account, people, screens) else null,
-            onShape = onShape,
-        )
-    }
+    val stage = tiles.firstOrNull { it.video && it.videoKey != null && it.videoKey == calls.focused }
     BoxWithConstraints(modifier.background(yapColors.bgApp)) {
         val height = maxHeight
-        val touch = touchInput()
-        val controls: @Composable (Modifier) -> Unit = { controlsModifier ->
-            if (self != null) {
-                CallControls(self, actions, screens, outputControl, controlsModifier)
-            } else if (!LocalReadOnly.current) {
-                val elsewhere = shown.onOtherDevice(people.localId)
-                JoinPill(
-                    stringResource(if (elsewhere) Res.string.call_join_here else Res.string.call_join),
-                    actions.join,
-                )
-            }
-        }
         if (stage != null && videoAlone(layout.fullscreen, height)) {
-            val unfocus = { stage.videoKey?.let(videoActions.onFocus) ?: Unit }
-            val small = CallViewLayout(
-                onBack = if (layout.fullscreen) layout.onToggleFullscreen else unfocus,
-                onToggleSplit = null,
-                split = false,
-                onToggleWhole = null,
-                whole = false,
-                onToggleFullscreen = null,
-                fullscreen = false,
-            )
-            var controlsShown by rememberFadingControls()
-            ControlsOverVideo(
-                shown = controlsShown,
-                video = {
-                    var landscape by remember(stage.videoKey) { mutableStateOf(false) }
-                    WholeScreen(landscape = layout.fullscreen && landscape)
-                    ZoomableVideo(
-                        videoOf(stage),
-                        videos.show,
-                        mirrored(stage),
-                        Modifier.toWindowEdges(),
-                        turn = videos.turnOf(stage.videoKey),
-                        onTap = { controlsShown = !controlsShown },
-                        onShape = { landscape = it > 1f },
-                    )
-                },
-                top = {
-                    CallHeader(
-                        shown,
-                        people,
-                        small,
-                        onTurn = stage.videoKey?.let { { clockwise -> videos.onTurn(it, clockwise) } },
-                    )
-                },
-                bottom = { controls(Modifier.padding(top = 12.dp, bottom = 12.dp)) },
-            )
-            return@BoxWithConstraints
-        }
-        var trayOpen by rememberSaveable { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            CallHeader(shown, people, layout)
-            shown.poppedOut.forEach { key ->
-                key(key) {
-                    PoppedOutStrip(
-                        streamActions(key.account, people, screens),
-                        onBringBack = { videoActions.onBringBack(key) },
-                        Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+            VideoAlone(calls, roomId, title, stage, layout, videoActions.onFocus) {
+                CallButtons(calls, roomId, actions, Modifier.padding(top = 12.dp, bottom = 12.dp))
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                CallHeader(calls, roomId, title, layout)
+                calls.poppedOut.keys.forEach { key ->
+                    key(key) {
+                        PoppedOutStrip(
+                            streamActions(key.account, people, calls.screens),
+                            onBringBack = { videoActions.onBringBack(key) },
+                            Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                        )
+                    }
+                }
+                val connections = if (self != null) accountConnections(calls.current?.peers.orEmpty()) else emptyMap()
+                val speaking = if (self != null) calls.speaking else Speaking.NONE
+                TileArea(tiles, stage, speaking, people, Modifier.weight(1f).fillMaxWidth()) { tile, tileModifier, onShape ->
+                    val account = tile.participant.account
+                    val own = account == people.localId
+                    RoomCallTile(
+                        calls = calls,
+                        tile = tile,
+                        self = self,
+                        stage = tile === stage,
+                        // Who has two tiles speaks from the first.
+                        speaking = tiles.first { it.participant.account == account } === tile &&
+                                (own && speaking.self || account in speaking.accounts),
+                        connection = connections[account].takeUnless { own },
+                        videoActions = videoActions,
+                        onPreview = { previewing = !previewing },
+                        onToggleFullscreen = layout.onToggleFullscreen,
+                        modifier = tileModifier,
+                        onShape = onShape,
                     )
                 }
+                if (self != null) CallViewTray(calls, roomId, self, stage, actions.deafen, height) else Spacer(Modifier.height(12.dp))
+                CallButtons(calls, roomId, actions, Modifier.padding(bottom = 16.dp, top = 4.dp))
+                if (self == null) Spacer(Modifier.height(16.dp))
             }
-            TileArea(tiles, stage, speaking, people, Modifier.weight(1f).fillMaxWidth(), drawTile)
-            if (self != null) {
-                CallTray(
-                    open = trayOpen,
-                    onOpen = { trayOpen = it },
-                    // A pointer has them on the video ([StreamBar]).
-                    stream = stage?.takeIf { touch && it.content == CallTileContent.Screen }?.participant?.account
-                        ?.let { streamActions(it, people, screens) },
-                    others = shown.participants.map { it.account }.filter { it != people.localId },
-                    people = people,
-                    deafen = outputControl?.let { { DeafenRow(self, actions.deafen) } },
-                    available = height,
-                )
-            } else {
-                Spacer(Modifier.height(12.dp))
-            }
-            controls(Modifier.padding(bottom = 16.dp, top = 4.dp))
-            if (self == null) Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+/** One of the tiles of a call [self] is our part in, null outside it; the [stage] is the large one. */
+@Composable
+private fun RoomCallTile(
+    calls: ShellCalls,
+    tile: CallTile,
+    self: SelfCallState?,
+    stage: Boolean,
+    speaking: Boolean,
+    connection: PeerConnectionState?,
+    videoActions: CallVideoActions,
+    onPreview: () -> Unit,
+    onToggleFullscreen: (() -> Unit)?,
+    modifier: Modifier,
+    onShape: (Float) -> Unit,
+) {
+    val people = calls.people
+    val videos = calls.videos
+    val screens = calls.screens
+    val account = tile.participant.account
+    val key = tile.videoKey
+    val watched = stage && tile.content == CallTileContent.Screen
+    val ownWindow = key?.takeIf { watched }?.let { screen ->
+        videoActions.onPopOut?.let { popOut -> { start: StreamWindowStart -> popOut(screen, start) } }
+    }
+    CallTileView(
+        tile = tile,
+        people = people,
+        video = calls.videoOf(tile),
+        show = videos.show,
+        mirrored = calls.mirrored(tile),
+        speaking = speaking,
+        connection = connection,
+        actions = CallTileActions(
+            onClick = key?.takeIf { tile.video }?.let { { videoActions.onFocus(it) } },
+            onWatch = screens?.takeIf { tile.unwatched && self != null }?.let { { it.watch(account) } },
+            onSwitchCamera = videos.onSwitchCamera
+                .takeIf { account == people.localId && tile.content == CallTileContent.Camera },
+            onPreview = onPreview,
+            onStopSharing = screens?.stop,
+            onTurn = key?.takeIf { stage }?.let { { clockwise -> videos.onTurn(it, clockwise) } },
+            onPopOut = ownWindow?.let { { it(StreamWindowStart.Window) } },
+            onFullscreen = onToggleFullscreen.takeIf { stage } ?: ownWindow?.let { { it(StreamWindowStart.Fullscreen) } },
+        ),
+        modifier = modifier,
+        stage = stage,
+        turn = videos.turnOf(key),
+        stream = if (watched) streamActions(account, people, screens) else null,
+        onShape = onShape,
+    )
+}
+
+/** The large video with nothing beside it, for touch: a tap shows the header and [buttons] over it for a while. */
+@Composable
+private fun VideoAlone(
+    calls: ShellCalls,
+    roomId: RoomId,
+    title: String,
+    stage: CallTile,
+    layout: CallViewLayout,
+    onFocus: (CallVideoKey) -> Unit,
+    buttons: @Composable () -> Unit,
+) {
+    val videos = calls.videos
+    val key = stage.videoKey
+    val over = CallViewLayout(
+        onBack = if (layout.fullscreen) layout.onToggleFullscreen else key?.let { { onFocus(it) } },
+        onToggleSplit = null,
+        split = false,
+        onToggleWhole = null,
+        whole = false,
+        onToggleFullscreen = null,
+        fullscreen = false,
+    )
+    var controlsShown by rememberFadingControls()
+    ControlsOverVideo(
+        shown = controlsShown,
+        video = {
+            var landscape by remember(key) { mutableStateOf(false) }
+            WholeScreen(landscape = layout.fullscreen && landscape)
+            ZoomableVideo(
+                calls.videoOf(stage),
+                videos.show,
+                calls.mirrored(stage),
+                Modifier.toWindowEdges(),
+                turn = videos.turnOf(key),
+                onTap = { controlsShown = !controlsShown },
+                onShape = { landscape = it > 1f },
+            )
+        },
+        top = {
+            CallHeader(calls, roomId, title, over, onTurn = key?.let { { clockwise -> videos.onTurn(it, clockwise) } })
+        },
+        bottom = buttons,
+    )
+}
+
+/** This device's buttons in [roomId]'s call, or the one to join it. */
+@Composable
+private fun CallButtons(calls: ShellCalls, roomId: RoomId, actions: CallActions, modifier: Modifier) {
+    val self = calls.self(roomId)
+    if (self != null) {
+        CallControls(self, actions, calls.screens, calls.outputControl, modifier)
+    } else if (!LocalReadOnly.current) {
+        val label = if (calls.onOtherDevice(roomId)) Res.string.call_join_here else Res.string.call_join
+        JoinPill(stringResource(label), actions.join)
+    }
+}
+
+/** The volumes of [roomId]'s call, which [self] is in, over [available] height; closed until it is opened. */
+@Composable
+private fun CallViewTray(
+    calls: ShellCalls,
+    roomId: RoomId,
+    self: SelfCallState,
+    stage: CallTile?,
+    onDeafen: () -> Unit,
+    available: Dp,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val people = calls.people
+    CallTray(
+        open = open,
+        onOpen = { open = it },
+        // A pointer has them on the video ([StreamBar]).
+        stream = stage?.takeIf { touchInput() && it.content == CallTileContent.Screen }?.participant?.account
+            ?.let { streamActions(it, people, calls.screens) },
+        others = calls.participants(roomId).map { it.account }.filter { it != people.localId },
+        people = people,
+        deafen = calls.outputControl?.let { { DeafenRow(self, onDeafen) } },
+        available = available,
+    )
 }
 
 /** The settings of [account]'s screen, for the tray and for a window of its own. */
@@ -475,20 +480,14 @@ private fun Modifier.scrollable(direction: TileScroll, state: ScrollState): Modi
 /** Says at the edge of a scrolled list who speaks beyond it. */
 @Composable
 private fun SpeakerNote(name: String, modifier: Modifier) {
-    BasicText(
-        stringResource(Res.string.call_speaking, name),
-        style = yapType.bodyXsMedium.copy(color = Color.White),
-        modifier = modifier.padding(4.dp).clip(RoundedCornerShape(YapRadius.sm)).background(yapColors.statusOnline)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    Pill(stringResource(Res.string.call_speaking, name), yapColors.statusOnline, modifier.padding(4.dp))
 }
 
 @Composable
 private fun CallHeader(
-    shown: CallShown,
-    people: CallPeople,
+    calls: ShellCalls,
+    roomId: RoomId,
+    title: String,
     layout: CallViewLayout,
     /** Turns the video this is over; null where it is over none. */
     onTurn: ((clockwise: Boolean) -> Unit)? = null,
@@ -503,13 +502,13 @@ private fun CallHeader(
         }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             BasicText(
-                shown.title,
+                title,
                 style = yapType.bodyMdMedium.copy(color = yapColors.textStrong),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             // The tiles' place says that nobody is here.
-            if (shown.participants.isNotEmpty() || shown.stalled) CallStatus(shown, people.localId)
+            if (calls.participants(roomId).isNotEmpty() || calls.stalled) CallStatus(calls, roomId)
         }
         onTurn?.let { turn -> TurnButtons(turn) }
         layout.onToggleSplit?.let {
@@ -531,20 +530,20 @@ private fun CallHeader(
 
 /** How the call stands, or how many people are in it, with its running time. */
 @Composable
-private fun CallStatus(shown: CallShown, localId: AccountId?) {
-    val participants = shown.participants
-    val ringOut = shown.ringOut
+private fun CallStatus(calls: ShellCalls, roomId: RoomId) {
+    val participants = calls.participants(roomId)
+    val ringOut = calls.ringOut(roomId)
     val label = when {
-        shown.stalled -> stringResource(Res.string.call_media_stalled)
+        calls.stalled -> stringResource(Res.string.call_media_stalled)
         participants.isEmpty() -> stringResource(Res.string.call_voice_empty)
         ringOut != null -> stringResource(ringOutLabel(ringOut))
-        shown.onOtherDevice(localId) -> stringResource(Res.string.call_other_device)
+        calls.onOtherDevice(roomId) -> stringResource(Res.string.call_other_device)
         else -> pluralStringResource(Res.plurals.call_people, participants.size, participants.size)
     }
-    val since = shown.call?.since?.takeIf { participants.isNotEmpty() && !shown.stalled }
+    val since = calls.live[roomId]?.since?.takeIf { participants.isNotEmpty() && !calls.stalled }
     BasicText(
         if (since == null) label else stringResource(Res.string.call_status_with_time, label, elapsed(since)),
-        style = yapType.bodyXs.copy(color = if (shown.stalled) yapColors.danger else yapColors.textSubtle),
+        style = yapType.bodyXs.copy(color = if (calls.stalled) yapColors.danger else yapColors.textSubtle),
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
     )
@@ -588,15 +587,18 @@ internal fun ZoomableVideo(
     onShape: (Float) -> Unit = {},
 ) {
     val zoom = remember(video, turn) { ZoomState() }
-    // Not known until the first frame; the zoom then keeps to the picture's edges, not to the black around it.
-    var shape by remember(video) { mutableStateOf<Float?>(null) }
+    // NaN until the first frame; the zoom then keeps to the picture's edges, not to the black around it.
+    var shape by remember(video) { mutableFloatStateOf(Float.NaN) }
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         modifier.background(Color.Black).clipToBounds().zoomViewport(
             zoom,
             onTap = { currentOnTap() },
-            onDoubleTap = { point -> currentOnDoubleTap?.invoke() ?: zoom.toggle(point) },
+            onDoubleTap = { point ->
+                val taken = currentOnDoubleTap
+                if (taken != null) taken() else zoom.toggle(point)
+            },
         ),
         contentAlignment = Alignment.Center,
     ) {
@@ -604,7 +606,7 @@ internal fun ZoomableVideo(
             video,
             show,
             mirrored,
-            (shape?.let { Modifier.aspectRatio(it) } ?: Modifier.fillMaxSize()).zoomed(zoom),
+            (if (shape.isNaN()) Modifier.fillMaxSize() else Modifier.aspectRatio(shape)).zoomed(zoom),
             turn = turn,
             onShape = {
                 shape = it
@@ -676,23 +678,24 @@ internal fun ControlsOverVideo(
 }
 
 /**
- * A call above its room's chat while its view does not show: who is in it and for how long, with [action] to join it or
+ * [roomId]'s call above its chat while its view does not show: who is in it and for how long, with [action] to join it or
  * return to its view.
  */
 @Composable
-fun CallRoomBar(shown: CallShown, people: CallPeople, actionLabel: String, action: (() -> Unit)?) {
+internal fun CallRoomBar(calls: ShellCalls, roomId: RoomId, actionLabel: String, action: (() -> Unit)?) {
     val colors = yapColors
+    val names = calls.people.names
     Row(
         Modifier.fillMaxWidth().background(colors.bgRaised).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-            shown.participants.take(BAR_PICTURES).forEach {
-                YapAvatar(it.account, people.names[it.account] ?: stringResource(Res.string.room_unknown_user), size = 28.dp)
+            calls.participants(roomId).take(BAR_PICTURES).forEach {
+                YapAvatar(it.account, names[it.account] ?: stringResource(Res.string.room_unknown_user), size = 28.dp)
             }
         }
-        Box(Modifier.weight(1f)) { CallStatus(shown, people.localId) }
+        Box(Modifier.weight(1f)) { CallStatus(calls, roomId) }
         action?.let { JoinPill(actionLabel, it) }
     }
 }

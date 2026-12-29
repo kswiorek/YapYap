@@ -121,7 +121,7 @@ class VideoViewTest {
         fun taken(shade: Int): Boolean {
             val before = picture.latest.value
             picture.offer(Shade(shade))
-            return picture.latest.value !== before
+            return picture.latest.value != before
         }
 
         assertTrue(taken(1))
