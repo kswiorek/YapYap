@@ -8,9 +8,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
@@ -20,7 +21,6 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.PingFrontiers
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 
 /**
@@ -46,10 +46,10 @@ internal class DeliveryTracker(
 
     fun start(scope: CoroutineScope): List<Job> = listOf(
         scope.launch {
-            messageCarrier.deliveries.collect { delivery -> guarded("push ACK") { onPushAck(delivery) } }
+            messageCarrier.deliveries.collect { delivery -> tracking("push ACK") { onPushAck(delivery) } }
         },
         scope.launch {
-            messageCarrier.frontiers.collect { ping -> guarded("ping frontiers") { onFrontiers(ping) } }
+            messageCarrier.frontiers.collect { ping -> tracking("ping frontiers") { onFrontiers(ping) } }
         },
     )
 
@@ -107,18 +107,14 @@ internal class DeliveryTracker(
         }
     }
 
-    private suspend fun guarded(what: String, block: suspend () -> Unit) {
-        try {
+    private suspend fun tracking(what: String, block: suspend () -> Unit) {
+        guarded(
+            LogComponent.ORCHESTRATOR,
+            LogEvent.DELIVERY_TRACKING_FAILED,
+            "Delivery tracking from $what failed",
+            level = LogLevel.WARN,
+        ) {
             block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ORCHESTRATOR,
-                event = LogEvent.DELIVERY_TRACKING_FAILED,
-                message = "Delivery tracking from $what failed",
-                fields = mapOf("error" to e.toString()),
-            )
         }
     }
 }

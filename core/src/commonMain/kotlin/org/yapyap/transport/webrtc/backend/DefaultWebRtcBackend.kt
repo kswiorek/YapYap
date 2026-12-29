@@ -323,23 +323,19 @@ internal class DefaultWebRtcBackend(
 
     private suspend fun probeOnce() {
         val current = config.value
-        val result = try {
+        val result = guarded(
+            LogComponent.WEBRTC_BACKEND,
+            LogEvent.REACHABILITY_PROBED,
+            "WebRTC reachability probe failed",
+            level = LogLevel.WARN,
+        ) {
             probeReachability(
                 engine,
                 iceServers(config.value.iceServers),
                 current.reachabilityProbeTimeout,
                 candidateReplay = current.eventReplayDepth,
             )
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            AppLog.warn(
-                component = LogComponent.WEBRTC_BACKEND,
-                event = LogEvent.REACHABILITY_PROBED,
-                message = "WebRTC reachability probe failed",
-                fields = mapOf("error" to e.toString()),
-            )
-            return
-        }
+        } ?: return
         if (result != reachabilityFlow.value) {
             AppLog.info(
                 component = LogComponent.WEBRTC_BACKEND,
@@ -582,16 +578,14 @@ internal class DefaultWebRtcBackend(
         bitrate: Int,
         preferCodecs: Boolean,
     ) {
-        try {
+        guarded(
+            LogComponent.WEBRTC_BACKEND,
+            LogEvent.CALL_MEDIA_FAILED,
+            "Could not tune a video sender",
+            fields = mapOf("peer" to session.remotePeer),
+            level = LogLevel.WARN,
+        ) {
             tuneSender(engine, session.peerConnection, sender, encoding, bitrate, preferCodecs)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            AppLog.warn(
-                component = LogComponent.WEBRTC_BACKEND,
-                event = LogEvent.CALL_MEDIA_FAILED,
-                message = "Could not tune a video sender",
-                fields = mapOf("peer" to session.remotePeer, "error" to e.toString()),
-            )
         }
     }
 
@@ -958,16 +952,14 @@ internal class DefaultWebRtcBackend(
     }
 
     private suspend fun addIceQuietly(session: Session, candidate: WebRtc.IceCandidate) {
-        try {
+        guarded(
+            LogComponent.WEBRTC_BACKEND,
+            LogEvent.SIGNAL_INBOUND_HANDLED,
+            "Ignored an ICE candidate the connection refused",
+            fields = mapOf("peer" to session.remotePeer),
+            level = LogLevel.DEBUG,
+        ) {
             session.peerConnection.addIceCandidate(candidate)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            AppLog.debug(
-                component = LogComponent.WEBRTC_BACKEND,
-                event = LogEvent.SIGNAL_INBOUND_HANDLED,
-                message = "Ignored an ICE candidate the connection refused",
-                fields = mapOf("peer" to session.remotePeer, "error" to e.toString()),
-            )
         }
     }
 
@@ -1067,15 +1059,14 @@ internal class DefaultWebRtcBackend(
             fields = mapOf("peer" to session.remotePeer, "reason" to reason),
         )
         session.iceRestarting = true
-        try {
+        guarded(
+            LogComponent.WEBRTC_BACKEND,
+            LogEvent.SESSION_STATE_CHANGED,
+            "ICE restart failed",
+            fields = mapOf("peer" to session.remotePeer),
+            level = LogLevel.DEBUG,
+        ) {
             session.peerConnection.restartIce()
-        } catch (e: Exception) {
-            AppLog.debug(
-                component = LogComponent.WEBRTC_BACKEND,
-                event = LogEvent.SESSION_STATE_CHANGED,
-                message = "ICE restart failed",
-                fields = mapOf("peer" to session.remotePeer, "error" to e.toString()),
-            )
         }
     }
 
@@ -1688,15 +1679,14 @@ internal class DefaultWebRtcBackend(
  * the native side, so a failure here is logged and the teardown goes on with the next object.
  */
 private inline fun closeQuietly(what: String, close: () -> Unit) {
-    try {
+    guarded(
+        LogComponent.WEBRTC_BACKEND,
+        LogEvent.SESSION_STATE_CHANGED,
+        "Close failed during teardown",
+        fields = mapOf("what" to what),
+        level = LogLevel.DEBUG,
+    ) {
         close()
-    } catch (e: Exception) {
-        AppLog.debug(
-            component = LogComponent.WEBRTC_BACKEND,
-            event = LogEvent.SESSION_STATE_CHANGED,
-            message = "Close failed during teardown",
-            fields = mapOf("what" to what, "error" to e.toString()),
-        )
     }
 }
 

@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.PeerId
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
@@ -168,18 +170,13 @@ internal class LinkKeeper(
             }
             val permits = Semaphore(config.value.maxConcurrentOpens)
             while (isActive) {
-                val nextDue = try {
+                val nextDue = guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.SESSION_FAILED,
+                    "$name link keeper pass failed",
+                    level = LogLevel.WARN,
+                ) {
                     openDue(this, permits)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.SESSION_FAILED,
-                        message = "$name link keeper pass failed",
-                        fields = mapOf("error" to e.toString()),
-                    )
-                    null
                 }
                 val recheck = config.value.recheckInterval
                 val wait = nextDue?.let { (it - clock.now()).coerceIn(config.value.minWait, recheck) } ?: recheck
@@ -232,17 +229,14 @@ internal class LinkKeeper(
         while (true) {
             if (clock.now() >= deadline) return SessionOutcome.Timeout
 
-            try {
+            guarded(
+                LogComponent.ROUTER,
+                LogEvent.SESSION_FAILED,
+                "$name link open attempt failed while awaiting the link",
+                fields = mapOf("peerId" to peer),
+                level = LogLevel.WARN,
+            ) {
                 sessions.openSession(peer)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.warn(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.SESSION_FAILED,
-                    message = "$name link open attempt failed while awaiting the link",
-                    fields = mapOf("peerId" to peer, "error" to e.toString()),
-                )
             }
 
             val wait = minOf(config.value.reopenCadence, (deadline - clock.now()).coerceAtLeast(Duration.ZERO))
@@ -398,18 +392,13 @@ internal class LinkKeeper(
         return capped * (1.0 - jitter + random.nextDouble() * 2 * jitter)
     }
 
-    private suspend fun <T> runCatchingNonCancellation(block: suspend () -> T): T? = try {
+    private suspend fun <T> runCatchingNonCancellation(block: suspend () -> T): T? = guarded(
+        LogComponent.ROUTER,
+        LogEvent.SESSION_FAILED,
+        "$name link keeper callback failed",
+        level = LogLevel.WARN,
+    ) {
         block()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppLog.warn(
-            component = LogComponent.ROUTER,
-            event = LogEvent.SESSION_FAILED,
-            message = "$name link keeper callback failed",
-            fields = mapOf("error" to e.toString()),
-        )
-        null
     }
 
 }

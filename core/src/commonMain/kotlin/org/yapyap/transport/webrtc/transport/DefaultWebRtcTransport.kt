@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -303,17 +305,15 @@ internal class DefaultWebRtcTransport(
     private suspend fun handleIncomingFrame(frame: WebRtcEnvelopeFrame) {
         // A frame that doesn't decode is dropped: throwing here would end this collector,
         // and with it every later envelope from every peer.
-        val envelope = try {
+        val envelope = guarded(
+            LogComponent.WEBRTC_TRANSPORT,
+            LogEvent.ENVELOPE_DECODE_FAILED,
+            "Dropped a WebRTC frame that is not an envelope",
+            fields = mapOf("peer" to frame.source, "size" to frame.payload.size),
+            level = LogLevel.WARN,
+        ) {
             BinaryEnvelope.decode(frame.payload)
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.WEBRTC_TRANSPORT,
-                event = LogEvent.ENVELOPE_DECODE_FAILED,
-                message = "Dropped a WebRTC frame that is not an envelope",
-                fields = mapOf("peer" to frame.source, "size" to frame.payload.size, "error" to e.toString()),
-            )
-            return
-        }
+        } ?: return
         incomingEnvelopeFlow.emit(WebRtcIncomingEnvelope(source = frame.source, envelope = envelope))
     }
 }

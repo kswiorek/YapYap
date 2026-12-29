@@ -1,12 +1,13 @@
 package org.yapyap.orchestrator.store
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.envelopes.DagPayload
 
@@ -26,17 +27,13 @@ internal class MessageReprojector(
 ) {
     /** Starts the scan in [scope]; the job ends when every stale row has been visited. */
     fun start(scope: CoroutineScope): Job = scope.launch {
-        try {
+        guarded(
+            LogComponent.ORCHESTRATOR,
+            LogEvent.MESSAGE_REPROJECTION_FAILED,
+            "Message reprojection failed; unfinished rows are retried at the next start",
+            level = LogLevel.WARN,
+        ) {
             run()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ORCHESTRATOR,
-                event = LogEvent.MESSAGE_REPROJECTION_FAILED,
-                message = "Message reprojection failed; unfinished rows are retried at the next start",
-                fields = mapOf("error" to e.toString()),
-            )
         }
     }
 

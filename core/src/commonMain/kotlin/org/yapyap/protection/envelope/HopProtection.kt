@@ -6,6 +6,8 @@ import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -53,20 +55,16 @@ internal class SignedHopProtection(
     override suspend fun verify(envelope: BinaryEnvelope): Boolean {
         val unsigned = envelope.unsigned()
         val input = unsigned.signingInput(contentId(unsigned.content).bytes)
-        return try {
+        // No key for the source (or an unreadable one): nothing it signed can be trusted.
+        return guarded(
+            LogComponent.CRYPTO,
+            LogEvent.SIGNATURE_VERIFICATION_FAILED,
+            "Hop signature not checkable: no usable key for the source",
+            fields = mapOf("source" to envelope.source),
+            level = LogLevel.DEBUG,
+        ) {
             signatures.verify(deviceId = envelope.source, message = input, signature = envelope.signature)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // No key for the source (or an unreadable one): nothing it signed can be trusted.
-            AppLog.debug(
-                component = LogComponent.CRYPTO,
-                event = LogEvent.SIGNATURE_VERIFICATION_FAILED,
-                message = "Hop signature not checkable: no usable key for the source",
-                fields = mapOf("source" to envelope.source, "error" to e.toString()),
-            )
-            false
-        }
+        } ?: false
     }
 
     override suspend fun contentId(content: ByteArray): ContentId = ContentId(crypto.sha256(content))

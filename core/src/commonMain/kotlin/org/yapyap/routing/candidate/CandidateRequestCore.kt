@@ -23,6 +23,8 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.link.LinkKeeper
@@ -267,21 +269,18 @@ internal class CandidateRequestCore<K>(
      * longer counts, so that an id whose attempt at another device is under way asks this one next.
      */
     private suspend fun onLinkUp(deviceId: PeerId) {
-        try {
+        guarded(
+            LogComponent.ROUTER,
+            LogEvent.SYNC_PROCESS_FAILED,
+            "Link-up handling failed",
+            fields = mapOf("peerId" to deviceId),
+            level = LogLevel.WARN,
+        ) {
             unansweredLock.withLock { unanswered.values.forEach { it.remove(deviceId) } }
             val ids = strategy.idsWithCandidate(deviceId)
             if (ids.isEmpty()) return
             strategy.ledger.advanceToNow(ids, ctx.clock.now())
             wake()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ROUTER,
-                event = LogEvent.SYNC_PROCESS_FAILED,
-                message = "Link-up handling failed",
-                fields = mapOf("peerId" to deviceId, "error" to e.toString()),
-            )
         }
     }
 
@@ -428,17 +427,13 @@ internal class CandidateRequestCore<K>(
         // the call slots, and the row is postponed until that job ends.
         val call = loopScope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
-                withCallSlot(exec.maxConcurrent) { runCall(exec, row, nextDevice) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.warn(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.SYNC_PROCESS_FAILED,
-                    message = "Call attempt failed",
-                    fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
-                )
-                null
+                guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.SYNC_PROCESS_FAILED,
+                    "Call attempt failed",
+                    fields = mapOf("id" to row.id, "deviceId" to nextDevice),
+                    level = LogLevel.WARN,
+                ) { withCallSlot(exec.maxConcurrent) { runCall(exec, row, nextDevice) } }
             } finally {
                 // Release the row before handling the outcome: an Unanswered/Declined outcome
                 // advances it to now and wakes the due loop, which must not see the finished
@@ -491,19 +486,15 @@ internal class CandidateRequestCore<K>(
         row: CandidateEntry<K>,
         nextDevice: PeerId,
     ): CallOutcome {
-        return try {
+        return guarded(
+            LogComponent.ROUTER,
+            LogEvent.SYNC_PROCESS_FAILED,
+            "Call attempt failed",
+            fields = mapOf("id" to row.id, "deviceId" to nextDevice),
+            level = LogLevel.WARN,
+        ) {
             exec.run(row.id, nextDevice)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ROUTER,
-                event = LogEvent.SYNC_PROCESS_FAILED,
-                message = "Call attempt failed",
-                fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
-            )
-            CallOutcome.Unanswered
-        }
+        } ?: CallOutcome.Unanswered
     }
 
     private suspend fun handleCallOutcome(row: CandidateEntry<K>, nextDevice: PeerId, outcome: CallOutcome) {

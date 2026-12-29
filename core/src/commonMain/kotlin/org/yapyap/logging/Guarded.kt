@@ -8,7 +8,6 @@ import kotlin.coroutines.cancellation.CancellationException
  * other exception is logged as [event] at [level] with [message] and the result is null, which the
  * caller maps to its own fallback.
  */
-//TODO: replace the remaining hand-rolled catch-and-log blocks across the core with guarded
 internal inline fun <T> guarded(
     component: LogComponent,
     event: LogEvent,

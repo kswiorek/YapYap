@@ -6,6 +6,8 @@ import kotlinx.coroutines.coroutineScope
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SystemPayload
@@ -13,7 +15,6 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RoutingContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 
 /**
@@ -61,18 +62,15 @@ internal class TypingIndicatorDispatcher(
                 async {
                     // Per-device isolation: a failure delivering to one device must neither
                     // propagate to the caller nor cancel the sibling sends.
-                    try {
+                    guarded(
+                        LogComponent.ROUTER,
+                        LogEvent.TYPING_INDICATOR_SENT,
+                        "Typing indicator dispatch to device failed",
+                        fields = mapOf("device" to device, "roomId" to roomId),
+                        level = LogLevel.WARN,
+                    ) {
                         systemSender.sendTypingIndicator(device, payload)
                         webRtcLinks.nudge()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLog.warn(
-                            component = LogComponent.ROUTER,
-                            event = LogEvent.TYPING_INDICATOR_SENT,
-                            message = "Typing indicator dispatch to device failed",
-                            fields = mapOf("device" to device, "roomId" to roomId, "error" to e.toString()),
-                        )
                     }
                 }
             }.awaitAll()

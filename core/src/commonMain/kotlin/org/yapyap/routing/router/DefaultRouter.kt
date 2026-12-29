@@ -19,6 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.PacketType
 import org.yapyap.routing.bootstrap.BootstrapService
 import org.yapyap.routing.call.CallHandles
@@ -70,7 +72,6 @@ import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
 import org.yapyap.transport.tor.backend.TorPublishState
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Instant
 
@@ -409,18 +410,13 @@ internal class DefaultRouter(
         // link/online inputs in its runIn.)
         outboxOutcomeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             outboxProcessor.outcomes.collect { outcome ->
-                try {
+                guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.OUTBOX_PROCESS_FAILED,
+                    "Failed to route an outbox outcome",
+                    fields = mapOf("tag" to outcome.tag),
+                ) {
                     routeOutcome(outcome)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.error(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.OUTBOX_PROCESS_FAILED,
-                        message = "Failed to route an outbox outcome",
-                        throwable = e,
-                        fields = mapOf("tag" to outcome.tag),
-                    )
                 }
             }
         }
@@ -432,36 +428,26 @@ internal class DefaultRouter(
 
         torIncomingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             ctx.torTransport.incoming.collect { inbound ->
-                try {
+                // One bad envelope never stops the collector; a JVM Error is not caught here.
+                guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.ENVELOPE_HANDLE_FAILED,
+                    "Failed to handle inbound Tor envelope",
+                ) {
                     inboundEnvelopeProcessor.handleTorInbound(inbound)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // One bad envelope never stops the collector; a JVM Error is not caught here.
-                    AppLog.error(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.ENVELOPE_HANDLE_FAILED,
-                        message = "Failed to handle inbound Tor envelope",
-                        throwable = e,
-                    )
                 }
             }
         }
 
         webRtcIncomingEnvelopeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             ctx.webRtcTransport.incomingEnvelopes.collect { inbound ->
-                try {
+                // One bad envelope never stops the collector; a JVM Error is not caught here.
+                guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.ENVELOPE_HANDLE_FAILED,
+                    "Failed to handle inbound WebRTC envelope",
+                ) {
                     inboundEnvelopeProcessor.handleWebRtcInbound(inbound)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // One bad envelope never stops the collector; a JVM Error is not caught here.
-                    AppLog.error(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.ENVELOPE_HANDLE_FAILED,
-                        message = "Failed to handle inbound WebRTC envelope",
-                        throwable = e,
-                    )
                 }
             }
         }
@@ -556,22 +542,17 @@ internal class DefaultRouter(
      * relays, and the phones it owes a wake woken. The orchestrator has stopped, so it sends nothing more.
      */
     private suspend fun handOverUnconfirmedMessages() {
-        val finished = try {
+        val finished = guarded(
+            LogComponent.ROUTER,
+            LogEvent.OUTBOX_PROCESS_FAILED,
+            "Handing messages over to relays failed; stopping anyway",
+            level = LogLevel.WARN,
+        ) {
             withTimeoutOrNull(ctx.routerConfig.value.closingHandOverBudget) {
                 outboxProcessor.handOverToRelays()
                 pushWakes.handOverToProviders()
             } != null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.ROUTER,
-                event = LogEvent.OUTBOX_PROCESS_FAILED,
-                message = "Handing messages over to relays failed; stopping anyway",
-                fields = mapOf("error" to e.toString()),
-            )
-            return
-        }
+        } ?: return
         if (!finished) {
             AppLog.info(
                 component = LogComponent.ROUTER,

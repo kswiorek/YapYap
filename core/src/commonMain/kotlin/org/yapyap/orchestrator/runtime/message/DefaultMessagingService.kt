@@ -25,6 +25,8 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
@@ -285,17 +287,14 @@ internal class DefaultMessagingService(
             val interval = orchestratorConfig.value.typingIndicatorInterval
             val members = roomRepository.membersOfRoom(roomId)
             if (members.isNotEmpty()) {
-                try {
+                guarded(
+                    LogComponent.MESSAGING,
+                    LogEvent.TYPING_INDICATOR_DISPATCH_FAILED,
+                    "Typing indicator announcement failed",
+                    fields = mapOf("roomId" to roomId),
+                    level = LogLevel.WARN,
+                ) {
                     messageCarrier.sendTypingIndicator(members, roomId, interval)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.MESSAGING,
-                        event = LogEvent.TYPING_INDICATOR_DISPATCH_FAILED,
-                        message = "Typing indicator announcement failed",
-                        fields = mapOf("roomId" to roomId, "error" to e.toString()),
-                    )
                 }
             }
             delay(interval)

@@ -4,10 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import kotlin.coroutines.cancellation.CancellationException
+import org.yapyap.logging.guarded
 
 /**
  * A service's inbox for the outbox outcomes it owns. The router's single outcome collector
@@ -29,18 +28,13 @@ internal class OutcomeMailbox {
         onOutcome: suspend (OutboxOutcome) -> Unit,
     ): Job = scope.launch {
         for (outcome in channel) {
-            try {
+            guarded(
+                component,
+                LogEvent.OUTBOX_PROCESS_FAILED,
+                "Failed to handle an outbox outcome",
+                fields = mapOf("tag" to outcome.tag),
+            ) {
                 onOutcome(outcome)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.error(
-                    component = component,
-                    event = LogEvent.OUTBOX_PROCESS_FAILED,
-                    message = "Failed to handle an outbox outcome",
-                    throwable = e,
-                    fields = mapOf("tag" to outcome.tag),
-                )
             }
         }
     }
