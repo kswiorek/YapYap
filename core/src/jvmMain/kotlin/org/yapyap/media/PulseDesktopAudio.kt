@@ -159,7 +159,10 @@ private class PulseCapture(
                 minreq = -1
                 fragsize = BLOCK_BYTES
             }
-            if (pa.pa_stream_connect_record(stream, null, attr, PA_STREAM_ADJUST_LATENCY) < 0) {
+            // Bound to its sink input: moved by the desktop's mixer, or left without the input, it would record the
+            // microphone instead.
+            val flags = PA_STREAM_ADJUST_LATENCY or PA_STREAM_DONT_MOVE
+            if (pa.pa_stream_connect_record(stream, null, attr, flags) < 0) {
                 pa.pa_stream_set_read_callback(stream, null, null)
                 pa.pa_stream_unref(stream)
                 input.close()
