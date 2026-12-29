@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.file.receive
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -131,9 +132,11 @@ internal class ReceiveEngine(
         }
     }
 
-    fun stop() {
-        job?.cancel()
+    /** Ends the checkpoints and closes the `.part` files, which a reset could not delete on Windows otherwise. */
+    suspend fun stop() {
+        job?.cancelAndJoin()
         job = null
+        closeHandles()
     }
 
     /**
