@@ -56,7 +56,7 @@ class ShownStatusServiceTest {
     private fun state(status: ShownStatus) = SystemPayload.ShownStatusState(status)
 
     @Test
-    fun show_goesToLinkedDevicesOfOtherAccountsOnly() = runTest {
+    fun show_goesToEveryLinkedDeviceButRelays() = runTest {
         val r = rig()
         listOf(PHONE_DEVICE, OWN_DESKTOP_DEVICE, RELAY_DEVICE).forEach(r.world::openLink)
         runCurrent()
@@ -66,11 +66,9 @@ class ShownStatusServiceTest {
         runCurrent()
 
         assertEquals(
-            listOf<Pair<PeerId, SystemPayload>>(
-                PHONE_DEVICE to state(ShownStatus.ONLINE),
-                PHONE_DEVICE to state(ShownStatus.AWAY),
-            ),
-            r.sent(),
+            listOf(PHONE_DEVICE, OWN_DESKTOP_DEVICE)
+                .associateWith { listOf<SystemPayload>(state(ShownStatus.ONLINE), state(ShownStatus.AWAY)) },
+            r.sent().groupBy({ it.first }, { it.second }),
         )
     }
 
@@ -159,12 +157,20 @@ class ShownStatusServiceTest {
     }
 
     @Test
-    fun relayAndOwnDevices_areNotReported() = runTest {
+    fun relayAndSilentOwnDevice_areNotReported() = runTest {
         val r = rig()
         r.world.openLink(RELAY_DEVICE)
         r.world.openLink(OWN_DESKTOP_DEVICE)
         advanceTimeBy(r.silence + 1.milliseconds)
         assertEquals(emptyMap(), r.service.accountStatuses.first())
+    }
+
+    @Test
+    fun ownDevice_isReportedAsItSays() = runTest {
+        val r = rig()
+        r.world.openLink(OWN_DESKTOP_DEVICE)
+        r.hear(OWN_DESKTOP_DEVICE, ShownStatus.AWAY)
+        assertEquals(listOf(ShownStatus.AWAY), r.service.accountStatuses.first().values.toList())
     }
 
     @Test

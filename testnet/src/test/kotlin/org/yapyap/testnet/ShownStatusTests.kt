@@ -8,7 +8,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What Alice sees Bob as (docs/modules/shown-status.md). Bob has a desktop he uses and a second device nobody does,
+ * What Alice sees Bob as, and he himself on his other device (docs/modules/shown-status.md). Bob has a desktop he uses and a second device nobody does,
  * which stands in for a phone a push has woken.
  */
 class ShownStatusTests {
@@ -28,8 +28,10 @@ class ShownStatusTests {
         sandbox.note("bob uses his desktop, then leaves it, then is back")
         bob.command("active", "true")
         alice.awaitStatus("ONLINE")
+        phone.awaitStatus("ONLINE")
         bob.command("active", "false")
         alice.awaitStatus("AWAY")
+        phone.awaitStatus("AWAY")
         bob.command("active", "true")
         alice.awaitStatus("ONLINE")
 
