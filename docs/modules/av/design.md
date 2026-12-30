@@ -431,9 +431,17 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `CallService` through `media`'s `CallMedia` (§12.4), never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
   `AudioTrackConstraints` already carries them). On the desktop they change nothing: all three are always on, since
-  webrtc-java ignores the options of a source. An `AudioProcessing` of our own would take them, but webrtc-java 1.0.2
+  webrtc-java ignores the options of a source, except that automatic gain also switches the next point's stage. An
+  `AudioProcessing` of our own in the factory would take them, but webrtc-java 1.0.2
   builds it without the factory's field trials, `WebRTC-MutedStateKillSwitch` among them, so the voice detector goes
   deaf once the voice gate mutes the microphone, and the gate never opens again. Echo cancellation removes what the app itself plays; it doesn't know what other apps play.
+- A quiet microphone (desktop): the gain control libwebrtc uses on a desktop is made to turn the system's microphone level,
+  but libwebrtc no longer hands it that level, so it only adds a few decibels: a voice recorded at -50 dBFS was sent at -41,
+  where one at -20 is sent at -15 (measured 2026-12-30). `MicrophoneGain` therefore runs what the microphone's track hears
+  through a second `AudioProcessing` with nothing but libwebrtc's adaptive digital gain, and sends its result as a pushed
+  source: the same two voices then go out at -20 and -15. The system's level stays the user's. The factory's processing
+  still comes first, so the echo canceller, the noise suppression and the voice detector are not affected; the loudness
+  check and the input level see the evened voice.
 - Voice activity: libwebrtc's voice detector rates every 30 ms of the microphone, after echo cancellation and noise
   suppression, with the probability that it holds a voice; `voiceActivity` reports when speech starts and ends
   (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the

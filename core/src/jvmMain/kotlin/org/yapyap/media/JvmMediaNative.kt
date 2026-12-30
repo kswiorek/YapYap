@@ -158,7 +158,9 @@ internal class JvmMediaNative(
                 highpassFilter = true
             }
         )
-        val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
+        val captured = factory.createAudioTrack(SourceKind.MIC.trackId, source)
+        val gain = if (options.autoGainControl) releasingOnFailure({ release(captured) }) { MicrophoneGain(captured, config) } else null
+        val track = if (gain == null) captured else factory.createAudioTrack(SourceKind.MIC.trackId, gain.source)
         // The audio module goes on without a microphone pulled out and says nothing; the device list tells.
         val unplugged = object : DeviceChangeListener {
             override fun deviceConnected(device: Device) = Unit
@@ -173,6 +175,10 @@ internal class JvmMediaNative(
             openMics--
             MediaDevices.removeDeviceChangeListener(unplugged)
             release(track)
+            if (gain != null) {
+                gain.close()
+                release(captured)
+            }
         })
     }
 
