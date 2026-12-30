@@ -10,6 +10,7 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.platform.Autostart
 import org.yapyap.gui.platform.DesktopIntegration
 import org.yapyap.gui.session.YapSession
+import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.tray_notice_body
 import yapyap.composeapp.generated.resources.tray_notice_title
@@ -23,8 +24,11 @@ private val TRAY_WAIT = 15.seconds
 
 /** The app's window, on the event dispatch thread. */
 interface DesktopWindow {
-    /** Shows the window, restores it when minimized, and brings it to the front. */
-    fun open()
+    /**
+     * Shows the window, restores it when minimized, and brings it to the front; with the [activationToken] of the program
+     * the user came from, where the desktop wants one for that.
+     */
+    fun open(activationToken: String? = null)
 
     /** Hides the window; the app keeps running. */
     fun hide()
@@ -66,7 +70,15 @@ class DesktopShell(
     }
 
     /** Brings the window up; from any thread. */
-    fun open() = SwingUtilities.invokeLater { window?.open() }
+    fun open() = openWith(activationToken = null)
+
+    /** The user clicked the notification of [roomId]: brings the window up on that room; from any thread. */
+    fun openRoom(roomId: RoomId, activationToken: String?) {
+        session.openRoom(roomId)
+        openWith(activationToken)
+    }
+
+    private fun openWith(activationToken: String?) = SwingUtilities.invokeLater { window?.open(activationToken) }
 
     /** The user closed the window. */
     fun close() {

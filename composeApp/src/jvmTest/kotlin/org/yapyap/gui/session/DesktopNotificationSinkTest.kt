@@ -74,6 +74,23 @@ class DesktopNotificationSinkTest {
     }
 
     @Test
+    fun click_tellsTheRoomAndTheTokenOfThatNotification() {
+        val clicked = mutableListOf<Pair<RoomId, String?>>()
+        sink.onClick = { room, token -> clicked += room to token }
+        val other = RoomId(Uuid.random())
+        notify("one")
+        notify("two", room = other)
+
+        sink.onToken(UInt32(2), "token")
+        sink.onAction(UInt32(2))
+        sink.onAction(UInt32(1))
+        // Another program's.
+        sink.onAction(UInt32(7))
+
+        assertEquals(listOf(other to "token", room to null), clicked)
+    }
+
+    @Test
     fun clear_closesTheLastOneRaised() {
         notify("one")
         notify("two")

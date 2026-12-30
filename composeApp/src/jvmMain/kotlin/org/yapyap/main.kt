@@ -55,6 +55,7 @@ import org.yapyap.gui.desktop.DesktopShell
 import org.yapyap.gui.desktop.DesktopWindow
 import org.yapyap.gui.desktop.SingleInstance
 import org.yapyap.gui.desktop.SystemAutostart
+import org.yapyap.gui.desktop.WaylandActivation
 import org.yapyap.gui.desktop.desktopTray
 import org.yapyap.gui.media.JvmStreamWindows
 import org.yapyap.gui.media.LocalStreamWindows
@@ -69,6 +70,7 @@ import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
 import org.yapyap.gui.session.DesktopCallSink
+import org.yapyap.gui.session.DesktopNotificationSink
 import org.yapyap.gui.session.DesktopUpdater
 import org.yapyap.gui.session.HIDDEN_FLAG
 import org.yapyap.gui.session.BundledCallRinger
@@ -193,6 +195,7 @@ fun main(args: Array<String>) {
     stopWithTheSystem(session)
     installMacHandlers(shell)
     instance?.listen(shell::open)
+    (notificationSink as? DesktopNotificationSink)?.onClick = shell::openRoom
     if (captionPlatform == CaptionPlatform.Mac && notificationSink is TrayNotificationSink &&
         session.prefsController.prefs.value.notifications.desktopNotifications
     ) {
@@ -229,7 +232,7 @@ fun main(args: Array<String>) {
                 taskbarBadge.attach(window)
                 shell.start(
                     object : DesktopWindow {
-                        override fun open() {
+                        override fun open(activationToken: String?) {
                             visible = true
                             windowState.isMinimized = false
                             window.toFront()
@@ -301,7 +304,7 @@ private fun openWaylandWindow(session: YapSession, shell: DesktopShell, cli: Des
     frame.contentPane.add(panel)
     shell.start(
         object : DesktopWindow {
-            override fun open() {
+            override fun open(activationToken: String?) {
                 if (!frame.isVisible) {
                     frame.isVisible = true
                     // TODO [Finishing Touches]: Workaround for JBR's Wayland fractional-scaling bug (JBR-9704/JBR-10596):
@@ -312,7 +315,7 @@ private fun openWaylandWindow(session: YapSession, shell: DesktopShell, cli: Des
                     scheduleWaylandScaleRecheck(frame)
                 }
                 frame.extendedState = frame.extendedState and Frame.ICONIFIED.inv()
-                frame.toFront()
+                if (activationToken == null || !activateWayland(frame, activationToken)) frame.toFront()
             }
 
             override fun hide() {
@@ -381,10 +384,19 @@ private val wlEnteredGraphicsDevice: Method? by lazy {
     }.getOrNull()
 }
 
+/** The `sun.awt.wl.WLMainSurface` of [frame]; null while it is not shown. */
+private fun wlSurfaceOf(frame: JFrame): Any? {
+    val accessor = awtComponentAccessor ?: return null
+    val peer = componentGetPeer?.invoke(accessor, frame) ?: return null
+    return wlSurfaceField?.get(peer)
+}
+
+private fun activateWayland(frame: JFrame, token: String): Boolean =
+    runCatching { wlSurfaceOf(frame)?.let { WaylandActivation.activate(it, token) } }.getOrNull() ?: false
+
 private fun reapplyEnteredOutputScale(frame: JFrame) {
     val accessor = awtComponentAccessor ?: return
-    val peer = componentGetPeer?.invoke(accessor, frame) ?: return
-    val wlSurface = wlSurfaceField?.get(peer) ?: return
+    val wlSurface = wlSurfaceOf(frame) ?: return
     val device = wlEnteredGraphicsDevice?.invoke(wlSurface) as? GraphicsDevice ?: return
     val configuration = device.defaultConfiguration
     if (frame.graphicsConfiguration === configuration) return
