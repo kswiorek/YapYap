@@ -210,10 +210,14 @@ A long name is cut short, so the buttons stay on a phone's screen. There is stil
 These are `expect` functions in `org.yapyap.gui.platform` (`LocalFiles.kt`). Open and save take the file's name and
 MIME type, since a stored copy is named by its `fileId` and has no extension to tell a viewer what it is.
 
-- **`openFile(source, name, mimeType)`.** Desktop: `Desktop.open` on the path. Android: `ACTION_VIEW` with a read
+- **`openFile(source, name, mimeType)`.** Desktop: `xdg-open` on the path on Linux, which looks at the content. Windows
+  and macOS choose the program by the extension, so there a stored copy is opened as a copy of its own under the file's
+  name (`namedCopy`), which on Windows is marked as coming from the internet, so that Windows warns before it runs a program.
+  Android: `ACTION_VIEW` with a read
   grant, on the original's content URI for a reference, on `StoredFileProvider`'s URI for a stored copy (it reports
   the file's name and type to the viewer).
-- **`saveFileCopy(source, suggestedName, mimeType)`.** Desktop: a save dialog, then a copy on `Dispatchers.IO`.
+- **`saveFileCopy(source, suggestedName, mimeType)`.** Desktop: a save dialog, then a copy on `Dispatchers.IO`;
+  on Windows the dialog suggests the name without what Windows does not allow in one (`windowsFileName`).
   Android: the system save dialog (`ACTION_CREATE_DOCUMENT` with the file's type), then a copy on `Dispatchers.IO`;
   a copy that fails deletes the new document. iOS: the Files dialog, which copies the file itself.
 - **`copyImageToClipboard(source, name, mimeType)`.** Desktop: the decoded pixels, of a GIF the first frame, since that

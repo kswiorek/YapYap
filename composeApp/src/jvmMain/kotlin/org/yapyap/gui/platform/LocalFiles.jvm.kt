@@ -37,7 +37,7 @@ actual suspend fun openFile(source: FileSource, name: String, mimeType: String?)
     withContext(Dispatchers.IO) {
         val opening = xdgOpen(file.absolutePath)
         if (opening == null) {
-            Desktop.getDesktop().open(file)
+            Desktop.getDesktop().open(if (file.name == name) file else namedCopy(file, name))
         } else {
             val exit = runInterruptible { opening.waitFor() }
             if (exit != 0) throw IOException("xdg-open failed with $exit")
@@ -54,7 +54,7 @@ actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
     } else {
         withContext(Dispatchers.Main) {
             val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
-            dialog.file = suggestedName
+            dialog.file = if (DesktopOs.current == DesktopOs.Windows) windowsFileName(suggestedName) else suggestedName
             dialog.isVisible = true
             dialog.files.firstOrNull()
         }
