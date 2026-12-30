@@ -80,3 +80,6 @@ internal interface TorBackend {
 }
 
 internal expect fun createResourceLoader(resourceDir: File): ResourceLoader.Tor
+
+/** [directory], which exists, by a path that Tor can open on this system. */
+internal expect fun torDirectory(directory: File): File

@@ -322,6 +322,10 @@ follow from the invariants.
   per-user install, so no admin prompt. Changing the install scope needs one manual reinstall by existing users.
 - On an update the GUI downloads the MSI, checks its SHA-256 against `release.json`, runs `msiexec /i <msi> /passive`
   detached, and exits. The installer is unsigned, so SmartScreen warns on each update.
+- **Folders with letters of another language.** jpackage's launcher hands Java its paths in Windows' code page, so the app
+  did not start from under a home like `C:\Users\Łukasz` on an English Windows. `packaging/windows/utf8-launcher.ps1`
+  declares UTF-8 in the launcher's manifest, and the MSI and EXE are built from that app image. Tor, a program of its
+  own, gets such a folder by its short name (`torDirectory`).
 - The installer ends without starting the app, so it puts an icon on the desktop and a "YapYap" folder in the Start menu
   (jpackage names that folder after the vendor, "Unknown" until one was set). Opening the installer of the installed
   version again shows Windows' "Change, repair, or remove" screen: the app is installed. The `.exe` only unpacks and runs
