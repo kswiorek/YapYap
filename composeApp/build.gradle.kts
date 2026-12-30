@@ -13,6 +13,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -31,6 +32,7 @@ plugins {
 val enableAndroid = gradle.extra["enableAndroid"] as Boolean
 
 val isLinuxHost = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
+val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().startsWith("windows")
 val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
 
 // TODO [Finishing Touches]: JVM module access for the JBR Wayland fractional-scaling workaround in
@@ -427,13 +429,15 @@ compose.desktop {
         }
 
         nativeDistributions {
-            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS AppImage must stay
+            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS and Windows AppImage must stay
             // out of targetFormats: packageReleaseAppImage would then be part of packageReleaseDistributionForCurrentOS
             // and rebuild the app image over createReleaseDistributable's output without its release runtime.
             if (isMacOsHost) {
                 targetFormats(TargetFormat.Dmg)
+            } else if (isWindowsHost) {
+                targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             } else {
-                targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+                targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             }
             packageName = "YapYap"
             packageVersion = appReleaseNumbers
@@ -533,6 +537,32 @@ if (isLinuxHost) {
                 (settings.take(application + 1) + "${entry}classpath.jar" + settings.drop(application + 1))
                     .joinToString("\n", postfix = "\n"),
             )
+        }
+    }
+}
+
+// The Windows launcher is changed in the app image (packaging/windows/utf8-launcher.ps1 says why), and the installers are
+// built from that image rather than from one of their own.
+if (isWindowsHost) {
+    tasks.matching { it.name == "createReleaseDistributable" }.configureEach {
+        val appName = compose.desktop.application.nativeDistributions.packageName!!
+        val launcher = layout.buildDirectory.file("compose/binaries/main-release/app/$appName/$appName.exe")
+        val script = layout.projectDirectory.file("packaging/windows/utf8-launcher.ps1")
+        inputs.file(script)
+        doLast {
+            val process = ProcessBuilder(
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", script.asFile.path, "-Launcher", launcher.get().asFile.path,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { "Could not change the launcher: $output" }
+        }
+    }
+    listOf("packageReleaseMsi", "packageReleaseExe").forEach { installer ->
+        tasks.withType<AbstractJPackageTask>().matching { it.name == installer }.configureEach {
+            dependsOn("createReleaseDistributable")
+            val appName = compose.desktop.application.nativeDistributions.packageName!!
+            appImage.set(layout.buildDirectory.dir("compose/binaries/main-release/app/$appName"))
         }
     }
 }

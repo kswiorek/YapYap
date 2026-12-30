@@ -804,8 +804,9 @@ internal class KmpTorBackend(
     }
 
     private fun createTorRuntime(localStateDir: File): TorRuntime {
-        val workDirectory = localStateDir.resolve("work")
-        val cacheDirectory = localStateDir.resolve("cache")
+        val directory = torDirectory(localStateDir)
+        val workDirectory = directory.resolve("work")
+        val cacheDirectory = directory.resolve("cache")
 
         val environment = TorRuntime.Environment.Builder(
             workDirectory = workDirectory,
