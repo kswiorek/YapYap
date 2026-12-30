@@ -28,6 +28,7 @@ import yapyap.composeapp.generated.resources.update_dismiss
 import yapyap.composeapp.generated.resources.update_download
 import yapyap.composeapp.generated.resources.update_downloading
 import yapyap.composeapp.generated.resources.update_install
+import yapyap.composeapp.generated.resources.update_installing
 import yapyap.composeapp.generated.resources.update_release_page
 import yapyap.composeapp.generated.resources.update_restart
 import yapyap.composeapp.generated.resources.update_restart_ready
@@ -53,7 +54,7 @@ fun UpdateBanner(
                     onDismiss = onDismiss,
                 )
 
-                UpdateMethod.INSTALLER -> UpdateRow(
+                UpdateMethod.INSTALLER, UpdateMethod.PACKAGE_MANAGER_PROMPT -> UpdateRow(
                     stringResource(Res.string.update_available, update.version),
                     stringResource(Res.string.update_install),
                     onAction = { onInstall(update) },
@@ -78,6 +79,13 @@ fun UpdateBanner(
 
         is UpdateNotice.Downloading -> UpdateRow(
             stringResource(Res.string.update_downloading, notice.version, notice.percent),
+            action = null,
+            onAction = {},
+            onDismiss = null,
+        )
+
+        is UpdateNotice.Installing -> UpdateRow(
+            stringResource(Res.string.update_installing, notice.version),
             action = null,
             onAction = {},
             onDismiss = null,

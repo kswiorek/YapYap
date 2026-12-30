@@ -42,6 +42,9 @@ Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
   sudo dnf config-manager addrepo --from-repofile=https://kswiorek.github.io/YapYap/yapyap.repo
   sudo dnf install yapyap
   ```
+
+  An RPM installed by hand can do the same from inside the app: **Settings → Advanced → Update YapYap with the system**.
+- **Beta versions**: switch on **Settings → Advanced → Get beta versions** to be offered them on any system.
 - **Relay** (an always-on device without a screen, x86_64 or 64-bit ARM): the `yapyap-relay` package. It starts at
   once, updates itself daily, and `sudo -u yapyap yapyap-relay invite` shows the QR that adds it to your account. On
   Fedora install it from the repository above; on Debian 12 or newer:

@@ -12,7 +12,7 @@ import kotlin.math.roundToLong
 // (docs/modules/updates.md §3), which the network's policy overrides and the user sets while it does not.
 // ---------------------------------------------------------------------------
 
-internal val FIELDS: List<Field> = listOf(
+internal val FIELDS: List<Field> = listOfNotNull(
     ToggleField(
         id = "relayForOthers",
         title = "Relay for others",
@@ -96,6 +96,15 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.handOverOnQuit },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(handOverOnQuit = v)) },
     ),
+    ToggleField(
+        id = "betaVersions",
+        title = "Get beta versions",
+        description = "Offers versions that are still being tested, as soon as they are out. Switched off, you keep the one you have until a newer full release.",
+        group = SettingGroups.UPDATES,
+        source = FieldSource.USER,
+        readValue = { it.releaseFeed.betaVersions },
+        writeValue = { cfg, v -> cfg.copy(releaseFeed = cfg.releaseFeed.copy(betaVersions = v)) },
+    ).takeIf { BuildInfo.updateCheck },
     PeriodField(
         id = "messageLifetime",
         title = "Message lifetime",

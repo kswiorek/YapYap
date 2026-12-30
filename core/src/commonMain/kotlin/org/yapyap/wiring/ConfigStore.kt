@@ -54,6 +54,9 @@ internal class ConfigStore(
     private val _networkPolicy = MutableStateFlow(defaults.networkPolicy)
     val networkPolicyConfig: StateFlow<NetworkPolicyConfig> = _networkPolicy.asStateFlow()
 
+    private val _releaseFeed = MutableStateFlow(defaults.releaseFeed)
+    val releaseFeedConfig: StateFlow<ReleaseFeedConfig> = _releaseFeed.asStateFlow()
+
     /** The router's small-file boundary, which the orchestrator reads from here and never from [RouterConfig]. */
     private val _smallFileMaxBytes = MutableStateFlow(RuntimeConfig().router.smallFileMaxBytes)
     val smallFileMaxBytes: StateFlow<Long> = _smallFileMaxBytes.asStateFlow()
@@ -153,6 +156,7 @@ internal class ConfigStore(
         _router.value = effective.router
         _orchestrator.value = effective.orchestrator
         _networkPolicy.value = effective.networkPolicy
+        _releaseFeed.value = effective.releaseFeed
         _smallFileMaxBytes.value = effective.router.smallFileMaxBytes
     }
 

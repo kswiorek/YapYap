@@ -617,6 +617,8 @@ tasks.register<Exec>("packageReleaseLinuxRpm") {
         dest.listFiles()?.forEach { it.delete() }
         resources.deleteRecursively()
         packagingDir.asFile.copyRecursively(resources)
+        // rpmbuild sees only the app image, so the spec takes the files beside it by their path.
+        resources.resolve("yapyap.spec").apply { writeText(readText().replace("PACKAGING_DIRECTORY", packagingDir.asFile.path)) }
         icon.asFile.copyTo(resources.resolve("$appName.png"))
     }
     executable = File(app.javaHome, "bin/jpackage").path

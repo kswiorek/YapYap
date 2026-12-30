@@ -76,6 +76,7 @@ import org.yapyap.gui.platform.pictureInPictureActive
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.friends.FriendsHome
+import org.yapyap.gui.screens.settings.betaVersionsSetting
 import org.yapyap.gui.screens.setup.InviteCodec
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
@@ -247,7 +248,10 @@ private fun ShellContent(
     LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
     val updateFailed = stringResource(Res.string.update_failed)
     val updateController = remember(runtime) {
-        UpdateController(scope, runtime.updates, session.updater, session.windowFocused) {
+        UpdateController(
+            scope, runtime.updates, session.updater, session.windowFocused,
+            betaVersions = { betaVersionsSetting(runtime.config.settings.value)?.value == true },
+        ) {
             session.showToast(updateFailed, ToastKind.Error)
         }
     }

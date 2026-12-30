@@ -240,8 +240,8 @@ follow from the invariants.
 - A GitHub release carries whatever was built, even when one build failed; rerunning that build adds its files. The
   feed and the repositories wait for all of them.
 - A beta's tag (`v1.2.3-beta4`; `v1.2.3-beta` is beta 1; any other suffix fails the build) publishes a GitHub
-  pre-release: the feed, the repositories, the relay image's `latest` tag and the Home Assistant add-on all ignore it
-  (its image is `1.2.3-beta4`), so nobody is offered a beta, nor the next one. It ranks below the release it is named
+  pre-release: `release.json`, the release repositories, the relay image's `latest` tag and the Home Assistant add-on all
+  ignore it (its image is `1.2.3-beta4`), so only who asked for betas (below) is offered one. It ranks below the release it is named
   for, so whoever runs it is offered 1.2.3. Each package says so in its own way (`settings.gradle.kts` reads the
   version, `tools/release/app-version.sh` the tag):
 
@@ -262,6 +262,10 @@ follow from the invariants.
     - Android accepts another build with the same `versionCode`. The MSI's last number counts days from 10000 on, above
       every release's: jpackage's installer replaces a higher version too, but Windows refuses a second package of the
       installed version. (Read from jpackage's source, not yet tried on Windows.)
+- **Betas on request.** The site has a second feed, `release-beta.json`, which names the newest beta, or the release once
+  that is newer. The setting *Get beta versions* (`betaVersions`, off, per device, absent in the F-Droid build) makes the
+  app read that one instead and at once; versions compare with their beta number, and nothing is ever downgraded. Relays
+  have no betas. The site is built from `master`, so a change to `tools/pages` counts only once it is there.
 - **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
   so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
   member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and
@@ -308,6 +312,19 @@ follow from the invariants.
   ```bash
   sudo dnf config-manager addrepo --from-repofile=https://<owner>.github.io/YapYap/yapyap.repo
   ```
+- **Betas** are in a second repository, `rpm-beta/`, which `yapyap.repo` names as `yapyap-beta`, switched off. It adds to
+  the first one: a package whose content that one has stays there, and it is empty while no beta is newer than the
+  release. dnf takes the newest of both, so the release replaces its betas.
+- **From inside the app** (`LinuxPackageUpdates`). The RPM ships `/usr/libexec/yapyap-updates`, which the app runs as root
+  through `pkexec`; the system asks for the password in its own dialog, worded by the package's polkit policy. The helper
+  takes only `repository` or `update` and `stable` or `beta`; the addresses and the commands are its own, and dnf
+  checks the signatures. Each call writes `yapyap.repo` anew, so a file from before the betas gets them too.
+    - **Update now** on the notice sets the repository up and updates in one go, then the notice offers the restart.
+    - Settings → Advanced has *Update YapYap with the system* while the repository is not set up, and the beta switch
+      changes the repository once it is; without the password neither changes.
+    - Without polkit or dnf, and on image-based Fedora, the notice stays as it was: the system's updates install it.
+    - A `.deb` of the desktop app would ship the same helper with apt's steps; the app would not change. PackageKit was
+      the other way: it covers both, but cannot add a repository and is not on every system (2026-12-30).
 - Requirements: the RPM version always rises (the tag's version already does); AppStream metadata only if YapYap should
   also show up when browsing Discover.
 - **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The GUI compares the

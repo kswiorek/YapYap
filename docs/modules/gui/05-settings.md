@@ -61,7 +61,7 @@ Components read individual fields; only the settings screens write.
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
-| Advanced                                                       | **ready**                                           | Data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
+| Advanced                                                       | **ready**                                           | Updates (beta versions; on Fedora, updating with the system: `../updates.md` §4), data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
 
 ---
 
