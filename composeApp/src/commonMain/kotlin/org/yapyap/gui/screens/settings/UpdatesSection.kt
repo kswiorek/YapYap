@@ -1,0 +1,87 @@
+package org.yapyap.gui.screens.settings
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+import org.yapyap.config.ConfigValue
+import org.yapyap.config.Setting
+import org.yapyap.config.SettingGroups
+import org.yapyap.config.ToggleSetting
+import org.yapyap.config.UpdateResult
+import org.yapyap.gui.components.PaneGroupTitle
+import org.yapyap.gui.components.SettingsRow
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.session.ToastKind
+import org.yapyap.gui.session.UpdateMethod
+import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.runGuarded
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.settings_updates
+import yapyap.composeapp.generated.resources.settings_updates_failed
+import yapyap.composeapp.generated.resources.settings_updates_setup
+import yapyap.composeapp.generated.resources.settings_updates_setup_button
+import yapyap.composeapp.generated.resources.settings_updates_setup_desc
+
+/** The switch for beta versions; null in a build that a store updates. */
+fun betaVersionsSetting(settings: List<Setting>): ToggleSetting? =
+    settings.filterIsInstance<ToggleSetting>().firstOrNull { it.group == SettingGroups.UPDATES }
+
+/**
+ * Which versions this install gets and, where the app can ask the system's package manager, whether the system updates
+ * it. The switch changes the system's repository first, once that is set up: without the password neither changes.
+ */
+@Composable
+fun UpdatesSection(session: YapSession, runtime: OrchestratorRuntime, settings: List<Setting>) {
+    val beta = betaVersionsSetting(settings) ?: return
+    if (session.updater.method == UpdateMethod.NONE) return
+    val packages = session.updater.packages
+    val failed = stringResource(Res.string.settings_updates_failed)
+    // Null until the system answered.
+    var setUp by remember(packages) { mutableStateOf<Boolean?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(packages) { setUp = packages?.let { runGuarded { it.isSetUp() }.getOrDefault(false) } }
+
+    // In the session's scope: the password dialog outlives this page, and what it allowed must reach the setting.
+    fun change(wanted: Boolean, toSystem: Boolean) {
+        busy = true
+        session.scope.launch {
+            runGuarded {
+                val changed = packages == null || !toSystem || packages.setUp(wanted)
+                if (changed && wanted != beta.value) {
+                    val result = runtime.config.update(beta.id, ConfigValue.Toggle(wanted))
+                    if (result is UpdateResult.Failure) session.showToast(result.reason, ToastKind.Error)
+                }
+                setUp = packages?.isSetUp()
+            }.onFailure { session.showToast(failed, ToastKind.Error) }
+            busy = false
+        }
+    }
+
+    PaneGroupTitle(stringResource(Res.string.settings_updates))
+    SettingsRow(beta.title, beta.description) {
+        YapSwitch(
+            checked = beta.value,
+            onCheckedChange = { change(it, toSystem = setUp == true) },
+            enabled = !busy && (packages == null || setUp != null),
+            label = beta.title,
+        )
+    }
+    if (setUp == false) SettingsRow(
+        stringResource(Res.string.settings_updates_setup),
+        stringResource(Res.string.settings_updates_setup_desc),
+    ) {
+        YapButton(
+            stringResource(Res.string.settings_updates_setup_button),
+            onClick = { change(beta.value, toSystem = true) },
+            enabled = !busy,
+            compact = true,
+        )
+    }
+}

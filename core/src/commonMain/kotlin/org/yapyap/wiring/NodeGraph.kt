@@ -412,7 +412,7 @@ internal class NodeGraph(
 
     // New releases (docs/modules/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
     private val releaseFeedLoader = ReleaseFeedLoader(
-        config = ReleaseFeedConfig(),
+        config = config.releaseFeedConfig,
         runningVersion = BuildInfo.VERSION,
         platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) releasePlatform() else null,
         tor = torAccess,

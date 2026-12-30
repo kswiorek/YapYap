@@ -10,6 +10,9 @@ enum class UpdateMethod {
     /** The system's package manager installs it; the app only says it is out. */
     PACKAGE_MANAGER,
 
+    /** The app has the system's package manager install it ([AppUpdater.packages]), which asks for the password. */
+    PACKAGE_MANAGER_PROMPT,
+
     /** The app downloads and runs the installer itself ([AppUpdater.install]). */
     INSTALLER,
 
@@ -20,9 +23,27 @@ enum class UpdateMethod {
     RELEASE_PAGE,
 }
 
+/**
+ * YapYap's repository in the system's package manager. Every change asks for the password in the system's own dialog,
+ * so it can take as long as the user does; it throws when the system refuses or fails.
+ */
+interface PackageUpdates {
+    /** Whether the system's own updates cover YapYap. */
+    suspend fun isSetUp(): Boolean
+
+    /** Adds the repository, or changes whether it offers [beta] versions; false when the user closed the dialog. */
+    suspend fun setUp(beta: Boolean): Boolean
+
+    /** [setUp], and installs the newest version under the running app; false when the user closed the dialog. */
+    suspend fun update(beta: Boolean): Boolean
+}
+
 /** How this install gets updated; each platform's entry point hands its own to [YapSession]. */
 interface AppUpdater {
     val method: UpdateMethod
+
+    /** What the app can ask of the system's package manager; set exactly for [UpdateMethod.PACKAGE_MANAGER_PROMPT]. */
+    val packages: PackageUpdates? get() = null
 
     /**
      * The version already installed over the running one, which a [restart] starts (a package manager replaced the

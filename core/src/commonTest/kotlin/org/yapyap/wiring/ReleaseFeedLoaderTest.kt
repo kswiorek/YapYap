@@ -1,6 +1,7 @@
 package org.yapyap.wiring
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -28,10 +29,11 @@ class ReleaseFeedLoaderTest {
     /** Answers with [answer], counting the fetches. */
     private class ScriptedFetcher(var answer: TorFetch) : TorFetcher {
         var fetches = 0
+        var lastUrl: String? = null
 
         override suspend fun fetch(url: String, socksPort: Int, maxBytes: Int, timeout: Duration): TorFetch {
             fetches++
-            assertEquals(RELEASE_FEED_URL, url)
+            lastUrl = url
             return answer
         }
     }
@@ -50,15 +52,38 @@ class ReleaseFeedLoaderTest {
         fetcher: TorFetcher,
         tor: TorAccess = FakeTorAccess(),
         platform: String? = PLATFORM,
-    ) = ReleaseFeedLoader(ReleaseFeedConfig(), "0.3.6", platform, tor, fetcher).also { it.start(backgroundScope) }
+        config: StateFlow<ReleaseFeedConfig> = MutableStateFlow(ReleaseFeedConfig()),
+    ) = ReleaseFeedLoader(config, "0.3.6", platform, tor, fetcher).also { it.start(backgroundScope) }
 
     private val update = AvailableUpdate("0.4.0", RELEASE_URL, ReleaseAsset(ASSET_URL, DIGEST))
 
     @Test
     fun newerRelease_isOffered() = runTest {
-        val loader = loader(ScriptedFetcher(TorFetch.Body(feed())))
+        val fetcher = ScriptedFetcher(TorFetch.Body(feed()))
+        val loader = loader(fetcher)
         runCurrent()
         assertEquals(update, loader.update.value)
+        assertEquals(RELEASE_FEED_URL, fetcher.lastUrl)
+    }
+
+    @Test
+    fun betaVersions_switchedOnAndOff_readsTheOtherFeedAtOnce() = runTest {
+        val config = MutableStateFlow(ReleaseFeedConfig())
+        val fetcher = ScriptedFetcher(TorFetch.Body(feed("0.3.6")))
+        val loader = loader(fetcher, config = config)
+        runCurrent()
+
+        fetcher.answer = TorFetch.Body(feed("0.4.0-beta2"))
+        config.value = ReleaseFeedConfig(betaVersions = true)
+        runCurrent()
+        assertEquals(BETA_FEED_URL, fetcher.lastUrl)
+        assertEquals("0.4.0-beta2", loader.update.value?.version)
+
+        fetcher.answer = TorFetch.Failed("HTTP 503")
+        config.value = ReleaseFeedConfig()
+        runCurrent()
+        assertEquals(RELEASE_FEED_URL, fetcher.lastUrl)
+        assertNull(loader.update.value)
     }
 
     @Test
@@ -78,6 +103,17 @@ class ReleaseFeedLoaderTest {
         assertEquals("0.4.0", offered("0.4.0", running = "0.4.0-beta2"))
         assertEquals("0.4.1", offered("0.4.1", running = "0.4.0-beta2"))
         assertNull(offered("0.3.9", running = "0.4.0-beta2"))
+    }
+
+    @Test
+    fun beta_isOfferedToOlderVersionsOnly() {
+        assertEquals("0.4.0-beta2", offered("0.4.0-beta2", running = "0.3.9"))
+        assertEquals("0.4.0-beta2", offered("0.4.0-beta2", running = "0.4.0-beta"))
+        assertEquals("0.4.0-beta10", offered("0.4.0-beta10", running = "0.4.0-beta9"))
+        assertNull(offered("0.4.0-beta2", running = "0.4.0-beta2"))
+        assertNull(offered("0.4.0-beta2", running = "0.4.0"))
+        assertNull(offered("0.4.0-beta2", running = "0.4.0-beta2-nightly20261228"))
+        assertEquals("0.4.0-beta3", offered("0.4.0-beta3", running = "0.4.0-beta2-nightly20261228"))
     }
 
     @Test
@@ -102,7 +138,7 @@ class ReleaseFeedLoaderTest {
             "{}",
             feed(schema = 2),
             feed(version = "0.4"),
-            feed(version = "0.4.0-beta"),
+            feed(version = "0.4.0-rc1"),
             feed(assetUrl = "http://example.org/a.msi"),
             feed(sha256 = "ab"),
             feed(sha256 = "ZZ".repeat(32)),

@@ -321,6 +321,11 @@
     <string name="toast_op_failed">Couldn't do that.</string>
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
+    <string name="settings_updates">Updates</string>
+    <string name="settings_updates_setup">Update YapYap with the system</string>
+    <string name="settings_updates_setup_desc">Adds YapYap to your system's software updates, which then keep it up to date. Your system asks for the password.</string>
+    <string name="settings_updates_setup_button">Set up</string>
+    <string name="settings_updates_failed">Couldn't change your system's updates — try again.</string>
     <string name="settings_log">Log</string>
     <string name="settings_log_desc">What the app did, for finding out why something went wrong. It names people, devices, onion addresses and rooms, so think before posting it in public.</string>
     <string name="log_save">Save log</string>

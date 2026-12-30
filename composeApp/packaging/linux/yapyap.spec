@@ -1,10 +1,12 @@
-# jpackage's RPM spec template (JetBrains Runtime 25, jdk.jpackage template.spec) with two changes.
+# jpackage's RPM spec template (JetBrains Runtime 25, jdk.jpackage template.spec) with three changes.
 # 1. The menu entry ships as a packaged file in /usr/share/applications instead of being registered by
 # xdg-desktop-menu in the post-install script, which fails silently under PackageKit (Discover).
 # The launcher's own copy under the app's lib directory stays in the payload: an older package's
 # pre-uninstall script runs xdg-desktop-menu uninstall only when that copy belongs to one package,
 # so during an upgrade from it the entry installed here is left alone.
-# 2. It replaces the packages the dnf repository splits it into (tools/pages/split-rpm.sh), whose files it holds too.
+# 2. It ships yapyap-updates, which the app runs as root for updates, and the password prompt's text for it.
+# 3. It replaces the packages the dnf repository splits it into (tools/pages/split-rpm.sh), whose files it holds too.
+# PACKAGING_DIRECTORY is this file's own folder, which packageReleaseLinuxRpm fills in; jpackage fills in the rest.
 # Compare with the runtime's template when the JetBrains Runtime is upgraded.
 Summary: APPLICATION_SUMMARY
 Name: APPLICATION_PACKAGE
@@ -64,6 +66,9 @@ install -d -m 755 %{buildroot}APPLICATION_DIRECTORY
 cp -r %{_sourcedir}APPLICATION_DIRECTORY/* %{buildroot}APPLICATION_DIRECTORY
 install -d -m 755 %{buildroot}/usr/share/applications
 install -m 644 %{buildroot}APPLICATION_DIRECTORY/lib/APPLICATION_PACKAGE-*.desktop %{buildroot}/usr/share/applications/
+install -d -m 755 %{buildroot}/usr/libexec %{buildroot}/usr/share/polkit-1/actions
+install -m 755 PACKAGING_DIRECTORY/yapyap-updates %{buildroot}/usr/libexec/yapyap-updates
+install -m 644 PACKAGING_DIRECTORY/yapyap-updates.policy %{buildroot}/usr/share/polkit-1/actions/io.github.kswiorek.yapyap.policy
 if [ "$(echo %{_sourcedir}/lib/systemd/system/*.service)" != '%{_sourcedir}/lib/systemd/system/*.service' ]; then
   install -d -m 755 %{buildroot}/lib/systemd/system
   cp %{_sourcedir}/lib/systemd/system/*.service %{buildroot}/lib/systemd/system

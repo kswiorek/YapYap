@@ -52,10 +52,11 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     SettingsRow(stringResource(Res.string.settings_log), stringResource(Res.string.settings_log_desc)) {
         YapButton(stringResource(Res.string.log_save), onClick = { session.saveLog() }, compact = true)
     }
+    UpdatesSection(session, runtime, settings)
     if (settings.isEmpty()) OutsideSearch {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }
-    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE }.groupBy { it.group } }
+    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE && it.group != SettingGroups.UPDATES }.groupBy { it.group } }
     grouped.forEach { (group, rows) ->
         PaneGroupTitle(group)
         rows.forEach { setting ->

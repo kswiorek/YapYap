@@ -1,5 +1,6 @@
 package org.yapyap.gui.state
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -8,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.ReleaseAsset
 import org.yapyap.gui.session.AppUpdater
+import org.yapyap.gui.session.PackageUpdates
 import org.yapyap.gui.session.UpdateMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,7 +19,7 @@ import kotlin.time.Duration.Companion.minutes
 class UpdateControllerTest {
     private val update = AvailableUpdate("0.4.0", "https://example.org/v0.4.0", ReleaseAsset("https://example.org/a", "ab"))
 
-    private class FakeUpdater(override val method: UpdateMethod) : AppUpdater {
+    private class FakeUpdater(override val method: UpdateMethod, override val packages: PackageUpdates? = null) : AppUpdater {
         var onDisk: String? = null
         var failInstall = false
         override suspend fun installedOverRunning(): String? = onDisk
@@ -28,11 +30,23 @@ class UpdateControllerTest {
         }
     }
 
+    /** A package manager whose password dialog waits for [answer]. */
+    private class FakePackages : PackageUpdates {
+        val answer = CompletableDeferred<Boolean>()
+        var askedForBeta: Boolean? = null
+        override suspend fun isSetUp(): Boolean = true
+        override suspend fun setUp(beta: Boolean): Boolean = error("not asked for")
+        override suspend fun update(beta: Boolean): Boolean {
+            askedForBeta = beta
+            return answer.await()
+        }
+    }
+
     private class Harness(scope: TestScope, updater: AppUpdater) {
         val updates = MutableStateFlow<AvailableUpdate?>(null)
         val focused = MutableStateFlow(false)
         var failures = 0
-        val controller = UpdateController(scope.backgroundScope, updates, updater, focused) { failures++ }.also { it.start() }
+        val controller = UpdateController(scope.backgroundScope, updates, updater, focused, betaVersions = { true }) { failures++ }.also { it.start() }
     }
 
     @Test
@@ -93,6 +107,50 @@ class UpdateControllerTest {
         runCurrent()
         assertEquals(UpdateNotice.Downloading("0.4.0", 40), harness.controller.notice.value)
         assertEquals(0, harness.failures)
+    }
+
+    @Test
+    fun packageManager_installsTheChannelsVersion_andOffersTheRestart() = runTest {
+        val packages = FakePackages()
+        val updater = FakeUpdater(UpdateMethod.PACKAGE_MANAGER_PROMPT, packages)
+        val harness = Harness(this, updater)
+        harness.updates.value = update
+        runCurrent()
+        harness.controller.install(update)
+        runCurrent()
+        assertEquals(UpdateNotice.Installing("0.4.0"), harness.controller.notice.value)
+        assertEquals(true, packages.askedForBeta)
+
+        updater.onDisk = "0.4.0"
+        packages.answer.complete(true)
+        runCurrent()
+        assertEquals(UpdateNotice.RestartReady("0.4.0"), harness.controller.notice.value)
+        assertEquals(0, harness.failures)
+    }
+
+    @Test
+    fun packageManager_withoutThePassword_bringsTheOfferBackSilently() = runTest {
+        val packages = FakePackages()
+        val harness = Harness(this, FakeUpdater(UpdateMethod.PACKAGE_MANAGER_PROMPT, packages))
+        harness.updates.value = update
+        runCurrent()
+        harness.controller.install(update)
+        packages.answer.complete(false)
+        runCurrent()
+        assertEquals(UpdateNotice.Available(update, UpdateMethod.PACKAGE_MANAGER_PROMPT), harness.controller.notice.value)
+        assertEquals(0, harness.failures)
+    }
+
+    @Test
+    fun packageManager_thatInstalledNothing_isAFailure() = runTest {
+        val packages = FakePackages().apply { answer.complete(true) }
+        val harness = Harness(this, FakeUpdater(UpdateMethod.PACKAGE_MANAGER_PROMPT, packages))
+        harness.updates.value = update
+        runCurrent()
+        harness.controller.install(update)
+        runCurrent()
+        assertEquals(1, harness.failures)
+        assertEquals(UpdateNotice.Available(update, UpdateMethod.PACKAGE_MANAGER_PROMPT), harness.controller.notice.value)
     }
 
     @Test
