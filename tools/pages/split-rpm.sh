@@ -2,7 +2,8 @@
 # Splits the release's desktop RPM into the packages the dnf repository offers, so that an update downloads only what
 # changed (docs/modules/updates.md §4.2): yapyap, and the yapyap-libs and yapyap-runtime it needs, which keep their version
 # for as long as their content stays the same.
-# usage: split-rpm.sh <full rpm> <url of the live repository> <repository folder>
+# usage: split-rpm.sh <full rpm> <url of the live repository> <repository folder> [<base repository folder>]
+# A package whose content the base repository has is left to that one, which every user of this repository has too.
 # Writes the packages and packages.json into the folder. packages.json lists, newest first, the releases in the
 # repository with their packages; the next run reads it from the live site. The release before this one stays, since
 # dnf goes by metadata that can be hours old.
@@ -13,6 +14,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 full="$(realpath "$1")"
 live="${2%/}"
 repo="$(realpath "$3")"
+base="${4:+$(realpath "$4")}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -40,11 +42,16 @@ take_live() { # <file> <sha256>
 echo '[]' > "$work/packages.json"
 # Puts a package into the repository, the live one if its content is the same, and sets $package_version.
 add_package() { # <name> <summary> <spec lines naming what it requires> <what else its content depends on>
-  local content known file
+  local content known file same='first(.[].packages[] | select(.name == $name and .content == $content and .in_base != true)) // empty'
   content="$({ cat "$work/split/$1.content" "$here/split.spec"; echo "$2 $3 $4"; } | sha256sum | cut -d' ' -f1)"
-  known="$(jq -c --arg name "$1" --arg content "$content" \
-    'first(.[].packages[] | select(.name == $name and .content == $content)) // empty' "$work/live.json")"
-  if [ -n "$known" ]; then
+  known="$(jq -c --arg name "$1" --arg content "$content" "$same" "$work/live.json")"
+  if [ -z "$known" ] && [ -n "$base" ]; then
+    known="$(jq -c --arg name "$1" --arg content "$content" "$same | .in_base = true" "$base/packages.json")"
+  fi
+  if [ "$(jq -r '.in_base' <<< "$known")" = true ]; then
+    package_version="$(jq -r '.version' <<< "$known")"
+    echo "$1: $package_version, the base repository's"
+  elif [ -n "$known" ]; then
     take_live "$(jq -r '.file' <<< "$known")" "$(jq -r '.sha256' <<< "$known")"
     package_version="$(jq -r '.version' <<< "$known")"
     echo "$1: $package_version, unchanged"
@@ -83,7 +90,7 @@ while read -r release; do
     echo "$release" > "$work/previous.json"
     while read -r file sha256; do
       take_live "$file" "$sha256"
-    done < <(jq -r '.packages[] | "\(.file) \(.sha256)"' <<< "$release")
+    done < <(jq -r '.packages[] | select(.in_base != true) | "\(.file) \(.sha256)"' <<< "$release")
     break
   fi
 done < <(jq -c '.[]' "$work/live.json")
