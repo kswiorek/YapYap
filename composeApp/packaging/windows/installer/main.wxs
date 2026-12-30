@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  jpackage's own installer template (JetBrains Runtime 25: jdk.jpackage, resources/main.wxs) with the parts marked
+  "YapYap" added. When the runtime's major version changes, take its template again and add them to it.
+
+  jpackage's installer deletes the whole folder the app is in when it is removed, which an update does too: whoever
+  had chosen their desktop lost every file on it. This one removes only the files it installed, and a folder only
+  once it is empty (docs/modules/updates.md §4.3). installer-check.ps1 stops the build if the deletion is back.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+
+  <?ifdef JpIsSystemWide ?>
+    <?define JpInstallScope="perMachine"?>
+  <?else?>
+    <?define JpInstallScope="perUser"?>
+  <?endif?>
+
+  <?define JpProductLanguage=1033 ?>
+  <?define JpInstallerVersion=200 ?>
+  <?define JpCompressedMsi=yes ?>
+
+  <?include $(var.JpConfigDir)/overrides.wxi ?>
+
+  <?ifdef JpAllowUpgrades ?>
+    <?define JpUpgradeVersionOnlyDetectUpgrade="no"?>
+  <?else?>
+    <?define JpUpgradeVersionOnlyDetectUpgrade="yes"?>
+  <?endif?>
+  <?ifdef JpAllowDowngrades ?>
+    <?define JpUpgradeVersionOnlyDetectDowngrade="no"?>
+  <?else?>
+    <?define JpUpgradeVersionOnlyDetectDowngrade="yes"?>
+  <?endif?>
+
+  <Product
+    Id="$(var.JpProductCode)"
+    Name="$(var.JpAppName)"
+    Language="$(var.JpProductLanguage)"
+    Version="$(var.JpAppVersion)"
+    Manufacturer="$(var.JpAppVendor)"
+    UpgradeCode="$(var.JpProductUpgradeCode)">
+
+    <Package
+      Description="$(var.JpAppDescription)"
+      Manufacturer="$(var.JpAppVendor)"
+      InstallerVersion="$(var.JpInstallerVersion)"
+      Compressed="$(var.JpCompressedMsi)"
+      InstallScope="$(var.JpInstallScope)" Platform="x64"
+    />
+
+    <Media Id="1" Cabinet="Data.cab" EmbedCab="yes" />
+
+    <Upgrade Id="$(var.JpProductUpgradeCode)">
+      <UpgradeVersion
+        OnlyDetect="$(var.JpUpgradeVersionOnlyDetectUpgrade)"
+        Property="JP_UPGRADABLE_FOUND"
+        Maximum="$(var.JpAppVersion)"
+        MigrateFeatures="yes"
+        IncludeMaximum="$(var.JpUpgradeVersionOnlyDetectUpgrade)" />
+      <UpgradeVersion
+        OnlyDetect="$(var.JpUpgradeVersionOnlyDetectDowngrade)"
+        Property="JP_DOWNGRADABLE_FOUND"
+        Minimum="$(var.JpAppVersion)"
+        MigrateFeatures="yes"
+        IncludeMinimum="$(var.JpUpgradeVersionOnlyDetectDowngrade)" />
+    </Upgrade>
+
+    <!-- YapYap: the property with the folder WixRemoveFoldersEx deletes; without a folder it deletes nothing. jpackage
+         makes the name, the same for every version. -->
+    <CustomAction Id="YapYapDeleteNoFolder" Property="RM_RF48431AECBD69377EA800D62616352F20" Value="" />
+
+    <!-- YapYap: the versions whose removal deletes their whole folder: all up to 0.4.304 (0.4.3-beta4), and
+         the nightlies (numbered by day from 10000) up to 2026-12-30. -->
+    <Upgrade Id="$(var.JpProductUpgradeCode)">
+      <UpgradeVersion OnlyDetect="yes" Property="YAPYAP_DELETES_ITS_FOLDER"
+        Minimum="0.0.0" IncludeMinimum="yes" Maximum="0.4.305" IncludeMaximum="no" />
+      <UpgradeVersion OnlyDetect="yes" Property="YAPYAP_NIGHTLY_DELETES_ITS_FOLDER"
+        Minimum="0.4.10000" IncludeMinimum="yes" Maximum="0.4.10363" IncludeMaximum="yes" />
+    </Upgrade>
+
+    <!-- YapYap: such a version reads the folder to delete from this key, and deletes none without it. "add" first, so
+         that a key already gone is no failure. Any other failure stops the update, before anything is deleted. -->
+    <Property Id="WixQuietExecCmdLine" Value="set below" />
+    <CustomAction Id="YapYapSetForgetFolder" Property="WixQuietExecCmdLine"
+      Value="&quot;[System64Folder]cmd.exe&quot; /d /c reg add HKCU\Software\YapYap\YapYap /f &amp;&amp; reg delete HKCU\Software\YapYap\YapYap /f" />
+    <CustomAction Id="YapYapForgetFolder" BinaryKey="WixCA" DllEntry="WixQuietExec" Execute="immediate" Return="check" />
+
+    <?ifndef JpAllowUpgrades ?>
+    <CustomAction Id="JpDisallowUpgrade" Error="!(loc.DisallowUpgradeErrorMessage)" />
+    <?endif?>
+    <?ifndef JpAllowDowngrades ?>
+    <CustomAction Id="JpDisallowDowngrade" Error="!(loc.DowngradeErrorMessage)" />
+    <?endif?>
+
+    <Binary Id="JpCaDll" SourceFile="wixhelper.dll"/>
+
+    <CustomAction Id="JpFindRelatedProducts" BinaryKey="JpCaDll" DllEntry="FindRelatedProductsEx" />
+
+    <!-- Standard required root -->
+    <Directory Id="TARGETDIR" Name="SourceDir"/>
+
+    <!-- YapYap: the folder this version is in. Windows Installer does not keep it, and without it a removal looks for
+         the files in the default folder. -->
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="YapYapInstallDir" Root="HKCU" Type="raw" Name="InstallDir"
+        Key="Software\$(var.JpAppVendor)\$(var.JpAppName)\$(var.JpAppVersion)" />
+    </Property>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="YapYapInstallDir" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\$(var.JpAppVendor)\$(var.JpAppName)\$(var.JpAppVersion)"
+          Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="DefaultFeature" Title="!(loc.MainFeatureTitle)" Level="1">
+      <ComponentGroupRef Id="Shortcuts"/>
+      <ComponentGroupRef Id="Files"/>
+      <ComponentGroupRef Id="FileAssociations"/>
+      <ComponentGroupRef Id="FragmentOsCondition"/>
+      <ComponentRef Id="YapYapInstallDir"/> <!-- YapYap -->
+    </Feature>
+
+    <CustomAction Id="JpSetARPINSTALLLOCATION" Property="ARPINSTALLLOCATION" Value="[INSTALLDIR]" />
+    <CustomAction Id="JpSetARPCOMMENTS" Property="ARPCOMMENTS" Value="$(var.JpAppDescription)" />
+    <CustomAction Id="JpSetARPCONTACT" Property="ARPCONTACT" Value="$(var.JpAppVendor)" />
+    <CustomAction Id="JpSetARPSIZE" Property="ARPSIZE" Value="$(var.JpAppSizeKb)" />
+
+    <?ifdef JpHelpURL ?>
+      <CustomAction Id="JpSetARPHELPLINK" Property="ARPHELPLINK" Value="$(var.JpHelpURL)" />
+    <?endif?>
+
+    <?ifdef JpAboutURL ?>
+      <CustomAction Id="JpSetARPURLINFOABOUT" Property="ARPURLINFOABOUT" Value="$(var.JpAboutURL)" />
+    <?endif?>
+
+    <?ifdef JpUpdateURL ?>
+      <CustomAction Id="JpSetARPURLUPDATEINFO" Property="ARPURLUPDATEINFO" Value="$(var.JpUpdateURL)" />
+    <?endif?>
+
+    <?ifdef JpIcon ?>
+    <Property Id="ARPPRODUCTICON" Value="JpARPPRODUCTICON"/>
+    <Icon Id="JpARPPRODUCTICON" SourceFile="$(var.JpIcon)"/>
+    <?endif?>
+
+    <UIRef Id="JpUI"/>
+
+    <InstallExecuteSequence>
+      <Custom Action="JpSetARPINSTALLLOCATION" After="CostFinalize">Not Installed</Custom>
+      <Custom Action="JpSetARPCOMMENTS" After="CostFinalize">Not Installed</Custom>
+      <Custom Action="JpSetARPCONTACT" After="CostFinalize">Not Installed</Custom>
+      <Custom Action="JpSetARPSIZE" After="CostFinalize">Not Installed</Custom>
+      <?ifdef JpHelpURL ?>
+        <Custom Action="JpSetARPHELPLINK" After="CostFinalize">Not Installed</Custom>
+      <?endif?>
+      <?ifdef JpAboutURL ?>
+        <Custom Action="JpSetARPURLINFOABOUT" After="CostFinalize">Not Installed</Custom>
+      <?endif?>
+      <?ifdef JpUpdateURL ?>
+        <Custom Action="JpSetARPURLUPDATEINFO" After="CostFinalize">Not Installed</Custom>
+      <?endif?>
+
+      <?ifndef JpAllowUpgrades ?>
+      <Custom Action="JpDisallowUpgrade" After="JpFindRelatedProducts">JP_UPGRADABLE_FOUND</Custom>
+      <?endif?>
+      <?ifndef JpAllowDowngrades ?>
+      <Custom Action="JpDisallowDowngrade" After="JpFindRelatedProducts">JP_DOWNGRADABLE_FOUND</Custom>
+      <?endif?>
+      <LaunchConditions Before="AppSearch"/>
+      <RemoveExistingProducts Before="CostInitialize"/>
+      <!-- YapYap: never the deletion of the whole folder, and not by an older version this one replaces either. -->
+      <Custom Action="YapYapDeleteNoFolder" After="AppSearch"/>
+      <Custom Action="YapYapSetForgetFolder" Before="YapYapForgetFolder">YAPYAP_DELETES_ITS_FOLDER OR YAPYAP_NIGHTLY_DELETES_ITS_FOLDER</Custom>
+      <Custom Action="YapYapForgetFolder" Before="RemoveExistingProducts">YAPYAP_DELETES_ITS_FOLDER OR YAPYAP_NIGHTLY_DELETES_ITS_FOLDER</Custom>
+      <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
+    </InstallExecuteSequence>
+
+    <InstallUISequence>
+      <Custom Action="JpFindRelatedProducts" After="FindRelatedProducts"/>
+    </InstallUISequence>
+
+  </Product>
+</Wix>

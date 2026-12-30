@@ -348,6 +348,17 @@ follow from the invariants.
   version again shows Windows' "Change, repair, or remove" screen: the app is installed. The `.exe` only unpacks and runs
   an MSI of the same product, so after the `.msi` it is refused as already installed.
 
+- **Only its own files are removed.** jpackage's installer deletes the whole folder it installed into when it is removed,
+  and an update removes the old version first: up to 0.4.3-beta4, whoever had chosen their desktop as the folder lost
+  everything on it (reported 2026-12-30, seen again in a VM). `packaging/windows/installer/main.wxs`, jpackage's template
+  with our changes, switches that off for the MSI and the EXE, and keeps the chosen folder in the registry, since the
+  uninstaller otherwise looks for its files in the default one. A folder goes only once it is empty.
+  `installer-check.ps1` fails the build if the deletion is back.
+- **Updating from such a version.** The old version's own uninstaller does the deleting, so ours first deletes the registry
+  key it reads the folder from. In a folder of the user's choice, the old YapYap files then stay behind. Uninstalling such
+  a version by hand still deletes the folder.
+- **An update goes to the default folder,** wherever the version before it was. The app updates itself only there.
+
 ### 4.4 Relays: packages and a timer
 
 - `nfpm` builds a `.deb` and an `.rpm` per architecture (amd64, arm64) from the H6 jlink runtime, built natively on
