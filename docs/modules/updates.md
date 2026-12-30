@@ -400,7 +400,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       GUI adds "Set by your network." to its description. `userSettings.toml` holds the user's values of both kinds;
       `state.toml` is now the network cache only (it was a dump of the whole effective config, read back only to
       project the network fields; an old one reads as empty).
-    - **Registry:** 54 network fields and 7 user ones. Fractions (`relayTargetSuccessProbability`, `minRelayScore`,
+    - **Registry:** 54 network fields and 8 user ones. Fractions (`relayTargetSuccessProbability`, `minRelayScore`,
       `linkKeeperRetryJitter`) are whole percents in the settings. The fallback STUN list is a text field of urls, one
       server each, without credentials (TURN with credentials comes from devices' offered servers). Groups are single
       words (`Lifetimes`, `Delivery`, `Relays`, `Availability`, `Links`, `Sessions`, `Sync`, `Presence`, `Files`),
