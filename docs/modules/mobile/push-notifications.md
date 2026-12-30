@@ -789,6 +789,12 @@ watching a video still isn't being away. With version 1, input inside YapYap end
 phone too often. The log says with each change whether the desktop was `IDLE` or `LOCKED`. Tried on KDE Wayland only: idle
 on a KWin of its own, the lock on a laptop (2026-12-29).
 
+**Game controllers** are input too, but the systems leave them out of the idle time, so a desktop reads them itself every 5 s
+(`controllersIdle`): use is a button that changed, or a stick moved further than a worn one drifts, since the last look. A
+controller that is only plugged in, or a flight stick's switch left on, doesn't keep anyone active. On Linux
+they are the kernel's `/dev/input/js*`. On Windows they are XInput for Xbox controllers and `joyGetPosEx` for others,
+since that one tells about newer Xbox controllers only to the window in front.
+
 ### 5.2 One packet between own devices
 
 `OWN_DEVICE_STATE`, a new SYSTEM packet: whether the sender is active, and which calls ringing now its user declined.
