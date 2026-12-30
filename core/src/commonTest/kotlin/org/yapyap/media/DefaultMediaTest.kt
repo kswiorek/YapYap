@@ -522,6 +522,22 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun audioDevicesChange_followsThemWithWhatIsActive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        runCurrent()
+
+        native.audioDeviceChanges.emit(Unit)
+        media.remoteAdded(FakeTrack("remote-audio"), "remote-audio")
+        native.audioDeviceChanges.emit(Unit)
+        runCurrent()
+
+        assertEquals(true, native.followed.last().second)
+        assertEquals(2, native.followed.size)
+        assertTrue(native.followed.none { (recording, _) -> recording })
+    }
+
+    @Test
     fun setDialingTone_onAndOff_playsAndStopsIt() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

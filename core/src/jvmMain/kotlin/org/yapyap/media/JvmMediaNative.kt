@@ -32,10 +32,13 @@ import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.yapyap.config.DesktopOs
 import org.yapyap.logging.AppLog
@@ -88,7 +91,10 @@ internal class JvmMediaNative(
         // Only now: the connection has just put the module on libwebrtc's own defaults.
         if (audioModule !is HeadlessAudioDeviceModule) {
             MediaDevices.getDefaultAudioCaptureDevice()?.let { audioModule.setRecordingDevice(it) }
-            MediaDevices.getDefaultAudioRenderDevice()?.let { audioModule.setPlayoutDevice(it) }
+            MediaDevices.getDefaultAudioRenderDevice()?.let {
+                audioModule.setPlayoutDevice(it)
+                playingOn = it
+            }
         }
     }
 
@@ -109,6 +115,11 @@ internal class JvmMediaNative(
     // The output last chosen for calls, null for the system's default, and the tone playing there. On the media queue.
     private var chosenSpeaker: MediaDeviceId? = null
     private var tone: LoopedTone? = null
+
+    // The speaker the audio module plays on; null once it is gone, since the module goes on in silence and does not
+    // find it again. The device listeners write it too.
+    @Volatile
+    private var playingOn: AudioDevice? = null
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
@@ -164,6 +175,49 @@ internal class JvmMediaNative(
             release(track)
         })
     }
+
+    /** On Linux [routing] leaves this to the sound server. */
+    override val audioDeviceChanges: Flow<Unit> =
+        if (audioModule is HeadlessAudioDeviceModule || routing != null) emptyFlow()
+        else callbackFlow {
+            val listener = object : DeviceChangeListener {
+                override fun deviceConnected(device: Device) {
+                    trySend(Unit)
+                }
+
+                override fun deviceDisconnected(device: Device) {
+                    if (MediaDevices.getAudioRenderDevices().none { it.descriptor == playingOn?.descriptor }) playingOn = null
+                    trySend(Unit)
+                }
+            }
+            MediaDevices.addDeviceChangeListener(listener)
+            // The listener says nothing when only the default changes.
+            launch {
+                var before = defaultAudioDevices()
+                while (true) {
+                    delay(config.defaultDeviceCheck)
+                    val now = defaultAudioDevices()
+                    if (now != before) trySend(Unit)
+                    before = now
+                }
+            }
+            awaitClose { MediaDevices.removeDeviceChangeListener(listener) }
+        }.conflate().flowOn(Dispatchers.IO)
+
+    private fun defaultAudioDevices(): Pair<String?, String?> =
+        MediaDevices.getDefaultAudioCaptureDevice()?.descriptor to MediaDevices.getDefaultAudioRenderDevice()?.descriptor
+
+    override fun followAudioDevices(recording: Boolean, playing: Boolean) {
+        val speaker = speakerToUse()
+        if (speaker != null && speaker.descriptor != playingOn?.descriptor) playOn(speaker, playing)
+        val microphones = MediaDevices.getAudioCaptureDevices()
+        if (recording && microphones.any { it.descriptor == recordingFrom?.descriptor }) followMicrophone()
+    }
+
+    /** The chosen speaker while it is connected, otherwise the system's default; null without any. */
+    private fun speakerToUse(): AudioDevice? =
+        MediaDevices.getAudioRenderDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.SPEAKER).id == chosenSpeaker }
+            ?: MediaDevices.getDefaultAudioRenderDevice()
 
     /** Has the audio module record from the microphone calls should use now; throws when none is connected. */
     private fun followMicrophone() {
@@ -475,26 +529,30 @@ internal class JvmMediaNative(
         chosenSpeaker = device
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        playOn(chosen, active)
+    }
+
+    /** Switches the audio module and the tone to [speaker]; an [active] playout restarts, as in [recordFrom]. */
+    private fun playOn(speaker: AudioDevice, active: Boolean) {
         try {
             if (active) audioModule.stopPlayout()
-            audioModule.setPlayoutDevice(chosen)
-            routing?.playOn(chosen.descriptor)
+            audioModule.setPlayoutDevice(speaker)
+            routing?.playOn(speaker.descriptor)
+            playingOn = speaker
         } finally {
             if (active) {
                 audioModule.initPlayout()
                 audioModule.startPlayout()
             }
         }
-        tone?.moveTo(chosen)
+        tone?.moveTo(speaker)
     }
 
     override fun playTone(samples: ShortArray?) {
         tone?.stop()
         tone = null
         if (samples == null || audioModule is HeadlessAudioDeviceModule) return
-        val speaker = MediaDevices.getAudioRenderDevices()
-            .firstOrNull { it.toMediaDevice(MediaDeviceKind.SPEAKER).id == chosenSpeaker }
-            ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        val speaker = speakerToUse() ?: return
         tone = LoopedTone(samples).also { it.moveTo(speaker) }
     }
 

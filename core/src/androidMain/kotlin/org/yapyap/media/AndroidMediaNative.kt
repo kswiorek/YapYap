@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
@@ -276,6 +277,11 @@ internal class AndroidMediaNative(
             if (!closed && callAudio.inCall) routeLocked(device)
         }
     }
+
+    /** Android moves the call by itself. */
+    override val audioDeviceChanges: Flow<Unit> = emptyFlow()
+
+    override fun followAudioDevices(recording: Boolean, playing: Boolean) = Unit
 
     /**
      * Routes the communication audio to [device], or hands it back to the system for null. Caller holds [audioLock].
