@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -34,20 +35,28 @@ internal data class InputConfig(
     val pollInterval: Duration = 5.seconds,
     /** How long until a source that didn't work is tried again, and until a lock state only signalled is asked for. */
     val retryAfter: Duration = 1.minutes,
+    /** How far a controller's stick may move on its own, of a range of 65536. */
+    val controllerDrift: Int = 4096,
 )
 
 /**
  * [InputMonitor] over the first of [idleSources] that works, chosen again whenever the one in use fails, and
  * [fallback] while none does. What [locked] said last holds while it is asked again after a failure; the screen counts
- * as unlocked when that fails too.
+ * as unlocked when that fails too. Nobody is idle who uses one of the [controllers], which no source knows of.
  */
 internal class DesktopInputMonitor(
     private val idleSources: List<IdleSource>,
     private val fallback: IdleSource,
     locked: Flow<Boolean>,
     private val config: InputConfig = InputConfig(),
+    private val controllers: ControllerReader = { emptyMap() },
 ) : InputMonitor {
-    override fun idle(after: Duration): Flow<Boolean> = channelFlow {
+    override fun idle(after: Duration): Flow<Boolean> =
+        combine(systemIdle(after), controllersIdle(after, config, read = controllers)) { system, noController ->
+            system && noController
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    private fun systemIdle(after: Duration): Flow<Boolean> = channelFlow {
         // Runs until a source has something to say: started anew each time, it would never find anyone idle.
         var standIn: Job? = null
         while (true) {
@@ -66,7 +75,7 @@ internal class DesktopInputMonitor(
             if (!worked && standIn == null) standIn = launch { fallback.idle(after).collect { send(it) } }
             delay(if (worked) config.pollInterval else config.retryAfter)
         }
-    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    }
 
     override val locked: Flow<Boolean> = flow {
         while (true) {
@@ -91,7 +100,7 @@ fun desktopInputMonitor(): InputMonitor {
 
         DesktopOs.MacOs, DesktopOs.Other -> emptyList<IdleSource>() to flowOf(false)
     }
-    return DesktopInputMonitor(sources, AppInputIdle, locked, config)
+    return DesktopInputMonitor(sources, AppInputIdle, locked, config, systemControllers())
 }
 
 /** [InputMonitor.idle] from [idleTime], the time since the last input. It is asked when that could reach [after]. */

@@ -63,6 +63,15 @@ class DesktopInputMonitorTest {
     }
 
     @Test
+    fun idle_controllerInUse_isNotIdle_thoughTheSystemSaysSo() = runTest {
+        var looks = 0
+        val controllers = { mapOf("js0" to ControllerState(pressed = setOf(looks++), axes = emptyList())) }
+        val source = Source(true, flowOf(true))
+        val monitor = DesktopInputMonitor(listOf(source), source, emptyFlow(), config, controllers)
+        assertEquals(false, monitor.idle(2.minutes).first())
+    }
+
+    @Test
     fun locked_theSystemFails_countsAsUnlocked_untilItAnswersAgain() = runTest {
         var tries = 0
         val recovering = flow {
