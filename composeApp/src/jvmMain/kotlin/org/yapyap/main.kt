@@ -59,6 +59,7 @@ import org.yapyap.gui.desktop.desktopTray
 import org.yapyap.gui.media.JvmStreamWindows
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.disableGstreamerSegtrap
+import org.yapyap.gui.platform.DesktopOs
 import org.yapyap.gui.platform.LocalDesktopIntegration
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.PrefsFile
@@ -97,6 +98,7 @@ import java.awt.Dimension
 import java.awt.Frame
 import java.awt.GraphicsConfiguration
 import java.awt.GraphicsDevice
+import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
@@ -163,6 +165,7 @@ fun main(args: Array<String>) {
     val wayland = preferWaylandToolkit()
     val prefs = PrefsFile(dataDir)
     val notificationSink = platformNotificationSink()
+    val taskbarBadge = JvmTaskbarBadge()
     lateinit var session: YapSession
     session = YapSession(
         orchestratorFactory = OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT, cli.loopback, cli.keyringNamespace),
@@ -173,7 +176,7 @@ fun main(args: Array<String>) {
         },
         callRinger = BundledCallRinger(::playSound),
         notificationSound = JvmNotificationSound(),
-        taskbarBadge = JvmTaskbarBadge(),
+        taskbarBadge = taskbarBadge,
         // Whoever asks for the restart wants the window back.
         updater = DesktopUpdater.ofThisProcess(args.filter { it != HIDDEN_FLAG }) { next -> quit(session, instance, next) },
         inputMonitor = desktopInputMonitor(),
@@ -200,10 +203,16 @@ fun main(args: Array<String>) {
         return
     }
     application {
+        // Windows keeps neither the size nor the place it would give the window within a small screen.
+        val screen = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
         val windowState = rememberWindowState(
-            position = WindowPosition.PlatformDefault,
-            width = 1280.dp,
-            height = 800.dp,
+            position = if (DesktopOs.current == DesktopOs.Windows) {
+                WindowPosition.Aligned(Alignment.Center)
+            } else {
+                WindowPosition.PlatformDefault
+            },
+            width = minOf(1280, screen.width).dp,
+            height = minOf(800, screen.height).dp,
         )
         val title = windowTitle(cli.loopback, cli.keyringNamespace)
         var visible by remember { mutableStateOf(false) }
@@ -217,6 +226,7 @@ fun main(args: Array<String>) {
             resizable = true,
         ) {
             LaunchedEffect(window) {
+                taskbarBadge.attach(window)
                 shell.start(
                     object : DesktopWindow {
                         override fun open() {

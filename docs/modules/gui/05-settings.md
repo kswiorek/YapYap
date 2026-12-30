@@ -99,6 +99,9 @@ No editable fields — changing identity is a network event, not a setting.
 | Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
 | Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
 
+**Taskbar / dock badge** is text on the Dock icon on macOS and a picture on the window's taskbar button on Windows
+(`JvmTaskbarBadge`); Linux desktops offer none.
+
 **Notification sound** also covers a call ringing in the app; Android's call notification sounds as its channel is set. The
 dialing tone a caller hears is part of the call and always plays ([`../av/design.md`](../av/design.md) §5).
 
