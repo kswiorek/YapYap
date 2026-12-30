@@ -182,6 +182,15 @@ internal class FakeMediaNative : MediaNative {
         playoutDevices += device to active
     }
 
+    override val audioDeviceChanges = MutableSharedFlow<Unit>()
+
+    /** Every [followAudioDevices] call as (recording, playing), in call order. */
+    val followed = mutableListOf<Pair<Boolean, Boolean>>()
+
+    override fun followAudioDevices(recording: Boolean, playing: Boolean) {
+        followed += recording to playing
+    }
+
     /** The speech the voice detector reports to every [voiceActivity] collector; set by a test. */
     val speech = MutableSharedFlow<Boolean>(replay = 1)
 

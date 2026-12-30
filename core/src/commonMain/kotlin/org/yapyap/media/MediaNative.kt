@@ -101,6 +101,19 @@ internal interface MediaNative : AutoCloseable {
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
 
     /**
+     * Emits when a microphone or speaker came or went, or the system's default changed, and [followAudioDevices] may have
+     * something to move. Never where the system moves the sound itself.
+     */
+    val audioDeviceChanges: Flow<Unit>
+
+    /**
+     * Moves the sound to the devices calls should use now: the chosen ones while they are connected, otherwise the
+     * system's defaults. [recording] and [playing] say what is active, as in [setRecordingDevice]. A microphone that is
+     * gone is left to the track's `ended` ([openMic]).
+     */
+    fun followAudioDevices(recording: Boolean, playing: Boolean)
+
+    /**
      * Plays [samples] (one channel at [TONE_SAMPLE_RATE]) over and over where received audio plays, following
      * [setPlayoutDevice], in place of what it played before; null stops. Closing the stack stops it too.
      */

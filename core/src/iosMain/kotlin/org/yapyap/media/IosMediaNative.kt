@@ -29,6 +29,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
@@ -184,6 +185,11 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
 
     /** [active] is unused: the output follows the audio session. */
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) = callAudio.choose(device)
+
+    /** The audio session moves the call by itself. */
+    override val audioDeviceChanges: Flow<Unit> = emptyFlow()
+
+    override fun followAudioDevices(recording: Boolean, playing: Boolean) = Unit
 
     override fun playTone(samples: ShortArray?) {
         tone?.stop()

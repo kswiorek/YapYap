@@ -35,6 +35,8 @@ internal data class MediaConfig(
     val wasapiWait: Duration = 100.milliseconds,
     val wasapiActivationTimeout: Duration = 5.seconds,
     val wasapiBufferDuration: Duration = 200.milliseconds,
+    /** How often the desktop looks whether the system's default microphone or speaker is another one. */
+    val defaultDeviceCheck: Duration = 2.seconds,
     /** How often a Core Audio tap looks for processes that started or ended, and for a new sample rate. */
     val tapRefresh: Duration = 1.seconds,
     /**
@@ -72,6 +74,7 @@ internal data class MediaConfig(
         require(wasapiWait > Duration.ZERO) { "wasapiWait must be > 0" }
         require(wasapiActivationTimeout > Duration.ZERO) { "wasapiActivationTimeout must be > 0" }
         require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
+        require(defaultDeviceCheck > Duration.ZERO) { "defaultDeviceCheck must be > 0" }
         require(tapRefresh > Duration.ZERO) { "tapRefresh must be > 0" }
         require(stillPictureRepeat > Duration.ZERO) { "stillPictureRepeat must be > 0" }
         require(stillPictureOfferAgain > Duration.ZERO) { "stillPictureOfferAgain must be > 0" }

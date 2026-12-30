@@ -412,6 +412,11 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   one channel, starts only while something plays, and ends for good once playout stops, as when the last other voice
   leaves the call. So `withoutWindowsEchoCanceller` has Windows refuse it to our process while the module is created:
   libwebrtc then records as on the other systems, with its own canceller.
+- **The system's devices change in a call (Windows, macOS):** libwebrtc's audio module stays on the devices it was given:
+  it neither follows a new default nor finds a speaker again that was unplugged, and goes on in silence. So
+  `JvmMediaNative.audioDeviceChanges` tells of devices that come and go, and looks for another default every
+  `MediaConfig.defaultDeviceCheck`; `DefaultMedia` then has `followAudioDevices` move the sound to the chosen devices
+  while they are connected, otherwise to the defaults. Checked on Windows; on macOS not yet.
 - **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
   so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
   `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,
