@@ -1,8 +1,8 @@
-# Reads GitHub's list of releases and writes the newest complete one as {version, tag, feed, packages}, or null.
-# `feed` is the site's release.json (docs/modules/updates.md §4.1; the app's ReleaseFeed.kt reads it), `packages` the files the
-# package repositories list. Complete means that every asset below is uploaded: the release workflows finish at
-# different times, and none of a half-uploaded release may be offered. A tag with a suffix (v1.2.3-beta) is never
-# offered.
+# Reads GitHub's list of releases and writes the newest complete one as {version, tag, feed, packages}, or null. With
+# `--argjson beta true` a beta counts too, so the answer is the newest beta or the release after it.
+# `feed` is the site's release.json or release-beta.json (docs/modules/updates.md §4.1; the app's ReleaseFeed.kt reads
+# it), `packages` the files the package repositories list. Complete means that every asset below is uploaded: the release workflows finish at
+# different times, and none of a half-uploaded release may be offered. The nightly's tag is never offered.
 # The Android notice links to the release page, so the feed names one APK: the play flavor's. Releases up to 0.4 had no
 # flavors.
 def androidApk($v; $files):
@@ -21,9 +21,14 @@ def packages($v): [
   "yapyap-relay_\($v)-1_amd64.deb",
   "yapyap-relay_\($v)-1_arm64.deb"
 ];
+# [major, minor, patch, beta]; `v1.2.3-beta` is beta 1, and a release ranks after its betas.
+def rank: capture("^(?<numbers>[0-9.]+)(?<beta>-beta(?<number>[0-9]*))?$")
+  | (.numbers | split(".") | map(tonumber))
+    + [if .beta == null then infinite elif .number == "" then 1 else (.number | tonumber) end];
 [ .[]
-  | select((.draft or .prerelease) | not)
-  | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+  | select(.draft | not)
+  | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+" + (if $beta then "(-beta[0-9]*)?$" else "$" end)))
+  | select($beta or (.prerelease | not))
   | . as $release
   | (.tag_name | ltrimstr("v")) as $v
   | (.assets | map(select(.state == "uploaded" and (.digest // "" | startswith("sha256:"))) | {key: .name, value: .})
@@ -41,4 +46,4 @@ def packages($v): [
       packages: packages($v)
     }
 ]
-| max_by(.version | split(".") | map(tonumber))
+| max_by(.version | rank)
