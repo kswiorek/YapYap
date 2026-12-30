@@ -13,6 +13,7 @@ import org.yapyap.orchestrator.runtime.settings.AccountSettings
 import org.yapyap.orchestrator.runtime.settings.AccountSettingsRefusal
 import org.yapyap.orchestrator.runtime.settings.AccountSettingsService
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.SpaceRailEntry
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_settings_failed
@@ -38,6 +39,9 @@ class AccountSettingsController(
     fun setPinned(roomId: RoomId, pinned: Boolean) = write { service.setRoomPinned(roomId, pinned) }
 
     fun setFriendRequestCooldown(days: Int) = write { service.setFriendRequestCooldown(days) }
+
+    /** Shows the user to others as [status] until they choose another; online leaves it to how their devices are used. */
+    fun setChosenStatus(status: ShownStatus) = write { service.setChosenStatus(status) }
 
     /** Replaces the order of the spaces by what [change] makes of the one held once the writes before are through. */
     fun updateSpaceRail(change: (List<SpaceRailEntry>) -> List<SpaceRailEntry>) = write {

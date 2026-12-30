@@ -27,6 +27,7 @@ import org.yapyap.PushUnavailable
 import org.yapyap.YapYapApplication
 import org.yapyap.askBatteryExemption
 import org.yapyap.batteryExempt
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapChipChoice
@@ -189,9 +190,9 @@ private fun <T> ChoiceSection(
     onAutomatic: () -> Unit,
     choices: List<T>,
     row: @Composable (T) -> Unit,
-) {
+) = SearchableRow(title, description = description) { texts ->
     val colors = yapColors
-    Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+    Column(Modifier.padding(top = 12.dp, bottom = 4.dp).then(texts)) {
         BasicText(title, style = yapType.bodySmMedium.copy(color = colors.textDefault))
         BasicText(
             description,
@@ -205,9 +206,7 @@ private fun <T> ChoiceSection(
             style = yapType.bodySm.copy(color = colors.textMuted),
             modifier = Modifier.padding(vertical = 8.dp),
         )
-        return
-    }
-    Column {
+    } else {
         ChoiceRow(automatic, stringResource(Res.string.push_wake_automatic), automaticDescription, onAutomatic)
         choices.forEach { row(it) }
     }

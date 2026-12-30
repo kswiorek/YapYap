@@ -35,6 +35,7 @@ internal class DesktopUpdater(
     private val runningVersion: String,
     private val args: List<String>,
     private val exitThen: (() -> Unit) -> Unit,
+    override val packages: PackageUpdates? = null,
 ) : AppUpdater {
 
     override suspend fun installedOverRunning(): String? = runInterruptible(Dispatchers.IO) {
@@ -128,7 +129,11 @@ internal class DesktopUpdater(
                 launcher,
                 localAppData = System.getenv("LOCALAPPDATA")?.let(Path::of),
             )
-            return DesktopUpdater(method, launcher, version, args, exitThen)
+            val packages = if (method == UpdateMethod.PACKAGE_MANAGER) LinuxPackageUpdates.ofThisSystem() else null
+            return DesktopUpdater(
+                if (packages != null) UpdateMethod.PACKAGE_MANAGER_PROMPT else method,
+                launcher, version, args, exitThen, packages,
+            )
         }
 
         /**

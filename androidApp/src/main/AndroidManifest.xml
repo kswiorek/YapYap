@@ -66,7 +66,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Lends a stored file to the app that opens it, through a URI granted with the view intent only. -->
+        <!-- Lends a stored file to the app that opens or pastes it, through a URI granted with the view intent or the clipboard only. -->
         <provider
                 android:authorities="${applicationId}.files"
                 android:exported="false"

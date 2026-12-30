@@ -79,6 +79,7 @@ internal class FileWorld(
 
     override fun close() {
         stores.close()
+        files.closeWriters()
         tempDirs.deleteAll()
     }
 

@@ -1,5 +1,8 @@
 package org.yapyap.gui.platform
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
@@ -8,6 +11,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.core.content.getSystemService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yapyap.gui.session.runGuarded
@@ -68,9 +72,25 @@ private val PICKABLE_IMAGE_TYPES = arrayOf("image/png", "image/jpeg", "image/gif
 actual suspend fun pickTextFile(title: String, filterName: String, extensions: List<String>, maxBytes: Long): String? =
     throw UnsupportedOperationException("A phone runs no push gateway")
 
-actual fun clipboardHasFiles(): Boolean = false
+/** The clipboard holds the picture's URI, which Android lets the app that pastes it read. */
+actual suspend fun copyImageToClipboard(source: FileSource, name: String, mimeType: String?) {
+    val context = appContext()
+    val uri = fileUri(context, source, name, mimeType ?: typeFromName(name))
+    clipboard().setPrimaryClip(ClipData.newUri(context.contentResolver, name, uri))
+}
 
-actual suspend fun readClipboardFiles(): List<LocalFile> = emptyList()
+/** Reads only the description: Android tells the user when an app reads the content. */
+actual fun clipboardHasFiles(): Boolean {
+    val held = clipboard().primaryClipDescription ?: return false
+    return held.hasMimeType(ANY_IMAGE) && !held.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)
+}
+
+actual suspend fun readClipboardFiles(): List<LocalFile> = withContext(Dispatchers.IO) {
+    val held = clipboard().primaryClip ?: return@withContext emptyList()
+    (0 until held.itemCount).mapNotNull { held.getItemAt(it).uri }.map { PastedPictures.take(it) }
+}
+
+private fun clipboard(): ClipboardManager = checkNotNull(appContext().getSystemService())
 
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this

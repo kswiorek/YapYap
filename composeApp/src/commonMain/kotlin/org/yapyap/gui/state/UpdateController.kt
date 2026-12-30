@@ -30,6 +30,9 @@ sealed interface UpdateNotice {
     /** The installer is being downloaded. */
     data class Downloading(override val version: String, val percent: Int) : UpdateNotice
 
+    /** The package manager installs it, or waits for the password. */
+    data class Installing(override val version: String) : UpdateNotice
+
     /** [version] is installed already; the running app is the old one until it restarts. */
     data class RestartReady(override val version: String) : UpdateNotice
 }
@@ -43,15 +46,17 @@ class UpdateController(
     private val updates: StateFlow<AvailableUpdate?>,
     private val updater: AppUpdater,
     private val windowFocused: StateFlow<Boolean>,
+    private val betaVersions: () -> Boolean,
     private val onInstallFailed: () -> Unit,
 ) {
     private val installed = MutableStateFlow<String?>(null)
-    private val downloading = MutableStateFlow<UpdateNotice.Downloading?>(null)
+    /** The update that runs now: [UpdateNotice.Downloading] or [UpdateNotice.Installing]. */
+    private val running = MutableStateFlow<UpdateNotice?>(null)
     private val dismissed = MutableStateFlow<Set<UpdateNotice>>(emptySet())
 
-    val notice: StateFlow<UpdateNotice?> = combine(updates, installed, downloading, dismissed) { update, onDisk, download, hidden ->
+    val notice: StateFlow<UpdateNotice?> = combine(updates, installed, running, dismissed) { update, onDisk, now, hidden ->
         val current = when {
-            download != null -> download
+            now != null -> now
             onDisk != null -> UpdateNotice.RestartReady(onDisk)
             update != null && updater.method != UpdateMethod.NONE -> UpdateNotice.Available(update, updater.method)
             else -> null
@@ -60,7 +65,7 @@ class UpdateController(
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     fun start() {
-        if (updater.method != UpdateMethod.PACKAGE_MANAGER) return
+        if (updater.method != UpdateMethod.PACKAGE_MANAGER && updater.method != UpdateMethod.PACKAGE_MANAGER_PROMPT) return
         scope.launch {
             windowFocused.collectLatest {
                 while (true) {
@@ -78,18 +83,24 @@ class UpdateController(
 
     fun restart() = updater.restart()
 
-    /** Downloads and runs [update]'s installer; on success the app exits, on failure the offer comes back. */
+    /**
+     * Installs [update]: with the package manager, after which a restart is offered, or by downloading and running its
+     * installer, for which the app exits. The offer comes back on a failure and when the user gives no password.
+     */
     fun install(update: AvailableUpdate) {
-        if (downloading.value != null) return
-        downloading.value = UpdateNotice.Downloading(update.version, 0)
+        if (running.value != null) return
+        val packages = updater.packages
+        running.value = if (packages != null) UpdateNotice.Installing(update.version) else UpdateNotice.Downloading(update.version, 0)
         scope.launch {
             val result = runGuarded {
-                updater.install(update.asset) { downloading.value = UpdateNotice.Downloading(update.version, it) }
+                if (packages == null) {
+                    updater.install(update.asset) { running.value = UpdateNotice.Downloading(update.version, it) }
+                } else if (packages.update(betaVersions())) {
+                    installed.value = checkNotNull(updater.installedOverRunning()) { "nothing was installed" }
+                }
             }
-            if (result.isFailure) {
-                downloading.value = null
-                onInstallFailed()
-            }
+            if (packages != null || result.isFailure) running.value = null
+            if (result.isFailure) onInstallFailed()
         }
     }
 }

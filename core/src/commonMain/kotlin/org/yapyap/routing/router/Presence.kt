@@ -3,24 +3,19 @@ package org.yapyap.routing.router
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.TorEndpoint
 
-/** Who is reachable, and this device's own connectivity and address. */
+/** What the accounts show and what this device shows, and its own connectivity and address. */
 internal interface Presence {
     /**
-     * Live set of accounts with at least one currently-online device; relays don't count.
-     * Account-level by design: device-level presence (PeerId-keyed) stays
-     * inside the router; consumers never learn which device carries an
-     * account. The local account is not a member (self-presence is not peer
-     * presence); callers that display the local account treat it as online.
+     * What each account shows, from what its other devices than this one say; relays don't count, and one that isn't in it is offline.
+     * For display only: it doesn't tell whether an account can be reached. Reported per account, never per device.
      */
-    val onlineAccounts: Flow<Set<AccountId>>
+    val accountStatuses: Flow<Map<AccountId, ShownStatus>>
 
-    /**
-     * What the router knows about reaching each of [accounts], for display only (the roster's
-     * "last seen"). Reported per account, never per device; routing decisions stay inside the router.
-     */
-    suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach>
+    /** Says to all other devices of users that this device's user is [status], until it is called again. */
+    fun show(status: ShownStatus)
 
     /**
      * This device's own connectivity, folded from the transports' health (network, Tor bootstrap,
@@ -48,8 +43,7 @@ internal interface Presence {
      * Announces this device to the network: opens links to every peer now (instead of waiting
      * for their backoff) and pings them, so they learn we are up and exchange frontiers with us.
      *
-     * Presence in the other direction: [onlineAccounts] is what others look like to us, this is
-     * us telling them what we look like. Its mechanism is pure liveness — the frontier exchange
+     * Its mechanism is pure liveness, apart from what the user is shown as ([show]) — the frontier exchange
      * is a side effect of the ping; consuming the frontiers is the message pull path's business.
      *
      * The orchestrator calls this once, after the subsystems that consume

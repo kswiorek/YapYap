@@ -31,16 +31,25 @@ class ExportLogTest {
             listOf(ProcessEnd(Instant.fromEpochSeconds(1), "it froze", mapOf("status" to 6), trace = "\"main\" stuck"))
     }
 
+    private var started: DefaultOrchestrator? = null
+
+    private suspend fun start(): DefaultOrchestrator =
+        testOrchestrator(tempDirs.create("export-log"), LoggingPlatform()).also {
+            started = it
+            it.start()
+        }
+
     @AfterTest
     fun tearDown() {
+        // Lets go of its files, which Windows does not delete while they are open.
+        runBlocking { started?.resetApp() }
         AppLog.reset()
         tempDirs.deleteAll()
     }
 
     @Test
     fun exportLog_afterStart_handsOutTheLogWithEarlierEnds_andDeletesTheCopy() = runBlocking {
-        val orchestrator = testOrchestrator(tempDirs.create("export-log"), LoggingPlatform())
-        orchestrator.start()
+        val orchestrator = start()
         var copy: Path? = null
 
         val saved = orchestrator.exportLog { source ->
@@ -57,8 +66,7 @@ class ExportLogTest {
 
     @Test
     fun exportLog_saveFails_throwsItAndDeletesTheCopy() = runBlocking {
-        val orchestrator = testOrchestrator(tempDirs.create("export-log"), LoggingPlatform())
-        orchestrator.start()
+        val orchestrator = start()
         var copy: Path? = null
 
         assertFailsWith<UnsupportedOperationException> {

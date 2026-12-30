@@ -46,6 +46,7 @@ import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.state.MarkController
@@ -56,11 +57,11 @@ import org.yapyap.gui.state.ThreadListEntry
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.desc_close_panel
@@ -84,7 +85,7 @@ fun ThreadsPanel(
     controller: ThreadsController,
     quotes: QuoteCache,
     names: Map<AccountId, String>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     localId: AccountId?,
     roomNames: Map<RoomId, String>,
     chatPrefs: ChatPrefs,
@@ -215,7 +216,7 @@ private fun ThreadView(
     controller: ThreadsController,
     quotes: QuoteCache,
     names: Map<AccountId, String>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     localId: AccountId?,
     roomNames: Map<RoomId, String>,
     chatPrefs: ChatPrefs,
@@ -369,7 +370,7 @@ private fun ThreadView(
                     title = stringResource(Res.string.threads_composer_title),
                     maxBytes = maxBytes,
                     showCharCount = chatPrefs.showCharCount,
-                    sendWithEnter = chatPrefs.sendWithEnter,
+                    sendWithEnter = chatPrefs.enterSends(touchInput()),
                     onSend = {
                         val sent = composer
                         controller.send(sent, maxBytes, replyTarget?.messageId) {

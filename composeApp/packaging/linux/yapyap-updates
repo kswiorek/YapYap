@@ -1,0 +1,44 @@
+#!/bin/sh
+# Sets up YapYap's package repository, or updates YapYap from it. The desktop app runs this as root through pkexec, which
+# asks for the password (yapyap-updates.policy); the app names only what to do, never an address or a command
+# (docs/modules/updates.md §4.2). A package for another package manager ships its own steps under the same arguments.
+# usage: yapyap-updates repository|update stable|beta
+set -eu
+PATH=/usr/sbin:/usr/bin
+export PATH
+
+site=https://kswiorek.github.io/YapYap
+usage() { echo "usage: yapyap-updates repository|update stable|beta" >&2; exit 2; }
+
+[ $# -eq 2 ] || usage
+case "$1" in repository | update) ;; *) usage ;; esac
+case "$2" in stable) beta=0 ;; beta) beta=1 ;; *) usage ;; esac
+
+# The same file as the site's yapyap.repo (tools/pages/build-site.sh), with the beta versions on or off.
+umask 022
+repositories=/etc/yum.repos.d
+cat > "$repositories/.yapyap.repo.new" <<REPO
+[yapyap]
+name=YapYap
+baseurl=$site/rpm/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=$site/yapyap.asc
+metadata_expire=6h
+
+[yapyap-beta]
+name=YapYap beta versions
+baseurl=$site/rpm-beta/
+enabled=$beta
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=$site/yapyap.asc
+metadata_expire=6h
+REPO
+mv "$repositories/.yapyap.repo.new" "$repositories/yapyap.repo"
+
+if [ "$1" = update ]; then
+  # What the app was told of can be newer than the package lists of the last six hours.
+  exec dnf -y --setopt=yapyap.metadata_expire=0 --setopt=yapyap-beta.metadata_expire=0 upgrade yapyap
+fi

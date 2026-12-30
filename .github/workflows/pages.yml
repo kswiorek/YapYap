@@ -6,6 +6,11 @@ name: Pages
 # only the default branch may deploy to Pages.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: The label of the runner to use, to publish from one of your own while GitHub gives none.
+        type: string
+        default: ubuntu-latest
   push:
     branches: [master]
     paths:
@@ -28,7 +33,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -51,7 +56,7 @@ jobs:
   # time has two of them, which deploy-pages refuses.
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

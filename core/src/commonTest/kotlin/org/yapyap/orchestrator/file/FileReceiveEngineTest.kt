@@ -617,6 +617,20 @@ class FileReceiveEngineTest {
     }
 
     @Test
+    fun stop_halfReceivedFile_canBeDeleted() = runTest {
+        val engine = startEngine()
+        val bytes = world.bytes(1024 * 1024)
+        val manifest = world.manifestFor(bytes)
+        assertIs<FileOfferVerdict.Accept>(engine.checkOffer(manifest))
+        engine.append(manifest.fileId, 0, bytes.copyOfRange(0, 256 * 1024))
+
+        engine.stop()
+
+        // As a reset does; the hooked files refuse it while the engine has the file open.
+        files.delete(part(manifest.fileId), mustExist = true)
+    }
+
+    @Test
     fun fetchAppend_checkpointsByBytesAndByTime() = runTest {
         // Interval long enough that only the byte threshold and the explicit checkpoint move P.
         world.config.value = OrchestratorConfig(

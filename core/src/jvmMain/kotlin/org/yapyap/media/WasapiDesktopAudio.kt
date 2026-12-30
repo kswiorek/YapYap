@@ -6,6 +6,7 @@ import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
+import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.PointerByReference
 import com.sun.jna.win32.StdCallLibrary
@@ -204,7 +205,8 @@ private fun activateLoopbackClient(pid: Int, mode: Int, config: MediaConfig): Co
         NativeLibrary.getInstance("Mmdevapi").getFunction("ActivateAudioInterfaceAsync", Function.ALT_CONVENTION)
     activate.invokeInt(
         arrayOf(
-            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            // JNA hands a plain String over as single-byte text; Windows wants wide.
+            WString(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK),
             guid(IID_IAUDIOCLIENT),
             propVariant,
             handler.self,
@@ -236,16 +238,7 @@ private class CompletionHandler {
     @Volatile
     var client: Pointer? = null
 
-    private val queryInterface = QueryInterface { self, riid, ppv ->
-        val wanted = riid.getByteArray(0, GUID_SIZE)
-        if (KNOWN_IIDS.any { it.contentEquals(wanted) }) {
-            ppv.setPointer(0, self)
-            S_OK
-        } else {
-            ppv.setPointer(0, null)
-            E_NOINTERFACE
-        }
-    }
+    private val queryInterface = interfaces(IID_IUNKNOWN, IID_IAGILEOBJECT, IID_ICOMPLETIONHANDLER)
     private val addRef = RefCount { 1 }
     private val release = RefCount { 1 }
     private val activateCompleted = ActivateCompleted { _, operation ->
@@ -268,10 +261,6 @@ private class CompletionHandler {
         setPointer(3L * Native.POINTER_SIZE, CallbackReference.getFunctionPointer(activateCompleted))
     }
     val self: Memory = Memory(Native.POINTER_SIZE.toLong()).apply { setPointer(0, vtable) }
-
-    private companion object {
-        val KNOWN_IIDS = listOf(IID_IUNKNOWN, IID_IAGILEOBJECT, IID_ICOMPLETIONHANDLER).map { guidBytes(it) }
-    }
 }
 
 /** The process ids of the default output's audio sessions. */
@@ -347,61 +336,13 @@ private fun processName(pid: Long): String {
         ?: "Process $pid"
 }
 
-/** Runs [block] with COM initialised for this thread in the multithreaded apartment. */
-private fun <T> inComApartment(block: () -> T): T {
-    val hr = ole32.getFunction("CoInitializeEx", Function.ALT_CONVENTION).invokeInt(arrayOf(null, COINIT_MULTITHREADED))
-    // S_FALSE: already initialised here, still to be balanced; RPC_E_CHANGED_MODE: another apartment, left alone.
-    val owned = hr == S_OK || hr == S_FALSE
-    if (!owned && hr != RPC_E_CHANGED_MODE) hr.check("CoInitializeEx")
-    try {
-        return block()
-    } finally {
-        if (owned) ole32.getFunction("CoUninitialize", Function.ALT_CONVENTION).invokeVoid(arrayOf())
-    }
-}
-
-/** Calls this COM object's method at vtable [index], with the object itself as the first argument. */
-private fun Pointer.call(index: Int, vararg args: Any?): Int {
-    val method = getPointer(0).getPointer(index.toLong() * Native.POINTER_SIZE)
-    return Function.getFunction(method, Function.ALT_CONVENTION).invokeInt(arrayOf(this, *args))
-}
-
-private fun Pointer.release() {
-    call(IUNKNOWN_RELEASE)
-}
-
-private fun Int.check(what: String): Int {
-    if (this < 0) error("$what failed: HRESULT 0x${toUInt().toString(16)}")
-    return this
-}
-
-private fun guid(text: String): Memory = Memory(GUID_SIZE.toLong()).apply { write(0, guidBytes(text), 0, GUID_SIZE) }
-
-/** A GUID's in-memory bytes: the first three groups little-endian, the last two as written. */
-private fun guidBytes(text: String): ByteArray {
-    val hex = text.replace("-", "")
-    fun group(from: Int, bytes: Int) =
-        (0 until bytes).map { hex.substring(from + 2 * it, from + 2 * it + 2).toInt(16).toByte() }
-    return (group(0, 4).reversed() + group(8, 2).reversed() + group(12, 2).reversed() + group(16, 8)).toByteArray()
-}
-
-private val ole32: NativeLibrary by lazy { NativeLibrary.getInstance("Ole32") }
 private val kernel32: NativeLibrary by lazy { NativeLibrary.getInstance("Kernel32") }
-
-internal fun interface QueryInterface : StdCallLibrary.StdCallCallback {
-    fun invoke(self: Pointer, riid: Pointer, ppv: Pointer): Int
-}
-
-internal fun interface RefCount : StdCallLibrary.StdCallCallback {
-    fun invoke(self: Pointer): Int
-}
 
 internal fun interface ActivateCompleted : StdCallLibrary.StdCallCallback {
     fun invoke(self: Pointer, operation: Pointer): Int
 }
 
 private const val VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK = "VAD\\Process_Loopback"
-private const val IID_IUNKNOWN = "00000000-0000-0000-C000-000000000046"
 private const val IID_IAGILEOBJECT = "94ea2b94-e9cc-49e0-c0ff-ee64ca8f5b90"
 private const val IID_ICOMPLETIONHANDLER = "41D949AB-9862-444A-80F6-C261334DA5EB"
 private const val IID_IAUDIOCLIENT = "1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"
@@ -411,8 +352,6 @@ private const val IID_IMMDEVICEENUMERATOR = "A95664D2-9614-4F35-A746-DE8DB63617E
 private const val IID_IAUDIOSESSIONMANAGER2 = "77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"
 private const val IID_IAUDIOSESSIONCONTROL2 = "bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"
 
-private const val IUNKNOWN_QUERY_INTERFACE = 0
-private const val IUNKNOWN_RELEASE = 2
 private const val IACTIVATEOPERATION_GET_ACTIVATE_RESULT = 3
 private const val IAUDIOCLIENT_INITIALIZE = 3
 private const val IAUDIOCLIENT_START = 10
@@ -429,17 +368,11 @@ private const val IAUDIOSESSIONENUMERATOR_GET_COUNT = 3
 private const val IAUDIOSESSIONENUMERATOR_GET_SESSION = 4
 private const val IAUDIOSESSIONCONTROL2_GET_PROCESS_ID = 14
 
-private const val S_OK = 0
-private const val S_FALSE = 1
 private const val E_FAIL = 0x80004005.toInt()
-private const val E_NOINTERFACE = 0x80004002.toInt()
-private const val RPC_E_CHANGED_MODE = 0x80010106.toInt()
-private const val COINIT_MULTITHREADED = 0
 private const val CLSCTX_ALL = 0x17
 private const val E_RENDER = 0
 private const val E_MULTIMEDIA = 1
 private const val VT_BLOB: Short = 65
-private const val GUID_SIZE = 16
 private const val AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1
 private const val PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE = 0
 private const val PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE = 1

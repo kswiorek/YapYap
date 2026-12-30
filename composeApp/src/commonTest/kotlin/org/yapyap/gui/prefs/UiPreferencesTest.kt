@@ -22,6 +22,17 @@ class UiPreferencesTest {
     }
 
     @Test
+    fun decode_awaySettingsOfAnEarlierVersion_areKept() {
+        val saved = """{"notifications":{"sound":false,"awayAfterMinutes":10,"lockCountsAsAway":false}}"""
+        val prefs = UiPreferences.decode(saved)
+        assertEquals(AwayPrefs(awayAfterMinutes = 10, lockCountsAsAway = false), prefs.away)
+        assertEquals(false, prefs.notifications.sound)
+
+        val changed = prefs.copy(away = AwayPrefs(awayAfterMinutes = 5))
+        assertEquals(changed, UiPreferences.decode(changed.encode()))
+    }
+
+    @Test
     fun decode_videoQualityAndData_asSaved() {
         for (limit in DATA_LIMITS + null) {
             val voice = VoicePrefs(
@@ -40,6 +51,15 @@ class UiPreferencesTest {
         val voice = UiPreferences.decode("""{"voice":{"streamFrameRate":"15","uploadBudgetMbps":4}}""").voice
 
         assertEquals(VoicePrefs(streamFrameRate = StreamFrameRate.FPS_15, dataLimitMbps = 4.0), voice)
+    }
+
+    @Test
+    fun enterSends_savedByAnEarlierVersion_onlyOnTheDesktop() {
+        val chat = UiPreferences.decode("""{"chat":{"sendWithEnter":true}}""").chat
+
+        assertEquals(true, chat.enterSends(touch = false))
+        assertEquals(false, chat.enterSends(touch = true))
+        assertEquals(true, chat.withEnterSends(touch = true, sends = true).enterSends(touch = true))
     }
 
     @Test

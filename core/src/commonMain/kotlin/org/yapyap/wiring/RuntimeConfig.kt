@@ -15,6 +15,7 @@ internal data class RuntimeConfig(
     val crypto: CryptoSessionConfig = CryptoSessionConfig(),
     val orchestrator: OrchestratorConfig = OrchestratorConfig(),
     val networkPolicy: NetworkPolicyConfig = NetworkPolicyConfig(),
+    val releaseFeed: ReleaseFeedConfig = ReleaseFeedConfig(),
 )
 
 /**

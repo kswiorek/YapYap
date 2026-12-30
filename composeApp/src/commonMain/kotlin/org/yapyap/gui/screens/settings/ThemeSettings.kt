@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -98,30 +99,36 @@ internal fun ThemeSettings(appearance: AppearancePrefs, onChange: ((AppearancePr
     val shownDark = resolveDarkTheme(appearance.theme)
     val followsSystem = appearance.theme == ThemeMode.SYSTEM
     var editsDark by remember { mutableStateOf(shownDark) }
-    BasicText(
-        stringResource(Res.string.settings_theme),
-        style = yapType.bodyMdMedium.copy(color = colors.textDefault),
-        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-    )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        for (custom in listOf(false, true)) for (dark in listOf(true, false)) {
-            ThemeSwatch(
-                name = stringResource(name(dark, custom)),
-                palette = paletteOf(appearance.copy(customColours = custom), dark),
-                selected = custom == appearance.customColours && (followsSystem || dark == shownDark),
-                onClick = {
-                    editsDark = dark
-                    onChange {
-                        it.copy(
-                            customColours = custom,
-                            theme = if (it.theme == ThemeMode.SYSTEM) it.theme else if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
-                        )
-                    }
-                },
-            )
+    val title = stringResource(Res.string.settings_theme)
+    val swatches = listOf(false, true).flatMap { custom ->
+        listOf(true, false).map { dark -> stringResource(name(dark, custom)) }
+    }
+    SearchableRow(title, description = swatches.joinToString()) { texts ->
+        BasicText(
+            title,
+            style = yapType.bodyMdMedium.copy(color = colors.textDefault),
+            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp).then(texts),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            for (custom in listOf(false, true)) for (dark in listOf(true, false)) {
+                ThemeSwatch(
+                    name = stringResource(name(dark, custom)),
+                    palette = paletteOf(appearance.copy(customColours = custom), dark),
+                    selected = custom == appearance.customColours && (followsSystem || dark == shownDark),
+                    onClick = {
+                        editsDark = dark
+                        onChange {
+                            it.copy(
+                                customColours = custom,
+                                theme = if (it.theme == ThemeMode.SYSTEM) it.theme else if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
     SettingsRow(
@@ -215,38 +222,41 @@ private fun PaletteEditor(
     val colors = yapColors
     var open by remember { mutableStateOf(PaletteColour.ACCENT) }
     val shape = RoundedCornerShape(YapRadius.sm)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(colors.modMuted).border(1.dp, colors.borderNormal, shape)
-            .padding(16.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                title,
-                style = yapType.bodyMdMedium.copy(color = colors.textDefault),
-                modifier = Modifier.weight(1f),
-            )
-            YapButton(
-                stringResource(Res.string.palette_reset),
-                onClick = { onPicked(emptyMap()) },
-                variant = YapButtonVariant.Secondary,
-                enabled = picked.isNotEmpty(),
-                compact = true,
-            )
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    val names = PaletteColour.entries.map { stringResource(label(it)) }
+    SearchableRow(title, description = names.joinToString()) { texts ->
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(colors.modMuted).border(1.dp, colors.borderNormal, shape)
+                .padding(16.dp),
         ) {
-            Column(Modifier.width(220.dp)) {
-                PaletteColour.entries.forEach { colour ->
-                    ColourRow(stringResource(label(colour)), colour.of(palette), open == colour) { open = colour }
-                }
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    title,
+                    style = yapType.bodyMdMedium.copy(color = colors.textDefault),
+                    modifier = Modifier.weight(1f).then(texts),
+                )
+                YapButton(
+                    stringResource(Res.string.palette_reset),
+                    onClick = { onPicked(emptyMap()) },
+                    variant = YapButtonVariant.Secondary,
+                    enabled = picked.isNotEmpty(),
+                    compact = true,
+                )
             }
-            YapColourPicker(
-                colour = open.of(palette),
-                onPick = { onPicked(picked + (open.key to hexColour(it))) },
-                modifier = Modifier.widthIn(max = PICKER_WIDTH),
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(Modifier.width(220.dp)) {
+                    PaletteColour.entries.forEach { colour ->
+                        ColourRow(stringResource(label(colour)), colour.of(palette), open == colour) { open = colour }
+                    }
+                }
+                YapColourPicker(
+                    colour = open.of(palette),
+                    onPick = { onPicked(picked + (open.key to hexColour(it))) },
+                    modifier = Modifier.widthIn(max = PICKER_WIDTH),
+                )
+            }
         }
     }
 }

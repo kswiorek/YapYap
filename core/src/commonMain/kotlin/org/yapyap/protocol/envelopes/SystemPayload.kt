@@ -11,6 +11,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import kotlin.math.roundToInt
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -404,6 +405,29 @@ internal sealed interface SystemPayload {
         }
     }
 
+    /**
+     * What a device tells the devices of other accounts of its user (docs/modules/shown-status.md §4): the [status]
+     * they show. Each one replaces the last.
+     */
+    data class ShownStatusState(val status: ShownStatus) : SystemPayload {
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.SHOWN_STATUS
+
+        override fun encode(): ByteArray = byteArrayOf(kind.wireValue, status.wireValue)
+
+        companion object {
+            fun decode(bytes: ByteArray): ShownStatusState {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.SHOWN_STATUS) {
+                    "Expected SHOWN_STATUS payload kind"
+                }
+                val wire = reader.readByte()
+                val status = requireNotNull(ShownStatus.fromWireValue(wire)) { "Unknown shown status: $wire" }
+                reader.requireFullyRead()
+                return ShownStatusState(status)
+            }
+        }
+    }
+
     companion object {
         fun decode(bytes: ByteArray): SystemPayload {
             val kind = SystemEnvelopeKind.fromWireValue(ByteReader(bytes).readByte())
@@ -416,6 +440,7 @@ internal sealed interface SystemPayload {
                 SystemEnvelopeKind.CALL_PRESENCE -> CallPresence.decode(bytes)
                 SystemEnvelopeKind.PUSH_WAKE -> PushWake.decode(bytes)
                 SystemEnvelopeKind.OWN_DEVICE_STATE -> OwnDeviceState.decode(bytes)
+                SystemEnvelopeKind.SHOWN_STATUS -> ShownStatusState.decode(bytes)
             }
         }
     }
@@ -432,7 +457,8 @@ internal enum class SystemEnvelopeKind(val wireValue: Byte) {
     LOG_OFF(7),
     CALL_PRESENCE(8),
     PUSH_WAKE(9),
-    OWN_DEVICE_STATE(10);
+    OWN_DEVICE_STATE(10),
+    SHOWN_STATUS(11);
 
     companion object {
         fun fromWireValue(value: Byte): SystemEnvelopeKind =

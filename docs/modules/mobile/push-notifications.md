@@ -300,7 +300,7 @@ optimized as I mentioned". On the swallowed call wake: "We do need to address th
 *Agreed refinements:* "online" means a desktop **ACKed** the message, since a link can look open after the PC died; and
 only desktops count, since a tablet awake for 30 seconds must not take responsibility for the phone. *Rejected:* telling
 friends whether you are away. They would learn when you are at your PC, and pings are 5 minutes
-apart. *Exception (Agreed):* calls ring everywhere at once, because waiting uses up the ring.
+apart. (*Replaced* 2026-12-29: friends do see it, by a packet of its own; [`shown-status.md`](../shown-status.md) §8.) *Exception (Agreed):* calls ring everywhere at once, because waiting uses up the ring.
 
 **D20. Own devices do tell each other about activity and reading.** *Agreed.* The owner asked whether it could be
 avoided:
@@ -768,7 +768,8 @@ the sync goes on, the 10-second wait of §3.3, and "You may have new messages".
 
 ### 5.1 Active or away
 
-Desktops only. The GUI decides and tells the core one thing, active or away. Away means the screen is locked, or there
+Desktops only. The GUI reports how the device is used, its `DeviceUse`, and a desktop that is `IDLE` or `LOCKED` is away; what others
+are shown reads the same report on its own ([`shown-status.md`](../shown-status.md) §2). Away means the screen is locked, or there
 was no input anywhere on the computer for the set time (2 min by default). Playing a game with YapYap in the background
 is active.
 
@@ -781,8 +782,18 @@ is active.
 | Elsewhere        | input inside YapYap only                        | the freedesktop interface, if there    |
 
 KDE refuses to tell the idle time over D-Bus on Wayland, so `WaylandIdle` asks the compositor on a connection of its own.
-A program that keeps the screen on, such as a playing video, counts as input there. The fallback errs towards waking the
-phone too often. Tried on KDE Wayland only (2026-12-23): it reports idle and unlocked; a real lock was not tried.
+A program that keeps the screen on, such as a playing video, counts as input there. KWin ignores real input meanwhile, so
+whoever was away when a video started by itself stayed away while using the computer (seen on KWin 6.8.4). Therefore
+`WaylandIdle` also asks for input alone, which version 2 of the interface tells: the first input ends being away, and
+watching a video still isn't being away. With version 1, input inside YapYap ends it. The fallback errs towards waking the
+phone too often. The log says with each change whether the desktop was `IDLE` or `LOCKED`. Tried on KDE Wayland only: idle
+on a KWin of its own, the lock on a laptop (2026-12-29).
+
+**Game controllers** are input too, but the systems leave them out of the idle time, so a desktop reads them itself every 5 s
+(`controllersIdle`): use is a button that changed, or a stick moved further than a worn one drifts, since the last look. A
+controller that is only plugged in, or a flight stick's switch left on, doesn't keep anyone active. On Linux
+they are the kernel's `/dev/input/js*`. On Windows they are XInput for Xbox controllers and `joyGetPosEx` for others,
+since that one tells about newer Xbox controllers only to the window in front.
 
 ### 5.2 One packet between own devices
 
@@ -874,7 +885,7 @@ The rest are local mechanics, not shown ([`../updates.md`](../updates.md) §3 ha
 | `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | 20 s, 8                | router        |
 | `ownDeviceGrace`                         | 30 s                             | router        |
 | `ownDeviceDeclinesKept`                  | 90 s, at least `callRingWindow`  | router        |
-| `ownDeviceReorderSpan`, `ownDeviceRetryDelay` | 5 s, 10 s                   | router        |
+| `deviceStateReorderSpan`, `deviceStateRetryDelay` | 5 s, 10 s                   | router        |
 | `unwakeableAfter`, `unwakeableRecheck`   | 1 min, 1 min                     | router        |
 | `InputConfig`: `pollInterval`, `retryAfter` | 5 s, 1 min                    | GUI (desktop) |
 | `readCatchUpWait`                        | 10 s                             | GUI           |

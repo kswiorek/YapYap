@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButton
@@ -105,11 +106,13 @@ fun PushGatewaySection(
     editable: Boolean,
     controller: ServicesController,
 ) {
-    BasicText(
-        stringResource(Res.string.push_gateway_intro),
-        style = yapType.bodySm.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(bottom = 4.dp),
-    )
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.push_gateway_intro),
+            style = yapType.bodySm.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
     if (configured == null) {
         SettingsRow(stringResource(Res.string.push_gateway_status), stringResource(Res.string.push_gateway_status_off)) {}
         if (editable) {

@@ -308,7 +308,10 @@ internal class YapCallConnection(
     var ringing = false
         private set
 
-    /** Whether [output] still has to be asked for: the call was not active, or Telecom had not said what there is. */
+    /**
+     * Whether the call still has to get to [output]: it was not active, Telecom had not said what there is, or Telecom
+     * went by a choice of its own instead, as it may while a call starts.
+     */
     private var routePending = output != null
 
     init {
@@ -337,19 +340,21 @@ internal class YapCallConnection(
         route()
     }
 
-    override fun onCallAudioStateChanged(state: CallAudioState) = route()
+    override fun onCallAudioStateChanged(state: CallAudioState) {
+        // Once there, the call is Telecom's to move, as when a headset is plugged in.
+        if (!ringing && output?.telecomRoute == state.route) routePending = false
+        route()
+    }
 
     private fun route() {
         val audio = callAudioState ?: return
         if (!routePending || ringing) return
-        routePending = false
         val output = output
+        if (audio.route == output?.telecomRoute || output == null) routePending = false
         val bluetooth = audio.supportedBluetoothDevices
         fun offers(route: Int) = audio.supportedRouteMask and route != 0
         when (output?.route) {
-            AudioRoute.EARPIECE -> setAudioRoute(CallAudioState.ROUTE_EARPIECE)
-            AudioRoute.LOUDSPEAKER -> setAudioRoute(CallAudioState.ROUTE_SPEAKER)
-            AudioRoute.HEADSET -> setAudioRoute(CallAudioState.ROUTE_WIRED_HEADSET)
+            AudioRoute.EARPIECE, AudioRoute.LOUDSPEAKER, AudioRoute.HEADSET -> setAudioRoute(output.telecomRoute)
             AudioRoute.BLUETOOTH -> {
                 val device = bluetooth.firstOrNull { it.isAt(output.address) } ?: bluetooth.singleOrNull()
                 if (device != null) requestBluetoothAudio(device) else setAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
@@ -364,6 +369,14 @@ internal class YapCallConnection(
             )
         }
     }
+
+    private val CallOutput.telecomRoute: Int
+        get() = when (route) {
+            AudioRoute.EARPIECE -> CallAudioState.ROUTE_EARPIECE
+            AudioRoute.LOUDSPEAKER -> CallAudioState.ROUTE_SPEAKER
+            AudioRoute.HEADSET -> CallAudioState.ROUTE_WIRED_HEADSET
+            AudioRoute.BLUETOOTH -> CallAudioState.ROUTE_BLUETOOTH
+        }
 
     /** Android hides all but the last two bytes of an address from some callers. */
     private fun BluetoothDevice.isAt(wanted: String?): Boolean =

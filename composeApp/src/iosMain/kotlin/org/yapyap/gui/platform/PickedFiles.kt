@@ -7,8 +7,10 @@ import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import org.yapyap.gui.session.runGuarded
+import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
+import platform.Foundation.writeToFile
 import kotlin.uuid.Uuid
 
 /**
@@ -24,6 +26,13 @@ internal object PickedFiles {
 
     fun take(file: Path): Path = place(file.name).also { SystemFileSystem.atomicMove(file, it) }
 
+    /** [content] in a new file called [name]. */
+    fun write(name: String, content: NSData): Path {
+        val target = place(name)
+        if (!content.writeToFile(target.toString(), atomically = false)) throw IOException("Cannot write the file")
+        return target
+    }
+
     /** [stored] under [name], without copying its content where the file system can. */
     fun named(stored: Path, name: String): Path {
         val target = place(name.substringAfterLast('/').ifBlank { "file" })
@@ -34,7 +43,7 @@ internal object PickedFiles {
         return target
     }
 
-    /** Deletes files [take] or [named] returned, with their directories. */
+    /** Deletes files [take], [write] or [named] returned, with their directories. */
     fun delete(files: List<Path>) = files.forEach { file -> file.parent?.let(::deleteAll) }
 
     fun deleteLeftovers() = deleteAll(directory)

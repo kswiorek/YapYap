@@ -112,6 +112,10 @@ internal class DefaultMedia(
     private val keptPictures = mutableMapOf<WebRtcMedia.Track, KeptPicture>()
     private var closed = false
 
+    private val following = scope.launch {
+        native.audioDeviceChanges.collect { queue.later { native.followAudioDevices(recording(), playing()) } }
+    }
+
     /**
      * Takes [track] in as a local source; it must be built on [native]'s factory. Closing the source closes the
      * track.
@@ -424,19 +428,18 @@ internal class DefaultMedia(
     }
 
     override fun setCaptureDevice(device: MediaDeviceId?) {
-        queue.later {
-            // Only microphones record through the audio module; desktop sound is our own capture.
-            val active = synchronized(lock) { locals.values.any { it.id == SourceKind.MIC.trackId } }
-            native.setRecordingDevice(device, active)
-        }
+        queue.later { native.setRecordingDevice(device, active = recording()) }
     }
 
     override fun setPlayoutDevice(device: MediaDeviceId?) {
-        queue.later {
-            val active = synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
-            native.setPlayoutDevice(device, active)
-        }
+        queue.later { native.setPlayoutDevice(device, active = playing()) }
     }
+
+    /** Only microphones record through the audio module; desktop sound is our own capture. */
+    private fun recording(): Boolean = synchronized(lock) { locals.values.any { it.id == SourceKind.MIC.trackId } }
+
+    private fun playing(): Boolean =
+        synchronized(lock) { remotes.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
 
     override fun setDialingTone(on: Boolean) {
         queue.later { native.playTone(if (on) dialingTone() else null) }

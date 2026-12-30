@@ -4,6 +4,12 @@ import kotlinx.io.files.Path
 import java.io.RandomAccessFile
 import java.nio.channels.OverlappingFileLockException
 
+/**
+ * The one byte that is locked, far past the PID: Windows lets nobody else read a locked part of a file. Older versions
+ * lock the whole file, which this byte is part of, so an old and a new version still keep each other out.
+ */
+private const val LOCKED_BYTE = 1L shl 40
+
 internal actual fun acquireDataDirLock(directory: Path): DataDirLock? {
     val raf = RandomAccessFile(directory.toString() + "/" + DATA_DIR_LOCK_FILE, "rw")
     val channel = raf.channel
@@ -12,7 +18,7 @@ internal actual fun acquireDataDirLock(directory: Path): DataDirLock? {
         runCatching { raf.close() }
     }
     return try {
-        val lock = channel.tryLock() ?: run {
+        val lock = channel.tryLock(LOCKED_BYTE, 1, false) ?: run {
             release()
             return null
         }

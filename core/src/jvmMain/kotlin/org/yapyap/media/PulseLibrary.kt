@@ -205,6 +205,7 @@ internal const val PA_CONTEXT_READY = 4
 // PA_CONTEXT_FAILED and PA_CONTEXT_TERMINATED.
 internal val PA_CONTEXT_GONE = 5..6
 internal const val PA_OPERATION_RUNNING = 0
+internal const val PA_STREAM_DONT_MOVE = 0x0200
 internal const val PA_STREAM_ADJUST_LATENCY = 0x2000
 internal const val PA_SUBSCRIPTION_MASK_SINK_INPUT = 0x0004
 internal const val PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT = 0x0008

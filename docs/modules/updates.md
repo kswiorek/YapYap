@@ -155,9 +155,10 @@ Two rules shape the N list beyond tuning:
 | `candidateRetryDelay`, `candidateMaxRetryDelay`, `signalLifetime`, `initialReliability` | — | **N** | retry pacing toward other devices, a signal's wire lifetime and the score relay choice starts from |
 | `logOffTimeout`, `transferTicksPerSweep`, `candidateDuePage`                                                                                                                                                                                    | —   | I      | local pacing                                                                                                                                                                               |
 | push wakes: `pushDesktopAckWait`, `pushWakeMessageAttemptTimeout`, `pushWakeCallAttemptTimeout`, `pushWakeMessageArrivalWait`, `pushWakeCallArrivalWait`, `pushWakeMinPushes`, `pushWakeCallRetryDelay` | — | **N** | how fast a sender moves on between other members' providers |
-| own devices: `ownDeviceGrace`, `ownDeviceDeclinesKept`, `ownDeviceRetryDelay` | — | **N** | how long one device's silence counts for another of the account; declines are kept at least `callRingWindow` (`ConfigInvariants`) |
+| own devices: `ownDeviceGrace`, `ownDeviceDeclinesKept`, `ownDeviceRetryDelay` (`deviceStateRetryDelay` in `RouterConfig`) | — | **N** | how long one device's silence counts for another of the account; declines are kept at least `callRingWindow` (`ConfigInvariants`) |
+| shown status: `statusLeaveDelay`, `statusLinkGrace`, `statusSilenceWait` | — | **N** | how long what a device said of its user still counts for others |
 | `closingHandOverBudget` | — | I | how long this device's close waits for relays and push providers |
-| `ownDeviceReorderSpan`, `unwakeableAfter`, `unwakeableRecheck` | — | I | an edge clamp, when a notice appears, and a safety-net poll |
+| `deviceStateReorderSpan`, `unwakeableAfter`, `unwakeableRecheck` | — | I | an edge clamp, when a notice appears, and a safety-net poll |
 | push gateway: `pushGatewayCoalesce`, `pushGatewaySendTimeout`, `pushGatewayMaxInFlight` | — | I | how this device pushes for others |
 | `forwardUnifiedPush` | U | U | whether this device posts to other members' push servers, which see its address |
 
@@ -176,7 +177,7 @@ Two rules shape the N list beyond tuning:
 | `callRingWindow` | — | **N** | caller and receivers each end the ringing by their own value, so one source keeps them in step; at most `ownDeviceDeclinesKept` (`ConfigInvariants`) |
 | `syncMaxKnownIds`                                                                                                                                                                                                                                                        | —   | I      | a DoS bound on forged requests, not a tuning                                                                               |
 | `onboardingSessionLifetime`                                                                                                                                                                                                                                              | —   | I      | tied to `bootstrapIntroLifetime`                                                                                           |
-| `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `identityRefreshInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
+| `callExpiryTick`, `fileSweepInterval`, `maxConcurrentImports`, `fileHashRetryLimit`, `fileCheckpointInterval`, `maintenanceInterval`, `reconcileGrace`, `staleCauseWait`, `maxSpaceOffersPerInviter`, `maxSpaceOffersTotal` | —   | I      | local                                                                                                                      |
 | `callPresenceExpiryFactor`, `deliveryMaxPendingChecked`, `deliveryMaxWalk`, `deliveryClockSkewSlack`                                                                                                                                                                     | —   | I      | how this device judges presence and bounds its delivery walk                                                               |
 | `unreadMaxWalk`, `unreadRecountDelay`, `readStateSendDelay` | — | I | how this device bounds its unread walk, and when it tells the account's other devices what was read |
 | `notifyMyPhone`, `handOverOnQuit` | **U** (new) | U | when this desktop gets the user's own phones woken ([push-notifications.md](mobile/push-notifications.md) §5.3); shown in Notifications on a desktop |
@@ -239,8 +240,8 @@ follow from the invariants.
 - A GitHub release carries whatever was built, even when one build failed; rerunning that build adds its files. The
   feed and the repositories wait for all of them.
 - A beta's tag (`v1.2.3-beta4`; `v1.2.3-beta` is beta 1; any other suffix fails the build) publishes a GitHub
-  pre-release: the feed, the repositories, the relay image's `latest` tag and the Home Assistant add-on all ignore it
-  (its image is `1.2.3-beta4`), so nobody is offered a beta, nor the next one. It ranks below the release it is named
+  pre-release: `release.json`, the release repositories, the relay image's `latest` tag and the Home Assistant add-on all
+  ignore it (its image is `1.2.3-beta4`), so only who asked for betas (below) is offered one. It ranks below the release it is named
   for, so whoever runs it is offered 1.2.3. Each package says so in its own way (`settings.gradle.kts` reads the
   version, `tools/release/app-version.sh` the tag):
 
@@ -261,6 +262,10 @@ follow from the invariants.
     - Android accepts another build with the same `versionCode`. The MSI's last number counts days from 10000 on, above
       every release's: jpackage's installer replaces a higher version too, but Windows refuses a second package of the
       installed version. (Read from jpackage's source, not yet tried on Windows.)
+- **Betas on request.** The site has a second feed, `release-beta.json`, which names the newest beta, or the release once
+  that is newer. The setting *Get beta versions* (`betaVersions`, off, per device, absent in the F-Droid build) makes the
+  app read that one instead and at once; versions compare with their beta number, and nothing is ever downgraded. Relays
+  have no betas. The site is built from `master`, so a change to `tools/pages` counts only once it is there.
 - **The feed's URL is a build constant, never a network value.** On Windows the app runs the installer the feed names,
   so a network-set URL, trusted by TLS alone, would let whoever controls a network's file run code on every Windows
   member. Linux and relays would not be affected (their repositories and GPG keys are installed by the user), and
@@ -307,6 +312,19 @@ follow from the invariants.
   ```bash
   sudo dnf config-manager addrepo --from-repofile=https://<owner>.github.io/YapYap/yapyap.repo
   ```
+- **Betas** are in a second repository, `rpm-beta/`, which `yapyap.repo` names as `yapyap-beta`, switched off. It adds to
+  the first one: a package whose content that one has stays there, and it is empty while no beta is newer than the
+  release. dnf takes the newest of both, so the release replaces its betas.
+- **From inside the app** (`LinuxPackageUpdates`). The RPM ships `/usr/libexec/yapyap-updates`, which the app runs as root
+  through `pkexec`; the system asks for the password in its own dialog, worded by the package's polkit policy. The helper
+  takes only `repository` or `update` and `stable` or `beta`; the addresses and the commands are its own, and dnf
+  checks the signatures. Each call writes `yapyap.repo` anew, so a file from before the betas gets them too.
+    - **Update now** on the notice sets the repository up and updates in one go, then the notice offers the restart.
+    - Settings → Advanced has *Update YapYap with the system* while the repository is not set up, and the beta switch
+      changes the repository once it is; without the password neither changes.
+    - Without polkit or dnf, and on image-based Fedora, the notice stays as it was: the system's updates install it.
+    - A `.deb` of the desktop app would ship the same helper with apt's steps; the app would not change. PackageKit was
+      the other way: it covers both, but cannot add a repository and is not on every system (2026-12-30).
 - Requirements: the RPM version always rises (the tag's version already does); AppStream metadata only if YapYap should
   also show up when browsing Discover.
 - **Restart prompt:** RPM swaps files by rename, so the running JVM keeps its old files. The GUI compares the
@@ -321,10 +339,25 @@ follow from the invariants.
   per-user install, so no admin prompt. Changing the install scope needs one manual reinstall by existing users.
 - On an update the GUI downloads the MSI, checks its SHA-256 against `release.json`, runs `msiexec /i <msi> /passive`
   detached, and exits. The installer is unsigned, so SmartScreen warns on each update.
+- **Folders with letters of another language.** jpackage's launcher hands Java its paths in Windows' code page, so the app
+  did not start from under a home like `C:\Users\Łukasz` on an English Windows. `packaging/windows/utf8-launcher.ps1`
+  declares UTF-8 in the launcher's manifest, and the MSI and EXE are built from that app image. Tor, a program of its
+  own, gets such a folder by its short name (`torDirectory`).
 - The installer ends without starting the app, so it puts an icon on the desktop and a "YapYap" folder in the Start menu
   (jpackage names that folder after the vendor, "Unknown" until one was set). Opening the installer of the installed
   version again shows Windows' "Change, repair, or remove" screen: the app is installed. The `.exe` only unpacks and runs
   an MSI of the same product, so after the `.msi` it is refused as already installed.
+
+- **Only its own files are removed.** jpackage's installer deletes the whole folder it installed into when it is removed,
+  and an update removes the old version first: up to 0.4.3-beta4, whoever had chosen their desktop as the folder lost
+  everything on it (reported 2026-12-30, seen again in a VM). `packaging/windows/installer/main.wxs`, jpackage's template
+  with our changes, switches that off for the MSI and the EXE, and keeps the chosen folder in the registry, since the
+  uninstaller otherwise looks for its files in the default one. A folder goes only once it is empty.
+  `installer-check.ps1` fails the build if the deletion is back.
+- **Updating from such a version.** The old version's own uninstaller does the deleting, so ours first deletes the registry
+  key it reads the folder from. In a folder of the user's choice, the old YapYap files then stay behind. Uninstalling such
+  a version by hand still deletes the folder.
+- **An update goes to the default folder,** wherever the version before it was. The app updates itself only there.
 
 ### 4.4 Relays: packages and a timer
 
@@ -378,7 +411,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       GUI adds "Set by your network." to its description. `userSettings.toml` holds the user's values of both kinds;
       `state.toml` is now the network cache only (it was a dump of the whole effective config, read back only to
       project the network fields; an old one reads as empty).
-    - **Registry:** 54 network fields and 7 user ones. Fractions (`relayTargetSuccessProbability`, `minRelayScore`,
+    - **Registry:** 54 network fields and 9 user ones. Fractions (`relayTargetSuccessProbability`, `minRelayScore`,
       `linkKeeperRetryJitter`) are whole percents in the settings. The fallback STUN list is a text field of urls, one
       server each, without credentials (TURN with credentials comes from devices' offered servers). Groups are single
       words (`Lifetimes`, `Delivery`, `Relays`, `Availability`, `Links`, `Sessions`, `Sync`, `Presence`, `Files`),
@@ -424,7 +457,9 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   *As built:*
     - **The site:** `.github/workflows/pages.yml` builds it whole on master (`tools/pages/build-site.sh`) when
       `network.toml` changes and after each release workflow. Its deploy is a job of its own: "Re-run failed jobs"
-      deploys the site already uploaded, while re-running all of it uploads a second one, which is refused. `release-feed.jq` publishes the newest release only once
+      deploys the site already uploaded, while re-running all of it uploads a second one, which is refused. Started by hand
+      with a `runner`, it runs on a runner of one's own with that label, for when GitHub gives none: a just-in-time one in
+      a throwaway container for each of the two jobs, since the repository is public. `release-feed.jq` publishes the newest release only once
       every expected file is uploaded, so a release whose Windows build failed is offered to nobody until that is
       rerun. A tag with a suffix (`v1.2.3-beta4`) is never offered.
     - **Core:** `ReleaseFeedLoader` (wiring) reads `RELEASE_FEED_URL` through the policy's Tor fetcher (now

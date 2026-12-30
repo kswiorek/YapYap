@@ -55,7 +55,14 @@ class RecordingMedia : Media {
     /** Every desktop sound asked for, in order. */
     val desktopTargets = mutableListOf<DesktopAudio>()
 
-    override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? = null
+    /** How often the microphone was asked for. */
+    var micTests = 0
+        private set
+
+    override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? {
+        micTests++
+        return null
+    }
 
     override suspend fun listScreens(): List<MediaDevice> = emptyList()
 

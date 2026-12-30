@@ -39,6 +39,7 @@ The [board](https://github.com/users/kswiorek/projects/2) holds the order and ho
 | Spaces, profiles, reactions    | [`spaces/spaces.md`](modules/spaces/spaces.md) |
 | Friends and DMs                | [`friends/friends.md`](modules/friends/friends.md) |
 | Notes to self, private settings, archived rooms | [`self-room.md`](modules/self-room.md) |
+| Online, away and offline, as others see it | [`shown-status.md`](modules/shown-status.md) |
 | Files                          | [`file/design.md`](modules/file/design.md), [`file/gui-surface.md`](modules/file/gui-surface.md) |
 | Calls, camera, screen share    | [`av/design.md`](modules/av/design.md) |
 | Push and read state            | [`mobile/push-notifications.md`](modules/mobile/push-notifications.md) |

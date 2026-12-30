@@ -43,6 +43,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_back
 import yapyap.composeapp.generated.resources.desc_close_view
@@ -63,8 +64,8 @@ private val COMPACT_ICON_PADDING = 14.dp
 
 private val PICTURE = 28.dp
 
-/** Whom a DM is with, or the account itself in its own room: [online] is null while it is not known, or not said. */
-class HeaderPerson(val account: AccountId, val online: Boolean?)
+/** Whom a DM is with, or the account itself in its own room: [status] is null while it is not known, or not said. */
+class HeaderPerson(val account: AccountId, val status: ShownStatus?)
 
 /** One header action, defined once and drawn inline in the full header or in Compact's inline/More layout. */
 private class ChatHeaderAction(
@@ -212,7 +213,7 @@ fun ChatHeader(
 
 @Composable
 private fun PersonPicture(person: HeaderPerson, name: String) {
-    StatusAvatar(person.account, name, person.online, PICTURE, dotSize = 10.dp)
+    StatusAvatar(person.account, name, person.status, PICTURE, dotSize = 10.dp)
     Spacer(Modifier.width(8.dp))
 }
 

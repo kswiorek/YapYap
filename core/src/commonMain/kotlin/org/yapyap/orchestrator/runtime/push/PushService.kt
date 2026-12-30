@@ -78,15 +78,9 @@ public interface PushService {
     public val activeElsewhere: StateFlow<Boolean>
 
     /**
-     * Says whether the user is active on this desktop: somebody uses the computer and it isn't locked. Only a desktop
-     * says so. Going away hands the messages passed to [handOver] over to the user's phones, as the setting
-     * `notifyMyPhone` wants, and sends the other devices what was read here.
-     */
-    public fun setActive(active: Boolean)
-
-    /**
-     * The unread [messages] of [roomId] deserve an alert, wherever the user is. If the user isn't here to see them, or
-     * leaves before reading them, their phones are woken, once for each message.
+     * The unread [messages] of [roomId] deserve an alert, wherever the user is. If the user isn't at this desktop to see
+     * them (`OrchestratorRuntime.reportDeviceUse`), or leaves before reading them, their phones are woken as the setting
+     * `notifyMyPhone` wants, once for each message. Any other device hands over nothing.
      */
     public suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>)
 }

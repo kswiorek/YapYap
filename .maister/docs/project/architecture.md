@@ -197,9 +197,9 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   update themselves from the project's repositories, or as a container image
 - Updates (`docs/modules/updates.md`): `wiring/ReleaseFeedLoader` reads the release feed over Tor into
   `OrchestratorRuntime.updates`; dnf updates the Fedora desktop from a repository that splits the release's RPM into
-  three packages (`tools/pages/split-rpm.sh`), so an update downloads only what changed; the app itself runs the Windows
-  MSI, and macOS and
-  Android only show a notice. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
+  three packages (`tools/pages/split-rpm.sh`), so an update downloads only what changed, started by the system
+  or from inside the app (a root helper in the RPM, run through `pkexec`); the app itself runs the Windows MSI, and macOS
+  and Android only show a notice. A device that asks for betas reads a second feed and a second dnf repository. `wiring/NetworkPolicyLoader` reads the network's settings from an HTTP policy file.
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything) and is
   built for iOS (Keychain, SQLCipher, Tor in the process; `docs/greenfield/ios.md`); mobile behaviors incomplete (`docs/guide.md` §8; plan in `docs/modules/mobile/plan.md`)

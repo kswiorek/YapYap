@@ -412,7 +412,7 @@ internal class NodeGraph(
 
     // New releases (docs/modules/updates.md §4.1), for the runtime to show: a relay is updated by its package's timer.
     private val releaseFeedLoader = ReleaseFeedLoader(
-        config = ReleaseFeedConfig(),
+        config = config.releaseFeedConfig,
         runningVersion = BuildInfo.VERSION,
         platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) releasePlatform() else null,
         tor = torAccess,
@@ -672,8 +672,9 @@ internal class NodeGraph(
         try {
             runtime?.stop()
             filePullCoordinator.stop()
-            fileReceiveEngine.stop()
             router.stop()
+            // After the router, which hands it what still arrives.
+            fileReceiveEngine.stop()
         } finally {
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.

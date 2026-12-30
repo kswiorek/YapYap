@@ -46,15 +46,19 @@ internal class Sandbox(label: String) : AutoCloseable {
         shared.setExecutable(true, false)
         try {
             prefix = createNetwork()
-            podman("run", "--detach", "--name", "$id-tor", "--network", id, "yapyap-testnet-tor")
-            await("the Tor network", 2.minutes) {
-                podman("logs", "$id-tor").lines().count { "Bootstrapped 100%" in it } >= TOR_RELAYS_NEEDED
-            }
-            File(shared, "client.torrc").writeText(podman("exec", "$id-tor", "cat", "/shared/client.torrc") + "\n")
+            startTor()
         } catch (e: Throwable) {
             close()
             throw e
         }
+    }
+
+    private fun startTor() {
+        podman("run", "--detach", "--name", "$id-tor", "--network", id, "yapyap-testnet-tor")
+        await("the Tor network", 2.minutes) {
+            podman("logs", "$id-tor").lines().count { "Bootstrapped 100%" in it } >= TOR_RELAYS_NEEDED
+        }
+        File(shared, "client.torrc").writeText(podman("exec", "$id-tor", "cat", "/shared/client.torrc") + "\n")
     }
 
     /** Creates the network [id] where no other sandbox has one, and returns its [prefix]. */
@@ -180,19 +184,46 @@ internal class Sandbox(label: String) : AutoCloseable {
         older: Boolean = false,
     ): Desktop {
         val disk = diskMegabytes?.let { listOf("--tmpfs", "/device/data:rw,size=${it}m") }.orEmpty()
-        val desktop = Desktop(name, run(name, nodeImage(older), home?.network ?: id, options = disk))
+        val start = { newDesktop(name, run(name, nodeImage(older), home?.network ?: id, options = disk)) }
+        if (sponsor == null) return found(start)
+        val desktop = start()
+        val invite = desktop.command("join", name)
+        desktop.awaitOnline()
+        sponsor(sponsor, invite)
+        await("$name onboarded", 3.minutes) { desktop.command("onboarding") == "COMPLETE" }
+        return desktop
+    }
+
+    private fun newDesktop(name: String, container: String): Desktop {
+        val desktop = Desktop(name, container)
         devices += desktop
         await("$name waiting for its setup", 60.seconds) { desktop.command("state") == "SetupRequired" }
-        if (sponsor == null) {
-            desktop.command("found", name)
-            desktop.awaitOnline()
-        } else {
-            val invite = desktop.command("join", name)
-            desktop.awaitOnline()
-            sponsor(sponsor, invite)
-            await("$name onboarded", 3.minutes) { desktop.command("onboarding") == "COMPLETE" }
-        }
         return desktop
+    }
+
+    /**
+     * Founds the network on the desktop that [start] starts. A new Tor network now and then takes longer than that waits
+     * to publish its first address, so both get a second start. The first one's log goes to a directory of its own.
+     */
+    private fun found(start: () -> Desktop): Desktop {
+        val first = start()
+        first.command("found", first.name)
+        try {
+            first.awaitOnline()
+            return first
+        } catch (e: AssertionError) {
+            note("${e.message}: starting the Tor network and ${first.name} again")
+        }
+        val firstLogs = File("$logDirectory-first-start")
+        firstLogs.mkdirs()
+        first.saveLog(firstLogs)
+        devices -= first
+        podman("rm", "--force", "--volumes", "--time", "0", first.container, "$id-tor")
+        startTor()
+        return start().also {
+            it.command("found", it.name)
+            it.awaitOnline()
+        }
     }
 
     /**
@@ -201,9 +232,7 @@ internal class Sandbox(label: String) : AutoCloseable {
      * runs the version that `-PolderVersion` names.
      */
     fun secondDevice(name: String, owner: Desktop, older: Boolean = false): Desktop {
-        val device = Desktop(name, run(name, nodeImage(older), id))
-        devices += device
-        await("$name waiting for its setup", 60.seconds) { device.command("state") == "SetupRequired" }
+        val device = newDesktop(name, run(name, nodeImage(older), id))
         val invite = device.command("join-device")
         device.awaitOnline()
         sponsor(owner, invite)

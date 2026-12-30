@@ -2,7 +2,6 @@ package org.yapyap.media
 
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
-import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import io.ktor.client.webrtc.media.*
@@ -54,10 +53,15 @@ internal const val FRAME_HEIGHT = 180
 
 /**
  * One side of a call: its own native stack, media service, backend and transport. [tracks] is what the backend is
- * given in place of the media service.
+ * given in place of the media service; [withSound] puts it on the computer's own sound devices.
  */
-internal class MediaPeer(val id: PeerId, scope: CoroutineScope, tracks: (DefaultMedia) -> MediaTracks) {
-    val native = JvmMediaNative(HeadlessAudioDeviceModule(), MediaConfig())
+internal class MediaPeer(
+    val id: PeerId,
+    scope: CoroutineScope,
+    withSound: Boolean,
+    tracks: (DefaultMedia) -> MediaTracks,
+) {
+    val native = JvmMediaNative(JvmMediaNative.audioModule(withSound), MediaConfig())
     val media = DefaultMedia(native, scope)
     val backend = DefaultWebRtcBackend(
         MutableStateFlow(WebRtcBackendConfig()),
@@ -73,7 +77,7 @@ internal class MediaPeer(val id: PeerId, scope: CoroutineScope, tracks: (Default
 }
 
 /**
- * Real WebRTC peers in one process with no sound card, signaling each other in memory. Built by [mediaCallTest],
+ * Real WebRTC peers in one process, without a sound card unless a peer asks for it, signaling each other in memory. Built by [mediaCallTest],
  * which closes the peers and whatever [closeAfterPeers] registered.
  */
 internal class MediaCall(val scope: CoroutineScope) {
@@ -85,8 +89,12 @@ internal class MediaCall(val scope: CoroutineScope) {
     /** What happens to a signal a peer sends; a test replaces it to hold one back. */
     var route: suspend (WebRtcSignal) -> Unit = ::deliver
 
-    suspend fun peer(id: PeerId, tracks: (DefaultMedia) -> MediaTracks = { it }): MediaPeer {
-        val peer = MediaPeer(id, scope, tracks)
+    suspend fun peer(
+        id: PeerId,
+        withSound: Boolean = false,
+        tracks: (DefaultMedia) -> MediaTracks = { it },
+    ): MediaPeer {
+        val peer = MediaPeer(id, scope, withSound, tracks)
         peers += peer
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             peer.backend.remoteStreamEvents.collect { peer.events.send(it) }

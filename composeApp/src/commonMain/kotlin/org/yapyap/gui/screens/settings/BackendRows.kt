@@ -22,6 +22,7 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Undo
+import kotlin.time.Duration
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -35,6 +36,7 @@ import org.yapyap.config.TextSetting
 import org.yapyap.config.ToggleSetting
 import org.yapyap.config.UpdateResult
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -67,7 +69,6 @@ import yapyap.composeapp.generated.resources.settings_unit_milliseconds
 import yapyap.composeapp.generated.resources.settings_unit_minutes
 import yapyap.composeapp.generated.resources.settings_unit_seconds
 import yapyap.composeapp.generated.resources.toast_op_failed
-import kotlin.time.Duration
 
 private const val MAX_NUMBER_DIGITS = 19
 
@@ -202,13 +203,13 @@ private fun EditableRowFrame(
     canSave: Boolean,
     onSave: () -> Unit,
     field: @Composable () -> Unit,
-) {
+) = SearchableRow(title, description = description) { texts ->
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).onEnterConfirm(enabled = canSave, onConfirm = onSave)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
                 title,
                 style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(texts),
             )
             YapButton(
                 stringResource(Res.string.common_save),
@@ -221,7 +222,7 @@ private fun EditableRowFrame(
         BasicText(
             description,
             style = yapType.bodyXs.copy(color = yapColors.textMuted),
-            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp).then(texts),
         )
         field()
     }

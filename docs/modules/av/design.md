@@ -407,6 +407,16 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   the audio module with it. Every call to the module then fails ("Stop recording failed"), so joining a call with no
   open link left it without a microphone, and the next connection put it back on the default devices. `JvmMediaNative`
   holds one idle connection, which never negotiates, for as long as it lives.
+- **Recording on Windows:** libwebrtc looks for Windows' own echo canceller as it creates the audio module, and where
+  it is there records through it and turns its own off; webrtc-java has no switch for it. Windows' records at 16 kHz in
+  one channel, starts only while something plays, and ends for good once playout stops, as when the last other voice
+  leaves the call. So `withoutWindowsEchoCanceller` has Windows refuse it to our process while the module is created:
+  libwebrtc then records as on the other systems, with its own canceller.
+- **The system's devices change in a call (Windows, macOS):** libwebrtc's audio module stays on the devices it was given:
+  it neither follows a new default nor finds a speaker again that was unplugged, and goes on in silence. So
+  `JvmMediaNative.audioDeviceChanges` tells of devices that come and go, and looks for another default every
+  `MediaConfig.defaultDeviceCheck`; `DefaultMedia` then has `followAudioDevices` move the sound to the chosen devices
+  while they are connected, otherwise to the defaults. Checked on Windows; on macOS not yet.
 - **A microphone that ends in a call:** the desktop's audio module goes on in silence without a microphone pulled out,
   so the device list tells; on Android the recorder reports that it failed. The source ends like a capture's (§8.2), and
   `CallService` opens the microphone again: the chosen one when connected, otherwise the system's default. With none,
@@ -420,7 +430,18 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
   `CallService` through `media`'s `CallMedia` (§12.4), never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
-  `AudioTrackConstraints` already carries them).
+  `AudioTrackConstraints` already carries them). On the desktop they change nothing: all three are always on, since
+  webrtc-java ignores the options of a source, except that automatic gain also switches the next point's stage. An
+  `AudioProcessing` of our own in the factory would take them, but webrtc-java 1.0.2
+  builds it without the factory's field trials, `WebRTC-MutedStateKillSwitch` among them, so the voice detector goes
+  deaf once the voice gate mutes the microphone, and the gate never opens again. Echo cancellation removes what the app itself plays; it doesn't know what other apps play.
+- A quiet microphone (desktop): the gain control libwebrtc uses on a desktop is made to turn the system's microphone level,
+  but libwebrtc no longer hands it that level, so it only adds a few decibels: a voice recorded at -50 dBFS was sent at -41,
+  where one at -20 is sent at -15 (measured 2026-12-30). `MicrophoneGain` therefore runs what the microphone's track hears
+  through a second `AudioProcessing` with nothing but libwebrtc's adaptive digital gain, and sends its result as a pushed
+  source: the same two voices then go out at -20 and -15. The system's level stays the user's. The factory's processing
+  still comes first, so the echo canceller, the noise suppression and the voice detector are not affected; the loudness
+  check and the input level see the evened voice.
 - Voice activity: libwebrtc's voice detector rates every 30 ms of the microphone, after echo cancellation and noise
   suppression, with the probability that it holds a voice; `voiceActivity` reports when speech starts and ends
   (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the

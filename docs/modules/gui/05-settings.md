@@ -61,7 +61,7 @@ Components read individual fields; only the settings screens write.
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
-| Advanced                                                       | **ready**                                           | Data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
+| Advanced                                                       | **ready**                                           | Updates (beta versions; on Fedora, updating with the system: `../updates.md` §4), data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
 
 ---
 
@@ -98,6 +98,9 @@ No editable fields — changing identity is a network event, not a setting.
 | Quiet while I'm active on a PC    | switch  | on (phone)                                          |
 | Alert me for                      | chips   | All messages (phone; DMs and mentions)              |
 | Show message text                 | chips   | Always (phone; Not on the lock screen, Never)       |
+
+**Taskbar / dock badge** is text on the Dock icon on macOS and a picture on the window's taskbar button on Windows
+(`JvmTaskbarBadge`); Linux desktops offer none.
 
 **Notification sound** also covers a call ringing in the app; Android's call notification sounds as its channel is set. The
 dialing tone a caller hears is part of the call and always plays ([`../av/design.md`](../av/design.md) §5).
@@ -162,7 +165,7 @@ Where the desktop shows no tray icons *Keep running in the tray* is off and disa
 
 | Row                  | Control                       | Default    |
 |----------------------|-------------------------------|------------|
-| Send with Enter      | switch (off = Ctrl/Cmd+Enter) | on         |
+| Send with Enter      | switch (off = Ctrl/Cmd+Enter; on a phone a new line) | on; phone off |
 | Show character count | switch                        | on         |
 | Font size            | slider 14–20 → `body` scale   | 16         |
 | UI zoom              | slider 80–150 %               | 100        |
@@ -319,8 +322,14 @@ renderer is the deliverable, not the number of rows.
 
 - **Live apply.** No Save/Cancel. Each change writes immediately and optimistically; on failure,
   revert and toast.
-- **Search.** A field at the top filters nav sections and rows. Match on title + description,
-  case-insensitive; show matching sections with only their matching rows.
+- **Search.** The nav starts with a text field that looks like a section. Typing shows every row with all the words in
+  its title or description, *Advanced* included, under the name of its section, and the sections whose own name matches
+  (Devices, Files and Members only that way). The results take the pane's place, on a Compact window the nav list's.
+  They are the panes' own rows (`SearchableRow`, which `SettingsRow` and the others are built on), so their controls
+  work in place. A click on a row's text opens its section with the row at the same height in the window, as near as the
+  pane's ends allow, and highlights it for 3 seconds. The query stays: a click on the field, or back on a Compact window,
+  shows the results again. A row that opens the microphone or the camera (`needsItsPage`) only says that it works on its
+  own page. Whatever else a pane draws goes in `OutsideSearch`, or it would show among the results.
 - **Deep links.** `openSettings(section, subPage)` so other screens can jump to, e.g., Network →
   Devices.
 - **Unsaved state.** None. The close `×` never warns.

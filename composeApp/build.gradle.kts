@@ -31,6 +31,7 @@ plugins {
 val enableAndroid = gradle.extra["enableAndroid"] as Boolean
 
 val isLinuxHost = System.getProperty("os.name").orEmpty().lowercase().contains("linux")
+val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().startsWith("windows")
 val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
 
 // TODO [Finishing Touches]: JVM module access for the JBR Wayland fractional-scaling workaround in
@@ -427,13 +428,15 @@ compose.desktop {
         }
 
         nativeDistributions {
-            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS AppImage must stay
+            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS and Windows AppImage must stay
             // out of targetFormats: packageReleaseAppImage would then be part of packageReleaseDistributionForCurrentOS
             // and rebuild the app image over createReleaseDistributable's output without its release runtime.
             if (isMacOsHost) {
                 targetFormats(TargetFormat.Dmg)
+            } else if (isWindowsHost) {
+                targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             } else {
-                targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+                targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             }
             packageName = "YapYap"
             packageVersion = appReleaseNumbers
@@ -492,12 +495,6 @@ compose.desktop {
                 packageVersion = windowsPackageVersion()
                 // Never change it: the installer finds the version it replaces by it (docs/modules/updates.md §4.3).
                 upgradeUuid = "2d63b8bb-01f6-4ab0-a8fa-945a67f0c59e"
-                // Installs into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
-                perUserInstall = true
-                // The installer ends without starting the app, so the icon on the desktop is what shows it is installed.
-                shortcut = true
-                menu = true
-                menuGroup = "YapYap"
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))
@@ -533,6 +530,89 @@ if (isLinuxHost) {
                 (settings.take(application + 1) + "${entry}classpath.jar" + settings.drop(application + 1))
                     .joinToString("\n", postfix = "\n"),
             )
+        }
+    }
+}
+
+// The Windows launcher is changed in the app image (packaging/windows/utf8-launcher.ps1 says why), and the installers are
+// built from that image rather than from one of their own.
+if (isWindowsHost) {
+    tasks.matching { it.name == "createReleaseDistributable" }.configureEach {
+        val appName = compose.desktop.application.nativeDistributions.packageName!!
+        val launcher = layout.buildDirectory.file("compose/binaries/main-release/app/$appName/$appName.exe")
+        val script = layout.projectDirectory.file("packaging/windows/utf8-launcher.ps1")
+        inputs.file(script)
+        doLast {
+            val process = ProcessBuilder(
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", script.asFile.path, "-Launcher", launcher.get().asFile.path,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { "Could not change the launcher: $output" }
+        }
+    }
+    // The plugin hands jpackage an empty resource directory and has no setting for another one, so the installers are
+    // packaged here, by jpackage, with our template: jpackage's own deletes the user's files
+    // (packaging/windows/installer/main.wxs says how). The plugin's tasks only stand for these.
+    listOf("msi", "exe").forEach { type ->
+        val capitalized = type.replaceFirstChar(Char::uppercase)
+        val packaging = tasks.register<Exec>("packageReleaseWindows$capitalized") {
+            group = "compose desktop"
+            description = "Packages the release distributable as an $type that removes only its own files."
+            // unzipWix: the plugin's download of the WiX tools, which jpackage needs.
+            dependsOn("createReleaseDistributable", ":unzipWix")
+            val app = compose.desktop.application
+            val distributions = app.nativeDistributions
+            val windows = distributions.windows
+            val appImage = layout.buildDirectory.dir("compose/binaries/main-release/app/${distributions.packageName}")
+            val template = layout.projectDirectory.dir("packaging/windows/installer")
+            val checkScript = layout.projectDirectory.file("packaging/windows/installer-check.ps1")
+            val wix = rootProject.layout.buildDirectory.dir("wix311").get().asFile
+            val dest = layout.buildDirectory.dir("compose/binaries/main-release/$type").get().asFile
+            inputs.dir(appImage)
+            inputs.dir(template)
+            inputs.file(checkScript)
+            outputs.dir(dest)
+            environment("PATH", "$wix${File.pathSeparator}${System.getenv("PATH")}")
+            // jpackage refuses to overwrite a package it built before, and marks an exe read-only.
+            doFirst {
+                dest.listFiles()?.forEach {
+                    it.setWritable(true)
+                    check(it.delete()) { "Could not delete $it" }
+                }
+            }
+            executable = File(app.javaHome, "bin/jpackage.exe").path
+            args(
+                "--type", type,
+                "--app-image", appImage.get().asFile.path,
+                "--resource-dir", template.asFile.path,
+                "--name", distributions.packageName!!,
+                "--app-version", windows.packageVersion!!,
+                "--vendor", distributions.vendor!!,
+                "--win-upgrade-uuid", windows.upgradeUuid!!,
+                // Into %LOCALAPPDATA%/YapYap without an administrator, so the app can update itself.
+                "--win-per-user-install",
+                "--win-dir-chooser",
+                // The installer ends without starting the app, so the icon on the desktop is what shows it is installed.
+                "--win-shortcut",
+                "--win-menu",
+                "--win-menu-group", "YapYap",
+                "--dest", dest.path,
+            )
+            // An exe hides the MSI in it, which is built the same way.
+            if (type == "msi") doLast {
+                val process = ProcessBuilder(
+                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", checkScript.asFile.path, "-Installer", dest.listFiles().orEmpty().single().path,
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { "The installer may delete files that are not its own: $output" }
+            }
+        }
+        tasks.matching { it.name == "packageRelease$capitalized" }.configureEach {
+            dependsOn(packaging)
+            // Not `enabled`, which the plugin sets itself: the task would then replace our installer with its own.
+            onlyIf("the installer is packaged by packageReleaseWindows$capitalized") { false }
         }
     }
 }
@@ -587,6 +667,8 @@ tasks.register<Exec>("packageReleaseLinuxRpm") {
         dest.listFiles()?.forEach { it.delete() }
         resources.deleteRecursively()
         packagingDir.asFile.copyRecursively(resources)
+        // rpmbuild sees only the app image, so the spec takes the files beside it by their path.
+        resources.resolve("yapyap.spec").apply { writeText(readText().replace("PACKAGING_DIRECTORY", packagingDir.asFile.path)) }
         icon.asFile.copyTo(resources.resolve("$appName.png"))
     }
     executable = File(app.javaHome, "bin/jpackage").path

@@ -91,6 +91,21 @@ class CallControllerTest {
     }
 
     @Test
+    fun setOutputDevice_theOneAlreadyChosen_appliedAgain() = callTest {
+        val media = RecordingMedia()
+        val controller = newController(RecordingCallService(), media, newPrefs())
+        startController(controller)
+        val loudspeaker = MediaDeviceId("speaker:loudspeaker")
+        controller.setOutputDevice(loudspeaker)
+        runCurrent()
+
+        controller.setOutputDevice(loudspeaker)
+        runCurrent()
+
+        assertEquals(listOf(null, loudspeaker, loudspeaker), media.playoutDevices)
+    }
+
+    @Test
     fun setOutputDevice_chosenThenAutomatic_savedAndApplied() = callTest {
         val media = RecordingMedia()
         val prefs = newPrefs()

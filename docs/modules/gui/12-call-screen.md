@@ -39,6 +39,9 @@ Buttons are icons with tooltips. A right-click or long press on a person opens t
 - **With a pointer** a large screen share has a bar over its lower edge while the pointer moves over it: LIVE and whose it
   is, its volume with a mute button, turn left and right, stop watching, pop out, fullscreen. A window of its own has the
   same bar, with the microphone in place of pop out. A large camera has the turn buttons.
+- **Closing it:** an × in the corner of every tile that shows a watched screen, large or small, stops watching it. It is
+  always there with touch, and under a pointer while it moves over the tile. On a phone's whole screen it is in the
+  header.
 - **With touch** the turn and fullscreen buttons stay on the large video, and the turn buttons are at the top of the whole
   screen. The volume is in the tray.
 - **Turning** goes by 90 degrees, for this viewer only, and holds wherever the video shows, until it ends or is no longer

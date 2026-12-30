@@ -112,7 +112,7 @@ onSend(text):
 | Behaviour        | Rule                                                                                 |
 |------------------|--------------------------------------------------------------------------------------|
 | Placeholder      | `Message @name` (1:1), `Message #room` (group), `Message` (unnamed room)             |
-| Enter            | send (desktop). Shift+Enter = newline. On mobile: IME send action.                   |
+| Enter            | send (desktop), Shift+Enter = newline. On a phone a newline, unless its setting says send |
 | Auto-grow        | 56 → 50 % of panel height, then internal scroll                                      |
 | Character budget | bytes, not chars. Show `n / max` at 90 %, turn warning colour at 100 %               |
 | Typing signal    | call `setTyping(roomId, true)` on first keystroke, `false` after 3 s idle or on send |
@@ -332,9 +332,11 @@ For destructive room admin actions and account/device removal. Requires typing t
 
 ## 6. Presence & identity **[Y]**
 
-- `AccountAvailability`: `ONLINE` → green dot, `OFFLINE` → grey dot, `UNKNOWN` → hollow grey ring.
-- Text under a name: `Online`, `Offline`, or `Last seen <relative>` using `lastSeen`.
-- Never show "Do not disturb" / "Idle" / rich presence — the backend has no such states. Do not
+- `AccountView.availability`: `ONLINE` → green dot, `AWAY` → amber moon, `OFFLINE` → grey dot; a hollow grey ring while
+  the account itself is not known. Lists of who is online include those who are away.
+- Text under a name: `Online`, `Away` or `Offline`. Never "last seen": it would tell of wakes in the background.
+- The user chooses a status in the user panel's menu, on a phone in the You sheet ([shown-status.md](../shown-status.md)).
+- Never show "Do not disturb" / rich presence — the backend has no such states. Do not
   invent them.
 - Avatars: YapYap has **no avatar images yet** (planned). Generate a deterministic gradient +
   initials from `accountId`. Keep the same circle geometry, status-dot placement and group collage

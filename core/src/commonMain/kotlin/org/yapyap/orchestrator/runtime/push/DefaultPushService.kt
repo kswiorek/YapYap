@@ -82,8 +82,6 @@ internal class DefaultPushService(
 
     override val activeElsewhere: StateFlow<Boolean> get() = ownDevices.activeElsewhere
 
-    override fun setActive(active: Boolean) = phoneHandover.setActive(active)
-
     override suspend fun handOver(roomId: RoomId, messages: Collection<MessageId>) =
         phoneHandover.onAlertable(roomId, messages)
 

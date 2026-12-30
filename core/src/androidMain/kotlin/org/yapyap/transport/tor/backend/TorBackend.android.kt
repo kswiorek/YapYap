@@ -7,3 +7,5 @@ import io.matthewnelson.kmp.tor.resource.exec.tor.ResourceLoaderTorExec
 internal actual fun createResourceLoader(resourceDir: File): ResourceLoader.Tor {
     return ResourceLoaderTorExec.getOrCreate(resourceDir)
 }
+
+internal actual fun torDirectory(directory: File): File = directory

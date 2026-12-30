@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>YapYap</vendor>
+  <vendor_url>https://github.com/kswiorek/YapYap</vendor_url>
+  <icon_name>yapyap-YapYap</icon_name>
+  <action id="io.github.kswiorek.yapyap.update">
+    <description>Update YapYap</description>
+    <message>YapYap wants to install an update</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/yapyap-updates</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">update</annotate>
+  </action>
+  <action id="io.github.kswiorek.yapyap.repository">
+    <description>Change how YapYap is updated</description>
+    <message>YapYap wants to change where the system gets its updates from</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/yapyap-updates</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">repository</annotate>
+  </action>
+</policyconfig>

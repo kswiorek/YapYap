@@ -57,8 +57,8 @@ import org.yapyap.gui.files.AttachTray
 import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
-import org.yapyap.gui.platform.clipboardHasFiles
 import org.yapyap.gui.platform.fileDropTarget
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.session.IncomingShare
@@ -72,11 +72,11 @@ import org.yapyap.gui.state.seesNewest
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.RoomUnread
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_unblock
 import yapyap.composeapp.generated.resources.chat_dismiss
@@ -112,7 +112,7 @@ fun ChatView(
     names: Map<AccountId, String>,
     /** The name colours the roles of a space give their holders; empty outside a space. */
     nameColours: Map<AccountId, Color>,
-    availability: Map<AccountId, AvailabilityLabel>,
+    availability: Map<AccountId, ShownStatus>,
     maxBytes: Int,
     keepCopyMaxBytes: Long,
     onError: (String) -> Unit,
@@ -415,7 +415,7 @@ fun ChatView(
                         title = title,
                         maxBytes = maxBytes,
                         showCharCount = chatPrefs.showCharCount,
-                        sendWithEnter = chatPrefs.sendWithEnter,
+                        sendWithEnter = chatPrefs.enterSends(touchInput()),
                         onSend = {
                             val sent = composer
                             controller.send(sent, maxBytes, replyTarget?.messageId) {
@@ -430,9 +430,7 @@ fun ChatView(
                         members = mentionMembers,
                         rooms = roomRefs,
                         hasAttachments = ui.tray.isNotEmpty(),
-                        onPasteFiles = {
-                            clipboardHasFiles().also { if (it) controller.attachFromClipboard(keepCopyMaxBytes) }
-                        },
+                        onPasteFiles = { read -> controller.attachPasted(keepCopyMaxBytes, read) },
                         modifier = Modifier.fillMaxWidth().then(bottomPadding),
                     )
                 } else {

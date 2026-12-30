@@ -43,7 +43,7 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 - Windows/Linux: draw minimise/maximise/close at the right, 46 × 32 hit targets, hover
   `#97979f` @ 12 %, close hover `#d22d39`.
 - Double-click the bar = maximise.
-- Window minimum: 360 × 480 dp. Default: 1 280 × 800 dp, restored from prefs.
+- Window minimum: 360 × 480 dp. Default: 1 280 × 800 dp, less on a screen without room for it; on Windows centred.
 
 ### 0.1 Closing, the tray and a second start
 

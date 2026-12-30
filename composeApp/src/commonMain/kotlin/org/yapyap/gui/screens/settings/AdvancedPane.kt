@@ -1,7 +1,5 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -15,7 +13,10 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.SettingGroups
+import org.yapyap.gui.components.OutsideSearch
+import org.yapyap.gui.components.PaneGroupTitle
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.SearchableRow
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -51,16 +52,13 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     SettingsRow(stringResource(Res.string.settings_log), stringResource(Res.string.settings_log_desc)) {
         YapButton(stringResource(Res.string.log_save), onClick = { session.saveLog() }, compact = true)
     }
-    if (settings.isEmpty()) {
+    UpdatesSection(session, runtime, settings)
+    if (settings.isEmpty()) OutsideSearch {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }
-    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE }.groupBy { it.group } }
+    val grouped = remember(settings) { settings.filter { it.group != SettingGroups.MY_PHONE && it.group != SettingGroups.UPDATES }.groupBy { it.group } }
     grouped.forEach { (group, rows) ->
-        BasicText(
-            group.uppercase(),
-            style = yapType.headingXs.copy(color = colors.textMuted),
-            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-        )
+        PaneGroupTitle(group)
         rows.forEach { setting ->
             BackendRow(session, runtime, setting)
         }
@@ -70,13 +68,15 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     SettingsRow(stringResource(Res.string.settings_icons), stringResource(Res.string.settings_icons_desc)) {
         YapButton(stringResource(Res.string.settings_icons_licence), onClick = { openUrl(ICONS_LICENCE_URL) }, compact = true)
     }
-    Spacer(Modifier.height(16.dp))
-    YapButton(
-        stringResource(Res.string.settings_reset_app),
-        onClick = onResetRequest,
-        variant = YapButtonVariant.Danger,
-        icon = FontAwesomeIcons.Solid.TrashAlt,
-    )
+    val reset = stringResource(Res.string.settings_reset_app)
+    SearchableRow(reset, modifier = Modifier.padding(top = 16.dp)) {
+        YapButton(
+            reset,
+            onClick = onResetRequest,
+            variant = YapButtonVariant.Danger,
+            icon = FontAwesomeIcons.Solid.TrashAlt,
+        )
+    }
 }
 
 /** The STUN/TURN servers the network's devices offer (docs/modules/headless/plan.md §9.2), whose they are. */
@@ -84,15 +84,11 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
 private fun OfferedIceServers(runtime: OrchestratorRuntime) {
     val colors = yapColors
     val accounts by runtime.identity.accounts.collectAsState()
-    BasicText(
-        stringResource(Res.string.settings_offered_ice_servers).uppercase(),
-        style = yapType.headingXs.copy(color = colors.textMuted),
-        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-    )
+    PaneGroupTitle(stringResource(Res.string.settings_offered_ice_servers))
     val offers = accounts.flatMap { account ->
         account.devices.filter { it.offeredIceServerUrls.isNotEmpty() }.map { account to it }
     }
-    if (offers.isEmpty()) {
+    if (offers.isEmpty()) OutsideSearch {
         BasicText(
             stringResource(Res.string.settings_no_offered_ice_servers),
             style = yapType.bodySm.copy(color = colors.textMuted),

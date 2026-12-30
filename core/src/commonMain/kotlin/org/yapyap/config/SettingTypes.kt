@@ -37,6 +37,9 @@ public sealed interface Setting {
 public object SettingGroups {
     /** What a desktop does for the user's phones; a phone has no use for it. */
     public const val MY_PHONE: String = "My phone"
+
+    /** Which versions this install is offered: one toggle, for beta versions. Missing where a store updates the app. */
+    public const val UPDATES: String = "Updates"
 }
 
 /** What a [NumberSetting]'s number counts, so the GUI can take and show it in a fitting form. */

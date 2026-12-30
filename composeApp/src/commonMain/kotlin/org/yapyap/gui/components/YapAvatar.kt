@@ -5,14 +5,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +30,7 @@ import org.yapyap.gui.state.rememberProfileView
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ShownStatus
 
 /**
  * An account's avatar: its profile image once that file is held on this device, otherwise a
@@ -40,19 +46,19 @@ fun YapAvatar(
     YapAvatarImage(accountId, displayName, rememberProfileView(accountId)?.avatar, modifier, size)
 }
 
-/** An account's avatar with its presence as a dot of [dotSize] on the corner; [online] is null while it is not known. */
+/** An account's avatar with its [status] as a dot of [dotSize] on the corner; null while it is not known. */
 @Composable
 fun StatusAvatar(
     accountId: AccountId,
     displayName: String,
-    online: Boolean?,
+    status: ShownStatus?,
     size: Dp,
     dotSize: Dp,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier) {
         YapAvatar(accountId, displayName, size = size)
-        StatusDot(online, Modifier.align(Alignment.BottomEnd), dotSize)
+        StatusDot(status, Modifier.align(Alignment.BottomEnd), dotSize)
     }
 }
 
@@ -94,29 +100,28 @@ fun YapAvatarImage(
     }
 }
 
+/** What an account is shown as: a dot, away also by its shape, a moon; a ring while [status] is not known. */
 @Composable
 fun StatusDot(
-    online: Boolean?,
+    status: ShownStatus?,
     modifier: Modifier = Modifier,
     size: Dp = 12.dp,
 ) {
     val colors = yapColors
-    val fill = when (online) {
-        true -> colors.statusOnline
-        false -> colors.statusOffline
-        null -> Color.Transparent
+    val look = when (status) {
+        ShownStatus.ONLINE -> Modifier.clip(CircleShape).background(colors.statusOnline)
+        ShownStatus.AWAY -> Modifier.clip(MoonShape).background(colors.statusIdle)
+        ShownStatus.OFFLINE -> Modifier.clip(CircleShape).background(colors.statusOffline)
+        null -> Modifier.clip(CircleShape).background(circleRingBrush(colors.statusOffline))
     }
-    val ring = when (online) {
-        null -> colors.statusOffline
-        true, false -> null
-    }
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(fill)
-            .then(if (ring != null) Modifier.background(circleRingBrush(ring)) else Modifier),
-    )
+    Box(modifier.size(size).then(look))
+}
+
+/** A circle with a smaller one cut out of its upper left. */
+private val MoonShape = GenericShape { size, _ ->
+    val whole = Path().apply { addOval(Rect(Offset.Zero, size)) }
+    val cut = Path().apply { addOval(Rect(Offset(-size.width * 0.2f, -size.height * 0.2f), size * 0.75f)) }
+    op(whole, cut, PathOperation.Difference)
 }
 
 private fun circleRingBrush(color: Color): Brush = Brush.radialGradient(

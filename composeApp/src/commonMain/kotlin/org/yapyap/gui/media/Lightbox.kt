@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.Download
 import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Times
@@ -55,6 +56,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.file.FileSource
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.attachment_copy_image
 import yapyap.composeapp.generated.resources.attachment_open
 import yapyap.composeapp.generated.resources.attachment_save_copy
 import yapyap.composeapp.generated.resources.desc_close_lightbox
@@ -178,8 +180,16 @@ fun Lightbox(
             Modifier.align(Alignment.TopEnd).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (media.kind.isImage) {
+                PictureButton(
+                    FontAwesomeIcons.Solid.Copy,
+                    stringResource(Res.string.attachment_copy_image),
+                    onClick = { actions.copyImage(media.source, media.name, media.mimeType) },
+                    size = 20.dp,
+                )
+            }
             if (zoomable) TurnButtons({ turn = turn.next(it) }, Modifier.pictureDisc(), 20.dp, Color.White)
-            PictureButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_lightbox), onClose, 20.dp)
+            PictureButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_lightbox), onClose, size = 20.dp)
         }
     }
 }

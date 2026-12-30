@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +48,7 @@ import yapyap.composeapp.generated.resources.settings_keep_copy_up_to_desc
 import yapyap.composeapp.generated.resources.settings_nav_chat
 import yapyap.composeapp.generated.resources.settings_send_enter
 import yapyap.composeapp.generated.resources.settings_send_enter_desc
+import yapyap.composeapp.generated.resources.settings_send_enter_desc_touch
 import yapyap.composeapp.generated.resources.settings_text_images
 
 private const val MEGABYTE = 1024L * 1024
@@ -61,20 +61,18 @@ private val KEEP_COPY_LIMITS_MB = listOf(25L, 100L, 250L, 1024L)
 fun ChatPane(session: YapSession) {
     val prefs by session.prefsController.prefs.collectAsState()
     PaneTitle(stringResource(Res.string.settings_nav_chat))
-    // Touch sends with the composer's button; the soft keyboard's Enter adds a newline.
-    if (!touchInput()) {
-        SettingsRow(
-            stringResource(Res.string.settings_send_enter),
-            stringResource(Res.string.settings_send_enter_desc),
-        ) {
-            YapSwitch(
-                checked = prefs.chat.sendWithEnter,
-                onCheckedChange = { v ->
-                    session.prefsController.update { it.copy(chat = it.chat.copy(sendWithEnter = v)) }
-                },
-                label = stringResource(Res.string.settings_send_enter),
-            )
-        }
+    val touch = touchInput()
+    SettingsRow(
+        stringResource(Res.string.settings_send_enter),
+        stringResource(if (touch) Res.string.settings_send_enter_desc_touch else Res.string.settings_send_enter_desc),
+    ) {
+        YapSwitch(
+            checked = prefs.chat.enterSends(touch),
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(chat = it.chat.withEnterSends(touch, v)) }
+            },
+            label = stringResource(Res.string.settings_send_enter),
+        )
     }
     SettingsRow(stringResource(Res.string.settings_char_count), stringResource(Res.string.settings_char_count_desc)) {
         YapSwitch(
@@ -85,8 +83,7 @@ fun ChatPane(session: YapSession) {
             label = stringResource(Res.string.settings_char_count),
         )
     }
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_text_images))
+    PaneTitle(stringResource(Res.string.settings_text_images), Modifier.padding(top = 16.dp))
     TextAndImagesRows(session)
 }
 

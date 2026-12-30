@@ -17,6 +17,11 @@ internal data class MediaConfig(
     /** How long speech lasts after the voice stops, bridging the pauses between words. */
     val voiceActivityHangover: Duration = 400.milliseconds,
     /**
+     * What a desktop's microphone is amplified by until its loudness is known. More makes a quiet one audible sooner, and
+     * a normal one too loud for its first second.
+     */
+    val microphoneInitialGainDb: Float = 8f,
+    /**
      * How long a native media call may run before media counts as stalled ([Media.stalled]); past libwebrtc's own
      * waits (10 s for a recording to start), so only a call that will not return trips it. A call that waits for the
      * platform's picker gets [pickerTimeout] on top.
@@ -35,6 +40,8 @@ internal data class MediaConfig(
     val wasapiWait: Duration = 100.milliseconds,
     val wasapiActivationTimeout: Duration = 5.seconds,
     val wasapiBufferDuration: Duration = 200.milliseconds,
+    /** How often the desktop looks whether the system's default microphone or speaker is another one. */
+    val defaultDeviceCheck: Duration = 2.seconds,
     /** How often a Core Audio tap looks for processes that started or ended, and for a new sample rate. */
     val tapRefresh: Duration = 1.seconds,
     /**
@@ -61,6 +68,7 @@ internal data class MediaConfig(
             "voiceActivityThreshold is in (0, 1]"
         }
         require(voiceActivityHangover >= Duration.ZERO) { "voiceActivityHangover must be >= 0" }
+        require(microphoneInitialGainDb >= 0f) { "microphoneInitialGainDb must be >= 0" }
         require(nativeCallStall > Duration.ZERO) { "nativeCallStall must be > 0" }
         require(pickerTimeout > Duration.ZERO) { "pickerTimeout must be > 0" }
         require(captureMaxLate >= Duration.ZERO) { "captureMaxLate must be >= 0" }
@@ -72,6 +80,7 @@ internal data class MediaConfig(
         require(wasapiWait > Duration.ZERO) { "wasapiWait must be > 0" }
         require(wasapiActivationTimeout > Duration.ZERO) { "wasapiActivationTimeout must be > 0" }
         require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
+        require(defaultDeviceCheck > Duration.ZERO) { "defaultDeviceCheck must be > 0" }
         require(tapRefresh > Duration.ZERO) { "tapRefresh must be > 0" }
         require(stillPictureRepeat > Duration.ZERO) { "stillPictureRepeat must be > 0" }
         require(stillPictureOfferAgain > Duration.ZERO) { "stillPictureOfferAgain must be > 0" }

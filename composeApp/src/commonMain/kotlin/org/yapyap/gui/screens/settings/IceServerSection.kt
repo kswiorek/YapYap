@@ -11,6 +11,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Server
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButton
@@ -39,11 +40,13 @@ import yapyap.composeapp.generated.resources.ice_server_setup_username
 /** The STUN or TURN server this device offers its network (docs/modules/headless/plan.md §9.2), and its setup. */
 @Composable
 fun IceServerSection(configured: HostedIceServer?, busy: Boolean, editable: Boolean, controller: ServicesController) {
-    BasicText(
-        stringResource(Res.string.ice_server_intro),
-        style = yapType.bodySm.copy(color = yapColors.textMuted),
-        modifier = Modifier.padding(bottom = 4.dp),
-    )
+    OutsideSearch {
+        BasicText(
+            stringResource(Res.string.ice_server_intro),
+            style = yapType.bodySm.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
     SettingsRow(
         stringResource(Res.string.ice_server_address),
         configured?.urls?.joinToString(" ") ?: stringResource(Res.string.ice_server_none),

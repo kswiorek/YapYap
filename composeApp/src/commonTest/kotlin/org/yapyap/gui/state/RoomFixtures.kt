@@ -1,8 +1,6 @@
 package org.yapyap.gui.state
 
-import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.DeviceView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.RoomPreview
@@ -22,6 +20,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.ShownStatus
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -150,7 +149,7 @@ object RoomFixtures {
         role = AccountRole.MEMBER,
         status = status,
         isLocal = local,
-        availability = AccountAvailability(if (online) AvailabilityLabel.ONLINE else AvailabilityLabel.OFFLINE, null),
+        availability = if (online) ShownStatus.ONLINE else ShownStatus.OFFLINE,
         devices = devices,
     )
 

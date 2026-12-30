@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_search_none">No setting matches "%1$s".</string>
+    <string name="settings_search_on_its_page">Works on its own page, click to open</string>
     <string name="settings_role_member">member</string>
     <string name="settings_role_admin">admin</string>
     <string name="settings_role_owner">owner</string>
@@ -15,7 +18,7 @@
     <string name="settings_ring_here_always">Always</string>
     <string name="settings_ring_here_unless_elsewhere">Unless I'm active on another PC</string>
     <string name="settings_away_after">Away after</string>
-    <string name="settings_away_after_desc">Without any input for this long you count as away from this PC</string>
+    <string name="settings_away_after_desc">Without any input for this long you count as away from this PC, and others see you as away</string>
     <string name="settings_minutes">%1$d min</string>
     <string name="settings_lock_is_away">Locking the screen counts as away</string>
     <string name="settings_lock_is_away_desc">At once, without waiting for the time above</string>

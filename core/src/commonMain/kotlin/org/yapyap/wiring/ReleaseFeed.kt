@@ -14,16 +14,21 @@ import kotlin.time.Duration.Companion.minutes
  */
 internal const val RELEASE_FEED_URL: String = "https://kswiorek.github.io/YapYap/release.json"
 
+/** The same for whoever wants betas: it names the newest beta, or the release once that is newer. */
+internal const val BETA_FEED_URL: String = "https://kswiorek.github.io/YapYap/release-beta.json"
+
 /** The feed format this build reads (`schema` in the file); any other is refused. */
 private const val RELEASE_FEED_SCHEMA: Int = 1
 
 private const val SHA256_HEX_LENGTH = 64
 
-/** What a beta's version has after the release's (`1.2.3-beta4`; settings.gradle.kts checks the form). */
-private const val BETA_SUFFIX = "-beta"
+/** A version as settings.gradle.kts checks it, without a nightly's date; `1.2.3-beta` is beta 1. */
+private val VERSION = Regex("""(\d+)\.(\d+)\.(\d+)(-beta(\d*))?""")
 
-/** How the release feed is fetched. Internal: nothing a user or a network should tune. */
+/** Which releases are offered and how the feed is fetched; only [betaVersions] is a setting. */
 internal data class ReleaseFeedConfig(
+    /** Offers betas too ([BETA_FEED_URL]). */
+    val betaVersions: Boolean = false,
     /** How often the feed is read again after a fetch that worked. */
     val checkInterval: Duration = 6.hours,
     /** Wait after a fetch that failed or a feed that does not read. */
@@ -65,12 +70,11 @@ internal fun parseReleaseFeed(text: String, runningVersion: String, platform: St
         return FeedParse.Malformed(e.message ?: "not a release feed")
     }
     if (feed.schema != RELEASE_FEED_SCHEMA) return FeedParse.Malformed("schema ${feed.schema}")
-    val released = versionNumbers(feed.version) ?: return FeedParse.Malformed("version '${feed.version}'")
-    val running = versionNumbers(runningVersion.substringBefore('-'))
+    val released = versionRank(feed.version) ?: return FeedParse.Malformed("version '${feed.version}'")
+    // A nightly comes after the tag it is named for and before the next one.
+    val running = versionRank(runningVersion.substringBefore("-nightly"))
         ?: return FeedParse.Malformed("running version '$runningVersion'")
-    // The feed names plain releases only; a beta comes before the release it is named for, a nightly after its tag.
-    val order = compareVersions(released, running)
-    val newer = order > 0 || order == 0 && BETA_SUFFIX in runningVersion
+    val newer = compareRanks(released, running) > 0
     if (!feed.url.startsWith("https://")) return FeedParse.Malformed("the release url is not https")
     val asset = feed.assets[platform]
     if (asset == null || !newer) return FeedParse.Parsed(null)
@@ -81,11 +85,14 @@ internal fun parseReleaseFeed(text: String, runningVersion: String, platform: St
     return FeedParse.Parsed(AvailableUpdate(feed.version, feed.url, ReleaseAsset(asset.url, asset.sha256)))
 }
 
-/** `major.minor.patch` as numbers; null when [version] is anything else. */
-private fun versionNumbers(version: String): List<Int>? =
-    version.split('.').map { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: return null }.takeIf { it.size == 3 }
+/** Major, minor, patch and beta as numbers, a release ranking after its betas; null when [version] is no version. */
+private fun versionRank(version: String): List<Int>? {
+    val (major, minor, patch, suffix, beta) = VERSION.matchEntire(version)?.destructured ?: return null
+    val stage = if (suffix.isEmpty()) "${Int.MAX_VALUE}" else beta.ifEmpty { "1" }
+    return listOf(major, minor, patch, stage).map { it.toIntOrNull() ?: return null }
+}
 
-private fun compareVersions(a: List<Int>, b: List<Int>): Int =
+private fun compareRanks(a: List<Int>, b: List<Int>): Int =
     a.zip(b).firstOrNull { (x, y) -> x != y }?.let { (x, y) -> x.compareTo(y) } ?: 0
 
 /** The name this platform's file has in the feed; null when releases have none for it. */

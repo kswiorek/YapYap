@@ -287,6 +287,8 @@ class CallController(
 
     /** Plays calls on [device] (null: where the system routes them); saved, so the next call starts there too. */
     fun setOutputDevice(device: MediaDeviceId?) {
+        // Choosing the same one again is no change of the settings, but the system may have moved the call since.
+        if (device?.value == prefs.prefs.value.voice.outputDevice) return act { media.setPlayoutDevice(device) }
         prefs.update { p -> p.copy(voice = p.voice.copy(outputDevice = device?.value)) }
     }
 

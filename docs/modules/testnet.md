@@ -17,7 +17,9 @@ real YapYap network or `~/.yapyap`.
 
 ## What runs
 
-- **Tor** (`containers/tor-network`): one container with three directory authorities and five relays.
+- **Tor** (`containers/tor-network`): one container with three directory authorities and five relays. Now and then a
+  new one is slow to publish its first address: when the first desktop is not online within 5 minutes, both start again,
+  once, and the first start's log goes to `<label>-first-start`.
 - **Desktops** (`TestNode.kt`): the core as the desktop app builds it (`NodeMode.FULL_CLIENT`), with HTTP commands on the
   container's loopback in place of the GUI. A normal stop waits for the node as long as closing the app's window does
   (20 seconds, `SHUTDOWN_TIMEOUT` in composeApp's `main.kt`).
@@ -115,6 +117,12 @@ Bob has a desktop and a sleeping phone, Alice a desktop, and each has a relay th
 
 It guards two faults, both only when Alice closes at once and depending on timing: the wake was held back for a desktop
 whose link only looked open, and it was dropped for a phone that had said goodbye while a link to it still looked open.
+
+### Shown status (`ShownStatusTests`)
+
+Bob has a desktop he uses and a second device nobody does. Alice sees him online, away or offline by how he uses the
+desktop and by what he chose on the other device, and offline while only that one runs, although it gets her messages. The
+other device shows Bob himself the same.
 
 ### Calls (`CallTests`)
 

@@ -3,11 +3,11 @@ package org.yapyap.orchestrator.push
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,9 +15,11 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
+import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.NotifyMyPhone
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.read.ReadTracker
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.routing.router.OwnDevices
@@ -28,22 +30,21 @@ import org.yapyap.routing.router.Push
  * (docs/modules/mobile/push-notifications.md §5.3).
  *
  * A desktop that confirmed a message has taken responsibility for it, so its sender wakes no phone. The app says which
- * messages deserve an alert and whether the user is active; this decides by the `notifyMyPhone` setting, the account's
- * other desktops and what has been read since. Each message is handed over once per run. A device whose user is never
- * reported, any but a desktop, says and hands over nothing.
+ * messages deserve an alert and whether somebody uses the computer; this decides by the `notifyMyPhone` setting, the
+ * account's other desktops and what has been read since. Each message is handed over once per run. Any device but a
+ * desktop says and hands over nothing.
  */
 internal class PhoneHandover(
     private val ownDevices: OwnDevices,
     private val push: Push,
     private val readTracker: ReadTracker,
     private val config: StateFlow<OrchestratorConfig>,
+    private val deviceUse: StateFlow<DeviceUse?>,
+    private val localDeviceType: DeviceType,
 ) {
     private data class Situation(val active: Boolean, val activeElsewhere: Boolean, val setting: NotifyMyPhone) {
         fun logFields() = mapOf("active" to active, "activeElsewhere" to activeElsewhere, "setting" to setting)
     }
-
-    /** Whether the user is active here; null until the app has said so. */
-    private val userActive = MutableStateFlow<Boolean?>(null)
 
     /** The messages not handed over yet, by room, and those that were. Under [lock], which one handover holds. */
     private val waiting = HashMap<RoomId, MutableSet<MessageId>>()
@@ -53,11 +54,12 @@ internal class PhoneHandover(
     private var jobs: List<Job> = emptyList()
 
     fun start(scope: CoroutineScope) {
-        if (jobs.isNotEmpty()) return
+        if (jobs.isNotEmpty() || localDeviceType != DeviceType.DESKTOP) return
+        val userActive = deviceUse.map(::isActive).filterNotNull().distinctUntilChanged()
         jobs = listOf(
             scope.launch {
                 combine(
-                    userActive.filterNotNull(),
+                    userActive,
                     ownDevices.activeElsewhere,
                     config,
                 ) { active, elsewhere, config -> Situation(active, elsewhere, config.notifyMyPhone) }
@@ -65,7 +67,7 @@ internal class PhoneHandover(
                     .collect { follow(it) }
             },
             scope.launch {
-                userActive.filterNotNull().distinctUntilChanged().collect { active ->
+                userActive.collect { active ->
                     // Read here, so not news on the phone.
                     if (!active) guard("Sending read state as the user goes away") { readTracker.sendOwed() }
                 }
@@ -77,17 +79,22 @@ internal class PhoneHandover(
     suspend fun stop() {
         jobs.forEach { it.cancelAndJoin() }
         jobs = emptyList()
-        if (userActive.value == null || !config.value.handOverOnQuit) return
+        if (userActive() == null || !config.value.handOverOnQuit) return
         if (!ownDevices.activeElsewhere.value || config.value.notifyMyPhone == NotifyMyPhone.ALWAYS) handOver()
     }
 
-    fun setActive(active: Boolean) {
-        userActive.value = active
+    /** Whether the user is active on this desktop; null on any other device, and until the app has said so. */
+    private fun userActive(): Boolean? = if (localDeviceType == DeviceType.DESKTOP) isActive(deviceUse.value) else null
+
+    private fun isActive(use: DeviceUse?): Boolean? = when (use) {
+        null -> null
+        DeviceUse.IN_USE -> true
+        DeviceUse.IDLE, DeviceUse.LOCKED, DeviceUse.BACKGROUND -> false
     }
 
     /** The app found the unread [messages] of [roomId] worth an alert. */
     suspend fun onAlertable(roomId: RoomId, messages: Collection<MessageId>) {
-        if (userActive.value == null) return
+        if (userActive() == null) return
         lock.withLock {
             val new = messages.filter { it !in handedOver }
             if (new.isNotEmpty()) waiting.getOrPut(roomId) { mutableSetOf() } += new
@@ -118,14 +125,14 @@ internal class PhoneHandover(
     }
 
     private fun situation() =
-        Situation(userActive.value != false, ownDevices.activeElsewhere.value, config.value.notifyMyPhone)
+        Situation(userActive() != false, ownDevices.activeElsewhere.value, config.value.notifyMyPhone)
 
     private suspend fun follow(now: Situation) {
         AppLog.info(
             LogComponent.ORCHESTRATOR,
             LogEvent.PHONE_HANDOVER,
             if (now.active) "The user is active on this desktop" else "The user is away from this desktop",
-            now.logFields(),
+            now.logFields() + ("use" to deviceUse.value),
         )
         // With "always" the phones alert whatever the user does here, so nobody is to keep quiet on this account.
         ownDevices.setActive(now.active && now.setting != NotifyMyPhone.ALWAYS)
