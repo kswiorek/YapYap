@@ -4,11 +4,13 @@ import kotlinx.io.files.Path
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
+// Not Path.of: Android has that only from version 14 on.
 internal actual fun replaceConfigFile(file: Path, text: String) =
-    replaceOwnerOnlyFile(java.nio.file.Path.of(file.toString()), text)
+    replaceOwnerOnlyFile(Paths.get(file.toString()), text)
 
 /**
  * Replaces [file] by one with [text] that only its owner can read: a temporary file beside it is written, synced and
