@@ -1,13 +1,16 @@
 package org.yapyap.wiring
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.ReleaseAsset
+import org.yapyap.config.UpdateCheck
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -158,6 +161,46 @@ class ReleaseFeedLoaderTest {
 
         advanceTimeBy(ReleaseFeedConfig().retryDelay)
         assertEquals(3, fetcher.fetches)
+    }
+
+    @Test
+    fun checkNow_readsOutOfTurn_andSaysWhatItFound() = runTest {
+        val fetcher = ScriptedFetcher(TorFetch.Body(feed("0.3.6")))
+        val loader = loader(fetcher)
+        runCurrent()
+        assertEquals(UpdateCheck.UP_TO_DATE, loader.checkNow())
+        assertEquals(2, fetcher.fetches)
+
+        fetcher.answer = TorFetch.Body(feed())
+        assertEquals(UpdateCheck.NEWER_RELEASE, loader.checkNow())
+        assertEquals(update, loader.update.value)
+
+        fetcher.answer = TorFetch.Failed("HTTP 503")
+        assertEquals(UpdateCheck.FAILED, loader.checkNow())
+        assertEquals(update, loader.update.value)
+    }
+
+    @Test
+    fun checkNow_offline_failsWithoutWaiting() = runTest {
+        val fetcher = ScriptedFetcher(TorFetch.Body(feed()))
+        assertEquals(UpdateCheck.FAILED, loader(fetcher, FakeTorAccess(online = false)).checkNow())
+        assertEquals(0, fetcher.fetches)
+    }
+
+    @Test
+    fun checkNow_answeredAfterSwitchingFeeds_changesNothing() = runTest {
+        val config = MutableStateFlow(ReleaseFeedConfig(betaVersions = true))
+        val answer = CompletableDeferred<TorFetch>()
+        val fetcher = TorFetcher { url, _, _, _ -> if (url == BETA_FEED_URL) answer.await() else TorFetch.Body(feed("0.3.6")) }
+        val loader = loader(fetcher, config = config)
+        backgroundScope.launch { loader.checkNow() }
+        runCurrent()
+        config.value = ReleaseFeedConfig()
+        runCurrent()
+
+        answer.complete(TorFetch.Body(feed("0.4.0-beta2")))
+        runCurrent()
+        assertNull(loader.update.value)
     }
 
     @Test

@@ -251,6 +251,7 @@ private fun ShellContent(
         UpdateController(
             scope, runtime.updates, session.updater, session.windowFocused,
             betaVersions = { betaVersionsSetting(runtime.config.settings.value)?.value == true },
+            checkForUpdates = runtime::checkForUpdates,
         ) {
             session.showToast(updateFailed, ToastKind.Error)
         }
@@ -1282,6 +1283,7 @@ private fun ShellContent(
             memberActions = ::memberActions,
             friends = friendsController,
             accountSettings = accountSettings,
+            updates = updateController,
             spacesController = spacesController,
             calls = calls,
             items = allItems,

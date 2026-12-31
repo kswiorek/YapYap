@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.ReleaseAsset
+import org.yapyap.config.UpdateCheck
 import org.yapyap.gui.session.AppUpdater
 import org.yapyap.gui.session.PackageUpdates
 import org.yapyap.gui.session.UpdateMethod
@@ -46,7 +47,10 @@ class UpdateControllerTest {
         val updates = MutableStateFlow<AvailableUpdate?>(null)
         val focused = MutableStateFlow(false)
         var failures = 0
-        val controller = UpdateController(scope.backgroundScope, updates, updater, focused, betaVersions = { true }) { failures++ }.also { it.start() }
+        var checkResult = CompletableDeferred<UpdateCheck>()
+        val controller = UpdateController(
+            scope.backgroundScope, updates, updater, focused, betaVersions = { true }, checkForUpdates = { checkResult.await() },
+        ) { failures++ }.also { it.start() }
     }
 
     @Test
@@ -64,6 +68,37 @@ class UpdateControllerTest {
         harness.updates.value = next
         runCurrent()
         assertEquals(UpdateNotice.Available(next, UpdateMethod.DOWNLOAD), harness.controller.notice.value)
+    }
+
+    @Test
+    fun check_findsADismissedVersionAgain() = runTest {
+        val harness = Harness(this, FakeUpdater(UpdateMethod.DOWNLOAD))
+        harness.updates.value = update
+        runCurrent()
+        harness.controller.dismiss()
+        harness.controller.check()
+        runCurrent()
+        assertEquals(CheckProgress.CHECKING, harness.controller.checking.value)
+        assertNull(harness.controller.notice.value)
+
+        harness.checkResult.complete(UpdateCheck.NEWER_RELEASE)
+        runCurrent()
+        assertEquals(CheckProgress.NEWER_RELEASE, harness.controller.checking.value)
+        assertEquals(UpdateNotice.Available(update, UpdateMethod.DOWNLOAD), harness.controller.notice.value)
+    }
+
+    @Test
+    fun check_saysWhenItIsTheNewest_orFailed_andCanBeAskedAgain() = runTest {
+        val harness = Harness(this, FakeUpdater(UpdateMethod.DOWNLOAD))
+        harness.controller.check()
+        harness.checkResult.completeExceptionally(IllegalStateException("no answer"))
+        runCurrent()
+        assertEquals(CheckProgress.FAILED, harness.controller.checking.value)
+
+        harness.checkResult = CompletableDeferred(UpdateCheck.UP_TO_DATE)
+        harness.controller.check()
+        runCurrent()
+        assertEquals(CheckProgress.UP_TO_DATE, harness.controller.checking.value)
     }
 
     @Test

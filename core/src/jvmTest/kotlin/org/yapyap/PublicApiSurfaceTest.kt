@@ -210,6 +210,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.config.NetworkPolicyStatus",
         "org.yapyap.config.AvailableUpdate",
         "org.yapyap.config.ReleaseAsset",
+        "org.yapyap.config.UpdateCheck",
         "org.yapyap.config.NetworkPolicyProblem",
         // --- Shared-internal vocabulary (public for codegen/signatures; NOT GUI API) --
         "org.yapyap.protocol.MessagePayloadFamily",

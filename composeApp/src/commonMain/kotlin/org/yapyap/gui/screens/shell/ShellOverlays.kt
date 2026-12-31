@@ -27,6 +27,7 @@ import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpaceRoomTree
 import org.yapyap.gui.state.SpacesController
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
@@ -102,6 +103,7 @@ fun ShellOverlays(
     memberActions: (RoomId) -> RoomMemberActions,
     friends: FriendsController,
     accountSettings: AccountSettingsController,
+    updates: UpdateController,
     spacesController: SpacesController,
     calls: CallController,
     items: List<RoomListItem>,
@@ -131,7 +133,7 @@ fun ShellOverlays(
     when (dialog) {
         null -> Unit
         ShellDialog.Settings -> SettingsModal(
-            session, runtime, accountSettings, onClose = close,
+            session, runtime, accountSettings, updates, onClose = close,
             onOpenMessage = { roomId, messageId ->
                 close()
                 onOpenMessage(roomId, messageId)

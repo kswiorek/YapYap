@@ -61,6 +61,7 @@ import org.yapyap.gui.platform.LocalDesktopIntegration
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.state.AccountSettingsController
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.FLASH_DURATION
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -125,6 +126,7 @@ fun SettingsModal(
     session: YapSession,
     runtime: OrchestratorRuntime,
     accountSettings: AccountSettingsController,
+    updates: UpdateController,
     onClose: () -> Unit,
     /** Shows a message of a room, such as the one a stored file was sent with; the caller closes the modal. */
     onOpenMessage: (RoomId, MessageId) -> Unit,
@@ -161,7 +163,7 @@ fun SettingsModal(
         focusRequester.requestFocus()
     }
     val content: @Composable (Section) -> Unit = {
-        SectionContent(it, session, runtime, accountSettings, onResetRequest = { showReset = true }, onOpenMessage)
+        SectionContent(it, session, runtime, accountSettings, updates, onResetRequest = { showReset = true }, onOpenMessage)
     }
     val results: @Composable (Modifier) -> Unit = { resultsModifier ->
         SearchResults(query, resultsScroll, ::open, resultsModifier, content)
@@ -333,6 +335,7 @@ private fun SectionContent(
     session: YapSession,
     runtime: OrchestratorRuntime,
     accountSettings: AccountSettingsController,
+    updates: UpdateController,
     onResetRequest: () -> Unit,
     onOpenMessage: (RoomId, MessageId) -> Unit,
 ) {
@@ -348,6 +351,6 @@ private fun SectionContent(
         Section.Keybinds -> KeybindsPane()
         Section.Members -> MembersPane(session, runtime)
         Section.Services -> ServicesPane(session, runtime)
-        Section.Advanced -> AdvancedPane(session, runtime, onResetRequest)
+        Section.Advanced -> AdvancedPane(session, runtime, updates, onResetRequest)
     }
 }

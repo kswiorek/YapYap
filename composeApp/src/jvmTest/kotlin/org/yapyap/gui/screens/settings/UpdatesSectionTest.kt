@@ -14,12 +14,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
+import org.yapyap.config.AvailableUpdate
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.config.ReleaseAsset
 import org.yapyap.config.Setting
 import org.yapyap.config.SettingGroups
 import org.yapyap.config.ToggleSetting
+import org.yapyap.config.UpdateCheck
 import org.yapyap.config.UpdateResult
 import org.yapyap.gui.TestScene
 import org.yapyap.gui.session.AppUpdater
@@ -27,6 +29,7 @@ import org.yapyap.gui.session.PackageUpdates
 import org.yapyap.gui.session.UpdateMethod
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.state.FakeOrchestratorRuntime
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.awaitSignal
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.runtime.config.ConfigService
@@ -35,10 +38,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val WIDTH = 600
-private val SWITCH = Offset(564f, 82f)
-private val SET_UP = Offset(552f, 151f)
+private val CHECK = Offset(540f, 82f)
+private val SWITCH = Offset(564f, 143f)
+private val SET_UP = Offset(552f, 212f)
 
-/** Beta versions and the system's updates, in a scene as wide as [WIDTH]. */
+/** The check for updates, beta versions and the system's updates, in a scene as wide as [WIDTH]. */
 class UpdatesSectionTest {
     /** What happened, in order: a look at whether the system updates the app, what it was asked, and what the setting became. */
     private val happened = Channel<String>(Channel.UNLIMITED)
@@ -85,9 +89,17 @@ class UpdatesSectionTest {
             OrchestratorFactory(directory, NodeMode.FULL_CLIENT), directory, updater = updater, readPrefs = { null }, writePrefs = {},
         )
         val runtime = FakeOrchestratorRuntime(config = config)
-        TestScene(this, WIDTH, 240) {
+        val updates = UpdateController(
+            backgroundScope, released, updater, MutableStateFlow(false), betaVersions = { false },
+            checkForUpdates = {
+                happened.send("checked")
+                released.value = AvailableUpdate("9.9.9", "https://example.org", ReleaseAsset("https://example.org/a", "ab"))
+                UpdateCheck.NEWER_RELEASE
+            },
+        ) {}
+        TestScene(this, WIDTH, 280) {
             val settings by config.settings.collectAsState()
-            Column(Modifier.padding(16.dp)) { UpdatesSection(session, runtime, settings) }
+            Column(Modifier.padding(16.dp)) { UpdatesSection(session, runtime, settings, updates) }
         }.use { scene ->
             scene.settle(10)
             for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
@@ -99,7 +111,15 @@ class UpdatesSectionTest {
         session.scope.cancel()
     }
 
+    /** The release that a check finds. */
+    private val released = MutableStateFlow<AvailableUpdate?>(null)
+
     private suspend fun next(): String = awaitSignal { happened.receive() }
+
+    @Test
+    fun checkNow_looksForAVersion_andTellsOfIt() = runTest {
+        clicking(CHECK, packages = null) { assertEquals("checked", next()) }
+    }
 
     @Test
     fun switch_withoutTheSystem_changesTheSettingOnly() = runTest {

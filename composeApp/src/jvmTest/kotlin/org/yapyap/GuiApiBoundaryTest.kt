@@ -114,6 +114,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.config.NetworkPolicyStatus",
         "org.yapyap.config.AvailableUpdate",
         "org.yapyap.config.ReleaseAsset",
+        "org.yapyap.config.UpdateCheck",
         "org.yapyap.config.NetworkPolicyProblem",
     )
 
