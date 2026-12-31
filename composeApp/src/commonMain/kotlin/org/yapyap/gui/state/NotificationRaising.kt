@@ -9,11 +9,11 @@ import org.yapyap.gui.session.NotificationSound
 import org.yapyap.protocol.RoomId
 
 /**
- * Whether a notification may be raised now: desktop notifications are on, and nobody watches the window
- * ([org.yapyap.gui.session.YapSession.watched]) unless "notify when focused" is on.
+ * Whether a notification may be raised now: desktop notifications are on without "do not disturb", and nobody watches
+ * the window ([org.yapyap.gui.session.YapSession.watched]) unless "notify when focused" is on.
  */
 fun notificationsAllowed(notifications: NotificationPrefs, watched: Boolean): Boolean =
-    notifications.desktopNotifications && (!watched || notifications.notifyWhenFocused)
+    notifications.desktopNotifications && !notifications.doNotDisturb && (!watched || notifications.notifyWhenFocused)
 
 /**
  * Raises a notification of [kind] showing [title] and [body] for [room], with the sound if [notifications] wants one;

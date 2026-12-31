@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import org.yapyap.config.AvailableUpdate
+import org.yapyap.config.UpdateCheck
 import org.yapyap.config.NetworkPolicyStatus
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
@@ -134,6 +135,9 @@ public interface OrchestratorRuntime {
     /** The release newer than this build, once the feed names one; null while there is none or updates are the store's. */
     public val updates: StateFlow<AvailableUpdate?>
 
+    /** Looks for a newer release now, besides the regular look; [updates] has it by the time this returns. */
+    public suspend fun checkForUpdates(): UpdateCheck
+
     /** What the node is busy with, for a shell that stops it once it is idle. */
     public val activity: StateFlow<NodeActivity>
 
@@ -167,6 +171,7 @@ internal class DefaultOrchestratorRuntime(
     userSettings: UserSettings,
     networkPolicy: StateFlow<NetworkPolicyStatus>,
     override val updates: StateFlow<AvailableUpdate?>,
+    private val checkUpdates: suspend () -> UpdateCheck,
     onboardingProvider: OnboardingProvider,
     identityReader: IdentityReader,
     identityProvisioning: IdentityProvisioning,
@@ -197,6 +202,8 @@ internal class DefaultOrchestratorRuntime(
 ) : OrchestratorRuntime {
 
     override val activity: StateFlow<NodeActivity> = presence.activity
+
+    override suspend fun checkForUpdates(): UpdateCheck = checkUpdates()
 
     /** What the app reported; null until it has. */
     private val deviceUse = MutableStateFlow<DeviceUse?>(null)

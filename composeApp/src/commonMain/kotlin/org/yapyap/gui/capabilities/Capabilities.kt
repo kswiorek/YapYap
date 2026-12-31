@@ -42,6 +42,8 @@ data class Capabilities(
     val screenCaptureNeedsPermission: Boolean = false,
     /** The native voice detector, which voice activity can listen for; the phones' libraries have none. */
     val voiceDetection: Boolean = true,
+    /** Automatic gain has a stronger kind; the phones' libraries have one only. */
+    val strongAutoGain: Boolean = true,
     /**
      * The call's audio output has platform routes (a phone's earpiece, loudspeaker, headset); the desktop picks its
      * speaker in settings.
@@ -65,7 +67,7 @@ data class Capabilities(
 val LocalCapabilities = staticCompositionLocalOf { Capabilities() }
 
 /**
- * What this platform's build offers: the defaults on the desktop. A phone goes without shared sound and the voice
- * detector, and registers for push instead of hosting services (docs/modules/mobile/plan.md).
+ * What this platform's build offers: the defaults on the desktop. A phone goes without shared sound, the voice
+ * detector and strong automatic gain, and registers for push instead of hosting services (docs/modules/mobile/plan.md).
  */
 expect fun platformCapabilities(): Capabilities

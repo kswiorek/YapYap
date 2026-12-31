@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,6 +25,7 @@ import org.yapyap.transport.webrtc.types.VoiceLimit
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -107,6 +109,28 @@ class DefaultMediaTest {
         levels.emit(0.05)
         runCurrent()
         assertEquals(listOf(false, true, false), heard)
+    }
+
+    @Test
+    fun speech_loudnessWithInputGain_comparesTheLevelWithoutIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.setInputGain(5.0)
+        val quiet = FloatArray(480) { 0.1f * Short.MAX_VALUE }
+        val stage = native.inputGain.Stage()
+        repeat(11) { stage.process(quiet.size, 1, { frame, _ -> quiet[frame] }, { _, _, _ -> }) }
+
+        val heard = media.speech(VoiceGate.VoiceActivity(voice = false, loudness = 0.2), flowOf(0.5)).toList()
+
+        assertEquals(listOf(false), heard)
+    }
+
+    @Test
+    fun setInputGain_outOfRange_throwsIllegalArgument() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+
+        assertFailsWith<IllegalArgumentException> { media.setInputGain(5.1) }
+        assertFailsWith<IllegalArgumentException> { media.setInputGain(-0.1) }
     }
 
     @Test
@@ -219,7 +243,7 @@ class DefaultMediaTest {
     fun openMic_passesTheOptionsToTheNative() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val options = AudioOptions(echoCancellation = false, noiseSuppression = true, autoGainControl = false)
+        val options = AudioOptions(echoCancellation = false, noiseSuppression = true, autoGain = AutoGain.OFF)
 
         media.openMic(options)
 

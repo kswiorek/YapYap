@@ -2,6 +2,7 @@ package org.yapyap.crypto.store
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.keys.KeySlot
+import org.yapyap.protocol.PeerId
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -37,24 +38,22 @@ class BootstrapSessionStoreTest {
     }
 
     @Test
-    fun extendDeadline_keepsSecret_movesDeadline() = runTest {
+    fun update_changesOnlyWhatItIsTold() = runTest {
         val store = store()
         val secret = ByteArray(32) { 3 }
         store.setActiveSecret(secret, epochSeconds(10_000L))
         val extended = epochSeconds(20_000L)
 
-        store.extendDeadline(extended)
+        store.update { it.copy(deadline = extended, progress = BootstrapProgress.Syncing) }
 
-        val session = store.session()
-        assertContentEquals(secret, session?.secret)
-        assertEquals(extended, session?.deadline)
+        assertEquals(BootstrapSession(secret, extended, BootstrapProgress.Syncing), store.session())
     }
 
     @Test
-    fun extendDeadline_noSession_isNoOp() = runTest {
+    fun update_noSession_isNoOp() = runTest {
         val store = store()
 
-        store.extendDeadline(epochSeconds(10_000L))
+        store.update { it.copy(deadline = epochSeconds(10_000L)) }
 
         assertNull(store.session())
     }
@@ -91,13 +90,44 @@ class BootstrapSessionStoreTest {
     }
 
     @Test
-    fun codec_roundTrip_isExact() {
+    fun codec_roundTrip_isExact_atEveryStep() {
+        val steps = listOf(
+            BootstrapProgress.AwaitingIntro,
+            BootstrapProgress.RequestSent(PeerId("recovery-responder")),
+            BootstrapProgress.RequestDelivered,
+            BootstrapProgress.Syncing,
+        )
+        for (progress in steps) {
+            val session = BootstrapSession(ByteArray(32) { (it * 7).toByte() }, epochSeconds(1_700_000_000L), progress)
+
+            assertEquals(session, BootstrapSessionStore.decodeSession(BootstrapSessionStore.encodeSession(session)))
+        }
+    }
+
+    @Test
+    fun decode_entryWithoutProgress_awaitsTheIntro() {
         val secret = ByteArray(32) { (it * 7).toByte() }
         val deadline = epochSeconds(1_700_000_000L)
+        // As v0.4.3 and older wrote it: magic, big-endian epoch milliseconds, secret.
+        val millis = deadline.toEpochMilliseconds()
+        val old = "YBBS".encodeToByteArray() + ByteArray(8) { (millis ushr (56 - it * 8)).toByte() } + secret
 
-        val decoded = BootstrapSessionStore.decodeSession(BootstrapSessionStore.encodeSession(secret, deadline))
+        assertEquals(
+            BootstrapSession(secret, deadline, BootstrapProgress.AwaitingIntro),
+            BootstrapSessionStore.decodeSession(old),
+        )
+    }
 
-        assertContentEquals(secret, decoded?.secret)
-        assertEquals(deadline, decoded?.deadline)
+    @Test
+    fun decode_truncatedOrUnknownProgress_isCorrupt() {
+        val secret = ByteArray(32) { 5 }
+        val whole = BootstrapSessionStore.encodeSession(
+            BootstrapSession(secret, epochSeconds(10_000L), BootstrapProgress.RequestSent(PeerId("responder"))),
+        )
+        for (size in 0..whole.size - secret.size) {
+            assertNull(BootstrapSessionStore.decodeSession(whole.copyOf(size)), "cut to $size bytes")
+        }
+        val unknown = whole.copyOf().also { it[12] = 9 }
+        assertNull(BootstrapSessionStore.decodeSession(unknown))
     }
 }

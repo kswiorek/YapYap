@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.yapyap.crypto.store.BootstrapProgress
 import org.yapyap.crypto.store.BootstrapSessionStore
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -56,9 +57,6 @@ internal class DefaultOnboardingProvider(
     private var deliveryJob: Job? = null
 
     /** The device our recovery request went to, while waiting for its delivery confirmation. */
-    // TODO [Finishing touches]: persist the awaited target and the request phase (sent/delivered)
-    //  with the onboarding session, so a restart resumes REQUEST_SENT/REQUEST_DELIVERED (and keeps
-    //  matching the still-retrying request's ACK) instead of falling back to AWAITING_INTRO.
     @Volatile
     private var awaitedRequest: PeerId? = null
     private var identityChangesJob: Job? = null
@@ -73,7 +71,7 @@ internal class DefaultOnboardingProvider(
             if (sessionStore.session() == null) return@launch
             // Only a session left by a previous run is resumed. A session begun in this
             // process (beginSession can run before this coroutine does) is already live;
-            // "resuming" it would knock REQUEST_SENT/REQUEST_DELIVERED back to AWAITING_INTRO.
+            // "resuming" it could take its state back to an earlier step.
             if (_state.value != OnboardingState.IDLE) return@launch
             activate()
             resumeInterruptedOnboarding()
@@ -127,8 +125,7 @@ internal class DefaultOnboardingProvider(
     }
 
     override suspend fun awaitRequestDelivery(target: PeerId) {
-        val owner = scope ?: return
-        awaitedRequest = target
+        if (scope == null) return
         if (_state.value == OnboardingState.AWAITING_INTRO) {
             transitionTo(
                 OnboardingState.REQUEST_SENT,
@@ -136,6 +133,17 @@ internal class DefaultOnboardingProvider(
                 fields = mapOf("target" to target),
             )
         }
+        listenForDelivery(target)
+        // The intro or the ACK may have come first; their progress stays.
+        sessionStore.update { session ->
+            if (session.progress != BootstrapProgress.AwaitingIntro) return@update session
+            session.copy(progress = BootstrapProgress.RequestSent(target))
+        }
+    }
+
+    private fun listenForDelivery(target: PeerId) {
+        val owner = scope ?: return
+        awaitedRequest = target
         if (deliveryJob?.isActive == true) return
         deliveryJob = owner.launch {
             bootstrapCarrier.deliveries.collect { delivery ->
@@ -149,6 +157,10 @@ internal class DefaultOnboardingProvider(
                     "Recovery request delivered; waiting for the intro",
                     fields = mapOf("target" to delivered),
                 )
+                sessionStore.update { session ->
+                    if (session.progress == BootstrapProgress.Syncing) return@update session
+                    session.copy(progress = BootstrapProgress.RequestDelivered)
+                }
             }
         }
     }
@@ -173,7 +185,7 @@ internal class DefaultOnboardingProvider(
     }
 
     /**
-     * A persisted session means a restart interrupted onboarding: re-enter AWAITING_INTRO,
+     * A persisted session means a restart interrupted onboarding: go on from the step it had reached,
      * unless the deadline passed (burn + TIMED_OUT) or the fold already anchors us
      * (burn + COMPLETE).
      */
@@ -193,11 +205,16 @@ internal class DefaultOnboardingProvider(
                 "Local device already anchored in the global chain; secret burned",
             )
         } else {
-            transitionTo(
-                OnboardingState.AWAITING_INTRO,
-                "Resumed interrupted onboarding; waiting for sponsor intro",
-                fields = mapOf("deadline" to session.deadline),
-            )
+            val progress = session.progress
+            val resumed = when (progress) {
+                BootstrapProgress.AwaitingIntro -> OnboardingState.AWAITING_INTRO
+                is BootstrapProgress.RequestSent -> OnboardingState.REQUEST_SENT
+                BootstrapProgress.RequestDelivered -> OnboardingState.REQUEST_DELIVERED
+                BootstrapProgress.Syncing -> OnboardingState.SYNCING
+            }
+            transitionTo(resumed, "Resumed interrupted onboarding", fields = mapOf("deadline" to session.deadline))
+            // The request itself is still in the outbox, which goes on sending it.
+            if (progress is BootstrapProgress.RequestSent) listenForDelivery(progress.target)
             armTimeout(session.deadline)
         }
     }
@@ -244,7 +261,7 @@ internal class DefaultOnboardingProvider(
     private suspend fun onBootstrapIntro(intro: Intro) {
         // The sync phase gets its own budget — extend first, then do the fallible work.
         val syncDeadline = clock.now() + config.value.onboardingSessionLifetime
-        sessionStore.extendDeadline(syncDeadline)
+        sessionStore.update { it.copy(deadline = syncDeadline, progress = BootstrapProgress.Syncing) }
         transitionTo(
             OnboardingState.SYNCING,
             "Sponsor intro received; seeding provisional rows and syncing global room",

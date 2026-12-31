@@ -43,6 +43,7 @@ import compose.icons.fontawesomeicons.solid.ChevronLeft
 import compose.icons.fontawesomeicons.solid.Search
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.platform.longPressTextMenu
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -228,7 +229,7 @@ fun NavSearchField(
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.longPressTextMenu().fillMaxWidth()
             .heightIn(min = if (LocalWidthClass.current == WidthClass.Compact) COMPACT_NAV_ROW else 0.dp)
             .clip(YapRowShape)
             .background(if (selected) colors.modActive else colors.modSubtle)

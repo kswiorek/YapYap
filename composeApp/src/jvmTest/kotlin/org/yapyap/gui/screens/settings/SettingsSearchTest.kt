@@ -34,8 +34,10 @@ import org.yapyap.gui.embeds.LocalEmbedPreviews
 import org.yapyap.gui.embeds.embedHttpClient
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.prefs.VoiceDetection
+import org.yapyap.gui.session.AppUpdater
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.state.AccountSettingsController
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.state.FakeAccountSettingsService
 import org.yapyap.gui.state.FakeAdminService
 import org.yapyap.gui.state.FakeIdentityService
@@ -78,6 +80,10 @@ class SettingsSearchTest {
             identity = FakeIdentityService(), config = config, admin = FakeAdminService(), media = media,
         )
         private val accountSettings = AccountSettingsController(test.backgroundScope, FakeAccountSettingsService()) { _, _ -> }
+        private val updates = UpdateController(
+            test.backgroundScope, MutableStateFlow(null), AppUpdater.None, MutableStateFlow(false),
+            betaVersions = { false }, checkForUpdates = { error("not asked for here") },
+        ) {}
         val scene = TestScene(test, width, HEIGHT) {
             CompositionLocalProvider(
                 LocalWidthClass provides WidthClass.of(width.dp),
@@ -85,7 +91,7 @@ class SettingsSearchTest {
                 LocalYapImageLoader provides ImageLoader(PlatformContext.INSTANCE),
                 LocalEmbedPreviews provides previews,
             ) {
-                SettingsModal(session, runtime, accountSettings, onClose = {}, onOpenMessage = { _, _ -> })
+                SettingsModal(session, runtime, accountSettings, updates, onClose = {}, onOpenMessage = { _, _ -> })
             }
         }
 

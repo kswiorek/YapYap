@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.yapyap.gui.platform.longPressTextMenu
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -50,6 +51,7 @@ fun YapTextField(
         else -> colors.borderNormal
     }
     val frame = modifier
+        .then(if (enabled) Modifier.longPressTextMenu() else Modifier)
         .yapTouchTarget()
         .clip(RoundedCornerShape(YapRadius.sm))
         .background(colors.bgApp.copy(alpha = 0.6f))

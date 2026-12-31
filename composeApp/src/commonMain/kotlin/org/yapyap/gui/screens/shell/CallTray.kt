@@ -21,8 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -41,12 +39,12 @@ import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.GainSlider
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapFilledIconButton
-import org.yapyap.gui.components.rememberDraggedValue
+import org.yapyap.gui.components.rememberDraggedGain
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -64,9 +62,6 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 /** The most of the call view the open tray takes; the rest of it scrolls. */
 private const val TRAY_SHARE = 0.45f
 
-/** A volume slider's upper end: twice as loud as sent. */
-internal const val MAX_VOLUME = 2f
-
 /** How far, in dp, the tray's handle is dragged before it opens or closes. */
 private const val DRAG_TO_TOGGLE = 24f
 
@@ -74,6 +69,7 @@ private const val DRAG_TO_TOGGLE = 24f
 class StreamActions(
     val title: String,
     val volume: Double,
+    val maxVolume: Double,
     val onVolume: (Double) -> Unit,
     val onStopWatching: (() -> Unit)?,
 )
@@ -162,7 +158,7 @@ private fun TrayHandle(open: Boolean, onOpen: (Boolean) -> Unit) {
 @Composable
 internal fun StreamSettings(stream: StreamActions, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { VolumeSlider(stream.title, stream.volume, stream.onVolume) }
+        Box(Modifier.weight(1f)) { VolumeSlider(stream.title, stream.volume, stream.maxVolume, stream.onVolume) }
         stream.onStopWatching?.let {
             Spacer(Modifier.width(8.dp))
             YapFilledIconButton(
@@ -179,7 +175,7 @@ private fun PersonVolume(account: AccountId, name: String, people: CallPeople, m
     val muted = account in people.mutedForMe
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            VolumeSlider(name, people.volumes[account] ?: 1.0) { people.onVolume(account, it) }
+            VolumeSlider(name, people.volumes[account] ?: 1.0, people.maxVolume) { people.onVolume(account, it) }
         }
         Spacer(Modifier.width(8.dp))
         YapFilledIconButton(
@@ -190,11 +186,11 @@ private fun PersonVolume(account: AccountId, name: String, people: CallPeople, m
     }
 }
 
-/** A 0 to 200 % volume slider with its label and percentage. */
+/** A volume slider from 0 to [max] with its label and percentage. */
 @Composable
-internal fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit) {
+internal fun VolumeSlider(label: String, saved: Double, max: Double, onSave: (Double) -> Unit) {
     val colors = yapColors
-    val volume = rememberDraggedValue(saved, onSave)
+    val volume = rememberDraggedGain(saved, max, onSave)
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
@@ -203,22 +199,11 @@ internal fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit
                 modifier = Modifier.weight(1f),
             )
             BasicText(
-                stringResource(Res.string.call_volume_percent, (volume.shown * 100).roundToInt()),
+                stringResource(Res.string.call_volume_percent, volume.percent),
                 style = yapType.bodySmMedium.copy(color = colors.textDefault),
             )
         }
-        Slider(
-            value = volume.shown,
-            onValueChange = volume.drag,
-            onValueChangeFinished = volume.drop,
-            valueRange = 0f..MAX_VOLUME,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.brand,
-                activeTrackColor = colors.brand,
-                inactiveTrackColor = colors.borderNormal,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        GainSlider(volume, Modifier.fillMaxWidth())
     }
 }
 

@@ -118,6 +118,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.media.CallOutput",
         "org.yapyap.media.ScreenCaptureAccess",
         "org.yapyap.media.AudioOptions",
+        "org.yapyap.media.AutoGain",
         "org.yapyap.media.MicTest",
         "org.yapyap.media.VoiceGate",
         "org.yapyap.media.VideoFormat",
@@ -209,6 +210,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.config.NetworkPolicyStatus",
         "org.yapyap.config.AvailableUpdate",
         "org.yapyap.config.ReleaseAsset",
+        "org.yapyap.config.UpdateCheck",
         "org.yapyap.config.NetworkPolicyProblem",
         // --- Shared-internal vocabulary (public for codegen/signatures; NOT GUI API) --
         "org.yapyap.protocol.MessagePayloadFamily",

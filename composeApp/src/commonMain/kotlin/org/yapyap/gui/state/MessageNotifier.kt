@@ -59,16 +59,16 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * when the room is read, here or on another device of the account. How far it has alerted is kept in the preferences,
  * so a notification the user dismissed does not return at the next start.
  *
- * Nothing is raised while the room is muted, hidden (archived, or a space room kept out of the sidebar) or blocked, while desktop
- * notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
+ * Nothing is raised while the room is muted, hidden (archived, or a space room kept out of the sidebar) or blocked, while
+ * do not disturb is on or desktop notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
  * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
  * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms]
  * (control rooms, unlisted rooms and rooms with a broken space link never are), not on the Main list (a message request
  * raises only its entry's count; docs/modules/friends/friends.md §5.3) or of a type this version cannot open waits until it is.
  *
  * The first message of a burst in a room alerts; later messages within [MESSAGE_BURST_WINDOW] of the last one update
- * the room's notification silently (Android lists them under each other, a Linux desktop shows the last one; the AWT
- * tray has no replace or silent hint). The bundled sound plays with an alert, only while the sound preference is on;
+ * the room's notification silently (Android lists them under each other, a Linux desktop shows the last one; Windows
+ * and macOS show each as a balloon of its own). The bundled sound plays with an alert, only while the sound preference is on;
  * with it off, the notification is raised silent.
  *
  * Every message of a room that may notify also goes to [handOver], whatever this device shows itself: on a desktop the

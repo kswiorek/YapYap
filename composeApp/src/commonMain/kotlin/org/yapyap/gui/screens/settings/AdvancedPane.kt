@@ -23,6 +23,7 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.identity.DeviceNames
 import org.yapyap.gui.screens.shell.openUrl
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.UpdateController
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -44,7 +45,7 @@ import yapyap.composeapp.generated.resources.settings_reset_app
 private const val ICONS_LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
 
 @Composable
-fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetRequest: () -> Unit) {
+fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, updates: UpdateController, onResetRequest: () -> Unit) {
     val colors = yapColors
     val settings by runtime.config.settings.collectAsState(initial = emptyList())
     PaneTitle(stringResource(Res.string.settings_nav_advanced))
@@ -52,7 +53,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
     SettingsRow(stringResource(Res.string.settings_log), stringResource(Res.string.settings_log_desc)) {
         YapButton(stringResource(Res.string.log_save), onClick = { session.saveLog() }, compact = true)
     }
-    UpdatesSection(session, runtime, settings)
+    UpdatesSection(session, runtime, settings, updates)
     if (settings.isEmpty()) OutsideSearch {
         BasicText(stringResource(Res.string.settings_no_backend), style = yapType.bodySm.copy(color = colors.textMuted))
     }

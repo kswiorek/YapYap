@@ -578,6 +578,7 @@ internal class NodeGraph(
             userSettings = config,
             networkPolicy = networkPolicyLoader.status,
             updates = releaseFeedLoader.update,
+            checkUpdates = releaseFeedLoader::checkNow,
             onboardingProvider = onboardingProvider,
             identityReader = identityStore,
             identityProvisioning = vault.identityProvisioning,

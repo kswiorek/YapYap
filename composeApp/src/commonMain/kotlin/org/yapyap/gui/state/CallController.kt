@@ -118,7 +118,7 @@ class CallController(
         .map { p -> p.voice.mutedUsers.map(::AccountId).toSet() }
         .stateIn(scope, SharingStarted.Eagerly, prefs.prefs.value.voice.mutedUsers.map(::AccountId).toSet())
 
-    /** This user's playback volume per account, 0 to 2; an account missing here plays at 1 (as received). */
+    /** This user's playback volume per account, 0 to `VoicePrefs.maxVolume`; an account missing here plays at 1 (as received). */
     val userVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
         .map { p -> p.voice.userVolumes.mapKeys { AccountId(it.key) } }
         .stateIn(
@@ -127,7 +127,7 @@ class CallController(
             prefs.prefs.value.voice.userVolumes.mapKeys { AccountId(it.key) },
         )
 
-    /** This user's screen share sound volume per account, 0 to 2; missing is 1. */
+    /** This user's screen share sound volume per account, as [userVolumes]; missing is 1. */
     val streamVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
         .map { p -> p.voice.streamVolumes.mapKeys { AccountId(it.key) } }
         .stateIn(
@@ -228,6 +228,10 @@ class CallController(
             voice.map { it.voiceData.limit }.distinctUntilChanged()
                 .collect { limit -> guarded { media.setVoiceLimit(limit) } }
         }
+        launch {
+            voice.map { it.inputGain }.distinctUntilChanged()
+                .collect { gain -> guarded { media.setInputGain(gain) } }
+        }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
         launch { trackTalker() }
@@ -278,10 +282,10 @@ class CallController(
         }
     }
 
-    /** Sets how loud [account]'s voice plays for this user, 0 to 2 (1 as received); saved, and handed to the core. */
+    /** Sets how loud [account]'s voice plays for this user, 0 to `VoicePrefs.maxVolume` (1 as received); saved, and handed to the core. */
     fun setUserVolume(account: AccountId, volume: Double) {
         prefs.update { p ->
-            p.copy(voice = p.voice.copy(userVolumes = p.voice.userVolumes.withVolume(account.id, volume)))
+            p.copy(voice = p.voice.copy(userVolumes = p.voice.userVolumes.withVolume(account.id, volume, p.voice.maxVolume)))
         }
     }
 
@@ -297,10 +301,10 @@ class CallController(
         prefs.update { p -> p.copy(voice = p.voice.copy(inputDevice = device?.value)) }
     }
 
-    /** Sets how loud [account]'s screen share sound plays for this user, 0 to 2 (1 as received); saved. */
+    /** Sets how loud [account]'s screen share sound plays for this user, as [setUserVolume]; saved. */
     fun setStreamVolume(account: AccountId, volume: Double) {
         prefs.update { p ->
-            p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume)))
+            p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume, p.voice.maxVolume)))
         }
     }
 
@@ -584,9 +588,9 @@ class CallController(
     }
 }
 
-/** A volume clamped to 0 to 2; exactly 1 (the default) is not stored. */
-private fun Map<String, Double>.withVolume(key: String, volume: Double): Map<String, Double> {
-    val clamped = volume.coerceIn(0.0, 2.0)
+/** A volume clamped to 0 to [max]; exactly 1 (the default) is not stored. */
+private fun Map<String, Double>.withVolume(key: String, volume: Double, max: Double): Map<String, Double> {
+    val clamped = volume.coerceIn(0.0, max)
     return if (clamped == 1.0) this - key else this + (key to clamped)
 }
 

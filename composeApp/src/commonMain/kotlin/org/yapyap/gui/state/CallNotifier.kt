@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.prefs.NotificationPrefs
 import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallRinger
@@ -128,13 +129,13 @@ class CallNotifier(
     }
 }
 
-/** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
+/** Whether a call rings on this device, by its notification preferences and where the user is active. */
 internal fun callsRingHere(
-    ringHere: Flow<RingHere>,
+    notifications: Flow<NotificationPrefs>,
     activeHere: Flow<Boolean>,
     activeElsewhere: Flow<Boolean>,
-): Flow<Boolean> = combine(ringHere, activeHere, activeElsewhere) { ringHere, here, elsewhere ->
-    when (ringHere) {
+): Flow<Boolean> = combine(notifications, activeHere, activeElsewhere) { notifications, here, elsewhere ->
+    !notifications.doNotDisturb && when (notifications.ringHere) {
         RingHere.ALWAYS -> true
         RingHere.UNLESS_ACTIVE_ELSEWHERE -> here || !elsewhere
     }

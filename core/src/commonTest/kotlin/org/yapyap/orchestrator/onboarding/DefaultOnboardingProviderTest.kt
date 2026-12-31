@@ -11,7 +11,15 @@ import org.yapyap.crypto.store.BootstrapSessionStore
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.identity.IdentityStore
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.Intro
+import org.yapyap.protocol.identity.AccountIdentity
+import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapPacketEvent
 import org.yapyap.testfixtures.FakeClock
@@ -60,6 +68,21 @@ class DefaultOnboardingProviderTest {
             config = MutableStateFlow(config),
         )
     }
+
+    private fun introEvent() = BootstrapPacketEvent(
+        Intro(
+            account = AccountIdentity(AccountId("sponsor-account"), displayName = "Sponsor", signingKey = null),
+            device = DeviceIdentity(
+                deviceId = PeerId("sponsor-device"),
+                signingKey = SigningPublicKey(byteArrayOf(3)),
+                encryptionKey = EncryptionPublicKey(byteArrayOf(4)),
+            ),
+            deviceType = DeviceType.DESKTOP,
+            torEndpoint = TorEndpoint("sponsor.onion", 80),
+            dagHeadTipIds = emptyList(),
+        ),
+        receivedAt = start,
+    )
 
     @Test
     fun start_noSession_staysIdle() = runTest {
@@ -198,5 +221,62 @@ class DefaultOnboardingProviderTest {
         runCurrent()
         assertEquals(OnboardingState.IDLE, provider.state.value)
         provider.stop()
+    }
+
+    @Test
+    fun restart_whileRequestIsSent_goesOnWaitingForItsDelivery() = runTest {
+        val clock = FakeClock(start)
+        val sessionStore = BootstrapSessionStore(InMemoryKeyStore())
+        val target = PeerId("recovery-responder")
+        val before = providerUnderTest(clock, sessionStore)
+        before.start(this)
+        before.beginSession(ByteArray(32) { 1 })
+        before.awaitRequestDelivery(target)
+        before.stop()
+
+        val deliveries = MutableSharedFlow<BootstrapAck>(extraBufferCapacity = 16)
+        val after = providerUnderTest(clock, sessionStore, deliveries = deliveries)
+        after.start(this)
+        runCurrent()
+        assertEquals(OnboardingState.REQUEST_SENT, after.state.value)
+
+        deliveries.emit(BootstrapAck(PeerId("someone-else"), account = null))
+        runCurrent()
+        assertEquals(OnboardingState.REQUEST_SENT, after.state.value, "another device's ACK changes nothing")
+
+        deliveries.emit(BootstrapAck(target, account = null))
+        runCurrent()
+        assertEquals(OnboardingState.REQUEST_DELIVERED, after.state.value)
+        after.stop()
+
+        val later = providerUnderTest(clock, sessionStore)
+        later.start(this)
+        runCurrent()
+        assertEquals(OnboardingState.REQUEST_DELIVERED, later.state.value)
+        later.stop()
+    }
+
+    @Test
+    fun restart_whileSyncing_goesOnSyncing_withTheSyncDeadline() = runTest {
+        val clock = FakeClock(start)
+        val sessionStore = BootstrapSessionStore(InMemoryKeyStore())
+        val config = OrchestratorConfig()
+        val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
+        val before = providerUnderTest(clock, sessionStore, packets = packets)
+        before.start(this)
+        before.beginSession(ByteArray(32) { 1 })
+        runCurrent()
+        clock.advanceBy(5.minutes)
+        packets.emit(introEvent())
+        runCurrent()
+        assertEquals(OnboardingState.SYNCING, before.state.value)
+        before.stop()
+
+        val after = providerUnderTest(clock, sessionStore)
+        after.start(this)
+        runCurrent()
+        assertEquals(OnboardingState.SYNCING, after.state.value)
+        assertEquals(start + 5.minutes + config.onboardingSessionLifetime, sessionStore.session()?.deadline)
+        after.stop()
     }
 }

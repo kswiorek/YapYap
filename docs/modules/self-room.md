@@ -141,7 +141,7 @@ the app it is **Archive** for standalone rooms and DMs, and **Hide** for space r
   (`roomMenuOptions`). Only a room on the main list is pinned.
 - **The friend request cooldown** is in Settings → Account: no wait, 7, 30 or 90 days.
 - **Muting is for the whole account.** What differs per device is do not disturb
-  ([#24](https://github.com/kswiorek/YapYap/issues/24)).
+  ([gui/05-settings.md](gui/05-settings.md) §3.2).
 
 ## 7. Accepted limits
 

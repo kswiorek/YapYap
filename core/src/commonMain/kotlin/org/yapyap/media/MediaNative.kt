@@ -28,6 +28,9 @@ internal interface MediaNative : AutoCloseable {
      */
     suspend fun openMic(options: AudioOptions, ended: () -> Unit): WebRtcMedia.AudioTrack
 
+    /** The user's amplification of every microphone opened here, now and later. */
+    val inputGain: InputGain
+
     /** The screens and windows that can be shared now; blocks on the platform's window system. */
     fun screens(): List<MediaDevice>
 
@@ -120,7 +123,7 @@ internal interface MediaNative : AutoCloseable {
     fun playTone(samples: ShortArray?)
 
     /**
-     * Plays received [track] at [volume] (0 to 2, 1 as received): the mixer's gain for that stream, so echo
+     * Plays received [track] at [volume] (0 to 10, 1 as received): the mixer's gain for that stream, so echo
      * cancellation still hears what plays.
      */
     fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)

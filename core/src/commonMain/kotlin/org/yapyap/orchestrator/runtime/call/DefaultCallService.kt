@@ -518,13 +518,13 @@ internal class DefaultCallService(
     }
 
     override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
-        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        require(volume in 0.0..10.0) { "Volume is 0 to 10, not $volume" }
         mutex.withLock { userVolume[account to device] = volume }
         recompute()
     }
 
     override suspend fun setStreamVolume(account: AccountId, volume: Double) {
-        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        require(volume in 0.0..10.0) { "Volume is 0 to 10, not $volume" }
         mutex.withLock { streamVolume[account] = volume }
         recompute()
     }

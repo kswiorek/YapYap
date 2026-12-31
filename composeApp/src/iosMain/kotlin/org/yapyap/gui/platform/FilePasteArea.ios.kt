@@ -14,13 +14,13 @@ import androidx.compose.ui.platform.TextToolbar
 @Composable
 actual fun FilePasteArea(onPaste: PasteFiles?, field: @Composable (Modifier) -> Unit) {
     if (onPaste == null) {
-        field(Modifier)
+        field(Modifier.longPressTextMenu())
         return
     }
     val paste by rememberUpdatedState(onPaste)
     val textMenu = LocalTextToolbar.current
     val menu = remember(textMenu) { FilePasteToolbar(textMenu) { paste(::readClipboardFiles) } }
-    CompositionLocalProvider(LocalTextToolbar provides menu) { field(Modifier) }
+    CompositionLocalProvider(LocalTextToolbar provides menu) { field(Modifier.longPressTextMenu()) }
 }
 
 private class FilePasteToolbar(private val text: TextToolbar, private val pasteFiles: () -> Unit) : TextToolbar by text {

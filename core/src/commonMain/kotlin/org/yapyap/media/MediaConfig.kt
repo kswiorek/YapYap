@@ -22,6 +22,16 @@ internal data class MediaConfig(
      */
     val microphoneInitialGainDb: Float = 8f,
     /**
+     * How loud [AutoGain.STRONG] lets a desktop microphone's noise become, in dBFS. libwebrtc's own -50 keeps the gain of a
+     * noisy, quiet microphone low; louder brings its voice up, and the noise with it.
+     */
+    val strongGainNoiseDbfs: Float = -40f,
+    /** The loudest a microphone goes out with an input gain, in dBFS, and how long its limiter takes to let go ([InputGain]). */
+    val inputLimitDbfs: Float = -1f,
+    val inputLimitRelease: Duration = 200.milliseconds,
+    /** How long a level measured before the input gain counts: past the time libwebrtc's own takes to follow. */
+    val inputLevelFresh: Duration = 250.milliseconds,
+    /**
      * How long a native media call may run before media counts as stalled ([Media.stalled]); past libwebrtc's own
      * waits (10 s for a recording to start), so only a call that will not return trips it. A call that waits for the
      * platform's picker gets [pickerTimeout] on top.
@@ -69,6 +79,10 @@ internal data class MediaConfig(
         }
         require(voiceActivityHangover >= Duration.ZERO) { "voiceActivityHangover must be >= 0" }
         require(microphoneInitialGainDb >= 0f) { "microphoneInitialGainDb must be >= 0" }
+        require(strongGainNoiseDbfs <= 0f) { "strongGainNoiseDbfs must be <= 0" }
+        require(inputLimitDbfs <= 0f) { "inputLimitDbfs must be <= 0" }
+        require(inputLimitRelease > Duration.ZERO) { "inputLimitRelease must be > 0" }
+        require(inputLevelFresh > Duration.ZERO) { "inputLevelFresh must be > 0" }
         require(nativeCallStall > Duration.ZERO) { "nativeCallStall must be > 0" }
         require(pickerTimeout > Duration.ZERO) { "pickerTimeout must be > 0" }
         require(captureMaxLate >= Duration.ZERO) { "captureMaxLate must be >= 0" }

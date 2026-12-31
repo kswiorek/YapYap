@@ -428,7 +428,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun setUserVolume_aboveTwo_coercedToTwo() = callTest {
+    fun setUserVolume_aboveTheMaximum_comesDownToIt() = callTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
         val controller = newController(service, RecordingMedia(), prefs)
@@ -439,6 +439,51 @@ class CallControllerTest {
 
         assertEquals(mapOf(alice.id to 2.0), prefs.prefs.value.voice.userVolumes)
         assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 2.0)), service.userVolume)
+    }
+
+    @Test
+    fun setUserVolume_maximumRaised_goesPastTwo() = callTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        updateVoice(prefs) { withMaxVolume(10.0) }
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setUserVolume(alice, 7.0)
+        controller.setStreamVolume(alice, 12.0)
+        runCurrent()
+
+        assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 7.0)), service.userVolume)
+        assertEquals(listOf(alice to 10.0), service.streamVolume)
+    }
+
+    @Test
+    fun maxVolume_lowered_bringsLouderVolumesDownInTheCore() = callTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        updateVoice(prefs) { copy(maxVolume = 10.0, userVolumes = mapOf(alice.id to 7.0), streamVolumes = mapOf(alice.id to 1.5)) }
+        startController(newController(service, RecordingMedia(), prefs))
+
+        updateVoice(prefs) { withMaxVolume(3.0) }
+        runCurrent()
+
+        assertEquals(listOf(7.0, 3.0), service.userVolume.map { it.third })
+        assertEquals(listOf(alice to 1.5), service.streamVolume)
+    }
+
+    @Test
+    fun inputGain_savedAndChanged_reachesCoreWithoutReopeningTheMicrophone() = callTest {
+        val service = RecordingCallService()
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        updateVoice(prefs) { copy(inputGain = 1.5) }
+        startController(newController(service, media, prefs))
+
+        updateVoice(prefs) { copy(inputGain = 3.0) }
+        runCurrent()
+
+        assertEquals(listOf(1.5, 3.0), media.inputGains)
+        assertEquals(1, service.inputs.size)
     }
 
     @Test

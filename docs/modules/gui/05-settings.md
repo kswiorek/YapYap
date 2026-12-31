@@ -61,7 +61,7 @@ Components read individual fields; only the settings screens write.
 | Appearance                                                     | **mostly ready**                                    | Theme, custom palettes, density, message display, text size, motion are real.   |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
 | Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
-| Advanced                                                       | **ready**                                           | Updates (beta versions; on Fedora, updating with the system: `../updates.md` §4), data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
+| Advanced                                                       | **ready**                                           | Updates (check now, beta versions; on Fedora, updating with the system: `../updates.md` §4), data dir, save the log, log level, icon credit, reset. The start-up failure and reset screens offer the log too. |
 
 ---
 
@@ -83,6 +83,7 @@ No editable fields — changing identity is a network event, not a setting.
 
 | Row                               | Control | Default                                             |
 |-----------------------------------|---------|-----------------------------------------------------|
+| Do not disturb                    | switch  | off                                                 |
 | Desktop notifications             | switch  | on                                                  |
 | Notification sound                | switch  | on                                                  |
 | Show unread badges                | switch  | on                                                  |
@@ -102,6 +103,10 @@ No editable fields — changing identity is a network event, not a setting.
 **Taskbar / dock badge** is text on the Dock icon on macOS and a picture on the window's taskbar button on Windows
 (`JvmTaskbarBadge`); Linux desktops offer none.
 
+**Do not disturb** stops every notification of this device and the ringing of calls until it is switched off; the other
+settings keep their values. Unread counts and badges go on, and a call can still be joined from its room. What came
+meanwhile is not notified of afterwards. No other device learns of it, so a desktop still wakes the user's phones.
+
 **Notification sound** also covers a call ringing in the app; Android's call notification sounds as its channel is set. The
 dialing tone a caller hears is part of the call and always plays ([`../av/design.md`](../av/design.md) §5).
 
@@ -109,8 +114,11 @@ dialing tone a caller hears is part of the call and always plays ([`../av/design
 minimized, hidden, behind another window or on another workspace (`WindowFocus`), or the user is away. A message that
 comes while the window is watched counts as seen, unless *Notify when the window is focused* is on. Off, nothing is
 raised and no sound plays. Each room has one notification: a burst updates it silently, and a later message closes it and
-raises a new one, since a desktop shows no popup for a replaced one. Linux gets them over D-Bus
-(`org.freedesktop.Notifications`), Windows and macOS as a tray balloon. macOS shows them only
+raises a new one, since a desktop shows no popup for a replaced one. A click on it opens the window on the room (Linux; on
+Windows a balloon opens the window as it was). On Wayland the window comes forward only with the token the click brings,
+which `WaylandActivation` hands to the desktop. Linux gets them over D-Bus (`org.freedesktop.Notifications`), Windows and
+macOS as a tray balloon. The balloon is raised past AWT (`SilentBalloon.kt`), whose own always comes with the system's
+sound, on top of the bundled one. macOS shows them only
 once the user allows them; the tray icon is added at the start, so that it asks then and not with the first message.
 
 On Android the pane starts with a notice while the system blocks the app's notifications (`BlockedNotificationsRow`), and a
@@ -211,11 +219,13 @@ preferences.
 | Row                    | Control                                                   | Default         |
 |------------------------|-----------------------------------------------------------|-----------------|
 | Input device           | picker: System default + the connected microphones        | System default  |
+| Input gain             | slider: 0 to 500 %, 100 % in the middle; applies at once  | 100 %           |
 | Output device          | picker: System default + the connected speakers           | System default  |
+| Maximum volume         | slider: 200 to 1000 %, for people and streams alike       | 200 %           |
 | Voice data             | chips: 12 / 15 / 32 MB/h (8 / 16 / 32 kbps)               | 32 MB/h         |
 | Echo cancellation      | switch                                                    | on              |
 | Noise suppression      | switch                                                    | on              |
-| Automatic gain control | switch                                                    | on              |
+| Automatic gain control | chips: Off / Normal / Strong (no Strong on phones)        | Normal          |
 | Input mode             | chips: Voice activity / Push to talk                      | Voice activity  |
 | Detect speech by       | chips: Voice / Loudness / Both (voice activity)           | Voice           |
 | Loudness threshold     | slider on a dB scale over the live level (Loudness, Both) | middle (−30 dB) |

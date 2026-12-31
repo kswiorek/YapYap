@@ -2,6 +2,10 @@
 
 package org.yapyap.media
 
+import WebRTC.RTCAudioBuffer
+import WebRTC.RTCAudioCustomProcessingDelegateProtocol
+import WebRTC.RTCAudioDeviceModuleType
+import WebRTC.RTCDefaultAudioProcessingModule
 import WebRTC.RTCDefaultVideoDecoderFactory
 import WebRTC.RTCDefaultVideoEncoderFactory
 import WebRTC.RTCInitializeSSL
@@ -24,6 +28,8 @@ import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.get
+import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +51,8 @@ import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.authorizationStatusForMediaType
 import platform.Foundation.NSData
 import platform.Foundation.dataWithBytes
+import platform.darwin.NSObject
+import platform.posix.size_t
 import kotlin.time.Duration
 
 /**
@@ -60,11 +68,20 @@ import kotlin.time.Duration
  * [voiceActivity] is null.
  */
 internal class IosMediaNative(config: MediaConfig) : MediaNative {
+    override val inputGain = InputGain(config)
+
+    // Kept here: the library holds it weakly.
+    private val amplifier = Amplifier(inputGain)
+
     private val factory: RTCPeerConnectionFactory = run {
         RTCInitializeSSL()
         RTCPeerConnectionFactory(
+            audioDeviceModuleType = RTCAudioDeviceModuleType.RTCAudioDeviceModuleTypePlatformDefault,
+            bypassVoiceProcessing = false,
             encoderFactory = RTCDefaultVideoEncoderFactory(),
             decoderFactory = RTCDefaultVideoDecoderFactory(),
+            // Not through the module's constructor, which drops the delegate it is given.
+            audioProcessingModule = RTCDefaultAudioProcessingModule().apply { capturePostProcessingDelegate = amplifier },
         )
     }
     private val callAudio = IosCallAudio()
@@ -90,7 +107,7 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
             mandatoryConstraints = mapOf<Any?, String>(
                 "googEchoCancellation" to options.echoCancellation.toString(),
                 "googNoiseSuppression" to options.noiseSuppression.toString(),
-                "googAutoGainControl" to options.autoGainControl.toString(),
+                "googAutoGainControl" to (options.autoGain != AutoGain.OFF).toString(),
                 "googHighpassFilter" to "true",
             ),
             optionalConstraints = null,
@@ -212,6 +229,24 @@ internal class IosMediaNative(config: MediaConfig) : MediaNative {
     private companion object {
         val SCREEN = MediaDeviceId("screen:phone")
     }
+}
+
+/** Hands the microphone's sound through [inputGain], after libwebrtc's own processing. */
+private class Amplifier(inputGain: InputGain) : NSObject(), RTCAudioCustomProcessingDelegateProtocol {
+    private val stage = inputGain.Stage()
+
+    override fun audioProcessingInitializeWithSampleRate(sampleRateHz: size_t, channels: size_t) = Unit
+
+    override fun audioProcessingProcess(audioBuffer: RTCAudioBuffer) {
+        stage.process(
+            frames = audioBuffer.frames.toInt(),
+            channels = audioBuffer.channels.toInt(),
+            read = { frame, channel -> audioBuffer.rawBufferForChannel(channel.convert())!![frame] },
+            write = { frame, channel, sample -> audioBuffer.rawBufferForChannel(channel.convert())!![frame] = sample },
+        )
+    }
+
+    override fun audioProcessingRelease() = Unit
 }
 
 /** libwebrtc's [frame], upright; good only while its callback runs. */

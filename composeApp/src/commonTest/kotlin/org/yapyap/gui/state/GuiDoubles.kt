@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.yapyap.config.AvailableUpdate
+import org.yapyap.config.UpdateCheck
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.NotificationContent
 import org.yapyap.gui.session.NotificationKind
@@ -221,6 +222,7 @@ class FakeOrchestratorRuntime(
     override val push: PushService get() = error(UNUSED)
     override val hosting: HostingService get() = error(UNUSED)
     override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
+    override suspend fun checkForUpdates(): UpdateCheck = error(UNUSED)
     override val activity: StateFlow<NodeActivity> get() = givenActivity ?: error(UNUSED)
 
     /** Every use of the device reported, in order. */

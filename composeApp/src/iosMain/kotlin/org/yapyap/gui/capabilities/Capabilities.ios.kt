@@ -7,6 +7,7 @@ package org.yapyap.gui.capabilities
 actual fun platformCapabilities(): Capabilities = Capabilities(
     desktopAudio = false,
     voiceDetection = false,
+    strongAutoGain = false,
     callOutputRoutes = true,
     hostsServices = false,
     pushNotifications = true,

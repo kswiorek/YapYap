@@ -146,6 +146,7 @@ internal fun rememberShellCalls(
             mutedForMe = mutedForMe,
             volumes = userVolumes,
             streamVolumes = streamVolumes,
+            maxVolume = voice.maxVolume,
             onToggleMuted = controller::toggleUserMuted,
             onVolume = controller::setUserVolume,
             onStreamVolume = controller::setStreamVolume,

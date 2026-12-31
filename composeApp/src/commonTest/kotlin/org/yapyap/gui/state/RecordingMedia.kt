@@ -84,6 +84,13 @@ class RecordingMedia : Media {
         videoSettings += settings
     }
 
+    /** Every input gain handed to the core, in order. */
+    val inputGains = mutableListOf<Double>()
+
+    override fun setInputGain(gain: Double) {
+        inputGains += gain
+    }
+
     override fun setVoiceLimit(limit: Bitrate?) {
         voiceLimits += limit
     }

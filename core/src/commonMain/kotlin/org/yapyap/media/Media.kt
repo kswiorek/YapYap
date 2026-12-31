@@ -50,6 +50,13 @@ public interface Media {
     public fun setVoiceLimit(limit: Bitrate?)
 
     /**
+     * Amplifies every microphone by [gain] from now on, 0 to 5 with 1 as it is, at once also mid-call and in a mic test. It
+     * comes on top of [AudioOptions.autoGain], last before sending, and is limited so that a loud voice does not distort.
+     * When a [VoiceGate] opens stays the same.
+     */
+    public fun setInputGain(gain: Double)
+
+    /**
      * The apps playing sound now, YapYap left out: the choices for [DesktopAudio.App]. Empty where the platform
      * cannot capture desktop sound.
      */

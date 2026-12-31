@@ -23,7 +23,7 @@ Phase 7). The owner's decisions are recorded in §9.
 
 The desktop was the target. Android has the file actions since mobile Phase 7: the system's picker, save dialog
 and viewers (§3.6), touch paths to what hover shows (§3.3, §3.4) and files shared in from other apps (§4). iOS has
-the file actions too, but takes no files shared in.
+the file actions too, and takes files shared in through a share extension (§4).
 
 ## 2. One image pipeline
 
@@ -270,13 +270,22 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   copy-only: on the desktop a PNG that is deleted when the app closes; on Android a copy in the cache
   (`PastedPictures`), since the app may read a pasted picture only until the clipboard moves on; on iOS a file of
   `PickedFiles`. Compose offers Paste for text only, so `FilePasteArea` adds it to the menu, and on Android it also
-  takes the pictures a keyboard inserts. A thread's composer takes text only, as it has no attachments.
+  takes the pictures a keyboard inserts. On Wayland, AWT waits 100 ms for the program that holds the picture, less than
+  many need to encode a large screenshot; `platform/WaylandClipboard.kt` then asks again and waits up to
+  10 s. A thread's composer takes text only, as it has no attachments. On iOS, Compose's long press in a text field only
+  moves the cursor, and its menu opens on a second tap at the cursor; `Modifier.longPressTextMenu`, on every text field,
+  opens it with Paste when a long press ends, once the keyboard is up.
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
   while the receiving activity lives, so the tray shows its "Keep a copy" switch on and disabled (`LocalFile.copyOnly`). The activity
   is `singleTask`, so a share reaches the running app through `onNewIntent`; a share replayed from recents is ignored,
   as its grant is gone.
+- **Shared from another app (iOS).** iOS puts an app in the share sheet through an extension, a process of its own
+  without the app's data: `iosApp/ShareExtension` (up to 100 files, or a text or link). It copies the share into the
+  app group's `Library/Caches/shares`, which no backup holds, and opens the app with `yapyap://share`. iOS has no
+  supported call for that, so when it fails the extension asks the user to open YapYap. `gui/session/IosShares.kt` takes
+  what waits there when the app opens that way or becomes active, and the shell asks for the room as on Android.
 - **Sending.** `sendMessage(roomId, Message(text, pickedFiles))`. `Preparing(sendId)` clears the tray
   at once. A send with files skips the optimistic text row: the preparing row (below) replaces it.
 - **The preparing row.** `ChatController` reads `messaging.outgoingSends` for this room and shows each
@@ -436,7 +445,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   Android adds `DocumentRequests` (the activity-result bridge) and `StoredFileProvider` (§3.6); `media/ReadHeader.android.kt`
   reads headers for the two `read*` actuals.
 - Sharing in (Android, §4): `gui/session/IncomingShare.kt` and `YapSession.incomingShare` (common),
-  `gui/session/ShareReceiver.kt` (androidMain); the shell's `ShellDialog.ShareTo` asks for the room.
+  `gui/session/ShareReceiver.kt` (androidMain), `gui/session/IosShares.kt` (iosMain) with `iosApp/ShareExtension`; the shell's `ShellDialog.ShareTo` asks for the room.
 - `Capabilities`: `attachments`, `inlinePreviews` and `embeds` are true.
 - `UiPreferences` gains `files: FilePrefs(keepCopyMaxBytes = 250 MB)` and
   `EmbedPrefs.maxPerMessage = 5`. Both have defaults, so old prefs files decode unchanged. Views

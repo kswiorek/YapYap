@@ -322,6 +322,12 @@
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
     <string name="settings_updates">Updates</string>
+    <string name="settings_updates_check">Check for updates</string>
+    <string name="settings_updates_check_desc">YapYap looks for a new version by itself every few hours.</string>
+    <string name="settings_updates_check_button">Check now</string>
+    <string name="settings_updates_checking">Looking for a new version…</string>
+    <string name="settings_updates_check_newest">You have the newest version.</string>
+    <string name="settings_updates_check_failed">Couldn't check for a new version. Make sure YapYap is connected, then try again.</string>
     <string name="settings_updates_setup">Update YapYap with the system</string>
     <string name="settings_updates_setup_desc">Adds YapYap to your system's software updates, which then keep it up to date. Your system asks for the password.</string>
     <string name="settings_updates_setup_button">Set up</string>

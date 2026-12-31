@@ -61,6 +61,7 @@ import org.yapyap.gui.components.YapLinkShape
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.components.popupProperties
 import org.yapyap.gui.components.yapClickable
+import org.yapyap.gui.platform.longPressTextMenu
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -218,7 +219,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
             singleLine = true,
             textStyle = yapType.bodySm.copy(color = colors.textDefault),
             cursorBrush = SolidColor(colors.textDefault),
-            modifier = modifier.weight(1f),
+            modifier = modifier.weight(1f).longPressTextMenu(),
             decorationBox = { inner ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {

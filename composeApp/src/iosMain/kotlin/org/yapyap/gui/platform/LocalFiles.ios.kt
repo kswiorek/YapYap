@@ -121,7 +121,7 @@ private suspend fun copyOf(photo: PHPickerResult): Path = suspendCancellableCoro
 }
 
 /** A copy of the app's own, which the next launch deletes, so it is sent as a copy. */
-private fun localFile(file: Path): LocalFile? {
+internal fun localFile(file: Path): LocalFile? {
     val size = SystemFileSystem.metadataOrNull(file)?.size ?: return null
     return LocalFile(
         name = file.name,
