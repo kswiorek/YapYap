@@ -270,7 +270,9 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   copy-only: on the desktop a PNG that is deleted when the app closes; on Android a copy in the cache
   (`PastedPictures`), since the app may read a pasted picture only until the clipboard moves on; on iOS a file of
   `PickedFiles`. Compose offers Paste for text only, so `FilePasteArea` adds it to the menu, and on Android it also
-  takes the pictures a keyboard inserts. A thread's composer takes text only, as it has no attachments.
+  takes the pictures a keyboard inserts. On Wayland, AWT waits 100 ms for the program that holds the picture, less than
+  many need to encode a large screenshot; `platform/WaylandClipboard.kt` then asks again and waits up to
+  10 s. A thread's composer takes text only, as it has no attachments.
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only

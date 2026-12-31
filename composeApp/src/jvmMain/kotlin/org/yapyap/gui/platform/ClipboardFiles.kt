@@ -30,7 +30,7 @@ internal fun readFiles(clipboard: Clipboard): List<LocalFile> {
         return copied.filterIsInstance<File>().filter { it.isFile }.map { it.toLocalFile() }
     }
     if (!holdsPicture(clipboard)) return emptyList()
-    return listOf(savePicture(clipboard.getData(DataFlavor.imageFlavor) as Image))
+    return listOf(savePicture(readPicture(clipboard)))
 }
 
 /**
@@ -54,6 +54,13 @@ private class CopiedPicture(private val picture: BufferedImage) : Transferable {
 
     override fun getTransferData(flavor: DataFlavor): Any =
         if (isDataFlavorSupported(flavor)) picture else throw UnsupportedFlavorException(flavor)
+}
+
+/** AWT's Wayland clipboard gives up on a program that is still encoding a large picture, so that one is asked again. */
+private fun readPicture(clipboard: Clipboard): Image = try {
+    clipboard.getData(DataFlavor.imageFlavor) as Image
+} catch (e: IOException) {
+    readSlowWaylandPicture(clipboard) ?: throw e
 }
 
 private fun holdsPicture(clipboard: Clipboard): Boolean {
