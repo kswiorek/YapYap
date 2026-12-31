@@ -1,5 +1,6 @@
 package org.yapyap.media
 
+import com.sun.jna.NativeLibrary
 import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.ByteBuffer
@@ -14,8 +15,9 @@ import kotlin.test.assertTrue
 
 /**
  * The Core Audio tap against this Mac's own sound: `afplay` plays a tone, and the tap must hear it, unless it is
- * told to take another app. macOS must allow the terminal (or IDE) that runs it to record the system's audio: without
- * that the tap hears silence, and the tests that listen for the tone are skipped.
+ * told to take another app. macOS must allow the terminal (or IDE) that runs it to record the system's audio (System
+ * Settings, Privacy & Security): otherwise the tests are skipped, since the tap would wait for somebody to answer
+ * macOS' question, which nobody does on a build machine.
  */
 class CoreAudioDesktopAudioIntegrationTest {
     private val capture = CoreAudioDesktopAudio(MediaConfig())
@@ -25,7 +27,6 @@ class CoreAudioDesktopAudioIntegrationTest {
     fun start_allButOurs_hearsAnotherProcess() = whilePlaying {
         val (blocks, peak) = record(DesktopAudio.AllButOurs)
         assertTrue(blocks in 150..220, "2 s are about 200 blocks: $blocks")
-        assumeTrue("Silence: macOS lets this terminal or IDE not record the system's audio", peak > 0)
         assertTrue(peak > 100, "The tone, not noise: $peak")
     }
 
@@ -33,7 +34,6 @@ class CoreAudioDesktopAudioIntegrationTest {
     fun start_oneApp_hearsIt() = whilePlaying { player ->
         val (blocks, peak) = record(DesktopAudio.App(AudioAppId(player.toString())))
         assertTrue(blocks in 150..220, "2 s are about 200 blocks: $blocks")
-        assumeTrue("Silence: macOS lets this terminal or IDE not record the system's audio", peak > 0)
         assertTrue(peak > 100, "The tone, not noise: $peak")
     }
 
@@ -60,6 +60,7 @@ class CoreAudioDesktopAudioIntegrationTest {
 
     private fun whilePlaying(test: (player: Long) -> Unit) {
         assumeTrue("mac" in System.getProperty("os.name").lowercase() && CoreAudioDesktopAudio.available())
+        assumeTrue("macOS doesn't let this terminal or IDE record the system's audio", mayRecordSystemAudio())
         val tone = File.createTempFile("tone", ".wav").apply { writeBytes(toneWav(seconds = 6)) }
         // In the background of a shell that ends at once: a child of ours would count as our own sound.
         val shell = ProcessBuilder("/bin/sh", "-c", "/usr/bin/afplay -v 0.1 '${tone.path}' >/dev/null 2>&1 & echo $!").start()
@@ -74,6 +75,19 @@ class CoreAudioDesktopAudioIntegrationTest {
         }
     }
 
+    /** Whether macOS already lets us record the system's audio, without asking the user; not in Apple's headers. */
+    private fun mayRecordSystemAudio(): Boolean {
+        val coreFoundation = NativeLibrary.getInstance("CoreFoundation")
+        val service = coreFoundation.getFunction("CFStringCreateWithCString")
+            .invokePointer(arrayOf<Any?>(null, "kTCCServiceAudioCapture", UTF8))
+        try {
+            return NativeLibrary.getInstance("/System/Library/PrivateFrameworks/TCC.framework/TCC")
+                .getFunction("TCCAccessPreflight").invokeInt(arrayOf<Any?>(service, null)) == TCC_GRANTED
+        } finally {
+            coreFoundation.getFunction("CFRelease").invokeVoid(arrayOf(service))
+        }
+    }
+
     /** A 440 Hz tone at full level, as a 16-bit mono WAV file. */
     private fun toneWav(seconds: Int): ByteArray {
         val data = SAMPLE_RATE * seconds * 2
@@ -83,5 +97,10 @@ class CoreAudioDesktopAudioIntegrationTest {
         out.put("data".toByteArray()).putInt(data)
         repeat(SAMPLE_RATE * seconds) { out.putShort((sin(2 * PI * 440 * it / SAMPLE_RATE) * 30_000).toInt().toShort()) }
         return out.array()
+    }
+
+    private companion object {
+        const val UTF8 = 0x08000100
+        const val TCC_GRANTED = 0
     }
 }
