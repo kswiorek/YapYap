@@ -9,8 +9,6 @@ import org.freedesktop.dbus.types.Variant
 import org.yapyap.gui.desktop.AwtTrayIcon
 import org.yapyap.gui.platform.sessionBus
 import org.yapyap.protocol.RoomId
-import java.awt.TrayIcon
-import javax.swing.SwingUtilities
 import kotlin.concurrent.thread
 
 private const val NOTIFICATIONS_BUS = "org.freedesktop.Notifications"
@@ -87,7 +85,10 @@ fun raiseNotice(bus: DBusConnection, title: String, body: String) {
 
 private fun trayNotifications(): NotificationSink? = if (AwtTrayIcon.supported) TrayNotificationSink(AwtTrayIcon) else null
 
-/** Shows each notification as a balloon of the shared tray [icon]; the AWT tray has no replace or silent hint. */
+/**
+ * Shows each notification as a balloon of the shared tray [icon], without the system's sound: the app plays its own when
+ * there is one to play. The tray has no way to replace a balloon.
+ */
 class TrayNotificationSink(private val icon: AwtTrayIcon) : NotificationSink {
     /**
      * Adds the tray icon now. AWT registers with macOS's notification center when it is added, which is when macOS asks
@@ -99,9 +100,7 @@ class TrayNotificationSink(private val icon: AwtTrayIcon) : NotificationSink {
     }
 
     override fun notify(kind: NotificationKind, roomId: RoomId, content: NotificationContent) {
-        icon.get()?.let { tray ->
-            SwingUtilities.invokeLater { tray.displayMessage(content.title, content.body, TrayIcon.MessageType.INFO) }
-        }
+        icon.showSilently(content.title, content.body)
     }
 
     /** A balloon goes by itself and cannot be taken back. */

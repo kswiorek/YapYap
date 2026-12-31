@@ -24,16 +24,38 @@ object AwtTrayIcon {
     private val lock = Any()
     private var icon: TrayIcon? = null
 
+    /** Windows' id of the icon: AWT numbers those it is asked to add from 1, also one that then failed. */
+    private var id = 0
+
     val supported: Boolean get() = !GraphicsEnvironment.isHeadless() && SystemTray.isSupported()
 
     /** The icon, added now if it was not yet; null when it cannot be. Off the event dispatch thread it waits for it. */
     fun get(): TrayIcon? = synchronized(lock) { icon ?: create().also { icon = it } }
 
+    /** A balloon that makes no sound, unlike [TrayIcon.displayMessage]'s, which stands in where the system refuses it. */
+    fun showSilently(title: String, body: String) {
+        val tray = get() ?: return
+        SwingUtilities.invokeLater {
+            val shown = runGuarded {
+                when (DesktopOs.current) {
+                    DesktopOs.Windows -> showSilentWindowsBalloon(id, title, body)
+                    DesktopOs.MacOs -> showSilentMacNotification(title, body)
+                    else -> false
+                }
+            }.getOrDefault(false)
+            if (!shown) tray.displayMessage(title, body, TrayIcon.MessageType.INFO)
+        }
+    }
+
     private fun create(): TrayIcon? = runGuarded {
         var created: TrayIcon? = null
         val add = Runnable {
             created = loadAppIcon()
-                ?.let { TrayIcon(it, "YapYap").apply { isImageAutoSize = true }.also(SystemTray.getSystemTray()::add) }
+                ?.let { TrayIcon(it, "YapYap").apply { isImageAutoSize = true } }
+                ?.also {
+                    id++
+                    SystemTray.getSystemTray().add(it)
+                }
         }
         if (SwingUtilities.isEventDispatchThread()) add.run() else SwingUtilities.invokeAndWait(add)
         created

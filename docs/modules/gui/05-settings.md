@@ -115,7 +115,8 @@ minimized, hidden, behind another window or on another workspace (`WindowFocus`)
 comes while the window is watched counts as seen, unless *Notify when the window is focused* is on. Off, nothing is
 raised and no sound plays. Each room has one notification: a burst updates it silently, and a later message closes it and
 raises a new one, since a desktop shows no popup for a replaced one. Linux gets them over D-Bus
-(`org.freedesktop.Notifications`), Windows and macOS as a tray balloon. macOS shows them only
+(`org.freedesktop.Notifications`), Windows and macOS as a tray balloon. The balloon is raised past AWT
+(`SilentBalloon.kt`), whose own always comes with the system's sound, on top of the bundled one. macOS shows them only
 once the user allows them; the tray icon is added at the start, so that it asks then and not with the first message.
 
 On Android the pane starts with a notice while the system blocks the app's notifications (`BlockedNotificationsRow`), and a
