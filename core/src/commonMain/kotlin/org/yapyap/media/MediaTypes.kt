@@ -162,8 +162,17 @@ public sealed interface DesktopAudio {
 public data class AudioOptions(
     val echoCancellation: Boolean = true,
     val noiseSuppression: Boolean = true,
-    val autoGainControl: Boolean = true,
+    val autoGain: AutoGain = AutoGain.NORMAL,
 )
+
+/** How far a quiet microphone is brought up to an even loudness by itself. */
+public enum class AutoGain {
+    OFF,
+    NORMAL,
+
+    /** Louder where the microphone is noisy, and its noise with it. As [NORMAL] on a phone, whose library has one kind. */
+    STRONG,
+}
 
 /**
  * One decoded video frame, upright, handed to a [Media.showVideo] callback. Valid only during that callback, on the media

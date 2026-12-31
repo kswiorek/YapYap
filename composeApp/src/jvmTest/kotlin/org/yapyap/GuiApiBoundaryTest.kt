@@ -84,6 +84,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.media.CallOutput",
         "org.yapyap.media.ScreenCaptureAccess",
         "org.yapyap.media.AudioOptions",
+        "org.yapyap.media.AutoGain",
         "org.yapyap.media.MicTest",
         "org.yapyap.media.VoiceGate",
         "org.yapyap.media.VideoFormat",

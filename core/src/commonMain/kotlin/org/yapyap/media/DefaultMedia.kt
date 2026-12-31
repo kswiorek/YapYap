@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.internal.SynchronizedObject
@@ -455,10 +456,18 @@ internal class DefaultMedia(
             flowOf(true)
         }
         val loud = gate.loudness?.takeIf { it > 0.0 }
-            ?.let { threshold -> loudnessSpeech(levels, threshold, hangover, timeSource) }
+            ?.let { threshold -> loudnessSpeech(levels.map { levelBeforeGain(it) }, threshold, hangover, timeSource) }
             ?: flowOf(true)
         return combine(voice, loud) { speaking, loudEnough -> speaking && loudEnough }.distinctUntilChanged()
     }
+
+    override fun setInputGain(gain: Double) {
+        require(gain in 0.0..5.0) { "Input gain is 0 to 5, not $gain" }
+        native.inputGain.gain = gain.toFloat()
+    }
+
+    /** The level of a microphone sent at [sent] without the input gain. */
+    fun levelBeforeGain(sent: Double): Double = native.inputGain.levelBefore(sent)
 
     /**
      * Opens a microphone and loops it back (DefaultMicTest). The loop is built on the media queue, like every native

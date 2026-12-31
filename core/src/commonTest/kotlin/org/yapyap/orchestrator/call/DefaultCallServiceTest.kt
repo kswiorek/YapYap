@@ -1037,7 +1037,7 @@ class DefaultCallServiceTest {
     fun setUserVolume_aboveRange_throwsIllegalArgument() = runTest {
         val h = harness(standardRooms())
 
-        assertFailsWith<IllegalArgumentException> { h.service.setUserVolume(peer, 2.5) }
+        assertFailsWith<IllegalArgumentException> { h.service.setUserVolume(peer, 10.5) }
     }
 
     @Test

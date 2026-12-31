@@ -44,14 +44,14 @@ internal interface CallMedia {
      */
     fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean)
 
-    /** Plays received audio [stream] at [volume] (0 to 2, 1 as received). Unknown, ended or video streams are ignored. */
+    /** Plays received audio [stream] at [volume] (0 to 10, 1 as received). Unknown, ended or video streams are ignored. */
     fun setStreamVolume(stream: RemoteStreamId, volume: Double)
 
     /**
      * Whether [gate] lets the microphone send now, changes only, starting with the first answer: the voice check from
      * libwebrtc's voice detector (`MediaNative.voiceActivity`; passing where the platform has none), the loudness check
-     * from [levels], the microphone's level read at a steady pace. [levels] is collected only for a loudness check
-     * above 0.
+     * from [levels], the microphone's level as sent, read at a steady pace; it compares the level without the input gain
+     * ([Media.setInputGain]). [levels] is collected only for a loudness check above 0.
      */
     fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean>
 

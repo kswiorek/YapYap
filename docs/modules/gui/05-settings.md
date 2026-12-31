@@ -219,11 +219,13 @@ preferences.
 | Row                    | Control                                                   | Default         |
 |------------------------|-----------------------------------------------------------|-----------------|
 | Input device           | picker: System default + the connected microphones        | System default  |
+| Input gain             | slider: 0 to 500 %, 100 % in the middle; applies at once  | 100 %           |
 | Output device          | picker: System default + the connected speakers           | System default  |
+| Maximum volume         | slider: 200 to 1000 %, for people and streams alike       | 200 %           |
 | Voice data             | chips: 12 / 15 / 32 MB/h (8 / 16 / 32 kbps)               | 32 MB/h         |
 | Echo cancellation      | switch                                                    | on              |
 | Noise suppression      | switch                                                    | on              |
-| Automatic gain control | switch                                                    | on              |
+| Automatic gain control | chips: Off / Normal / Strong (no Strong on phones)        | Normal          |
 | Input mode             | chips: Voice activity / Push to talk                      | Voice activity  |
 | Detect speech by       | chips: Voice / Loudness / Both (voice activity)           | Voice           |
 | Loudness threshold     | slider on a dB scale over the live level (Loudness, Both) | middle (−30 dB) |

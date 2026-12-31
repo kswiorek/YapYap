@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -56,6 +57,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.GainSlider
 import org.yapyap.gui.components.LocalRowSearch
 import org.yapyap.gui.components.OutsideSearch
 import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
@@ -70,6 +72,9 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.components.readAsPercent
+import org.yapyap.gui.components.rememberDraggedGain
+import org.yapyap.gui.components.volumeSliderColors
 import org.yapyap.gui.components.rememberDraggedValue
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
@@ -81,7 +86,9 @@ import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.DATA_LIMITS
 import org.yapyap.gui.prefs.InputMode
+import org.yapyap.gui.prefs.MAX_INPUT_GAIN
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.VOLUME_LIMITS
 import org.yapyap.gui.prefs.VoiceData
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
@@ -98,6 +105,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.AutoGain
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
@@ -108,6 +116,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_share_frame_rate
 import yapyap.composeapp.generated.resources.call_share_priority_desc
 import yapyap.composeapp.generated.resources.call_share_resolution
+import yapyap.composeapp.generated.resources.call_volume_percent
 import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_voice_advanced_video
 import yapyap.composeapp.generated.resources.settings_voice_camera
@@ -134,13 +143,21 @@ import yapyap.composeapp.generated.resources.settings_voice_echo
 import yapyap.composeapp.generated.resources.settings_voice_echo_desc
 import yapyap.composeapp.generated.resources.settings_voice_gain
 import yapyap.composeapp.generated.resources.settings_voice_gain_desc
+import yapyap.composeapp.generated.resources.settings_voice_gain_normal
+import yapyap.composeapp.generated.resources.settings_voice_gain_off
+import yapyap.composeapp.generated.resources.settings_voice_gain_strong
+import yapyap.composeapp.generated.resources.settings_voice_gain_strong_desc
 import yapyap.composeapp.generated.resources.settings_voice_input
 import yapyap.composeapp.generated.resources.settings_voice_input_desc
+import yapyap.composeapp.generated.resources.settings_voice_input_gain
+import yapyap.composeapp.generated.resources.settings_voice_input_gain_desc
 import yapyap.composeapp.generated.resources.settings_voice_input_mode
 import yapyap.composeapp.generated.resources.settings_voice_input_mode_desc
 import yapyap.composeapp.generated.resources.settings_voice_input_voice_activity
 import yapyap.composeapp.generated.resources.settings_voice_loudness
 import yapyap.composeapp.generated.resources.settings_voice_loudness_desc
+import yapyap.composeapp.generated.resources.settings_voice_max_volume
+import yapyap.composeapp.generated.resources.settings_voice_max_volume_desc
 import yapyap.composeapp.generated.resources.settings_voice_mic_test
 import yapyap.composeapp.generated.resources.settings_voice_mic_test_desc
 import yapyap.composeapp.generated.resources.settings_voice_mic_test_failed
@@ -183,6 +200,7 @@ import yapyap.composeapp.generated.resources.settings_voice_stream_audio
 import yapyap.composeapp.generated.resources.settings_voice_stream_audio_desc
 import yapyap.composeapp.generated.resources.settings_voice_stream_off
 import yapyap.composeapp.generated.resources.settings_voice_stream_one
+import kotlin.math.roundToInt
 
 /** Microphone, speaker, camera, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
 @Composable
@@ -210,6 +228,15 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             updateVoice(session) { it.copy(inputDevice = id) }
         }
     }
+    StackedSettingsRow(
+        stringResource(Res.string.settings_voice_input_gain),
+        stringResource(Res.string.settings_voice_input_gain_desc),
+    ) {
+        val gain = rememberDraggedGain(voice.inputGain, MAX_INPUT_GAIN) { value ->
+            updateVoice(session) { it.copy(inputGain = value) }
+        }
+        PercentSlider(gain.percent) { GainSlider(gain, it) }
+    }
     SettingsRow(
         stringResource(Res.string.settings_voice_output),
         stringResource(Res.string.settings_voice_output_desc)
@@ -217,6 +244,12 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         DevicePicker(MediaDeviceKind.SPEAKER, devices, voice.outputDevice) { id ->
             updateVoice(session) { it.copy(outputDevice = id) }
         }
+    }
+    StackedSettingsRow(
+        stringResource(Res.string.settings_voice_max_volume),
+        stringResource(Res.string.settings_voice_max_volume_desc),
+    ) {
+        MaxVolumeSlider(voice.maxVolume) { max -> updateVoice(session) { it.withMaxVolume(max) } }
     }
     StackedSettingsRow(stringResource(Res.string.settings_voice_data), stringResource(Res.string.settings_voice_data_desc)) {
         YapChipChoice(
@@ -283,11 +316,21 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             label = stringResource(Res.string.settings_voice_noise),
         )
     }
-    SettingsRow(stringResource(Res.string.settings_voice_gain), stringResource(Res.string.settings_voice_gain_desc)) {
-        YapSwitch(
-            checked = voice.autoGainControl,
-            onCheckedChange = { v -> updateVoice(session) { it.copy(autoGainControl = v) } },
-            label = stringResource(Res.string.settings_voice_gain),
+    SettingsRow(
+        stringResource(Res.string.settings_voice_gain),
+        stringResource(
+            if (capabilities.strongAutoGain) Res.string.settings_voice_gain_strong_desc else Res.string.settings_voice_gain_desc,
+        ),
+        stackOnCompact = true,
+    ) {
+        YapChipChoice(
+            options = listOfNotNull(
+                stringResource(Res.string.settings_voice_gain_off) to AutoGain.OFF,
+                stringResource(Res.string.settings_voice_gain_normal) to AutoGain.NORMAL,
+                (stringResource(Res.string.settings_voice_gain_strong) to AutoGain.STRONG).takeIf { capabilities.strongAutoGain },
+            ),
+            selected = voice.autoGain(),
+            onSelect = { gain -> updateVoice(session) { it.withAutoGain(gain) } },
         )
     }
     OutsideSearch {
@@ -634,6 +677,38 @@ private fun updateVoice(session: YapSession, change: (VoicePrefs) -> VoicePrefs)
     session.prefsController.update { it.copy(voice = change(it.voice)) }
 }
 
+/** The most a volume can be set to, in whole steps of 100 %. */
+@Composable
+private fun MaxVolumeSlider(saved: Double, onSave: (Double) -> Unit) {
+    val max = rememberDraggedValue(saved, onSave)
+    val percent = (max.shown * 100).roundToInt()
+    PercentSlider(percent) { modifier ->
+        Slider(
+            value = max.shown,
+            onValueChange = max.drag,
+            onValueChangeFinished = max.drop,
+            valueRange = VOLUME_LIMITS.start.toFloat()..VOLUME_LIMITS.endInclusive.toFloat(),
+            steps = (VOLUME_LIMITS.endInclusive - VOLUME_LIMITS.start).toInt() - 1,
+            colors = volumeSliderColors(),
+            modifier = modifier.readAsPercent(percent),
+        )
+    }
+}
+
+/** A setting's [slider] with its [percent] beside it. */
+@Composable
+private fun PercentSlider(percent: Int, slider: @Composable (Modifier) -> Unit) {
+    Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        slider(Modifier.weight(1f))
+        BasicText(
+            stringResource(Res.string.call_volume_percent, percent),
+            style = yapType.bodySmMedium.copy(color = yapColors.textDefault, textAlign = TextAlign.End),
+            maxLines = 1,
+            modifier = Modifier.width(64.dp),
+        )
+    }
+}
+
 /**
  * The loudness threshold as a slider position 0 to 1 ([loudnessLevel]), saved when the drag ends. Behind the thumb, [test]'s live level on the same scale: green while
  * the microphone would send (the gate's answer, or while dragging whether the level clears the dragged threshold).
@@ -641,7 +716,7 @@ private fun updateVoice(session: YapSession, change: (VoicePrefs) -> VoicePrefs)
 @Composable
 private fun LoudnessSlider(saved: Double, test: MicTest?, onSave: (Double) -> Unit) {
     val threshold = rememberDraggedValue(saved, onSave)
-    val level = test?.level?.collectAsState()?.value ?: 0f
+    val level = test?.inputLevel?.collectAsState()?.value ?: 0f
     val speaking = test?.speaking?.collectAsState()?.value ?: false
     val fill by animateFloatAsState(loudnessPosition(level.toDouble()).toFloat())
     val sending = if (threshold.dragging) level >= loudnessLevel(threshold.shown.toDouble()) else speaking

@@ -111,6 +111,8 @@ class CallPeople(
     /** This user's volume for each account's voice, and for the sound of their screen; missing is 1. */
     val volumes: Map<AccountId, Double>,
     val streamVolumes: Map<AccountId, Double>,
+    /** The most both volumes go to. */
+    val maxVolume: Double,
     val onToggleMuted: (AccountId) -> Unit,
     val onVolume: (AccountId, Double) -> Unit,
     val onStreamVolume: (AccountId, Double) -> Unit,
@@ -445,9 +447,9 @@ private fun PersonMenu(
         modifier = modifier,
         header = {
             Column {
-                VolumeSlider(volume, people.volumes[account] ?: 1.0) { people.onVolume(account, it) }
+                VolumeSlider(volume, people.volumes[account] ?: 1.0, people.maxVolume) { people.onVolume(account, it) }
                 if (streaming) {
-                    VolumeSlider(streamVolume, people.streamVolumes[account] ?: 1.0) {
+                    VolumeSlider(streamVolume, people.streamVolumes[account] ?: 1.0, people.maxVolume) {
                         people.onStreamVolume(account, it)
                     }
                 }

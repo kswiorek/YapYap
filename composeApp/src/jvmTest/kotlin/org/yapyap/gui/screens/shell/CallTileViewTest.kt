@@ -36,7 +36,7 @@ class CallTileViewTest {
                         content,
                         unwatched = false,
                     ),
-                    people = CallPeople(mapOf(anna to "Anna"), null, emptySet(), emptyMap(), emptyMap(), {}, { _, _ -> }, { _, _ -> }),
+                    people = CallPeople(mapOf(anna to "Anna"), null, emptySet(), emptyMap(), emptyMap(), 2.0, {}, { _, _ -> }, { _, _ -> }),
                     video = null,
                     show = { _, _ -> null },
                     mirrored = false,

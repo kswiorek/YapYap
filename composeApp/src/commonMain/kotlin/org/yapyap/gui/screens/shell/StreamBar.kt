@@ -51,7 +51,8 @@ import org.yapyap.gui.components.TurnButtons
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapFilledIconButton
 import org.yapyap.gui.components.YapIconButton
-import org.yapyap.gui.components.rememberDraggedValue
+import org.yapyap.gui.components.readAsPercent
+import org.yapyap.gui.components.rememberDraggedGain
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -67,7 +68,6 @@ import yapyap.composeapp.generated.resources.call_video_fullscreen
 import yapyap.composeapp.generated.resources.call_video_other_screen
 import yapyap.composeapp.generated.resources.call_video_pop_out
 import yapyap.composeapp.generated.resources.call_volume_percent
-import kotlin.math.roundToInt
 
 /** Under this width the bar has no room for the volume's percentage, and under the second none for its slider. */
 private val PERCENT_WIDTH = 560.dp
@@ -158,14 +158,14 @@ internal fun StreamBar(
 private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) =
     YapIconButton(icon, label, onClick, size = 16.dp, tint = Color.White)
 
-/** The stream's volume on one line: a button that mutes it, and a small slider from 0 to 200 %. */
+/** The stream's volume on one line: a button that mutes it, and a small slider. */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun StreamVolume(stream: StreamActions, tint: Color, slider: Boolean, percent: Boolean) {
-    val volume = rememberDraggedValue(stream.volume, stream.onVolume)
+    val volume = rememberDraggedGain(stream.volume, stream.maxVolume, stream.onVolume)
     // What unmuting goes back to.
     var audible by remember { mutableDoubleStateOf(1.0) }
-    val muted = volume.shown == 0f
+    val muted = volume.percent == 0
     YapIconButton(
         if (muted) FontAwesomeIcons.Solid.VolumeMute else FontAwesomeIcons.Solid.VolumeUp,
         stringResource(if (muted) Res.string.call_stream_unmute else Res.string.call_stream_mute),
@@ -178,17 +178,16 @@ private fun StreamVolume(stream: StreamActions, tint: Color, slider: Boolean, pe
     )
     if (!slider) return
     Slider(
-        value = volume.shown,
-        onValueChange = volume.drag,
-        onValueChangeFinished = volume.drop,
-        valueRange = 0f..MAX_VOLUME,
+        value = volume.position.shown,
+        onValueChange = volume.position.drag,
+        onValueChangeFinished = volume.position.drop,
         thumb = { Box(Modifier.size(THUMB).clip(CircleShape).background(tint)) },
-        track = { VolumeTrack(volume.shown / MAX_VOLUME, tint, SLIDER) },
-        modifier = Modifier.width(SLIDER).height(28.dp),
+        track = { VolumeTrack(volume.position.shown, tint, SLIDER) },
+        modifier = Modifier.width(SLIDER).height(28.dp).readAsPercent(volume.percent),
     )
     if (percent) {
         BasicText(
-            stringResource(Res.string.call_volume_percent, (volume.shown * 100).roundToInt()),
+            stringResource(Res.string.call_volume_percent, volume.percent),
             style = yapType.bodyXsMedium.copy(color = tint),
             modifier = Modifier.padding(start = 4.dp).width(44.dp),
         )

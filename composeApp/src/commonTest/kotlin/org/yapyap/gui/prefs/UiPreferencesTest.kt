@@ -2,6 +2,7 @@ package org.yapyap.gui.prefs
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.yapyap.media.AutoGain
 
 class UiPreferencesTest {
     private val chosen = PushPrefs(provider = PushProviderChoice.UNIFIED_PUSH, unifiedPushDistributor = "io.heckel.ntfy")
@@ -71,5 +72,21 @@ class UiPreferencesTest {
     fun cameraFormat_qualityAboveTheCameras_keepsTheCameras() {
         assertEquals(CameraQuality.HD.format, VoicePrefs(streamFrameRate = StreamFrameRate.SOURCE).cameraFormat())
         assertEquals(CameraQuality.SD.format, VoicePrefs(cameraQuality = CameraQuality.SD).cameraFormat())
+    }
+
+    @Test
+    fun autoGain_switchOfAnEarlierVersion_isOffOrNormal() {
+        fun saved(on: Boolean) = UiPreferences.decode("""{"voice":{"autoGainControl":$on}}""").voice.autoGain()
+
+        assertEquals(AutoGain.OFF, saved(false))
+        assertEquals(AutoGain.NORMAL, saved(true))
+    }
+
+    @Test
+    fun withAutoGain_everyChoice_isSaved() {
+        AutoGain.entries.forEach { gain ->
+            val saved = UiPreferences(voice = VoicePrefs().withAutoGain(gain)).encode()
+            assertEquals(gain, UiPreferences.decode(saved).voice.audioOptions().autoGain)
+        }
     }
 }

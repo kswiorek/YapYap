@@ -54,6 +54,8 @@ internal class DefaultMicTest private constructor(
 ) : MicTest {
     private val levelMutable = MutableStateFlow(0f)
     override val level: StateFlow<Float> = levelMutable.asStateFlow()
+    private val inputLevelMutable = MutableStateFlow(0f)
+    override val inputLevel: StateFlow<Float> = inputLevelMutable.asStateFlow()
 
     // Every level read, repeats included: a loudness gate answers on each one.
     private val readings = MutableSharedFlow<Double>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -113,6 +115,7 @@ internal class DefaultMicTest private constructor(
             while (true) {
                 readLevel()?.let { read ->
                     levelMutable.value = read
+                    inputLevelMutable.value = media.levelBeforeGain(read.toDouble()).toFloat()
                     readings.emit(read.toDouble())
                 }
                 delay(media.config.micTestLevelInterval)

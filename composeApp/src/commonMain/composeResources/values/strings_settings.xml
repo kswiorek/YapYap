@@ -52,6 +52,10 @@
     <string name="settings_voice_input_desc">Microphone used for calls</string>
     <string name="settings_voice_output">Output device</string>
     <string name="settings_voice_output_desc">Speakers or headphones used for calls</string>
+    <string name="settings_voice_input_gain">Input gain</string>
+    <string name="settings_voice_input_gain_desc">Makes your microphone louder or quieter for everyone, on top of automatic gain. Applies at once, and voice activity still opens at the same level.</string>
+    <string name="settings_voice_max_volume">Maximum volume</string>
+    <string name="settings_voice_max_volume_desc">How far you can turn up a person or a stream. Loud voices can distort at high volumes.</string>
     <string name="settings_voice_default">System default</string>
     <string name="settings_voice_not_connected">Not connected</string>
     <string name="settings_voice_processing">Audio processing</string>
@@ -61,6 +65,10 @@
     <string name="settings_voice_noise_desc">Filters background noise from your microphone</string>
     <string name="settings_voice_gain">Automatic gain control</string>
     <string name="settings_voice_gain_desc">Keeps your volume at a steady level</string>
+    <string name="settings_voice_gain_strong_desc">Keeps your volume at a steady level. Strong makes a quiet microphone louder, and its background noise too.</string>
+    <string name="settings_voice_gain_off">Off</string>
+    <string name="settings_voice_gain_normal">Normal</string>
+    <string name="settings_voice_gain_strong">Strong</string>
     <string name="settings_voice_processing_note">Changes apply to the next call, or when the microphone reopens during a call.</string>
     <string name="settings_voice_input_mode">Input mode</string>
     <string name="settings_voice_input_mode_desc">When your microphone sends: as you speak, or only while a key is held.</string>

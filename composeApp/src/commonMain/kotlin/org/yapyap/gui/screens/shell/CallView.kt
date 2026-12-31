@@ -390,6 +390,7 @@ internal fun streamActions(account: AccountId, people: CallPeople, screens: Call
         people.names[account] ?: stringResource(Res.string.room_unknown_user),
     ),
     volume = people.streamVolumes[account] ?: 1.0,
+    maxVolume = people.maxVolume,
     onVolume = { people.onStreamVolume(account, it) },
     onStopWatching = screens?.let { { it.stopWatching(account) } },
 )

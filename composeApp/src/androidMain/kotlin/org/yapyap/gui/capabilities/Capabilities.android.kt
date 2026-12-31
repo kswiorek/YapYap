@@ -9,6 +9,7 @@ actual fun platformCapabilities(): Capabilities = Capabilities(
     screenShare = true,
     desktopAudio = false,
     voiceDetection = false,
+    strongAutoGain = false,
     callOutputRoutes = true,
     hostsServices = false,
     pushNotifications = true,

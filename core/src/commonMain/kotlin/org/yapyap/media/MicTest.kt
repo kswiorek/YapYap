@@ -4,8 +4,11 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** A running mic test ([Media.micTest]); closing it releases the microphone and the loopback call. */
 public interface MicTest : AutoCloseable {
-    /** The microphone's level as captured, 0.0 (silence) to 1.0 (full scale), about 10× a second. */
+    /** The microphone's level as it would be sent, 0.0 (silence) to 1.0 (full scale), about 10× a second. */
     public val level: StateFlow<Float>
+
+    /** [level] without the input gain ([Media.setInputGain]): what [VoiceGate.VoiceActivity.loudness] is compared with. */
+    public val inputLevel: StateFlow<Float>
 
     /**
      * The loopback call delivered the microphone, so [setPlayback] can be heard. It may stay false on a machine

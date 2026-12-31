@@ -19,6 +19,7 @@ import org.yapyap.gui.state.DEFAULT_REQUEST_COOLDOWN_DAYS
 import org.yapyap.gui.state.SmallCallSpot
 import org.yapyap.gui.state.roomOfKey
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.AutoGain
 import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoContent
 import org.yapyap.media.VideoFormat
@@ -422,6 +423,12 @@ data class VoicePrefs(
     val echoCancellation: Boolean = true,
     val noiseSuppression: Boolean = true,
     val autoGainControl: Boolean = true,
+    /** With [autoGainControl], brings a noisy, quiet microphone further up, and its noise with it. */
+    val strongAutoGain: Boolean = false,
+    /** What the microphone is amplified by on top of the automatic gain, 0 to [MAX_INPUT_GAIN]; 1 is as it is. */
+    val inputGain: Double = 1.0,
+    /** The most [userVolumes] and [streamVolumes] can be set to, in [VOLUME_LIMITS]. */
+    val maxVolume: Double = VOLUME_LIMITS.start,
     /** Voice activity (the default) or push to talk; push to talk without [pushToTalkKey] set keeps the microphone open. */
     val inputMode: InputMode = InputMode.VOICE_ACTIVITY,
     /** `Key.keyCode` of the push-to-talk key. */
@@ -435,9 +442,9 @@ data class VoicePrefs(
     val loudnessThreshold: Double = 0.5,
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
-    /** `AccountId.id` → this user's playback volume for that account's voice, 0 to 2; missing is 1 (as received). */
+    /** `AccountId.id` → this user's playback volume for that account's voice, 0 to [maxVolume]; missing is 1 (as received). */
     val userVolumes: Map<String, Double> = emptyMap(),
-    /** `AccountId.id` → this user's volume for that account's screen share sound, 0 to 2; missing is 1. */
+    /** `AccountId.id` → this user's volume for that account's screen share sound, 0 to [maxVolume]; missing is 1. */
     val streamVolumes: Map<String, Double> = emptyMap(),
     /** `MediaDeviceId.value` of the chosen camera; null (or one no longer connected) takes the first camera. */
     val cameraDevice: String? = null,
@@ -506,8 +513,24 @@ data class VoicePrefs(
     /** Whether voice activity checks loudness, so its threshold (and a live level beside it) matters. */
     fun checksLoudness(): Boolean = inputMode == InputMode.VOICE_ACTIVITY && voiceDetection != VoiceDetection.VOICE
 
+    fun autoGain(): AutoGain = when {
+        !autoGainControl -> AutoGain.OFF
+        strongAutoGain -> AutoGain.STRONG
+        else -> AutoGain.NORMAL
+    }
+
+    fun withAutoGain(gain: AutoGain): VoicePrefs =
+        copy(autoGainControl = gain != AutoGain.OFF, strongAutoGain = gain == AutoGain.STRONG)
+
+    /** These settings with [max] as [maxVolume]; what was set louder comes down to it. */
+    fun withMaxVolume(max: Double): VoicePrefs = copy(
+        maxVolume = max,
+        userVolumes = userVolumes.mapValues { (_, volume) -> volume.coerceAtMost(max) },
+        streamVolumes = streamVolumes.mapValues { (_, volume) -> volume.coerceAtMost(max) },
+    )
+
     /** The processing options the core opens the microphone with. */
-    fun audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)
+    fun audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGain())
 }
 
 /** The largest frames of the video sent and received, saved by name; [SOURCE] keeps a screen's own size. */
@@ -639,6 +662,12 @@ fun loudnessPosition(level: Double): Double =
 
 /** The quietest level the loudness slider reaches, in dB below full scale. */
 const val LOUDNESS_FLOOR_DB = -60.0
+
+/** The most [VoicePrefs.inputGain] amplifies by. */
+const val MAX_INPUT_GAIN = 5.0
+
+/** What [VoicePrefs.maxVolume] can be: up to the loudest libwebrtc's mixer plays. */
+val VOLUME_LIMITS: ClosedFloatingPointRange<Double> = 2.0..10.0
 
 private const val BITS_PER_MEGABIT = 1_000_000
 

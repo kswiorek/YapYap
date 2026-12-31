@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
+import org.webrtc.ExternalAudioProcessingFactory
 import org.webrtc.HardwareVideoEncoderFactory
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnectionFactory
@@ -33,6 +34,8 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.SourceKind
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.time.Duration
 import org.yapyap.protocol.envelopes.VideoLimit
@@ -107,8 +110,15 @@ internal class AndroidMediaNative(
     // Shares the camera's and the screen's textures with the encoders, and the decoders' with whoever reads them.
     private val egl: EglBase = EglBase.create()
 
+    override val inputGain = InputGain(config)
+
+    // Never destroyed: the library keeps one for the whole process, which the next media stack takes over, and its destroy()
+    // crashes once sound has gone through it.
+    private val processing = ExternalAudioProcessingFactory().apply { setCapturePostProcessing(Amplifier(inputGain)) }
+
     private val factory: PeerConnectionFactory = PeerConnectionFactory.builder()
         .setAudioDeviceModule(audioModule)
+        .setAudioProcessingFactory(processing)
         .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, false))
         .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
         .createPeerConnectionFactory()
@@ -154,7 +164,7 @@ internal class AndroidMediaNative(
             val constraints = MediaConstraints().apply {
                 mandatory += MediaConstraints.KeyValuePair("googEchoCancellation", options.echoCancellation.toString())
                 mandatory += MediaConstraints.KeyValuePair("googNoiseSuppression", options.noiseSuppression.toString())
-                mandatory += MediaConstraints.KeyValuePair("googAutoGainControl", options.autoGainControl.toString())
+                mandatory += MediaConstraints.KeyValuePair("googAutoGainControl", (options.autoGain != AutoGain.OFF).toString())
                 mandatory += MediaConstraints.KeyValuePair("googHighpassFilter", "true")
             }
             val createdSource = factory.createAudioSource(constraints)
@@ -441,6 +451,25 @@ private fun AudioDeviceInfo.toOutput(): MediaDevice? {
         }
     }
     return MediaDevice(CallOutput(route, address).id, MediaDeviceKind.SPEAKER, label, route = route)
+}
+
+/** Hands the microphone's sound through [inputGain], after libwebrtc's own processing: one channel of native floats. */
+private class Amplifier(inputGain: InputGain) : ExternalAudioProcessingFactory.AudioProcessing {
+    private val stage = inputGain.Stage()
+
+    override fun initialize(sampleRateHz: Int, numChannels: Int) = Unit
+
+    override fun reset(newRate: Int) = Unit
+
+    override fun process(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
+        val samples = buffer.order(ByteOrder.nativeOrder()).asFloatBuffer()
+        stage.process(
+            frames = samples.remaining(),
+            channels = 1,
+            read = { frame, _ -> samples[frame] },
+            write = { frame, _, sample -> samples.put(frame, sample) },
+        )
+    }
 }
 
 private fun logAudioFailure(message: String, error: String) {

@@ -431,7 +431,7 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   `CallService` through `media`'s `CallMedia` (§12.4), never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
   `AudioTrackConstraints` already carries them). On the desktop they change nothing: all three are always on, since
-  webrtc-java ignores the options of a source, except that automatic gain also switches the next point's stage. An
+  webrtc-java ignores the options of a source, except that automatic gain also sets the next point's stage. An
   `AudioProcessing` of our own in the factory would take them, but webrtc-java 1.0.2
   builds it without the factory's field trials, `WebRTC-MutedStateKillSwitch` among them, so the voice detector goes
   deaf once the voice gate mutes the microphone, and the gate never opens again. Echo cancellation removes what the app itself plays; it doesn't know what other apps play.
@@ -441,7 +441,15 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   through a second `AudioProcessing` with nothing but libwebrtc's adaptive digital gain, and sends its result as a pushed
   source: the same two voices then go out at -20 and -15. The system's level stays the user's. The factory's processing
   still comes first, so the echo canceller, the noise suppression and the voice detector are not affected; the loudness
-  check and the input level see the evened voice.
+  check and the input level see the evened voice. `AutoGain.STRONG` lets the noise come up to -40 dBFS in place of
+  libwebrtc's -50, which holds a noisy microphone's gain down: a voice at -40 over noise at -60 goes out at -26 instead of
+  -29. The phones' libraries have one automatic gain, which `STRONG` leaves as it is, so the GUI does not offer it there.
+- Input gain: `Media.setInputGain` multiplies the microphone by 0 to 5, after all of the above, at once and without
+  reopening it. `InputGain` does it the same way on every platform, with a limiter behind it, as libwebrtc's own comes
+  before: on the desktop at the end of `MicrophoneGain`, which every microphone passes for it; on Android and iOS in the
+  library's hook behind its processing (`ExternalAudioProcessingFactory`, `RTCDefaultAudioProcessingModule`). The sender's
+  level is measured behind it, and says nothing of a limited voice's loudness, so `InputGain` measures the microphone
+  before the gain, and the loudness check compares that: the threshold keeps its meaning whatever the gain.
 - Voice activity: libwebrtc's voice detector rates every 30 ms of the microphone, after echo cancellation and noise
   suppression, with the probability that it holds a voice; `voiceActivity` reports when speech starts and ends
   (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the
@@ -694,7 +702,7 @@ state, ids instead of objects.
 | Camera with preview; Go Live with a source picker                                    | `media.open(device)` → `LocalSourceId`; `media.showVideo` for the preview; `publish(kind, id)`, `unpublish(kind)` |
 | Watch stream / stop watching; "who's watching"                                       | `watch`, `stopWatching`; `watchers` on each participant                                                           |
 | Speaking ring                                                                        | `audioLevels`; the GUI picks the threshold                                                                        |
-| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted` (volume 0 to 2: 200 %)                                                            |
+| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted` (volume 0 to 10: 1000 %)                                                            |
 | "RTC connecting", ping and quality                                                   | `connection` and `quality` per peer; the existing `directLinkStatus` for "your network blocks direct connections" |
 | Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                             |
 | Mic test ("Let's check")                                                             | `media.micTest`                                                                                                   |
@@ -737,7 +745,7 @@ public interface CallService {
     public suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId? = null)
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
 
-    /** The volume of [account]'s screen share sound, 0 to 2; held like [setUserVolume]. */
+    /** The volume of [account]'s screen share sound, 0 to 10; held like [setUserVolume]. */
     public suspend fun setStreamVolume(account: AccountId, volume: Double)
 
     /** The most video this device receives (§9.4): each within the size and frame rate, all within the bitrate; at once. */
@@ -792,7 +800,8 @@ public sealed interface VoiceGate {
 
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
 - `SelfCallState` holds muted, deafened, transmitting, the published source per kind and whether a microphone is open.
-- Volumes are 0 to 2, 1 as received; mute stays apart from them, so unmuting restores the volume.
+- Volumes are 0 to 10, 1 as received: the loudest libwebrtc's mixer plays, which has no limiter, so a loud voice can distort.
+  The GUI lets a user go to 200 % until they raise their maximum in the settings; mute stays apart from them, so unmuting restores the volume.
 - `join` and `publish` share the runtime `Outcome` vocabulary; `publish` refuses when not in a call or the
   source is closed.
 
@@ -814,7 +823,8 @@ public interface Media {
 }
 
 public interface MicTest : AutoCloseable {
-    public val level: StateFlow<Float>     // 0..1, for the meter beside the sensitivity slider
+    public val level: StateFlow<Float>     // 0..1, as sent, for the meter
+    public val inputLevel: StateFlow<Float> // without the input gain, for the meter behind the loudness slider
     public val playbackAvailable: StateFlow<Boolean>   // the loopback call delivered the microphone (§13.3)
     public val speaking: StateFlow<Boolean>            // the gate is open; playback lets through only that
     public fun setPlayback(on: Boolean)    // off at start

@@ -205,6 +205,8 @@ internal class FakeMediaNative : MediaNative {
         return speech.takeUnless { noVoiceDetector }
     }
 
+    override val inputGain = InputGain(MediaConfig())
+
     /** Every [setVolume] call as (track, volume), in call order. */
     val volumes = mutableListOf<Pair<WebRtcMedia.AudioTrack, Double>>()
 

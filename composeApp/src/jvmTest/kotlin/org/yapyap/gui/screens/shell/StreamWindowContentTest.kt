@@ -27,7 +27,7 @@ class StreamWindowContentTest {
             video = null,
             show = { _, _ -> null },
             turn = Turn.None,
-            settings = StreamActions("Ann's screen", 1.0, {}, {}),
+            settings = StreamActions("Ann's screen", 1.0, 2.0, {}, {}),
             buttons = StreamBarButtons(onTurn = {}, onToggleFullscreen = { done += "fullscreen" }, fullscreen = true),
             hiddenPointer = PointerIcon.Default,
             onClose = { done += "close" },
