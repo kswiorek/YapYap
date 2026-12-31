@@ -5,7 +5,7 @@ TEAM_ID=
 PRODUCT_NAME=YapYap
 APP_BUNDLE_ID=org.yapyap.YapYap$(TEAM_ID)
 PRODUCT_BUNDLE_IDENTIFIER=$(APP_BUNDLE_ID)
-// What the app and its broadcast extension, which reads the screen for a call, meet in.
+// What the app meets its extensions in: the broadcast, which reads the screen for a call, and the share.
 APP_GROUP=group.$(APP_BUNDLE_ID)
 
 // The "Set Version" build phase writes both from appVersion in gradle.properties.

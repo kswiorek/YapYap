@@ -5,6 +5,7 @@ import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.session.BundledCallRinger
 import org.yapyap.gui.session.IosCallSink
 import org.yapyap.gui.session.IosNotifications
+import org.yapyap.gui.session.IosShares
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.playSound
@@ -42,4 +43,6 @@ object IosApp {
         IosNotifications.listen(session)
         lifecycle.start()
     }
+
+    fun receiveShares() = IosShares.receive(session)
 }
