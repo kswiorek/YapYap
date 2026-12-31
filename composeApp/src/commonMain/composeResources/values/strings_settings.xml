@@ -13,6 +13,8 @@
     <string name="settings_device_desktop">desktop</string>
     <string name="settings_device_headless">headless</string>
     <string name="settings_reset_warning">This wipes local data and returns to setup.</string>
+    <string name="settings_do_not_disturb">Do not disturb</string>
+    <string name="settings_do_not_disturb_desc">No notifications and no ringing on this device until you switch this off</string>
     <string name="settings_ring_here">Ring here for calls</string>
     <string name="settings_ring_here_desc">Whether a call rings on this device while you use another of your PCs</string>
     <string name="settings_ring_here_always">Always</string>

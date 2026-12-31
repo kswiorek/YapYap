@@ -120,10 +120,10 @@ class YapSession(
     val watched: StateFlow<Boolean> = combine(windowFocused, deviceUse) { focused, use -> focused && use == DeviceUse.IN_USE }
         .stateIn(scope, SharingStarted.Eagerly, windowFocused.value)
 
-    /** Whether a call rings on this device, by the "ring here" preference and where the user is active. */
+    /** Whether a call rings on this device, by its notification preferences and where the user is active. */
     fun ringsHere(runtime: OrchestratorRuntime): Flow<Boolean> {
         return callsRingHere(
-            prefsController.prefs.map { it.notifications.ringHere },
+            prefsController.prefs.map { it.notifications },
             deviceUse.map { it == DeviceUse.IN_USE },
             runtime.push.activeElsewhere,
         )

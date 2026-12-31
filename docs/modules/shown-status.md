@@ -21,7 +21,7 @@ A status to choose, the same on all their devices:
 | **Offline**          | Offline, whatever the devices do                                             |
 
 - Only choosing Online ends a chosen Away or Offline.
-- A status changes no notification. Do not disturb is [#24](https://github.com/kswiorek/YapYap/issues/24).
+- A status changes no notification. That is *Do not disturb*, a setting of each device ([`gui/05-settings.md`](gui/05-settings.md) §3.2).
 - Others cannot tell a chosen status from an automatic one.
 - Typing, messages and calls are still seen by those who get them.
 

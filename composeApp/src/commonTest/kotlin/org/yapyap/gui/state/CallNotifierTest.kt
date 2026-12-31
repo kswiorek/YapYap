@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.NotificationPrefs
 import org.yapyap.gui.prefs.RingHere
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
@@ -294,12 +295,20 @@ class CallNotifierTest {
     @Test
     fun callsRingHere_onlyUnlessActiveElsewhereDependsOnWhereTheUserIs() = runTest {
         suspend fun rings(ringHere: RingHere, here: Boolean, elsewhere: Boolean) =
-            callsRingHere(flowOf(ringHere), flowOf(here), flowOf(elsewhere)).first()
+            callsRingHere(flowOf(NotificationPrefs(ringHere = ringHere)), flowOf(here), flowOf(elsewhere)).first()
 
         assertTrue(rings(RingHere.ALWAYS, here = false, elsewhere = true))
         assertFalse(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = false, elsewhere = true))
         assertTrue(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = true, elsewhere = true))
         assertTrue(rings(RingHere.UNLESS_ACTIVE_ELSEWHERE, here = false, elsewhere = false))
+    }
+
+    @Test
+    fun callsRingHere_doNotDisturb_neverRings() = runTest {
+        for (ringHere in RingHere.entries) {
+            val quiet = NotificationPrefs(doNotDisturb = true, ringHere = ringHere)
+            assertFalse(callsRingHere(flowOf(quiet), flowOf(true), flowOf(false)).first(), "$ringHere")
+        }
     }
 
     @Test

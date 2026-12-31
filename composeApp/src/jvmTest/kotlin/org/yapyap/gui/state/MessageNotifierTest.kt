@@ -159,6 +159,9 @@ class MessageNotifierTest {
             Skipped("desktop notifications off", given = {
                 prefs.update { it.copy(notifications = it.notifications.copy(desktopNotifications = false)) }
             }),
+            Skipped("do not disturb", given = {
+                prefs.update { it.copy(notifications = it.notifications.copy(doNotDisturb = true)) }
+            }),
             Skipped("window focused", given = { focused.value = true }),
             Skipped("no text and no files", text = "  "),
         )

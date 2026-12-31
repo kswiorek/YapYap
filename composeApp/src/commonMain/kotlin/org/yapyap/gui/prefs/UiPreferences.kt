@@ -183,6 +183,8 @@ data class AppearancePrefs(
 
 @Serializable
 data class NotificationPrefs(
+    /** Nothing notifies or rings on this device until the user switches it off. */
+    val doNotDisturb: Boolean = false,
     val desktopNotifications: Boolean = true,
     val sound: Boolean = true,
     val showMentionBadges: Boolean = true,

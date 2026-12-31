@@ -26,8 +26,8 @@ import kotlin.time.Clock
 
 /**
  * Raises a system notification for each friend request that arrives while the node runs, unless the Pending tab has
- * shown it already, desktop notifications are off, or the user watches the window (and "notify when focused" is off): the
- * requests waiting at start only count on the Friends badge. The notification names the DM with the requester, so a
+ * shown it already, do not disturb is on, desktop notifications are off, or the user watches the window (and "notify
+ * when focused" is off): the requests waiting at start only count on the Friends badge. The notification names the DM with the requester, so a
  * tap opens it. One per running node: [YapSession] starts it.
  */
 class FriendRequestNotifier(

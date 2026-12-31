@@ -35,6 +35,8 @@ import yapyap.composeapp.generated.resources.settings_badges
 import yapyap.composeapp.generated.resources.settings_badges_desc
 import yapyap.composeapp.generated.resources.settings_desktop_notif
 import yapyap.composeapp.generated.resources.settings_desktop_notif_desc
+import yapyap.composeapp.generated.resources.settings_do_not_disturb
+import yapyap.composeapp.generated.resources.settings_do_not_disturb_desc
 import yapyap.composeapp.generated.resources.settings_lock_is_away
 import yapyap.composeapp.generated.resources.settings_lock_is_away_desc
 import yapyap.composeapp.generated.resources.settings_message_text
@@ -61,6 +63,18 @@ fun NotificationsPane(session: YapSession, runtime: OrchestratorRuntime) {
     val notifications = prefs.notifications
     PaneTitle(stringResource(Res.string.settings_nav_notifications))
     BlockedNotificationsRow(session)
+    SettingsRow(
+        stringResource(Res.string.settings_do_not_disturb),
+        stringResource(Res.string.settings_do_not_disturb_desc),
+    ) {
+        YapSwitch(
+            checked = notifications.doNotDisturb,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(notifications = it.notifications.copy(doNotDisturb = v)) }
+            },
+            label = stringResource(Res.string.settings_do_not_disturb),
+        )
+    }
     SettingsRow(
         stringResource(Res.string.settings_desktop_notif),
         stringResource(Res.string.settings_desktop_notif_desc),

@@ -66,6 +66,15 @@ class FriendRequestNotifierTest {
     }
 
     @Test
+    fun request_doNotDisturb_isNotNotified() = runTest {
+        val f = fixture()
+        f.prefs.value = f.prefs.value.copy(notifications = f.prefs.value.notifications.copy(doNotDisturb = true))
+        f.start()
+        f.receive(f.alice to 10)
+        f.assertNotNotified()
+    }
+
+    @Test
     fun request_withinCooldownOfLocalDecline_isNotNotified() = runTest {
         val f = fixture()
         f.start()

@@ -157,8 +157,8 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
   `PACKET_ACK` until that device gave one (`CallPresenceService`). A link that merely looks open proves nothing, since
   it may lead to a phone asleep; a phone woken by push gets the snapshot when it links, and confirms that. The ACK says
   the device knows of the call, not that it makes a sound.
-- **Sounds** (`CallNotifier`): the ringtone follows *Ring here* and *Notification sound*, and is a single short sound
-  during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
+- **Sounds** (`CallNotifier`): the ringtone follows *Do not disturb*, *Ring here* and *Notification sound*, and is a
+  single short sound during another call. A desktop plays the bundled `files/ringtone.wav` (generated for YapYap, so free of any licence)
   through `CallRinger` and raises a silent notification while its window is not focused. Android rings with the phone's
   own ringtone and vibrates: from the call notification outside the app, from `CallRinger` inside it. The dialing tone is call audio
   (`Media.setDialingTone`), so it plays where the call does.

@@ -59,8 +59,8 @@ internal val MESSAGE_BURST_WINDOW = 2.seconds
  * when the room is read, here or on another device of the account. How far it has alerted is kept in the preferences,
  * so a notification the user dismissed does not return at the next start.
  *
- * Nothing is raised while the room is muted, hidden (archived, or a space room kept out of the sidebar) or blocked, while desktop
- * notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
+ * Nothing is raised while the room is muted, hidden (archived, or a space room kept out of the sidebar) or blocked, while
+ * do not disturb is on or desktop notifications are off, while the user watches the window (and "notify when focused" is off), or for a message the
  * "alert me for" preference leaves out; those messages count as alerted, so they don't surface later. A room that
  * [heldBack] names waits, unless the user watches the window. A room that is not in the unified room list [rooms]
  * (control rooms, unlisted rooms and rooms with a broken space link never are), not on the Main list (a message request
