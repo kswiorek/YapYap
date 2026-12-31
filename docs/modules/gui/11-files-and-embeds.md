@@ -23,7 +23,7 @@ Phase 7). The owner's decisions are recorded in §9.
 
 The desktop was the target. Android has the file actions since mobile Phase 7: the system's picker, save dialog
 and viewers (§3.6), touch paths to what hover shows (§3.3, §3.4) and files shared in from other apps (§4). iOS has
-the file actions too, but takes no files shared in.
+the file actions too, and takes files shared in through a share extension (§4).
 
 ## 2. One image pipeline
 
@@ -281,6 +281,11 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   while the receiving activity lives, so the tray shows its "Keep a copy" switch on and disabled (`LocalFile.copyOnly`). The activity
   is `singleTask`, so a share reaches the running app through `onNewIntent`; a share replayed from recents is ignored,
   as its grant is gone.
+- **Shared from another app (iOS).** iOS puts an app in the share sheet through an extension, a process of its own
+  without the app's data: `iosApp/ShareExtension` (up to 100 files, or a text or link). It copies the share into the
+  app group's `Library/Caches/shares`, which no backup holds, and opens the app with `yapyap://share`. iOS has no
+  supported call for that, so when it fails the extension asks the user to open YapYap. `gui/session/IosShares.kt` takes
+  what waits there when the app opens that way or becomes active, and the shell asks for the room as on Android.
 - **Sending.** `sendMessage(roomId, Message(text, pickedFiles))`. `Preparing(sendId)` clears the tray
   at once. A send with files skips the optimistic text row: the preparing row (below) replaces it.
 - **The preparing row.** `ChatController` reads `messaging.outgoingSends` for this room and shows each
@@ -440,7 +445,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   Android adds `DocumentRequests` (the activity-result bridge) and `StoredFileProvider` (§3.6); `media/ReadHeader.android.kt`
   reads headers for the two `read*` actuals.
 - Sharing in (Android, §4): `gui/session/IncomingShare.kt` and `YapSession.incomingShare` (common),
-  `gui/session/ShareReceiver.kt` (androidMain); the shell's `ShellDialog.ShareTo` asks for the room.
+  `gui/session/ShareReceiver.kt` (androidMain), `gui/session/IosShares.kt` (iosMain) with `iosApp/ShareExtension`; the shell's `ShellDialog.ShareTo` asks for the room.
 - `Capabilities`: `attachments`, `inlinePreviews` and `embeds` are true.
 - `UiPreferences` gains `files: FilePrefs(keepCopyMaxBytes = 250 MB)` and
   `EmbedPrefs.maxPerMessage = 5`. Both have defaults, so old prefs files decode unchanged. Views

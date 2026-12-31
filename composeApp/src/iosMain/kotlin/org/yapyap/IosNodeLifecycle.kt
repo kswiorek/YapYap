@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.IosNotifications
+import org.yapyap.gui.session.IosShares
 import org.yapyap.gui.session.YapSession
 import platform.BackgroundTasks.BGAppRefreshTaskRequest
 import platform.BackgroundTasks.BGTask
@@ -94,6 +95,7 @@ class IosNodeLifecycle(
             enterScreen()
             session.setWindowFocused(true)
             IosNotifications.askOnce()
+            IosShares.receive(session)
         }
         observe(UIApplicationWillResignActiveNotification) { session.setWindowFocused(false) }
         observe(UIApplicationDidEnterBackgroundNotification) { leaveScreen() }

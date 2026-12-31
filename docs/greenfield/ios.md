@@ -70,6 +70,8 @@ Not in v1: calls (`AVAudioSession`, CallKit), video, screen share, an App Store 
   result installs on no phone, and runs the core's tests on the simulator (`:core:iosSimulatorArm64Test`).
 - **Icon:** Android's launcher icon as one opaque square. iOS rounds the corners itself and paints transparent ones black.
 - **Version:** the build phase "Set Version" writes `appVersion` from `gradle.properties` into the app.
+- **Extensions:** the broadcast and the share extension are targets of their own with their own app ids, and meet the app
+  in one app group. A free Apple ID gets ten new app ids a week.
 - **Team id:** in `iosApp/Configuration/Local.xcconfig`, which is not committed.
 - **Intel Macs:** the video player library has no build for the Intel simulator, so the app runs on a phone only there.
   `:core` has the `iosX64` target for its tests. Compose 1.11 drops that target, and Kotlin 2.5 drops Intel Macs as a host.
@@ -102,6 +104,7 @@ A box is ticked when its result was seen, not when its code was written.
 - [ ] Wi-Fi to cellular and back
 - [x] The app closed and opened again
 - [ ] The app deleted and installed again
+- [ ] A photo, a file and a link shared into YapYap from other apps
 - [ ] Paste by a long press, text and a picture
 
 ## Notifications through Bark
