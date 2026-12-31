@@ -102,6 +102,7 @@ A box is ticked when its result was seen, not when its code was written.
 - [ ] Wi-Fi to cellular and back
 - [x] The app closed and opened again
 - [ ] The app deleted and installed again
+- [ ] Paste by a long press, text and a picture
 
 ## Notifications through Bark
 

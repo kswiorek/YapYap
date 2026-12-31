@@ -272,7 +272,9 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
   `PickedFiles`. Compose offers Paste for text only, so `FilePasteArea` adds it to the menu, and on Android it also
   takes the pictures a keyboard inserts. On Wayland, AWT waits 100 ms for the program that holds the picture, less than
   many need to encode a large screenshot; `platform/WaylandClipboard.kt` then asks again and waits up to
-  10 s. A thread's composer takes text only, as it has no attachments.
+  10 s. A thread's composer takes text only, as it has no attachments. On iOS, Compose's long press in a text field only
+  moves the cursor, and its menu opens on a second tap at the cursor; `Modifier.longPressTextMenu`, on every text field,
+  opens it with Paste when a long press ends, once the keyboard is up.
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
