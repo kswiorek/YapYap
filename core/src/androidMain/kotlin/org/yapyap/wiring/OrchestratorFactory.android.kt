@@ -1,6 +1,7 @@
 package org.yapyap.wiring
 
 import android.content.Context
+import android.os.Build
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.AndroidKeystoreKeyringSessionFactory
@@ -27,13 +28,15 @@ import java.io.File
 
 /**
  * Android's factory for [dataDirectory]: a full client on [context]'s application. [loopback] and [keyringNamespace]
- * are the local dev profile (docs/modules/gui-api.md). [callRouter] and [screenAccess] are the app's part in calls.
+ * are the local dev profile (docs/modules/gui-api.md). [callRouter] and [screenAccess] are the app's part in calls;
+ * [releaseFlavor] is the flavor of the APK, whose updates it is offered.
  */
 public actual class OrchestratorFactory(
     context: Context,
     private val dataDirectory: Path,
     private val callRouter: CallAudioRouter,
     private val screenAccess: ScreenCaptureAccess,
+    private val releaseFlavor: String,
     private val loopback: LoopbackTransport = LoopbackTransport.NONE,
     private val keyringNamespace: String? = null,
 ) {
@@ -43,7 +46,7 @@ public actual class OrchestratorFactory(
         createOrchestrator(
             dataDirectory = dataDirectory,
             bootConfig = BootConfig(mode = NodeMode.FULL_CLIENT, localDeviceType = DeviceType.ANDROID),
-            platform = AndroidPlatform(context, keyringNamespace, callRouter, screenAccess),
+            platform = AndroidPlatform(context, keyringNamespace, callRouter, screenAccess, releaseFlavor),
             loopback = loopback,
         )
 }
@@ -53,6 +56,7 @@ internal class AndroidPlatform(
     keyringNamespace: String?,
     private val callRouter: CallAudioRouter,
     private val screenAccess: ScreenCaptureAccess,
+    releaseFlavor: String,
 ) : Platform {
     // Outside the data directory, and never backed up: Keystore keys do not restore, so neither should their entries.
     override val keyringSessionFactory: KeyringSessionFactory =
@@ -75,4 +79,6 @@ internal class AndroidPlatform(
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = AndroidFileAccess(context.contentResolver)
+
+    override val releasePlatform: String? = releasePlatformOf(releaseFlavor, Build.SUPPORTED_ABIS.toList())
 }

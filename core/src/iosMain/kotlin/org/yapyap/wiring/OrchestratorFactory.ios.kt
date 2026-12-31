@@ -66,4 +66,7 @@ internal class IosPlatform : Platform {
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = IosFileAccess()
+
+    // No iOS build is released.
+    override val releasePlatform: String? = null
 }

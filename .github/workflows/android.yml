@@ -38,6 +38,12 @@ jobs:
           chmod +x gradlew
           ./gradlew :androidApp:assembleDebug :androidApp:checkFossDependencies :core:testAndroidHostTest :composeApp:testAndroidHostTest -PenableAndroid=true --console=plain
 
+      # A GitHub release's APKs install their updates themselves; a store's build may not even ask to.
+      - name: Check which builds may install packages
+        run: |
+          ./gradlew :androidApp:checkInstallPermission -PenableAndroid=true --console=plain
+          ./gradlew :androidApp:checkInstallPermission :androidApp:compileFossReleaseKotlin -PenableAndroid=true -PupdateCheck=false --console=plain
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7

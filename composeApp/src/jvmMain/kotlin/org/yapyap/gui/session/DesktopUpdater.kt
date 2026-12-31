@@ -4,12 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.yapyap.config.ReleaseAsset
 import org.yapyap.gui.platform.LAUNCHER_STAGE_VARIABLE
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.readLines
@@ -21,8 +17,6 @@ private val RPM_DIRECTORY: Path = Path.of("/opt/yapyap")
 /** The app's version among the launcher's options (composeApp/build.gradle.kts). */
 private const val VERSION_PROPERTY = "yapyap.version"
 private const val VERSION_OPTION = "-D$VERSION_PROPERTY="
-
-private const val DOWNLOAD_TIMEOUT_MILLIS = 30_000
 
 /**
  * The packaged desktop app's updates (docs/modules/updates.md §4.2, §4.3, §4.5). [launcher] is the app's own executable and
@@ -44,11 +38,13 @@ internal class DesktopUpdater(
 
     override fun restart() = exitThen { start(restartCommand(ProcessHandle.current().pid(), launcher, args)) }
 
-    override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) {
+    override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit): Boolean {
         val installer = runInterruptible(Dispatchers.IO) {
             val directory = Files.createTempDirectory("yapyap-update")
             try {
-                download(asset, directory, onProgress)
+                directory.resolve("YapYap.msi").also { target ->
+                    Files.newOutputStream(target).use { downloadRelease(asset, it, onProgress) }
+                }
             } catch (e: Exception) {
                 directory.toFile().deleteRecursively()
                 throw e
@@ -68,6 +64,7 @@ internal class DesktopUpdater(
                 ),
             )
         }
+        return true
     }
 
     private fun start(command: List<String>, environment: Map<String, String> = emptyMap()) {
@@ -156,38 +153,6 @@ internal class DesktopUpdater(
             val config = launcher.resolveSibling("../lib/app/${launcher.name}.cfg").normalize()
             if (!config.exists()) return null
             return config.readLines().firstOrNull { VERSION_OPTION in it }?.substringAfter(VERSION_OPTION)?.trim()
-        }
-
-        /** Downloads [asset] into [directory]; throws unless its digest is the release's. */
-        internal fun download(asset: ReleaseAsset, directory: Path, onProgress: (Int) -> Unit): Path {
-            val target = directory.resolve("YapYap.msi")
-            val digest = MessageDigest.getInstance("SHA-256")
-            val connection = URI(asset.url).toURL().openConnection()
-            connection.connectTimeout = DOWNLOAD_TIMEOUT_MILLIS
-            connection.readTimeout = DOWNLOAD_TIMEOUT_MILLIS
-            if (connection is HttpURLConnection && connection.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("HTTP ${connection.responseCode}")
-            }
-            val size = connection.contentLengthLong
-            connection.getInputStream().use { input ->
-                Files.newOutputStream(target).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        total += read
-                        if (size > 0) onProgress((total * 100 / size).toInt())
-                    }
-                }
-            }
-            if (digest.digest().toHexString() != asset.sha256) {
-                Files.delete(target)
-                throw IOException("The download is not the file the release names")
-            }
-            return target
         }
     }
 }

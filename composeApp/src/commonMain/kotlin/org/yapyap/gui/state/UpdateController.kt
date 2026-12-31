@@ -112,7 +112,7 @@ class UpdateController(
 
     /**
      * Installs [update]: with the package manager, after which a restart is offered, or by downloading and running its
-     * installer, for which the app exits. The offer comes back on a failure and when the user gives no password.
+     * installer, for which the app exits. The offer comes back on a failure and when the user refuses.
      */
     fun install(update: AvailableUpdate) {
         if (running.value != null) return
@@ -122,11 +122,15 @@ class UpdateController(
             val result = runGuarded {
                 if (packages == null) {
                     updater.install(update.asset) { running.value = UpdateNotice.Downloading(update.version, it) }
-                } else if (packages.update(betaVersions())) {
-                    installed.value = checkNotNull(updater.installedOverRunning()) { "nothing was installed" }
+                } else {
+                    if (packages.update(betaVersions())) {
+                        installed.value = checkNotNull(updater.installedOverRunning()) { "nothing was installed" }
+                    }
+                    false
                 }
             }
-            if (packages != null || result.isFailure) running.value = null
+            val exiting = result.getOrDefault(false)
+            if (!exiting) running.value = null
             if (result.isFailure) onInstallFailed()
         }
     }

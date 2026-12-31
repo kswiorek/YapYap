@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.FilterConfiguration.FilterType
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedComponentResult
@@ -21,6 +22,11 @@ val releaseNumber = (gradle.extra["appReleaseNumbers"] as String).split('.').map
 // installer picks among a release's APKs (F-Droid takes the highest versionCode a device can run) it takes the one
 // built for the device.
 val abiDigits = mapOf("arm64-v8a" to 1, "x86_64" to 2)
+
+// Whether the release APKs install their own updates: those of a GitHub release do, in both flavors. A store's build
+// (-PupdateCheck=false) has neither the code nor the permission, which Google Play forbids for this. A debug build has
+// another package id, so no release's APK could replace it.
+val updatesItself = providers.gradleProperty("updateCheck").map(String::toBooleanStrict).get()
 
 // The release key, never in the repository: from ~/.gradle/gradle.properties, or the environment as
 // ORG_GRADLE_PROJECT_<name>. Without it the release APKs come out unsigned, as F-Droid builds them.
@@ -107,8 +113,29 @@ android {
     }
 }
 
+val checkInstallPermission = tasks.register("checkInstallPermission") {
+    description = "Fails when a release APK may install packages in a store's build, or may not in a GitHub release's."
+    group = "verification"
+}
+
 androidComponents {
     onVariants { variant ->
+        val installsUpdates = updatesItself && variant.buildType == "release"
+        variant.sources.kotlin?.addStaticSourceDirectory("src/${if (installsUpdates) "selfUpdate" else "releasePageUpdate"}/kotlin")
+        if (installsUpdates) variant.sources.manifests.addStaticManifestFile("src/selfUpdate/AndroidManifest.xml")
+        if (variant.buildType == "release") {
+            val manifest = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
+            val name = variant.name
+            checkInstallPermission.configure {
+                inputs.file(manifest)
+                doLast {
+                    val asks = "android.permission.REQUEST_INSTALL_PACKAGES" in manifest.get().asFile.readText()
+                    if (asks != installsUpdates) {
+                        throw GradleException("$name: may install packages is $asks, updateCheck is $installsUpdates")
+                    }
+                }
+            }
+        }
         variant.outputs.forEach { output ->
             val abi = output.filters.singleOrNull { it.filterType == FilterType.ABI } ?: return@forEach
             if (variant.buildType == "release") {
@@ -123,6 +150,7 @@ androidComponents {
 
 dependencies {
     implementation(projects.composeApp)
+    implementation(projects.core)
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.runtime)
     implementation(libs.compose.uiToolingPreview)
@@ -163,5 +191,5 @@ val checkFossDependencies = tasks.register("checkFossDependencies") {
 }
 
 tasks.named("check") {
-    dependsOn(checkFossDependencies)
+    dependsOn(checkFossDependencies, checkInstallPermission)
 }

@@ -46,4 +46,7 @@ services reaches its APK, from `:androidApp` or any library under it. A dependen
 pulls Play services in transitively fails the build, not F-Droid's scan or a de-Googled phone. A Google-made library
 that is not a Google service (Tink, ZXing) is fine in both flavors.
 
+Who updates an APK is not the flavor's question: both flavors of a GitHub release update themselves, and a store's build
+(`-PupdateCheck=false`) of either does not (docs/modules/updates.md §4.5).
+
 Source: owner decision, 2026-12-20; mobile/push-notifications.md, Settled Decision 6 and Phase P6 Status.

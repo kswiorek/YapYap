@@ -45,4 +45,7 @@ internal interface Platform {
     fun configFileWatcher(file: Path): ConfigFileWatcher
 
     fun fileAccess(): FileAccess
+
+    /** The name this install's file has in the release feed; null when releases have none for it. */
+    val releasePlatform: String?
 }

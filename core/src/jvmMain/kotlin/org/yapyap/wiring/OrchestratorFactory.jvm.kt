@@ -88,4 +88,7 @@ internal class JvmPlatform(
     override fun configFileWatcher(file: Path): ConfigFileWatcher = JvmConfigFileWatcher(file)
 
     override fun fileAccess(): FileAccess = NioFileAccess()
+
+    override val releasePlatform: String? =
+        releasePlatformOf(System.getProperty("os.name").orEmpty(), System.getProperty("os.arch").orEmpty())
 }

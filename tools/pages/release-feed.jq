@@ -3,17 +3,20 @@
 # `feed` is the site's release.json or release-beta.json (docs/modules/updates.md §4.1; the app's ReleaseFeed.kt reads
 # it), `packages` the files the package repositories list. Complete means that every asset below is uploaded: the release workflows finish at
 # different times, and none of a half-uploaded release may be offered. The nightly's tag is never offered.
-# The Android notice links to the release page, so the feed names one APK: the play flavor's. Releases up to 0.4 had no
-# flavors.
-def androidApk($v; $files):
+# An Android app looks for the APK of its own flavor and processor, and installs it. `android` is for versions up to 0.4.4-beta1,
+# which only link to the release page. Releases up to 0.4.0 had no flavors.
+def androidApks($v; $files):
   "YapYap-\($v)-universal.apk" as $unflavored
-  | if $files[$unflavored] != null then $unflavored else "YapYap-\($v)-play-universal.apk" end;
+  | if $files[$unflavored] != null then {"android": $unflavored} else
+      {"android": "YapYap-\($v)-play-universal.apk"}
+      + ([("play", "foss") as $flavor | ("arm64-v8a", "x86_64") as $abi | "\($flavor)-\($abi)"
+          | {key: "android-\(.)", value: "YapYap-\($v)-\(.).apk"}] | from_entries)
+    end;
 def feedAssets($v; $files): {
   "linux-x64": "yapyap-\($v)-1.x86_64.rpm",
   "windows-x64": "YapYap-\($v).msi",
-  "macos-x64": "YapYap-\($v)-macOS-x64.dmg",
-  "android": androidApk($v; $files)
-};
+  "macos-x64": "YapYap-\($v)-macOS-x64.dmg"
+} + androidApks($v; $files);
 def packages($v): [
   "yapyap-\($v)-1.x86_64.rpm",
   "yapyap-relay-\($v)-1.x86_64.rpm",

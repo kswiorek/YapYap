@@ -23,11 +23,13 @@ class UpdateControllerTest {
     private class FakeUpdater(override val method: UpdateMethod, override val packages: PackageUpdates? = null) : AppUpdater {
         var onDisk: String? = null
         var failInstall = false
+        var refuseInstall = false
         override suspend fun installedOverRunning(): String? = onDisk
         override fun restart() = Unit
-        override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) {
+        override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit): Boolean {
             onProgress(40)
             if (failInstall) error("HTTP 404")
+            return !refuseInstall
         }
     }
 
@@ -186,6 +188,17 @@ class UpdateControllerTest {
         runCurrent()
         assertEquals(1, harness.failures)
         assertEquals(UpdateNotice.Available(update, UpdateMethod.PACKAGE_MANAGER_PROMPT), harness.controller.notice.value)
+    }
+
+    @Test
+    fun refusedInstall_bringsTheOfferBackSilently() = runTest {
+        val harness = Harness(this, FakeUpdater(UpdateMethod.INSTALLER).apply { refuseInstall = true })
+        harness.updates.value = update
+        runCurrent()
+        harness.controller.install(update)
+        runCurrent()
+        assertEquals(0, harness.failures)
+        assertEquals(UpdateNotice.Available(update, UpdateMethod.INSTALLER), harness.controller.notice.value)
     }
 
     @Test

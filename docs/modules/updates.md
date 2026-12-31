@@ -27,7 +27,8 @@ and, where the platform allows it, installs them.
    the file itself (`networkPolicyUrl`, §2.2), for when an admin loses it.
 6. **Updates use each platform's own mechanism.** Linux installs come from our dnf and apt repositories (Fedora is the
    main desktop platform; Discover and `dnf upgrade` update YapYap like any package). Windows downloads and runs the new
-   MSI from inside the app. macOS (not notarized) and Android only say that a version is out. No Conveyor: it has no
+   MSI from inside the app, and Android the APK of a GitHub release; an app from a store is the store's to update. macOS
+   (not notarized) only says that a version is out. No Conveyor: it has no
    RPM output, and without paid certificates its Windows and macOS updates need the same manual steps.
 7. **Relays are packages, not containers**, on Pi-Zero-class boards with 2 GB: a `.deb` and an `.rpm` with the systemd
    unit, updated from the same repositories by a timer the package ships. The Home Assistant add-on stays for HA hosts.
@@ -380,8 +381,27 @@ follow from the invariants.
 - **macOS:** Intel only for now (GitHub's arm64 runners are rarely available, 2026-12-22); a notice with a link to the dmg; every update needs the same Gatekeeper bypass as the first install,
   and one Keychain prompt (guide §7).
   Replacing the app bundle in place (a download made by our own client may not be quarantined) can be tried later.
-- **Android:** a notification linking to the release. Off in an F-Droid build, which updates the app itself and flags
-  apps that check on their own.
+- **Android** (`SelfUpdater`, owner decision 2026-12-31): the APKs of a GitHub release, `play` and `foss` alike, install
+  their own updates. Which Google services an APK carries and who updates it are two questions; the flavor answers only
+  the first.
+    - The feed names an APK per flavor and processor (`android-foss-arm64-v8a`), and an app takes its own, so `foss` never
+      turns into `play`. `android` is the universal `play` APK, for versions up to 0.4.4-beta1, which only link to the release page. An APK
+      that a release lacks keeps the whole release out of the feed.
+    - "Update now" downloads the APK straight into a session of Android's installer, checks its SHA-256 and commits it.
+      Android itself refuses one that is not signed with the installed app's key.
+    - The first time, the app opens the system's page where the user allows it to install apps. After that Android installs
+      without a question (`UPDATE_PACKAGES_WITHOUT_USER_ACTION`; seen on Android 12 and 16, 2026-12-31). It still asks when
+      the app tries again within about half a minute, and some phones may always ask: then its question comes up in the app.
+      Android 12 gives no answer when the user taps beside that question, so the offer comes back after 10 seconds.
+    - Android ends the app to replace it and does not open it again. `BootReceiver` brings the node back in the always-on
+      mode, and a notification opens the new version.
+    - A new version's notification opens the app, whose notice installs it.
+    - **A store's build** (`-PupdateCheck=false`) does not look for releases, and has neither the installer's code nor its
+      permission: both are in `androidApp/src/selfUpdate`, which only the release APKs built without that option compile.
+      Google Play forbids `REQUEST_INSTALL_PACKAGES` for self-updates. `:androidApp:checkInstallPermission` checks the
+      manifest of either kind. A debug build has another package id, so it only links to the release page.
+    - A store signs with a key of its own unless it is given ours (F-Droid: a reproducible build), and Android installs no
+      update signed with another. Moving between a store and GitHub then means uninstalling, which deletes the data.
 
 ## 5. Open for the owner
 
@@ -469,7 +489,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       The version is `BuildInfo.VERSION`, generated from `-PappVersion`; `-PupdateCheck=false` builds without the
       check (F-Droid).
     - **GUI:** `UpdateController` and `UpdateBanner` in the shell, the platform's `AppUpdater` in `YapSession`. The
-      RPM install points to the system's updates, macOS to the dmg, a portable image and Android to the release page;
+      RPM install points to the system's updates, macOS to the dmg, a portable image to the release page;
       Android also posts one notification per version. A development run says nothing. Dismissing lasts until the next
       start.
     - **Restart prompt:** the version on disk is the `yapyap.version` option in the image's `lib/app/YapYap.cfg`, so

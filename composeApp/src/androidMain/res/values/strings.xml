@@ -19,6 +19,10 @@
     <string name="channel_updates_desc">Tells you once when a new version of YapYap is out</string>
     <string name="update_title">YapYap %1$s is out</string>
     <string name="update_text">Tap to open the release and download it</string>
+    <string name="update_text_install">Tap to open YapYap and update</string>
+    <string name="update_allow">Allow YapYap to install its updates, then go back</string>
+    <string name="updated_title">YapYap is up to date</string>
+    <string name="updated_text">Tap to open the new version</string>
     <string name="telecom_account_label">YapYap</string>
     <string name="telecom_account_description">Calls in YapYap rooms</string>
     <string name="qr_scan_cancel">Cancel</string>

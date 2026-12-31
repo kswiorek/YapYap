@@ -1,23 +1,15 @@
 package org.yapyap.gui.session
 
-import org.yapyap.config.ReleaseAsset
 import org.yapyap.gui.platform.DesktopOs
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
-import kotlin.io.path.readBytes
 import kotlin.io.path.readText
-import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -77,22 +69,5 @@ class DesktopUpdaterTest {
         assertEquals("\"--data-dir\"", DesktopUpdater.windowsQuoted("--data-dir"))
         assertEquals("\"C:\\My Data\\\\\"", DesktopUpdater.windowsQuoted("C:\\My Data\\"))
         assertEquals("\"a\\\"b\"", DesktopUpdater.windowsQuoted("a\"b"))
-    }
-
-    @Test
-    fun download_keepsOnlyTheReleasesFile() {
-        val content = ByteArray(200_000) { it.toByte() }
-        val source = dir.resolve("source.msi").also { it.writeBytes(content) }
-        val digest = MessageDigest.getInstance("SHA-256").digest(content).toHexString()
-        val progress = mutableListOf<Int>()
-
-        val file = DesktopUpdater.download(ReleaseAsset(source.toUri().toString(), digest), dir, progress::add)
-        assertContentEquals(content, file.readBytes())
-        assertEquals(100, progress.last())
-
-        assertFailsWith<IOException> {
-            DesktopUpdater.download(ReleaseAsset(source.toUri().toString(), "00".repeat(32)), dir) {}
-        }
-        assertFalse(file.exists())
     }
 }

@@ -11,7 +11,7 @@ import org.yapyap.gui.session.AndroidCallRinger
 import org.yapyap.gui.session.AndroidCallSink
 import org.yapyap.gui.session.AndroidTelecom
 import org.yapyap.gui.session.AndroidUpdateNotifier
-import org.yapyap.gui.session.AndroidUpdater
+import org.yapyap.gui.session.AppUpdater
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
@@ -25,8 +25,8 @@ import org.yapyap.wiring.OrchestratorFactory
  * AndroidMediaNative). [AndroidPushManager] keeps this device's push target in step while the node runs, in the push
  * mode, and withdraws it in the others.
  *
- * Each of `:androidApp`'s flavors subclasses it with its push transports ([createFcmBridge]); the manifest names
- * that subclass.
+ * Each of `:androidApp`'s flavors subclasses it with its push transports ([createFcmBridge]) and its way to update
+ * ([createUpdater]); the manifest names that subclass.
  */
 abstract class YapYapApplication : Application() {
     lateinit var session: YapSession
@@ -44,6 +44,12 @@ abstract class YapYapApplication : Application() {
     /** FCM through Google Play services: the play flavor's, or null in the foss flavor, which has none. */
     protected abstract fun createFcmBridge(): FcmBridge?
 
+    /** The flavor's name in the released APKs' file names, `play` or `foss`: updates stay with it. */
+    protected abstract val releaseFlavor: String
+
+    /** Installs updates itself in the APKs of a GitHub release; a build that a store updates has no code for it. */
+    protected abstract fun createUpdater(): AppUpdater
+
     override fun onCreate() {
         super.onCreate()
         appContext = applicationContext
@@ -56,12 +62,13 @@ abstract class YapYapApplication : Application() {
                 dataDir,
                 callRouter = AndroidTelecom,
                 screenAccess = ScreenCaptureRequests,
+                releaseFlavor = releaseFlavor,
             ),
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
             callSink = calls,
             callRinger = AndroidCallRinger(this),
-            updater = AndroidUpdater,
+            updater = createUpdater(),
             readPrefs = prefs::read,
             writePrefs = prefs::write,
         )

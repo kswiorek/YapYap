@@ -414,7 +414,7 @@ internal class NodeGraph(
     private val releaseFeedLoader = ReleaseFeedLoader(
         config = config.releaseFeedConfig,
         runningVersion = BuildInfo.VERSION,
-        platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) releasePlatform() else null,
+        platform = if (BuildInfo.updateCheck && bootConfig.mode == NodeMode.FULL_CLIENT) platform.releasePlatform else null,
         tor = torAccess,
         fetcher = torFetcher(),
     )

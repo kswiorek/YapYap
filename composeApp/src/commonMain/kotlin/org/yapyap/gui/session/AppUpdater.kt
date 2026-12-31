@@ -56,15 +56,16 @@ interface AppUpdater {
 
     /**
      * [UpdateMethod.INSTALLER]: downloads [asset], checks its digest, then stops the app and runs the installer, which
-     * starts the new version. [onProgress] gets whole percents. Throws when the download fails or is not what the
-     * release names; the app then goes on running.
+     * starts the new version; on Android the system installs it and ends the app. [onProgress] gets whole percents. False
+     * when the user refused the system's question. Throws when the download fails or is not what the release names, and
+     * when the system refuses it; the app then goes on running.
      */
-    suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit)
+    suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit): Boolean
 
     object None : AppUpdater {
         override val method = UpdateMethod.NONE
         override suspend fun installedOverRunning(): String? = null
         override fun restart() = Unit
-        override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) = Unit
+        override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) = false
     }
 }

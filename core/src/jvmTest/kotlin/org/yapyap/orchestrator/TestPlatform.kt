@@ -42,6 +42,8 @@ internal class TestPlatform(
     override fun configFileWatcher(file: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = NioFileAccess()
+
+    override val releasePlatform: String? = null
 }
 
 /** A full-client desktop orchestrator on [dir], wired like production but on [platform]. */

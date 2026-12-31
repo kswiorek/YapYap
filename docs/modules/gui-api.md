@@ -12,7 +12,7 @@ through the runtime, that is a missing runtime API — ask, don't bypass.**
 ```kotlin
 // Each platform's OrchestratorFactory has its own constructor; the common class declares only create().
 val factory = OrchestratorFactory(dataDirectory, NodeMode.FULL_CLIENT)   // desktop
-// val factory = OrchestratorFactory(context, dataDirectory)            // Android (always FULL_CLIENT)
+// val factory = OrchestratorFactory(context, dataDirectory, callRouter, screenAccess, releaseFlavor)   // Android (always FULL_CLIENT)
 // loopback defaults to NONE (real Tor/WebRTC), keyringNamespace to null (legacy keyring).
 val orchestrator = factory.create()
 orchestrator.start()                    // boot recovery → router → domain loops
@@ -81,7 +81,7 @@ Android, which has no CLI):
 
 ```kotlin
 OrchestratorFactory(dirA, NodeMode.FULL_CLIENT, LoopbackTransport.TOR, "dev-a")   // desktop
-OrchestratorFactory(context, dir, LoopbackTransport.TOR, "dev-a")                 // Android
+OrchestratorFactory(context, dir, callRouter, screenAccess, "foss", LoopbackTransport.TOR, "dev-a")   // Android
 ```
 
 - `loopback = LoopbackTransport.TOR` swaps the Tor daemon for a localhost-TCP

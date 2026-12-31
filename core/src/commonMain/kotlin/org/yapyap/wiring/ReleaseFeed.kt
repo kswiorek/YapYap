@@ -39,7 +39,7 @@ internal data class ReleaseFeedConfig(
     val maxBytes: Int = 64 * 1024,
 )
 
-/** `release.json` as the Pages workflow writes it (tools/pages/build-site.sh); [assets] by [releasePlatform] name. */
+/** `release.json` as the Pages workflow writes it (tools/pages/build-site.sh); [assets] by [Platform.releasePlatform] name. */
 @Serializable
 private data class ReleaseFeedFile(
     val schema: Int,
@@ -94,6 +94,3 @@ private fun versionRank(version: String): List<Int>? {
 
 private fun compareRanks(a: List<Int>, b: List<Int>): Int =
     a.zip(b).firstOrNull { (x, y) -> x != y }?.let { (x, y) -> x.compareTo(y) } ?: 0
-
-/** The name this platform's file has in the feed; null when releases have none for it. */
-internal expect fun releasePlatform(): String?

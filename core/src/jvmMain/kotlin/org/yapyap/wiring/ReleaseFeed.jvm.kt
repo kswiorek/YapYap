@@ -2,9 +2,6 @@ package org.yapyap.wiring
 
 import org.yapyap.config.DesktopOs
 
-internal actual fun releasePlatform(): String? =
-    releasePlatformOf(System.getProperty("os.name").orEmpty(), System.getProperty("os.arch").orEmpty())
-
 /** The desktop packages the release workflow builds; any other system or processor has none. */
 internal fun releasePlatformOf(osName: String, osArch: String): String? {
     val arch = when (osArch.lowercase()) {

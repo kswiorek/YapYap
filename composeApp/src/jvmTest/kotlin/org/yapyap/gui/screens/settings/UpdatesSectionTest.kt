@@ -82,7 +82,7 @@ class UpdatesSectionTest {
             override val packages = packages
             override suspend fun installedOverRunning(): String? = null
             override fun restart() = Unit
-            override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) = Unit
+            override suspend fun install(asset: ReleaseAsset, onProgress: (Int) -> Unit) = true
         }
         val directory = Path("unused-updates-section-test")
         val session = YapSession(

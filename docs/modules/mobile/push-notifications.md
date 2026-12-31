@@ -956,7 +956,7 @@ moved around it:
    entry are each changed without touching the other.
 4. The relay's trimmed Java runtime gained `java.net.http`, which the push senders' HTTP client needs. Gone again with
    phase 2, which uses OkHttp.
-5. The release feed (`tools/pages/release-feed.jq`) takes the play flavor's APK, and still the unflavored one of releases
+5. The release feed (`tools/pages/release-feed.jq`) takes the APKs of both flavors (`../updates.md` §4.5), and still the unflavored one of releases
    up to 0.4. It publishes nothing for any platform while an expected file is missing.
 
 Left for phase 2: `DeviceServicesPublisher` takes over the reconcile step of `PushGatewayBootstrap` when the import goes,

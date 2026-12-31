@@ -199,6 +199,12 @@ kotlin {
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
+        // What runs on both JVMs, the desktop's and Android's (java.net, java.security).
+        val jvmCommonMain = create("jvmCommonMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmCommonMain)
+        if (enableAndroid) androidMain.get().dependsOn(jvmCommonMain)
         // The targets Compose draws with Skia on, which is all but Android.
         val skiaMain = create("skiaMain") {
             dependsOn(commonMain.get())
