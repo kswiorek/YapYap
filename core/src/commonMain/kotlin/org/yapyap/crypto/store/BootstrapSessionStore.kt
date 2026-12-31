@@ -1,9 +1,14 @@
 package org.yapyap.crypto.store
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.ByteReader
+import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.PeerId
 import kotlin.time.Instant
 
 /** Source of the active one-time bootstrap secret. Null when no session is active — the "not on-boarding" gate. */
@@ -11,19 +16,39 @@ internal fun interface BootstrapKeySource {
     suspend fun introKey(): ByteArray?
 }
 
-/** One-time secret plus its absolute expiry deadline (boot-anchored: restarts keep the remaining budget, never a fresh window). */
+/** How far an onboarding got, kept so that a restart goes on from there. */
+internal sealed interface BootstrapProgress {
+    data object AwaitingIntro : BootstrapProgress
+
+    /** Recovery only: our request to [target] is in the outbox, not yet acknowledged. */
+    data class RequestSent(val target: PeerId) : BootstrapProgress
+
+    /** Recovery only: the device we asked acknowledged our request; its intro is still to come. */
+    data object RequestDelivered : BootstrapProgress
+
+    /** The intro arrived; the global room is syncing. */
+    data object Syncing : BootstrapProgress
+}
+
+/**
+ * One-time secret, its absolute expiry deadline (boot-anchored: restarts keep the remaining budget, never a fresh
+ * window) and how far the onboarding got.
+ */
 internal data class BootstrapSession(
     val secret: ByteArray,
     val deadline: Instant,
+    val progress: BootstrapProgress = BootstrapProgress.AwaitingIntro,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other == null || other::class != this::class) return false
         other as BootstrapSession
-        return deadline == other.deadline && secret.contentEquals(other.secret)
+        return deadline == other.deadline && progress == other.progress && secret.contentEquals(other.secret)
     }
 
-    override fun hashCode(): Int = 31 * deadline.hashCode() + secret.contentHashCode()
+    override fun hashCode(): Int = 31 * (31 * deadline.hashCode() + progress.hashCode()) + secret.contentHashCode()
+
+    override fun toString(): String = "BootstrapSession(deadline=$deadline, progress=$progress, secret redacted)"
 }
 
 /**
@@ -31,12 +56,15 @@ internal data class BootstrapSession(
  * AEAD gate; null reads as "not on-boarding".
  *
  * Dumb persistence: many readers, one writer (the provider). Uncached keyring reads, like the
- * signing path; secret and deadline share one entry ([burn] deletes both, no drift states).
+ * signing path; the whole session is one entry ([burn] deletes all of it, no drift states).
  * Missing/unreadable reads as null (gate closed); corrupt entries are repaired away.
  */
 internal class BootstrapSessionStore(
     private val keyStore: KeyStore,
 ) : BootstrapKeySource {
+    /** Keeps an [update] from writing back a session that was burned or changed after it was read. */
+    private val writeLock = Mutex()
+
     override suspend fun introKey(): ByteArray? = session()?.secret
 
     /** The active session, or null when no onboarding is in flight. Corrupt entries are repaired. */
@@ -60,48 +88,71 @@ internal class BootstrapSessionStore(
      */
     suspend fun setActiveSecret(secret: ByteArray, deadline: Instant) {
         require(secret.isNotEmpty()) { "bootstrap secret must not be empty" }
-        keyStore.putKey(SECRET_REF, encodeSession(secret, deadline))
+        writeLock.withLock { keyStore.putKey(SECRET_REF, encodeSession(BootstrapSession(secret, deadline))) }
     }
 
-    /** Move the deadline (e.g. intro received → sync-phase budget). No-op without a session. */
-    suspend fun extendDeadline(deadline: Instant) {
-        val current = session() ?: return
-        keyStore.putKey(SECRET_REF, encodeSession(current.secret, deadline))
+    /** Replace the session with [change] of it, in one step. No-op without a session. */
+    suspend fun update(change: (BootstrapSession) -> BootstrapSession) = writeLock.withLock {
+        val current = session() ?: return@withLock
+        val changed = change(current)
+        if (changed != current) keyStore.putKey(SECRET_REF, encodeSession(changed))
     }
 
     /** Burn the secret (complete / timeout / cancel). */
-    suspend fun burn() {
+    suspend fun burn() = writeLock.withLock {
         keyStore.deleteKey(SECRET_REF)
     }
 
     companion object {
         private val SECRET_REF = KeySlot.BootstrapSession
 
-        /** Magic + 8-byte big-endian deadline epoch-millis + raw secret. The magic fails stale bare-secret entries closed as absent. */
-        private val MAGIC = byteArrayOf('Y'.code.toByte(), 'B'.code.toByte(), 'B'.code.toByte(), 'S'.code.toByte())
-        private const val DEADLINE_PREFIX_BYTES = Long.SIZE_BYTES
+        /** Precedes a deadline and the secret: the layout up to v0.4.3, still read so an update keeps the session. */
+        private val MAGIC_WITHOUT_PROGRESS = "YBBS".encodeToByteArray()
 
-        internal fun encodeSession(secret: ByteArray, deadline: Instant): ByteArray {
-            val epochMillis = deadline.toEpochMilliseconds()
-            val out = ByteArray(MAGIC.size + DEADLINE_PREFIX_BYTES + secret.size)
-            MAGIC.copyInto(out)
-            for (i in 0 until DEADLINE_PREFIX_BYTES) {
-                out[MAGIC.size + i] = (epochMillis ushr ((DEADLINE_PREFIX_BYTES - 1 - i) * 8)).toByte()
+        /** Precedes a deadline in epoch milliseconds, the progress and the secret. */
+        private val MAGIC = "YBB2".encodeToByteArray()
+
+        private const val AWAITING_INTRO: Byte = 0
+        private const val REQUEST_SENT: Byte = 1
+        private const val REQUEST_DELIVERED: Byte = 2
+        private const val SYNCING: Byte = 3
+
+        internal fun encodeSession(session: BootstrapSession): ByteArray {
+            val writer = ByteWriter(MAGIC.size + Long.SIZE_BYTES + 1 + session.secret.size)
+            writer.writeBytes(MAGIC)
+            writer.writeLong(session.deadline.toEpochMilliseconds())
+            when (val progress = session.progress) {
+                BootstrapProgress.AwaitingIntro -> writer.writeByte(AWAITING_INTRO)
+                is BootstrapProgress.RequestSent -> {
+                    writer.writeByte(REQUEST_SENT)
+                    writer.writePeerId(progress.target)
+                }
+
+                BootstrapProgress.RequestDelivered -> writer.writeByte(REQUEST_DELIVERED)
+                BootstrapProgress.Syncing -> writer.writeByte(SYNCING)
             }
-            secret.copyInto(out, destinationOffset = MAGIC.size + DEADLINE_PREFIX_BYTES)
-            return out
+            writer.writeBytes(session.secret)
+            return writer.toByteArray()
         }
 
-        internal fun decodeSession(raw: ByteArray): BootstrapSession? {
-            if (raw.size <= MAGIC.size + DEADLINE_PREFIX_BYTES) return null
-            if (!raw.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) return null
-            var epochMillis = 0L
-            for (i in 0 until DEADLINE_PREFIX_BYTES) {
-                epochMillis = (epochMillis shl 8) or (raw[MAGIC.size + i].toLong() and 0xFF)
-            }
-            val secret = raw.copyOfRange(MAGIC.size + DEADLINE_PREFIX_BYTES, raw.size)
-            if (secret.isEmpty()) return null
-            return BootstrapSession(secret, Instant.fromEpochMilliseconds(epochMillis))
+        internal fun decodeSession(raw: ByteArray): BootstrapSession? = try {
+            val reader = ByteReader(raw)
+            val magic = reader.readBytes(MAGIC.size)
+            require(magic.contentEquals(MAGIC) || magic.contentEquals(MAGIC_WITHOUT_PROGRESS)) { "unknown layout" }
+            val deadline = Instant.fromEpochMilliseconds(reader.readLong())
+            val progress = if (magic.contentEquals(MAGIC)) readProgress(reader) else BootstrapProgress.AwaitingIntro
+            require(reader.remaining > 0) { "no secret" }
+            BootstrapSession(reader.readBytes(reader.remaining), deadline, progress)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+        private fun readProgress(reader: ByteReader): BootstrapProgress = when (val step = reader.readByte()) {
+            AWAITING_INTRO -> BootstrapProgress.AwaitingIntro
+            REQUEST_SENT -> BootstrapProgress.RequestSent(reader.readPeerId())
+            REQUEST_DELIVERED -> BootstrapProgress.RequestDelivered
+            SYNCING -> BootstrapProgress.Syncing
+            else -> throw IllegalArgumentException("unknown progress $step")
         }
     }
 }
