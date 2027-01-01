@@ -206,6 +206,9 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
   applies to chat history (see §6). Deliberate exception: every revocation additionally seals the
   frontier it was appended at (see below) — the revoked principal's authority-exercising events
   outside the seal are void even when they sort before the revocation.
+- **A relay has none of its owner's authority.** From a `HEADLESS` device only `SetSignedPreKey`, `SetDeviceServices` and
+  an `AddDevice` with a `key_signature` (recovery: the account key authorizes it, not the relay) have an effect. Any
+  other event it signs is ignored. Its type comes from its own `AddDevice`, which a thief cannot change.
 - Duplicate `AddDevice` for an existing (or tombstoned) device_id → invalid. Re-adding after removal
   requires a fresh key set → new device_id → effectively a new device. This is what makes removal a ban.
   Device ids are self-certifying (`peerIdFromPublicKey`, as account ids are): the fold asserts the

@@ -178,6 +178,16 @@ internal suspend fun foldToFixpoint(
     return current
 }
 
+/**
+ * What a relay (`HEADLESS`) may author: its own prekey and services, and the recovery `AddDevice` it only carries,
+ * since the account key signed that one. Everything else it signs is stored and has no effect.
+ */
+private fun isRelayEvent(event: GlobalEventPayload): Boolean = when (event) {
+    is GlobalEventPayload.SetSignedPreKey, is GlobalEventPayload.SetDeviceServices -> true
+    is GlobalEventPayload.AddDevice -> event.keySignature != null
+    else -> false
+}
+
 /** One replay walk into shadow state. Unreachable or not-all-ancestors-VERIFIED = PENDING. */
 internal suspend fun replayFold(
     order: List<MessageId>,
@@ -354,6 +364,14 @@ internal suspend fun replayFold(
                 id !in ancestors.getValue(carriedBanSeal)
         if (authorCutInline || authorCutCarried) {
             // Banned device acting outside the ban's ancestry: void, no shadow effect.
+            if (event is GlobalEventPayload.AddDevice && event.deviceId !in devices) {
+                ignoredAddDevices.add(event.deviceId)
+            }
+            verdicts[id] = VerificationState.VERIFIED
+            continue
+        }
+        // A stolen relay must not act as its owner.
+        if (shadowAuthor?.deviceType == DeviceType.HEADLESS && !isRelayEvent(event)) {
             if (event is GlobalEventPayload.AddDevice && event.deviceId !in devices) {
                 ignoredAddDevices.add(event.deviceId)
             }
