@@ -44,6 +44,7 @@ import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.BackPressHandler
+import org.yapyap.gui.components.SystemBars
 import org.yapyap.gui.components.PictureButton
 import org.yapyap.gui.components.TurnButtons
 import org.yapyap.gui.components.YapButton
@@ -98,6 +99,7 @@ fun Lightbox(
     val zoom = remember(media, turn) { ZoomState() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackPressHandler(onBack = onClose)
+    SystemBars(colors.scrimStrong, colors.scrimStrong)
     Box(
         modifier
             .fillMaxSize()

@@ -44,6 +44,7 @@ fun ScrimOverlay(
     content: @Composable () -> Unit,
 ) {
     BackPressHandler { onDismiss?.invoke() }
+    SystemBars(yapColors.scrim, yapColors.scrim)
     BoxWithConstraints(
         modifier.fillMaxSize()
             .background(yapColors.scrim)

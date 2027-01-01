@@ -48,6 +48,7 @@ import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.PanelResizeHandle
 import org.yapyap.gui.components.SheetContent
+import org.yapyap.gui.components.SystemBars
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.swallowTaps
@@ -386,6 +387,9 @@ private fun ShellContent(
     var destination by remember { mutableStateOf<RailDestination>(RailDestination.Home) }
     // The room last shown at Home and in each space, for this window.
     var lastRooms by remember { mutableStateOf(emptyMap<RailDestination, RoomId>()) }
+    // The room whose chat was closed last at Home and in each space: a swipe on a phone's list brings it back.
+    var leftRooms by remember { mutableStateOf(emptyMap<RailDestination, RoomId>()) }
+    val chatSwipe = remember { ChatSwipeState() }
     val spacesView = remember { SpacesViewState() }
     val openSpace = (destination as? RailDestination.Space)?.let { open ->
         spaces.firstOrNull { it.details.spaceId == open.spaceId }
@@ -393,6 +397,8 @@ private fun ShellContent(
 
     /** Shows [roomId] (or nothing) in the pane that lists it. */
     fun select(roomId: RoomId?) {
+        val left = selectedId
+        if (roomId == null && left != null) leftRooms = leftRooms + (destination to left)
         selectedId = roomId
         if (roomId == null) lastRooms = lastRooms - destination else destination = destinationOf(spaces, roomId)
     }
@@ -933,7 +939,7 @@ private fun ShellContent(
                     unread = unread.orEmpty()[roomId],
                     unreadCounted = unread != null,
                     inView = shellWatched && !overlayOpen && !callWhole && pendingOpen == null &&
-                            !(compact && showRight),
+                            !(compact && showRight) && chatSwipe.settled,
                     loadingNewest = roomId in loadingNewest,
                     unwakeable = item.details.type == RoomType.DIRECT && item.details.directAccount in unwakeable,
                     onRoomRef = ::select,
@@ -1021,66 +1027,91 @@ private fun ShellContent(
                     onCancel = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 )
                 when (widthClass) {
-                    WidthClass.Compact -> if (chatItem != null && marks != null) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            chat(chatItem, marks) { select(null) }
-                            // Search, threads and pinned messages cover the chat (swallowing its taps); members and
-                            // profiles are a sheet.
-                            if (showRight && panel != SidePanelKind.Members) {
-                                rightPanel(
-                                    chatItem.details,
-                                    Modifier.fillMaxSize().swallowTaps(),
-                                )
-                            }
-                        }
-                    } else {
-                        CompactTopBar(onMenu = { drawerOpen = true }, onFind = { dialog = ShellDialog.QuickSwitcher })
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            when {
-                                inboxOpen -> InboxPage(
-                                    offers = offers,
-                                    inviterNames = names,
-                                    use24h = prefs.chat.timestamps24h,
-                                    busy = spacesBusy,
-                                    onAcceptOffer = spacesController::acceptOffer,
-                                    onDismissOffer = spacesController::dismissOffer,
-                                    rooms = inboxRooms,
-                                    modifier = Modifier.fillMaxSize().background(colors.bgSurface),
-                                )
-                                destination == RailDestination.Friends -> friendsPage(Modifier.fillMaxSize())
-                                else -> Column(Modifier.fillMaxSize()) {
-                                    roomList(Modifier.weight(1f))
-                                    callBar?.let {
-                                        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-                                        it()
-                                    }
-                                }
-                            }
-                        }
-                        CompactNavBar(
-                            local = local,
-                            friendsBadge = unseenRequests,
-                            inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
-                            selected = when {
-                                inboxOpen -> CompactTab.Inbox
-                                destination == RailDestination.Friends -> CompactTab.Friends
-                                else -> CompactTab.Chats
+                    WidthClass.Compact -> {
+                        val covered = showRight && panel != SidePanelKind.Members
+                        val chatEdge = chatItem != null && chatSwipe.mostlyChat && !callWhole && !covered
+                        SystemBars(
+                            top = if (chatEdge && !callViewed) colors.bgChat else colors.bgApp,
+                            bottom = when {
+                                chatEdge && placement != CallPlacement.FULL -> colors.bgChat
+                                chatItem != null && chatSwipe.mostlyChat -> colors.bgApp
+                                else -> colors.bgRaised
                             },
-                            onSelect = { tab ->
-                                when (tab) {
-                                    // Chats is the list last shown, Home's or a space's.
-                                    CompactTab.Chats -> {
-                                        inboxOpen = false
-                                        if (destination == RailDestination.Friends) openDestination(RailDestination.Home)
+                        )
+                        SwipedChat(
+                            chatSwipe,
+                            open = chatItem?.details?.roomId,
+                            last = leftRooms[destination]?.takeIf { id ->
+                                !inboxOpen && allItems.any { it.openable && it.details.roomId == id }
+                            },
+                            enabled = touchInput() && !showRight,
+                            onOpen = ::select,
+                            onLeave = { select(null) },
+                            onMenu = { drawerOpen = true },
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            list = {
+                                Column(Modifier.fillMaxSize()) {
+                                    CompactTopBar(onMenu = { drawerOpen = true }, onFind = { dialog = ShellDialog.QuickSwitcher })
+                                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                                        when {
+                                            inboxOpen -> InboxPage(
+                                                offers = offers,
+                                                inviterNames = names,
+                                                use24h = prefs.chat.timestamps24h,
+                                                busy = spacesBusy,
+                                                onAcceptOffer = spacesController::acceptOffer,
+                                                onDismissOffer = spacesController::dismissOffer,
+                                                rooms = inboxRooms,
+                                                modifier = Modifier.fillMaxSize().background(colors.bgSurface),
+                                            )
+                                            destination == RailDestination.Friends -> friendsPage(Modifier.fillMaxSize())
+                                            else -> Column(Modifier.fillMaxSize()) {
+                                                roomList(Modifier.weight(1f))
+                                                callBar?.let {
+                                                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+                                                    it()
+                                                }
+                                            }
+                                        }
                                     }
+                                    CompactNavBar(
+                                        local = local,
+                                        friendsBadge = unseenRequests,
+                                        inboxBadge = inboxBadgeCount(offers, allItems, prefs.notifications.showMentionBadges),
+                                        selected = when {
+                                            inboxOpen -> CompactTab.Inbox
+                                            destination == RailDestination.Friends -> CompactTab.Friends
+                                            else -> CompactTab.Chats
+                                        },
+                                        onSelect = { tab ->
+                                            when (tab) {
+                                                // Chats is the list last shown, Home's or a space's.
+                                                CompactTab.Chats -> {
+                                                    inboxOpen = false
+                                                    if (destination == RailDestination.Friends) openDestination(RailDestination.Home)
+                                                }
 
-                                    CompactTab.Friends -> {
-                                        inboxOpen = false
-                                        openDestination(RailDestination.Friends)
-                                    }
+                                                CompactTab.Friends -> {
+                                                    inboxOpen = false
+                                                    openDestination(RailDestination.Friends)
+                                                }
 
-                                    CompactTab.Inbox -> inboxOpen = true
-                                    CompactTab.You -> youOpen = true
+                                                CompactTab.Inbox -> inboxOpen = true
+                                                CompactTab.You -> youOpen = true
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            chat = {
+                                if (chatItem != null && marks != null) chat(chatItem, marks) { select(null) }
+                                // Search, threads and pinned messages cover the chat (swallowing its taps); members
+                                // and profiles are a sheet.
+                                if (chatItem != null && covered) {
+                                    rightPanel(
+                                        chatItem.details,
+                                        Modifier.fillMaxSize().swallowTaps(),
+                                    )
                                 }
                             },
                         )

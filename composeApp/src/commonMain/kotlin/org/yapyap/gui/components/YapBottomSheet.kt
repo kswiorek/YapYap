@@ -60,6 +60,7 @@ fun YapBottomSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, content
     val dismissDrag = with(density) { DISMISS_DRAG.toPx() }
     val dismissFling = with(density) { DISMISS_FLING_DP_PER_SECOND.dp.toPx() }
     ScrimOverlay(onDismiss = onDismiss) {
+        SystemBars(top = null, bottom = colors.bgApp)
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             val maxSheetHeight = maxHeight * MAX_HEIGHT_FRACTION
             AnimatedVisibility(shown, enter = slideInVertically { it }) {

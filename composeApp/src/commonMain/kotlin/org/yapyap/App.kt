@@ -36,13 +36,16 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.capabilities.platformCapabilities
+import org.yapyap.gui.components.LocalSystemBarColours
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.MeasuredWindow
+import org.yapyap.gui.components.SystemBarColours
 import org.yapyap.gui.components.ToastHost
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapLogo
+import org.yapyap.gui.components.systemBarStrips
 import org.yapyap.gui.components.tapOutsideClearsFocus
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.screens.reset.FailureScreen
@@ -139,13 +142,18 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, run: NodeRun) {
     // The app draws edge to edge on Android: the padding keeps it clear of the status and navigation bars, a display
     // cutout and the soft keyboard (none of them on the desktop). The keyboard shrinks the whole app, so the composer,
     // a dialog's field and a sheet sit above it; the manifest's adjustResize hands its inset to Compose.
+    val bars = remember { SystemBarColours() }
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .background(yapColors.bgApp)
+            .systemBarStrips(bars, WindowInsets.safeDrawing)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .tapOutsideClearsFocus(),
     ) {
-        CompositionLocalProvider(LocalWidthClass provides WidthClass.of(maxWidth)) {
+        CompositionLocalProvider(
+            LocalWidthClass provides WidthClass.of(maxWidth),
+            LocalSystemBarColours provides bars,
+        ) {
             when (val state = run.state) {
                 OrchestratorState.Created -> SplashScreen()
                 OrchestratorState.Starting -> {

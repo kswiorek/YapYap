@@ -4,6 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,15 +28,20 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -54,6 +62,7 @@ import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StatusAvatar
+import org.yapyap.gui.components.SystemBars
 import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapCountBadge
@@ -64,6 +73,7 @@ import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.components.yapClickable
 import org.yapyap.gui.copy.AccountText
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.yapColors
@@ -86,6 +96,7 @@ import yapyap.composeapp.generated.resources.desc_settings
 import yapyap.composeapp.generated.resources.desc_sponsor
 import yapyap.composeapp.generated.resources.nav_chats
 import yapyap.composeapp.generated.resources.nav_you
+import kotlin.math.roundToInt
 
 private val TOP_BAR_HEIGHT = 56.dp
 private val NAV_BAR_HEIGHT = 64.dp
@@ -216,7 +227,7 @@ fun CompactNavBar(
 /**
  * The rail as a drawer from the left edge (the Compact shell, docs/modules/gui/02-layout-and-adaptive.md §2): the same
  * destinations and actions as [Rail], labelled, with the [spaces] in the [rail]'s order and its folders; a long-press
- * sheet moves a space or folder up and down. A pick, a scrim tap, Esc or a back event closes it.
+ * sheet moves a space or folder up and down. A pick, a scrim tap, a swipe to the left, Esc or a back event closes it.
  */
 @Composable
 fun RailDrawer(
@@ -246,15 +257,28 @@ fun RailDrawer(
         onDismiss()
         action()
     }
+    var dragged by remember { mutableFloatStateOf(0f) }
     ScrimOverlay(onDismiss = onDismiss) {
+        SystemBars(colors.bgApp, colors.bgApp)
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
             val width = minOf(maxWidth - DRAWER_SCRIM_MIN, DRAWER_MAX_WIDTH)
+            val widthPx = with(LocalDensity.current) { width.toPx() }
+            val fling = with(LocalDensity.current) { FLING_PER_SECOND.toPx() }
             AnimatedVisibility(shown, enter = slideInHorizontally { -it }) {
                 Column(
                     Modifier.width(width).fillMaxHeight()
+                        .offset { IntOffset(dragged.roundToInt(), 0) }
                         .background(colors.bgApp)
                         // Swallows clicks: the scrim beneath would take them as a dismissal.
                         .swallowTaps()
+                        .draggable(
+                            rememberDraggableState { dragged = (dragged + it).coerceAtMost(0f) },
+                            Orientation.Horizontal,
+                            enabled = touchInput(),
+                            onDragStopped = { velocity ->
+                                if (swipeLeaves(-dragged / widthPx, -velocity, fling)) onDismiss() else dragged = 0f
+                            },
+                        )
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                     Row(

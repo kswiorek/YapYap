@@ -124,8 +124,15 @@ app name and find (the quick switcher). The bottom navigation has four destinati
 panel's content. The drawer holds the rail's entries (Home, Friends, Inbox with its badge, the spaces in rail order
 with folders flattened, New room, New space, Sponsor a device); reordering spaces and folders is desktop-only. Members and
 profiles are a bottom sheet; search, pinned messages and threads cover the chat. Back (Android's, or Esc on the
-desktop) pops the chat; the drawer opens from its button only. The edge swipe is not built, by decision: Android's
-gesture navigation takes back from both screen edges, so a drawer swipe would fight it.
+desktop) pops the chat. On touch a swipe moves between the three (`ChatSwipe.kt`): to the right from the chat to its list
+and from the list to the drawer, to the left back again, into the room last left at Home or in that space. The chat
+follows the finger and counts as read only once it stands still. A swipe may start anywhere except the screen's edges,
+where Android's gesture navigation takes it as back; what scrolls sideways itself comes first. Where the search, pinned
+or thread panel covers the chat nothing swipes.
+
+**Behind the system's bars.** The app ends at the status bar and the navigation buttons, so each screen names the colours
+of its edges with `SystemBars` (`components/SystemBarColours.kt`) and `AppRoot` paints the strips behind the bars in them;
+a scrim dims them like the rest. The scrims, `YapModal`, `YapBottomSheet` and `NavPanel` do it for what is built on them.
 
 **As built, touch** (mobile plan Phase 6). Sizes follow the width class: on Compact the room rows are 64 dp with
 40 dp avatars, the chat header is 56 dp with 48 dp icon targets (back, call, search, members, and a More sheet for

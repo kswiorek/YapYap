@@ -81,6 +81,7 @@ fun NavPanel(
     val compact = LocalWidthClass.current == WidthClass.Compact
     // After the caller's scrim handler, so a pushed pane pops before the window closes.
     BackPressHandler(enabled = compact && pushed, onBack = onBack)
+    if (compact) SystemBars(yapColors.bgChat, if (pushed) yapColors.bgChat else yapColors.bgApp)
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val panelModifier = if (compact || maxHeight < SHORT_HEIGHT) {
             Modifier.fillMaxSize()

@@ -27,6 +27,7 @@ fun YapModal(
 ) {
     if (LocalWidthClass.current == WidthClass.Compact) {
         ScrimOverlay(onDismiss, onConfirm = onConfirm, confirmEnabled = confirmEnabled) {
+            SystemBars(yapColors.bgSurface, yapColors.bgSurface)
             // Swallows clicks like the card: the scrim beneath would take them as a dismissal.
             Column(
                 modifier.fillMaxSize()
