@@ -36,7 +36,8 @@ jobs:
           sudo apt-get install -y xvfb
 
       # Desktop-only: -PenableAndroid=false keeps the Android SDK out of configuration and the tests.
+      # The testnet is only compiled: its scenarios run every night (nightly-tests.yml).
       - name: Run desktop JVM tests
         run: |
           chmod +x gradlew
-          xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest :headless:test -PenableAndroid=false --console=plain
+          xvfb-run -a ./gradlew :core:jvmTest :composeApp:jvmTest :headless:test :testnet:testClasses -PenableAndroid=false --console=plain

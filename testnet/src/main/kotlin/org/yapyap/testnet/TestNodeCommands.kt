@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.AutoGain
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.DeviceUse
 import org.yapyap.orchestrator.Orchestrator
@@ -129,7 +130,7 @@ internal class TestNodeCommands(private val orchestrator: Orchestrator) {
             "ringing" -> runtime.calls.ringing.value.map { nameOf(it) }.joinToString("\n")
             "call" -> {
                 // A steady tone, which noise suppression and the voice detector exist to keep out.
-                runtime.calls.setInput(null, AudioOptions(false, false, false), VoiceGate.VoiceActivity(voice = false))
+                runtime.calls.setInput(null, AudioOptions(false, false, AutoGain.OFF), VoiceGate.VoiceActivity(voice = false))
                 done(runtime.calls.join(roomNamed(lines.single())))
             }
 
