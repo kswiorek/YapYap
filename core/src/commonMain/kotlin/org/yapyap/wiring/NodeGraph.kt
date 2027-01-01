@@ -577,6 +577,7 @@ internal class NodeGraph(
             orchestratorConfig = config.orchestratorConfig,
             userSettings = config,
             networkPolicy = networkPolicyLoader.status,
+            version = BuildInfo.VERSION,
             updates = releaseFeedLoader.update,
             checkUpdates = releaseFeedLoader::checkNow,
             onboardingProvider = onboardingProvider,

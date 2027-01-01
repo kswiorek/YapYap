@@ -276,7 +276,7 @@ follow from the invariants.
 - The core checks it through the same Tor fetcher every `updateCheckInterval`, and exposes
   `OrchestratorRuntime.updates: StateFlow<AvailableUpdate?>` (a version newer than the running one, with this
   platform's asset). What to do with it is the GUI's, per platform. `checkForUpdates()` reads the feed at once, for
-  *Check for updates* in Settings → Advanced; what it finds is shown there too, also if its notice was dismissed.
+  *Check for updates* in Settings → Advanced, below the running version; what it finds is shown there too, also if its notice was dismissed.
 - The running version is a build constant (`-PappVersion`, as the release workflows pass it today).
 
 ### 4.2 Linux desktop: a dnf repository

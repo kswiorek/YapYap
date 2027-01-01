@@ -39,19 +39,23 @@ import yapyap.composeapp.generated.resources.settings_updates_failed
 import yapyap.composeapp.generated.resources.settings_updates_setup
 import yapyap.composeapp.generated.resources.settings_updates_setup_button
 import yapyap.composeapp.generated.resources.settings_updates_setup_desc
+import yapyap.composeapp.generated.resources.settings_version
 
 /** The switch for beta versions; null in a build that a store updates. */
 fun betaVersionsSetting(settings: List<Setting>): ToggleSetting? =
     settings.filterIsInstance<ToggleSetting>().firstOrNull { it.group == SettingGroups.UPDATES }
 
 /**
- * A look for a new version now, with the notice of one that is out. Which versions this install gets and, where the app can ask the system's package manager, whether the system updates
+ * The running version, which is all that shows where a store updates the app. A look for a new version now, with the notice of one that is out. Which versions this install gets and, where the app can ask the system's package manager, whether the system updates
  * it. The switch changes the system's repository first, once that is set up: without the password neither changes.
  */
 @Composable
 fun UpdatesSection(session: YapSession, runtime: OrchestratorRuntime, settings: List<Setting>, updates: UpdateController) {
-    val beta = betaVersionsSetting(settings) ?: return
-    if (session.updater.method == UpdateMethod.NONE) return
+    val beta = betaVersionsSetting(settings)
+    if (beta == null || session.updater.method == UpdateMethod.NONE) {
+        VersionRow(runtime)
+        return
+    }
     val packages = session.updater.packages
     val failed = stringResource(Res.string.settings_updates_failed)
     // Null until the system answered.
@@ -76,6 +80,7 @@ fun UpdatesSection(session: YapSession, runtime: OrchestratorRuntime, settings: 
     }
 
     PaneGroupTitle(stringResource(Res.string.settings_updates))
+    VersionRow(runtime)
     CheckRow(updates)
     SettingsRow(beta.title, beta.description) {
         YapSwitch(
@@ -97,6 +102,10 @@ fun UpdatesSection(session: YapSession, runtime: OrchestratorRuntime, settings: 
         )
     }
 }
+
+@Composable
+private fun VersionRow(runtime: OrchestratorRuntime) =
+    LabelValueRow(stringResource(Res.string.settings_version), runtime.version, selectable = true)
 
 @Composable
 private fun CheckRow(updates: UpdateController) {

@@ -38,9 +38,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 private const val WIDTH = 600
-private val CHECK = Offset(540f, 82f)
-private val SWITCH = Offset(564f, 143f)
-private val SET_UP = Offset(552f, 212f)
+private val CHECK = Offset(540f, 117f)
+private val SWITCH = Offset(564f, 178f)
+private val SET_UP = Offset(552f, 247f)
 
 /** The check for updates, beta versions and the system's updates, in a scene as wide as [WIDTH]. */
 class UpdatesSectionTest {
@@ -97,7 +97,7 @@ class UpdatesSectionTest {
                 UpdateCheck.NEWER_RELEASE
             },
         ) {}
-        TestScene(this, WIDTH, 280) {
+        TestScene(this, WIDTH, 320) {
             val settings by config.settings.collectAsState()
             Column(Modifier.padding(16.dp)) { UpdatesSection(session, runtime, settings, updates) }
         }.use { scene ->

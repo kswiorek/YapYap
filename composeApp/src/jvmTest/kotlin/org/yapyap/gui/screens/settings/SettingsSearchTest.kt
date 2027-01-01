@@ -189,6 +189,15 @@ class SettingsSearchTest {
         }
     }
 
+    @Test
+    fun search_version_findsItWhereAStoreUpdatesTheApp() = runTest {
+        Settings(this, WIDE).use { settings ->
+            settings.click(WIDE_FIELD)
+            settings.type("version")
+            assertNotEquals(1, settings.column(320).subList(160, 740).distinct().size, "nothing was found")
+        }
+    }
+
     private companion object {
         const val WIDE = 1200
         const val PHONE = 400

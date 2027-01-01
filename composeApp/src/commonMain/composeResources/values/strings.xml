@@ -321,6 +321,7 @@
     <string name="toast_op_failed">Couldn't do that.</string>
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
+    <string name="settings_version">Version</string>
     <string name="settings_updates">Updates</string>
     <string name="settings_updates_check">Check for updates</string>
     <string name="settings_updates_check_desc">YapYap looks for a new version by itself every few hours.</string>

@@ -132,6 +132,9 @@ public interface OrchestratorRuntime {
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
 
+    /** This build: a release (1.2.3), a beta (1.2.3-beta4), or a nightly, which adds -nightlyYYYYMMDD. */
+    public val version: String
+
     /** The release newer than this build, once the feed names one; null while there is none or updates are the store's. */
     public val updates: StateFlow<AvailableUpdate?>
 
@@ -170,6 +173,7 @@ internal class DefaultOrchestratorRuntime(
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     userSettings: UserSettings,
     networkPolicy: StateFlow<NetworkPolicyStatus>,
+    override val version: String,
     override val updates: StateFlow<AvailableUpdate?>,
     private val checkUpdates: suspend () -> UpdateCheck,
     onboardingProvider: OnboardingProvider,

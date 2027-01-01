@@ -221,6 +221,7 @@ class FakeOrchestratorRuntime(
     override val media: Media get() = givenMedia ?: error(UNUSED)
     override val push: PushService get() = error(UNUSED)
     override val hosting: HostingService get() = error(UNUSED)
+    override val version: String get() = "1.2.3"
     override val updates: StateFlow<AvailableUpdate?> get() = error(UNUSED)
     override suspend fun checkForUpdates(): UpdateCheck = error(UNUSED)
     override val activity: StateFlow<NodeActivity> get() = givenActivity ?: error(UNUSED)
