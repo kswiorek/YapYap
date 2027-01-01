@@ -68,6 +68,7 @@ import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultMetadataRepository
+import org.yapyap.orchestrator.store.DefaultNetworkGenesisStore
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
 import org.yapyap.orchestrator.store.DefaultRoomFoldStore
 import org.yapyap.orchestrator.store.DefaultRoomRepository
@@ -393,6 +394,8 @@ internal class NodeGraph(
         metadata = metadataRepository,
         config = config.orchestratorConfig,
         mediaPush = mediaPush,
+        genesisStore = DefaultNetworkGenesisStore(database),
+        peerKeyDirectory = identityStore,
     )
 
     private val torAccess = object : TorAccess {

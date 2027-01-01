@@ -39,6 +39,8 @@ private data class FuzzWorld(
     val genesis: GenesisInfo,
     val genesisKey: GenesisKey,
     val attacker: PeerId,
+    /** What the attacker signed after its removal by the owner, or null when somebody else removed it. */
+    val voidForgeries: Set<MessageId>?,
     /** An authentic node this version cannot read, and its child; null when the seed plants none. */
     val unsupportedNode: MessageId?,
     val unsupportedChild: MessageId?,
@@ -145,8 +147,14 @@ private fun genWorld(seed: Int): FuzzWorld {
     }
     val banner = bannerPool.filter { it != attacker }.toSet().random(r)
 
-    // Honest ban with full ancestry.
-    emit(banner, GlobalEventPayload.RemoveDevice(fuzzDevice(attacker)), frontier())
+    // Honest ban with full ancestry; the owner sometimes removes the attacker's whole account.
+    val bannedByOwner = deviceAccount.getValue(banner) == 0 && attackerAcct != 0
+    emit(
+        banner,
+        if (bannedByOwner && r.nextBoolean()) GlobalEventPayload.RemoveAccount(fuzzAccount(attackerAcct))
+        else GlobalEventPayload.RemoveDevice(fuzzDevice(attacker)),
+        frontier(),
+    )
 
     // The honest devices rotate their prekeys with full ancestry.
     for (d in 0 until nDevices) {
@@ -170,7 +178,7 @@ private fun genWorld(seed: Int): FuzzWorld {
     // 0..4 forgeries with small stale ancestries (backdated/concurrent).
     repeat(r.nextInt(5)) {
         val stale = stalePool.shuffled(r).take(r.nextInt(stalePool.size + 1)).toSet()
-        when (r.nextInt(150)) {
+        when (r.nextInt(180)) {
             // Counter-ban of the banner by the attacker.
             in 0 until 40 -> emit(attacker, GlobalEventPayload.RemoveDevice(fuzzDevice(banner)), stale)
             // Third-party ban by attacker.
@@ -187,6 +195,22 @@ private fun genWorld(seed: Int): FuzzWorld {
                 val bannerAcct = deviceAccount.getValue(banner)
                 if (bannerAcct != 0) emit(attacker, GlobalEventPayload.RemoveAdmin(fuzzAccount(bannerAcct)), stale)
                 else emit(attacker, GlobalEventPayload.RemoveDevice(fuzzDevice(banner)), stale)
+            }
+            // Counter-removal of any account but the owner's.
+            in 150 until 165 -> emit(
+                attacker,
+                GlobalEventPayload.RemoveAccount(fuzzAccount(1 + r.nextInt(nAccounts - 1))),
+                stale,
+            )
+            // The attacker revokes itself on top of a grant, to vouch for the grant before the honest ban does.
+            in 165 until 180 -> {
+                val grant = emit(attacker, GlobalEventPayload.GrantAdmin(fuzzAccount(r.nextInt(nAccounts))), stale)
+                val self = when (r.nextInt(3)) {
+                    0 -> GlobalEventPayload.RemoveDevice(fuzzDevice(attacker))
+                    1 -> GlobalEventPayload.RemoveAdmin(fuzzAccount(attackerAcct))
+                    else -> GlobalEventPayload.RemoveAccount(fuzzAccount(attackerAcct))
+                }
+                emit(attacker, self, stale + grant)
             }
             // Backdated grant by attacker.
             in 75 until 90 -> emit(attacker, GlobalEventPayload.GrantAdmin(fuzzAccount(r.nextInt(nAccounts))), stale)
@@ -273,6 +297,9 @@ private fun genWorld(seed: Int): FuzzWorld {
         genesis = GenesisInfo(genesisId, fuzzAccount(0)),
         genesisKey = GenesisKey(fuzzDevice(0), fuzzKey(0, 2)),
         attacker = fuzzDevice(attacker),
+        voidForgeries = (order - stalePool.toSet())
+            .filterTo(HashSet()) { world.nodes.getValue(it).authorDeviceId == fuzzDevice(attacker) }
+            .takeIf { bannedByOwner },
         unsupportedNode = unsupportedNode,
         unsupportedChild = unsupportedChild,
     )
@@ -306,8 +333,29 @@ class AbstractFoldDynamicsFuzzTest {
                             "bans=${result.bans} demotions=${result.demotions}",
                 )
             }
+            // Nothing the attacker signs after its removal by the owner changes who belongs to the network.
+            world.voidForgeries?.let { forgeries ->
+                val kept = world.order.filter { it !in forgeries }
+                val without = foldToFixpoint(
+                    order = kept,
+                    nodes = world.nodes.filterKeys { it !in forgeries },
+                    ancestors = world.ancestors.filterKeys { it !in forgeries }.mapValues { (_, seen) -> seen - forgeries },
+                    reachable = kept.toSet(),
+                    genesis = world.genesis,
+                    genesisKey = world.genesisKey,
+                    crypto = StubCrypto,
+                )
+                if (without.output != result.output) {
+                    fail("seed $seed: forgeries after the owner's removal took effect: ${result.output} vs ${without.output}")
+                }
+            }
+            for (device in result.output.devices.values) {
+                if (device.accountId !in result.output.accounts) {
+                    fail("seed $seed: ${device.deviceId} is active on the removed account ${device.accountId}")
+                }
+            }
             // The owner slot is never empty and never leaves the genesis account
-            // (this fuzzer emits no RemoveAccount; the owner is irrevocable by others).
+            // (the owner is irrevocable by others).
             if (result.output.ownerAccountId != fuzzAccount(0)) {
                 fail("seed $seed: owner slot moved or empty: ${result.output.ownerAccountId}")
             }

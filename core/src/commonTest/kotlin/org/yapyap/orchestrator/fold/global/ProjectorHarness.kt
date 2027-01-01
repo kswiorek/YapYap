@@ -117,6 +117,7 @@ internal class ProjectorHarness private constructor(
     val identity = stores.identity
     val messageRepo = stores.messages
     val roomRepo = stores.rooms
+    val genesisStore = stores.networkGenesis
     val metadata = CountingMetadata(stores.metadata)
     val pipeline = FakeInboundMessagePipeline()
     val router = RecordingMessageCarrier()
@@ -170,6 +171,8 @@ internal class ProjectorHarness private constructor(
         metadata = metadata,
         config = config,
         mediaPush = MediaPush(attachments, roomRepo, identities),
+        genesisStore = genesisStore,
+        peerKeyDirectory = identity,
     )
 
     override fun close() = stores.close()
@@ -355,17 +358,21 @@ internal class ProjectorHarness private constructor(
             .mapNotNull { it.payload as? DagPayload.GlobalEvent }
             .filter { node -> (node.decodeEvent() as? E)?.let(matching) == true }
 
-    /** A second device booting with this one's stored log and nothing else. */
+    /** This device booting with its log and the network it holds to, and nothing else. */
     suspend fun reboot(): ProjectorHarness {
-        val rebooted = ProjectorHarness(scope, crypto, account, oldPhone)
+        val rebooted = copyOf(this)
         for (row in messageRepo.findAllInRoom(RoomId.GLOBAL)) {
             rebooted.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, VerificationState.PENDING)
         }
+        genesisStore.pinned()?.let { rebooted.genesisStore.pin(it) }
         rebooted.start()
         return rebooted
     }
 
     companion object {
+        /** The same device with an empty store, not started. */
+        fun copyOf(h: ProjectorHarness) = ProjectorHarness(h.scope, h.crypto, h.account, h.oldPhone)
+
         /** A network not yet created: nothing stored, the projector not started. */
         suspend fun create(scope: TestScope, crypto: CryptoProvider = DefaultCryptoProvider()): ProjectorHarness {
             val account = newAccount(crypto, "genesis-user")

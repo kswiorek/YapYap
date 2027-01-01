@@ -109,7 +109,11 @@ only filters devices:
 - **Sync candidates:** unchanged. A relay asked for a room it does not hold answers `DECLINED`, which already rules it
   out for that sync; relays stay good candidates for GLOBAL syncs.
 - **Authoring rule (DAG verification):** a node in any room other than GLOBAL whose author device is `HEADLESS` is
-  `REJECTED`. A stolen relay cannot post as its owner. Docs: `docs/modules/global events.md` / `docs/modules/room events.md`.
+  `REJECTED`. A stolen relay cannot post as its owner.
+- **Authoring rule (global fold):** of what a `HEADLESS` device signs in GLOBAL, only `SetSignedPreKey`,
+  `SetDeviceServices` and an `AddDevice` carrying an account-key signature (a recovery it passes on) have an effect.
+  Everything else is stored `VERIFIED` and ignored, so a stolen relay cannot use its owner's admin rights, hand the
+  network over, or add a device that could read the owner's rooms. Docs: `docs/modules/global events.md` / `docs/modules/room events.md`.
 - **Setup:** `LocalSetup` resolves its TODO: a relay's only setup path is `AddDeviceToExistingAccount`; genesis, new
   account and recovery are refused in `HEADLESS_RELAY` (a lost relay is removed and a new one added).
 - **Push (when it merges):** the `wake` hint planned for `sendMessage` and `audience` travel together as one small

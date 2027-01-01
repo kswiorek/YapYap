@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.identity.LocalIdentity
+import org.yapyap.crypto.identity.PeerKeyDirectory
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -24,6 +25,7 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.MessageDraft
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.graph.ancestorClosures
 import org.yapyap.orchestrator.fold.graph.canonicalOrder
@@ -36,11 +38,13 @@ import org.yapyap.orchestrator.metadata.admittedFields
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataRepository
+import org.yapyap.orchestrator.store.NetworkGenesisStore
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -239,6 +243,8 @@ internal class DefaultGlobalEventProjector(
     private val metadata: MetadataRepository,
     private val config: StateFlow<OrchestratorConfig>,
     private val mediaPush: MediaPush,
+    private val genesisStore: NetworkGenesisStore,
+    private val peerKeyDirectory: PeerKeyDirectory,
 ) : GlobalEventProjector {
 
     private val _stateChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
@@ -331,27 +337,29 @@ internal class DefaultGlobalEventProjector(
         require(accountKeySignature.isNotEmpty()) { "genesis requires the account signature over the device binding" }
         val spk = devicePreKey(device)
         // The one write before confirmation: these two events are what confirm the genesis device.
-        write(
-            listOf(
-                GlobalEventPayload.AddAccount(
-                    accountId = account.accountId,
-                    accountSigningPublicKey = accountKey.bytes,
-                    displayName = account.displayName,
-                ),
-                GlobalEventPayload.AddDevice(
-                    accountId = account.accountId,
-                    deviceId = device.deviceId,
-                    signingPublicKey = device.signingKey.bytes,
-                    encryptionPublicKey = device.encryptionKey.bytes,
-                    torEndpoint = torEndpoint,
-                    deviceType = deviceType,
-                    keySignature = accountKeySignature,
-                    signedPreKeyId = spk?.first,
-                    signedPreKeyPublicKey = spk?.second,
-                    signedPreKeySignature = spk?.third,
-                ),
+        val genesis = append(
+            GlobalEventPayload.AddAccount(
+                accountId = account.accountId,
+                accountSigningPublicKey = accountKey.bytes,
+                displayName = account.displayName,
             ),
         )
+        genesisStore.pin(hashOf(genesis))
+        val deviceAdd = append(
+            GlobalEventPayload.AddDevice(
+                accountId = account.accountId,
+                deviceId = device.deviceId,
+                signingPublicKey = device.signingKey.bytes,
+                encryptionPublicKey = device.encryptionKey.bytes,
+                torEndpoint = torEndpoint,
+                deviceType = deviceType,
+                keySignature = accountKeySignature,
+                signedPreKeyId = spk?.first,
+                signedPreKeyPublicKey = spk?.second,
+                signedPreKeySignature = spk?.third,
+            ),
+        )
+        commitAppended(listOf(genesis, deviceAdd))
     }
 
     override suspend fun publishSponsoredNewAccount(invite: Invite, grantAdmin: Boolean) {
@@ -506,12 +514,13 @@ internal class DefaultGlobalEventProjector(
         if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
             throw DagException.LocalDeviceUnconfirmed()
         }
-        write(events)
+        commitAppended(events.map { append(it) })
     }
 
-    /** [publish] without the confirmation check: the genesis is what confirms its device. */
-    private suspend fun write(events: List<GlobalEventPayload>) {
-        val nodes = events.map { dagEngine.append(RoomId.GLOBAL, MessageDraft.GlobalEvent(it)) }
+    private suspend fun append(event: GlobalEventPayload): DagPayload =
+        dagEngine.append(RoomId.GLOBAL, MessageDraft.GlobalEvent(event))
+
+    private suspend fun commitAppended(nodes: List<DagPayload>) {
         foldAndCommit("publish")
         broadcast(nodes)
         AppLog.info(
@@ -519,7 +528,8 @@ internal class DefaultGlobalEventProjector(
             event = LogEvent.MESSAGE_APPENDED,
             message = "Global events published to the control DAG",
             fields = mapOf(
-                "eventKinds" to events.map { it::class.simpleName },
+                "eventKinds" to nodes.filterIsInstance<DagPayload.GlobalEvent>()
+                    .map { it.decodeEvent()::class.simpleName },
                 "nodeCount" to nodes.size,
             ),
         )
@@ -552,7 +562,12 @@ internal class DefaultGlobalEventProjector(
             val children = childAdjacency(byId)
             val order = canonicalOrder(byId, children)
             val ancestors = ancestorClosures(byId)
-            val genesis = resolveGenesis(byId, children)
+            val pinned = genesisStore.pinned()
+            val genesis = if (pinned != null) pinnedGenesis(byId, pinned) else genesisOfOwnAddition(byId, ancestors)
+            // Before the commit: it confirms the sponsor, whose signature on our addition then shows nothing any more.
+            if (pinned == null && genesis != null) {
+                genesisStore.pin(hashOf(byId.getValue(genesis.nodeId).payload))
+            }
             val reachable = reachableFrom(byId, children, genesis)
             val genesisKey = genesisSelfIntroKey(order, byId, genesis)
             val nodes = HashMap<MessageId, FoldNode>(byId.size)
@@ -586,7 +601,7 @@ internal class DefaultGlobalEventProjector(
                 if (id !in reachable) continue
                 if (byId.getValue(id).ancestryComplete) continue
                 if (ancestors.getValue(id)
-                        .all { current.verdicts[it] == org.yapyap.orchestrator.dag.VerificationState.VERIFIED }
+                        .all { current.verdicts[it] == VerificationState.VERIFIED }
                 ) {
                     messageRepository.updateAncestryComplete(id, complete = true)
                 }
@@ -642,45 +657,55 @@ internal class DefaultGlobalEventProjector(
 
     /** Stored-graph helpers live in `fold/graph` (shared with the room tier). */
 
-    /**
-     * Genesis resolution (§3): the empty-`prevIds` `AddAccount` with the most transitive
-     * descendants. Forged roots have (almost) none; the pre-forgery margin is permanent.
-     */
-    private fun resolveGenesis(
-        byId: Map<MessageId, StoredMessage>,
-        children: Map<MessageId, List<MessageId>>
-    ): GenesisInfo? {
-        val candidates = byId.values.mapNotNull { row ->
+    private suspend fun hashOf(genesis: DagPayload): GenesisHash =
+        GenesisHash(cryptoProvider.sha256(genesis.signedBytes()))
+
+    /** The parentless `AddAccount` events: the genesis, and any root somebody forged. */
+    private fun genesisCandidates(byId: Map<MessageId, StoredMessage>): List<GenesisInfo> =
+        byId.values.mapNotNull { row ->
             val event = runCatching { (row.payload as? DagPayload.GlobalEvent)?.decodeEvent() }.getOrNull()
             if (row.payload.prevIds.isEmpty() && event is GlobalEventPayload.AddAccount) {
-                row.payload.messageId to event.accountId
+                GenesisInfo(row.payload.messageId, event.accountId)
             } else null
         }
-        if (candidates.isEmpty()) return null
-        fun descendantsOf(root: MessageId): Int {
-            val seen = HashSet<MessageId>()
-            val stack = ArrayDeque<MessageId>()
-            seen.add(root)
-            stack.add(root)
-            while (stack.isNotEmpty()) {
-                for (child in children[stack.removeLast()].orEmpty()) {
-                    if (seen.add(child)) stack.add(child)
-                }
-            }
-            return seen.size - 1
+
+    /** The genesis this device holds to (§3), or null while it has not arrived. */
+    private suspend fun pinnedGenesis(byId: Map<MessageId, StoredMessage>, pinned: GenesisHash): GenesisInfo? =
+        genesisCandidates(byId).firstOrNull { hashOf(byId.getValue(it.nodeId).payload) == pinned }
+
+    /**
+     * The genesis of a device that holds to none yet (§3): the root its own addition builds on. The sponsor signed that
+     * `AddDevice` on top of the history it holds to, and its key came with the intro. Nobody else's addition counts:
+     * anybody who knows this device's id can sign one on a root of their own. A device confirmed before pins existed
+     * goes by the addition it accepted then. Null until all the history behind the addition is here.
+     */
+    private suspend fun genesisOfOwnAddition(
+        byId: Map<MessageId, StoredMessage>,
+        ancestors: Map<MessageId, Set<MessageId>>,
+    ): GenesisInfo? {
+        val localDeviceId = localIdentity.getLocalDeviceId()
+        val additions = byId.values.filter { row ->
+            val event = runCatching { (row.payload as? DagPayload.GlobalEvent)?.decodeEvent() }.getOrNull()
+            event is GlobalEventPayload.AddDevice && event.deviceId == localDeviceId
         }
-        return candidates
-            .map { (nodeId, accountId) -> Triple(nodeId, accountId, descendantsOf(nodeId)) }
-            .sortedWith(
-                compareByDescending<Triple<MessageId, AccountId, Int>> { it.third }
-                    .thenBy { byId.getValue(it.first).payload.createdAt }
-                    .thenBy { it.first },
-            )
-            .firstOrNull()
-            ?.let { GenesisInfo(it.first, it.second) }
+        val own = additions.filter { it.verificationState == VerificationState.VERIFIED }
+            .ifEmpty { additions.filter { isSignedBySponsor(it.payload) } }
+        val candidates = genesisCandidates(byId)
+        return own.map { ancestors.getValue(it.payload.messageId) }
+            .filter { history -> history.all { it in byId } }
+            .firstNotNullOfOrNull { history -> candidates.singleOrNull { it.nodeId in history } }
     }
 
-    /** Nodes reachable from the winning root over present edges. */
+    /** Only an intro writes provisional rows of other devices; the chain writes confirmed ones. */
+    private suspend fun isSignedBySponsor(addition: DagPayload): Boolean {
+        val author = addition.authorDeviceId
+        if (!identityReader.isDeviceProvisional(author)) return false
+        val key = peerKeyDirectory.getDeviceIdentity(author)?.signingKey ?: return false
+        val signature = addition.authorSignature ?: return false
+        return cryptoProvider.verifyDetached(key, addition.signedBytes(), signature)
+    }
+
+    /** Nodes reachable from the genesis over present edges. */
     private fun reachableFrom(
         byId: Map<MessageId, StoredMessage>,
         children: Map<MessageId, List<MessageId>>,
@@ -700,18 +725,24 @@ internal class DefaultGlobalEventProjector(
         return reachable
     }
 
-    /** First self-authored `AddDevice` for the genesis account. */
-    private fun genesisSelfIntroKey(
+    /**
+     * The key of the device that signed the genesis, from its own `AddDevice`. The genesis names that device and its id
+     * derives from its key, so no other device can take the place.
+     */
+    private suspend fun genesisSelfIntroKey(
         order: List<MessageId>,
         byId: Map<MessageId, StoredMessage>,
         genesis: GenesisInfo?,
     ): GenesisKey? {
         if (genesis == null) return null
+        val founder = byId.getValue(genesis.nodeId).payload.authorDeviceId
         for (id in order) {
             val payload = byId.getValue(id).payload as? DagPayload.GlobalEvent ?: continue
             val event = runCatching { payload.decodeEvent() }.getOrNull() as? GlobalEventPayload.AddDevice
                 ?: continue
-            if (payload.authorDeviceId == event.deviceId && event.accountId == genesis.accountId) {
+            if (payload.authorDeviceId == founder && event.deviceId == founder &&
+                cryptoProvider.peerIdFromPublicKey(SigningPublicKey(event.signingPublicKey)) == founder
+            ) {
                 return GenesisKey(event.deviceId, event.signingPublicKey)
             }
         }

@@ -20,9 +20,9 @@ Source: global events.md §1, §7.
 
 Event folds run in canonical order (topological over `prevIds` edges, `(created_at ASC, message_id ASC)` tiebreak),
 never in arrival order — canonical order makes the fold deterministic and convergent for any node holding the same
-message set. The fold is a pure function of the stored message set — it folds the chainable graph (reachable from the
-winning genesis root, every ancestor VERIFIED) — and maintains its own shadow state; it cannot consult the live tables
-mid-rebuild. A full re-fold per trigger is correct and cheap at this network scale; optimize with watermarks only if
+message set. The fold is a pure function of the stored message set and the pinned genesis — it folds the chainable graph
+(reachable from that genesis, every ancestor VERIFIED) — and maintains its own shadow state; it cannot consult the live
+tables mid-rebuild. A full re-fold per trigger is correct and cheap at this network scale; optimize with watermarks only if
 ever needed.
 
 Source: global events.md §2.
@@ -61,7 +61,8 @@ Source: room events.md §3.
 ### Revocation seals the frontier it was appended at
 
 Because positions are self-declared and backdatable, every revocation additionally seals the frontier it was appended at
-(its vouching set = transitive closure of its `prevIds`, fixed and signed at append time). Device bans seal everything
+(its vouching set = transitive closure of its `prevIds`, fixed and signed at append time). Every revocation of a
+principal seals, not only the first, and an account removal seals all the account's devices. Device bans seal everything
 (full scope, terminal) — every event authored by the banned device that is not an ancestor of the ban is ignored.
 Account-key-authorized AddDevices die with the account (absolute). Admin demotions seal admin authority
 (interval-scoped, reversible — re-grants open a new interval). An invalidated AddDevice projects as an implied

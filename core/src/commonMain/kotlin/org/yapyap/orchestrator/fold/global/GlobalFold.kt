@@ -110,10 +110,10 @@ internal data class ReplayResult(
     val verdicts: Map<MessageId, VerificationState>,
     val tombstonedAccounts: Set<AccountId>,
     val tombstonedDevices: Set<PeerId>,
-    /** Explicitly banned device → defining ban node (first in canonical order). */
-    val bans: Map<PeerId, MessageId>,
-    /** Explicitly demoted account → defining demotion node (first in canonical order). */
-    val demotions: Map<AccountId, MessageId>,
+    /** Banned device → every node that seals it: its own bans and the removals of its account. */
+    val bans: Map<PeerId, Set<MessageId>>,
+    /** Demoted account → every demotion node, each sealing the admin acts before it. */
+    val demotions: Map<AccountId, Set<MessageId>>,
 )
 
 /**
@@ -121,18 +121,19 @@ internal data class ReplayResult(
  * nodes included: seals need the revocation's ancestry.
  */
 internal data class RevocationState(
-    val bans: Map<PeerId, MessageId>,
-    val demotions: Map<AccountId, MessageId>,
+    val bans: Map<PeerId, Set<MessageId>>,
+    val demotions: Map<AccountId, Set<MessageId>>,
     val tombstonedAccounts: Set<AccountId>,
 )
 
 /**
  * Oscillation selection: most revocations in effect wins (contested principal
  * loses, §1); ties break by canonical node order. Deterministic, hence universal.
+ * Counts revoked principals, not nodes: repeating a revocation gains nothing.
  */
 private val revocationRank = compareBy<ReplayResult>(
     { it.bans.size + it.demotions.size + it.tombstonedAccounts.size },
-    { (it.bans.values + it.demotions.values).map { node -> node.toString() }.sorted().joinToString() },
+    { (it.bans.values + it.demotions.values).flatten().map { node -> node.toString() }.sorted().joinToString() },
 )
 
 /**
@@ -178,6 +179,16 @@ internal suspend fun foldToFixpoint(
     return current
 }
 
+/**
+ * What a relay (`HEADLESS`) may author: its own prekey and services, and the recovery `AddDevice` it only carries,
+ * since the account key signed that one. Everything else it signs is stored and has no effect.
+ */
+private fun isRelayEvent(event: GlobalEventPayload): Boolean = when (event) {
+    is GlobalEventPayload.SetSignedPreKey, is GlobalEventPayload.SetDeviceServices -> true
+    is GlobalEventPayload.AddDevice -> event.keySignature != null
+    else -> false
+}
+
 /** One replay walk into shadow state. Unreachable or not-all-ancestors-VERIFIED = PENDING. */
 internal suspend fun replayFold(
     order: List<MessageId>,
@@ -187,8 +198,8 @@ internal suspend fun replayFold(
     genesis: GenesisInfo?,
     genesisKey: GenesisKey?,
     crypto: FoldCrypto,
-    carriedBans: Map<PeerId, MessageId>,
-    carriedDemotions: Map<AccountId, MessageId>,
+    carriedBans: Map<PeerId, Set<MessageId>>,
+    carriedDemotions: Map<AccountId, Set<MessageId>>,
     carriedTombstonedAccounts: Set<AccountId>,
 ): ReplayResult {
     val accounts = LinkedHashMap<AccountId, FoldAccount>()
@@ -200,8 +211,12 @@ internal suspend fun replayFold(
     // Validated (signer, account) AddAccount links — the branch-2 onboarding proof.
     val sponsorKeys = HashMap<Pair<PeerId, AccountId>, ByteArray>()
     val verdicts = HashMap<MessageId, VerificationState>()
-    val walkBans = LinkedHashMap<PeerId, MessageId>()
-    val walkDemotions = LinkedHashMap<AccountId, MessageId>()
+    val walkBans = LinkedHashMap<PeerId, MutableSet<MessageId>>()
+    val walkDemotions = LinkedHashMap<AccountId, MutableSet<MessageId>>()
+    // Accounts that were admins when removed, by the removal: a concurrent mutual revoker still has authority.
+    val removedAdmins = HashMap<AccountId, MessageId>()
+    // Accounts that handed the owner slot over. Their own handover seals them, and no admin may seal it out.
+    val formerOwners = HashSet<AccountId>()
     val ignoredAddDevices = HashSet<PeerId>()
     // Structural descendants of crypto-REJECTED nodes: excluded from the fold (PENDING).
     val poisoned = HashSet<MessageId>()
@@ -209,15 +224,20 @@ internal suspend fun replayFold(
     val positionOf = HashMap<MessageId, Int>(order.size)
     for ((index, id) in order.withIndex()) positionOf[id] = index
 
-    // Merged revocation views: this walk's discoveries shadow the carried ones (identical
-    // in the common case — the replay is deterministic over a fixed canonical order).
-    fun demotionOf(account: AccountId): MessageId? = walkDemotions[account] ?: carriedDemotions[account]
+    // An account removal seals like a ban of each of its devices.
+    fun sealDevicesOf(target: AccountId, removal: MessageId) {
+        for ((deviceId, dev) in devices) {
+            if (dev.accountId == target) walkBans.getOrPut(deviceId) { LinkedHashSet() }.add(removal)
+        }
+    }
 
     // Shared removal projection for RemoveAccount and the owner handover: the account
     // leaves ACTIVE with its role reset (admin-ness is meaningless while removed) and
-    // all its devices banned — a tombstone, never row deletion.
-    fun removeAccount(target: AccountId) {
+    // all its devices banned and sealed — a tombstone, never row deletion.
+    fun removeAccount(target: AccountId, removal: MessageId) {
         val targetAcc = accounts.getValue(target)
+        if (targetAcc.role.isAdmin) removedAdmins[target] = removal
+        sealDevicesOf(target, removal)
         accounts[target] =
             targetAcc.copy(role = AccountRole.MEMBER, status = IdentityStatus.BANNED)
         for ((deviceId, dev) in devices) {
@@ -318,42 +338,56 @@ internal suspend fun replayFold(
 
         fun effectiveAdmin(account: AccountId): Boolean {
             val acc = accounts[account] ?: return false
-            if (acc.status != IdentityStatus.ACTIVE) return false
+            if (acc.status != IdentityStatus.ACTIVE) return removedAdmins[account]?.let(::mutuallyRevoked) ?: false
             // OWNER implies admin authority (mirrors the room tier's role check).
             if (acc.role.isAdmin) return true
             // Demoted only by a concurrent mutual revoker → still admin here;
             // settled demotions count.
-            val walkSeal = walkDemotions[account]
-            if (walkSeal != null && mutuallyRevoked(walkSeal)) return true
-            val carriedSeal = carriedDemotions[account]
-            return carriedSeal != null && mutuallyRevoked(carriedSeal)
+            return walkDemotions[account].orEmpty().any(::mutuallyRevoked) ||
+                    carriedDemotions[account].orEmpty().any(::mutuallyRevoked)
         }
 
-        // Demotion seal: voids admin-gated events at-or-before the demotion that sit
-        // outside its ancestry. Post-demotion events are positional (re-grants reopen).
-        fun sealed(account: AccountId): Boolean {
-            val seal = demotionOf(account) ?: return false
-            if (seal == id) return false
-            if (mutuallyRevoked(seal)) return false
-            if (positionOf.getValue(id) > positionOf.getValue(seal)) return false
-            return id !in ancestors.getValue(seal)
+        // Demotion seal: voids admin-gated events before any demotion that sit outside
+        // its ancestry. Post-demotion events are positional (re-grants reopen). Only
+        // carried demotions can sort after this node.
+        fun sealed(account: AccountId): Boolean = carriedDemotions[account].orEmpty().any { seal ->
+            positionOf.getValue(id) < positionOf.getValue(seal) &&
+                    id !in ancestors.getValue(seal) && !mutuallyRevoked(seal)
         }
         // Author cut: sequential walk bans kill inline (first mover wins); carried
-        // bans seal their ancestry-exterior (own defining node and vouched ancestry
-        // exempt). Deliberately no mutual-revoker exemption here: liveness outranks
+        // bans each seal their ancestry-exterior (the ban itself and its vouched ancestry
+        // exempt): every ban counts, or a banned device could vouch for its own forgeries
+        // with an earlier-dated ban of itself. Deliberately no mutual-revoker exemption here: liveness outranks
         // authority — acts by a banned author are void, full stop. Concurrent
         // counter-bans still resolve (both void → oscillation → maximal pick keeps
         // mutual destruction); the mutual exemption lives only on the demotion
         // side (effectiveAdmin/sealed), where the position-gated seal can't
         // oscillate on its own. Poisoned/unresolvable nodes never reach here.
-        val walkBanOfAuthor = walkBans[authorId]
-        val authorCutInline = walkBanOfAuthor != null && walkBanOfAuthor != id &&
-                walkBanOfAuthor in ancestors.getValue(id)
-        val carriedBanSeal = carriedBans[authorId]
-        val authorCutCarried = carriedBanSeal != null && carriedBanSeal != id &&
-                id !in ancestors.getValue(carriedBanSeal)
-        if (authorCutInline || authorCutCarried) {
+        val authorCutInline = walkBans[authorId].orEmpty().any { it in ancestors.getValue(id) }
+        // Banning a device of one's own only takes power away, so an account removal never voids it: otherwise
+        // a discarded owner device could void its own discarding with an earlier-dated handover.
+        val bansOwnDevice = event is GlobalEventPayload.RemoveDevice && authorAccountId != null &&
+                devices[event.targetDeviceId]?.accountId == authorAccountId
+        val authorCutCarried = carriedBans[authorId].orEmpty().any {
+            it != id && id !in ancestors.getValue(it) &&
+                    !(bansOwnDevice && nodes[it]?.event is GlobalEventPayload.RemoveAccount)
+        }
+        // The genesis device introduces itself, so a seal on it would cut the root every other event rests on.
+        // It is pinned structurally (genesisKey + id-derivation): it is the trust root's authenticity, and the whole
+        // sponsorship chain of an honest handover resolves through it even when the genesis device is banned.
+        val isGenesisIntro = event is GlobalEventPayload.AddDevice && genesisKey != null &&
+                event.deviceId == genesisKey.deviceId &&
+                event.signingPublicKey.contentEquals(genesisKey.signingPublicKey)
+        if (!isGenesisIntro && (authorCutInline || authorCutCarried)) {
             // Banned device acting outside the ban's ancestry: void, no shadow effect.
+            if (event is GlobalEventPayload.AddDevice && event.deviceId !in devices) {
+                ignoredAddDevices.add(event.deviceId)
+            }
+            verdicts[id] = VerificationState.VERIFIED
+            continue
+        }
+        // A stolen relay must not act as its owner.
+        if (shadowAuthor?.deviceType == DeviceType.HEADLESS && !isRelayEvent(event)) {
             if (event is GlobalEventPayload.AddDevice && event.deviceId !in devices) {
                 ignoredAddDevices.add(event.deviceId)
             }
@@ -445,13 +479,6 @@ internal suspend fun replayFold(
                         }
                     } else {
                         // Branch 3: account-key-authorized add (recovery relay, genesis intro).
-                        // The genesis self-intro is additionally pinned structurally (genesisKey +
-                        // id-derivation): it is the trust root's authenticity, and the whole
-                        // sponsorship chain of an honest handover resolves through it even when
-                        // the genesis device itself was only cascade-banned (no carried ban).
-                        val isGenesisIntro = genesisKey != null &&
-                                event.deviceId == genesisKey.deviceId &&
-                                event.signingPublicKey.contentEquals(genesisKey.signingPublicKey)
                         if (target.status != IdentityStatus.ACTIVE ||
                             (!tombstoneExempt && !isGenesisIntro &&
                                     event.accountId in carriedTombstonedAccounts) ||
@@ -562,19 +589,17 @@ internal suspend fun replayFold(
                 val targetAcc = accounts[event.targetAccountId]
                 // The owner is irrevocable: no forgery can strip the network's repair path.
                 if (!authorIsShadow || authorAccountId == null ||
-                    targetAcc == null || targetAcc.status != IdentityStatus.ACTIVE ||
-                    targetAcc.role != AccountRole.ADMIN ||
+                    targetAcc == null || targetAcc.role == AccountRole.OWNER ||
+                    event.targetAccountId in formerOwners ||
                     !effectiveAdmin(authorAccountId) ||
                     sealed(authorAccountId)
                 ) {
                     verdicts[id] = VerificationState.VERIFIED
                     continue
                 }
+                // Like a ban, a demotion seals even when its target is no admin any more (§3).
+                walkDemotions.getOrPut(event.targetAccountId) { LinkedHashSet() }.add(id)
                 accounts[event.targetAccountId] = targetAcc.copy(role = AccountRole.MEMBER)
-                // First in canonical order defines the seal (§3).
-                if (event.targetAccountId !in walkDemotions) {
-                    walkDemotions[event.targetAccountId] = id
-                }
                 verdicts[id] = VerificationState.VERIFIED
             }
 
@@ -586,7 +611,7 @@ internal suspend fun replayFold(
                 // the owner removes their own via the own-account branch below.
                 val adminPath = authorIsShadow && authorAccountId != null &&
                         effectiveAdmin(authorAccountId) && !sealed(authorAccountId) &&
-                        target?.accountId != owner
+                        target?.accountId != owner && target?.accountId !in formerOwners
                 if (!authorIsShadow || (!adminPath && !ownAccount) || target == null) {
                     verdicts[id] = VerificationState.VERIFIED
                     continue
@@ -594,12 +619,9 @@ internal suspend fun replayFold(
                 // The ban seals even when its target is already dead: a backdated
                 // forgery that pre-kills the target (the owner handover cascade-banning
                 // the self-ban's device) must not void the seal — the seal is defined
-                // by the ban's own vouching set, not by its effect. First in canonical
-                // order still defines it. (Unknown targets stay pure no-ops: a ban of a
-                // never-existent device seals nothing.)
-                if (event.targetDeviceId !in walkBans) {
-                    walkBans[event.targetDeviceId] = id
-                }
+                // by the ban's own vouching set, not by its effect. (Unknown targets stay
+                // pure no-ops: a ban of a never-existent device seals nothing.)
+                walkBans.getOrPut(event.targetDeviceId) { LinkedHashSet() }.add(id)
                 if (target.status != IdentityStatus.ACTIVE) {
                     verdicts[id] = VerificationState.VERIFIED
                     continue
@@ -613,13 +635,19 @@ internal suspend fun replayFold(
                 val ownAccount = authorAccountId != null && authorAccountId == event.targetAccountId
                 val adminPath = authorIsShadow && authorAccountId != null &&
                         effectiveAdmin(authorAccountId) && !sealed(authorAccountId)
-                if (!authorIsShadow || (!adminPath && !ownAccount) ||
-                    targetAcc == null || targetAcc.status != IdentityStatus.ACTIVE
-                ) {
+                if (!authorIsShadow || (!adminPath && !ownAccount) || targetAcc == null) {
                     verdicts[id] = VerificationState.VERIFIED
                     continue
                 }
                 val successor = event.successorAccountId
+                if (targetAcc.status != IdentityStatus.ACTIVE) {
+                    // Nothing left to remove, but it still seals, as a ban of a dead device does.
+                    if (successor == null && event.targetAccountId !in formerOwners) {
+                        sealDevicesOf(event.targetAccountId, id)
+                    }
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
                 if (successor != null) {
                     // Owner handover: honored only as the owner's own removal carrying a
                     // valid successor — ACTIVE, not the leaver, holding at least one
@@ -644,7 +672,8 @@ internal suspend fun replayFold(
                     }
                     accounts[successor] = successorAcc.copy(role = AccountRole.OWNER)
                     owner = successor
-                    removeAccount(event.targetAccountId)
+                    formerOwners.add(event.targetAccountId)
+                    removeAccount(event.targetAccountId, id)
                     verdicts[id] = VerificationState.VERIFIED
                     continue
                 }
@@ -654,7 +683,7 @@ internal suspend fun replayFold(
                     verdicts[id] = VerificationState.VERIFIED
                     continue
                 }
-                removeAccount(event.targetAccountId)
+                removeAccount(event.targetAccountId, id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

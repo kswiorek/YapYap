@@ -81,6 +81,7 @@ class ArchitectureTest {
         "identityQueries" to "orchestrator.identity",
         "accountSettingsQueries" to "orchestrator",
         "roomQueries" to "orchestrator",
+        "genesisQueries" to "orchestrator.store",
         "messageQueries" to "orchestrator.store",
         "messageDeliveryQueries" to "orchestrator.store",
         "readTipQueries" to "orchestrator.read",

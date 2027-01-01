@@ -48,9 +48,8 @@ class GlobalFoldAccountMetadataTest {
         val update = world.append(OTHER_DEVICE, metadata("Grace"))
         val result = world.fold()
         assertFalse(result.output.accounts.containsKey(OTHER))
-        // The carried tombstone voids the removed account's device add on the restart walk, so the
-        // device no longer resolves: its later nodes wait PENDING, like any other kind.
-        assertEquals(VerificationState.PENDING, result.verdicts.getValue(update))
+        // Authentic, and void: the removal seals the account's devices.
+        assertEquals(VerificationState.VERIFIED, result.verdicts.getValue(update))
     }
 
     @Test

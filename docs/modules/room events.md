@@ -383,7 +383,9 @@ Supporting decisions:
 - **`MemberRemove` mints a seal and strips admin** — one seal kind, minted by both
   `MemberRemove` and `RemoveAdmin`; a removed admin's backdated `MemberAdd`/`AddAdmin` sorts
   before the removal, outside its ancestry → sealed out (the collateral case above depends
-  on this).
+  on this). Every one of them seals, also one that finds its target out already: otherwise an admin
+  vouches for a backdated act by leaving on top of it, dated before the honest removal. Only the
+  removal of a former owner who is already out adds nothing to the handover's own seal.
 - **Re-add starts as `MEMBER`** — admin never resurrects on `MemberAdd` (the room-tier
   analogue of the global tier's fresh-key-set re-entry).
 - **Never-admin removed members cannot run the attack** — their forged admin-gated events

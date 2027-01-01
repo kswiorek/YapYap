@@ -167,14 +167,21 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
 - **Genesis**: the `AddAccount` with `prevId == null` (DAG root) is OWNER by definition — with
   one hardening the self-declared positions force. `prevIds == []` is forgeable, so a banned
   device could append a second root for a fresh account (or the same account) with a forged
-  `createdAt` sorting first and steal genesis-owner / displace the true root. The fold resolves
-  this structurally: among empty-`prevIds` `AddAccount` nodes, genesis is the one with the most
-  transitive descendants in the stored graph (tiebreak earliest `(createdAt, messageId)`) — the
-  true root is the ancestor of (almost) the whole DAG, a forged root has (almost) no
-  descendants, and the pre-forgery margin is permanent (honest appends after the forgery
-  reference both roots equally). Only the winner confers owner-by-definition; other roots
-  validate as normal sponsored adds (no admin), and a same-account duplicate of the winner is
-  preempted (invalid) even when it sorts first. GUI surfaces this as "create new network"; the
+  `createdAt` sorting first and steal genesis-owner / displace the true root. So **each device holds
+  to one genesis**: the SHA-256 of its signed bytes (`GenesisHash`; the message id alone would not do,
+  its author chooses it), kept in `network_genesis` and never replaced. The creator of a network pins it
+  with the append. A newcomer or recovering device follows its own addition: the sponsor (or responder)
+  signed that `AddDevice` on top of the history it holds to, so the root among its ancestors is the
+  genesis, pinned as soon as all of them have arrived. Only an `AddDevice` signed with the key from the
+  intro (§8) counts, since anybody who knows the newcomer's id can sign one on a root of their own. Until
+  the whole history behind it has arrived everything stays PENDING. Only the pinned root confers owner-by-definition;
+  other roots and what hangs off them stay PENDING.
+  A device confirmed by a version without pins follows the addition it has stored as VERIFIED. Those
+  versions elected the root with the most transitive descendants in every fold, which whoever signs more
+  events on a root of their own than the network has wins. A sponsor still on such a version can be
+  fooled, and its newcomer with it.
+  The genesis device's key comes only from an `AddDevice` of the device that signed the genesis, whose
+  id derives from that key, so no forged introduction can take its place. GUI surfaces this as "create new network"; the
   counterpart "join existing network" is the same provisioning path
   minus the genesis event. (`insertLocalAccount` seeds the genesis role locally — the projector's first
   fold confirms it from the genesis event; fold immediately after genesis append so the GUI reflects it.)
@@ -206,6 +213,9 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
   applies to chat history (see §6). Deliberate exception: every revocation additionally seals the
   frontier it was appended at (see below) — the revoked principal's authority-exercising events
   outside the seal are void even when they sort before the revocation.
+- **A relay has none of its owner's authority.** From a `HEADLESS` device only `SetSignedPreKey`, `SetDeviceServices` and
+  an `AddDevice` with a `key_signature` (recovery: the account key authorizes it, not the relay) have an effect. Any
+  other event it signs is ignored. Its type comes from its own `AddDevice`, which a thief cannot change.
 - Duplicate `AddDevice` for an existing (or tombstoned) device_id → invalid. Re-adding after removal
   requires a fresh key set → new device_id → effectively a new device. This is what makes removal a ban.
   Device ids are self-certifying (`peerIdFromPublicKey`, as account ids are): the fold asserts the
@@ -240,9 +250,9 @@ it (store-don't-drop is untouched) — the fold judges it outside the vouching s
 below remain pure functions of the stored set (ancestry is derived from `prevIds` edges), so
 §2's convergence argument applies unchanged.
 
-1. **Device bans seal everything (full scope, terminal).** The **first** `RemoveDevice(D)` in
-   canonical order — any author, self-removal included — defines D's seal. *Every* event
-   authored by D that is **not an ancestor of that ban node** is ignored: backdated or
+1. **Device bans seal everything (full scope, terminal).** **Every** valid `RemoveDevice(D)` —
+   any author, self-removal included — seals D. An event authored by D that is **not an
+   ancestor of all of them** is ignored: backdated or
    concurrent, device adds or admin acts (a banned admin's backdated `GrantAdmin` dies with
    its backdated adds). Transitivity comes free: a cut device never enters shadow state, so
    its adds fail, so its puppets' adds fail too. Terminality is what makes this absolute: a
@@ -253,6 +263,16 @@ below remain pure functions of the stored set (ancestry is derived from `prevIds
    backdated forgery that pre-kills the ban's target would void the seal (the owner-handover
     + self-ban shape). Bans of never-existent targets stay pure no-ops (no seal — a typo'd
       ban must not brick a future device id that can never be unbanned).
+   Every ban counts, not only the first in canonical order: otherwise a banned device signs a
+   grant, then a ban of itself on top of it, dates both before the honest ban, and its own ban
+   vouches for the grant.
+   **`RemoveAccount(A)` seals each device of A the same way**, the owner handover included, and also
+   when A is already removed. Two exceptions keep seals from being turned around: an admin's
+   removal of a *former owner* or its devices does nothing (the handover sealed them already, and
+   a backdated one would otherwise seal the handover itself out), and an account removal never
+   voids a `RemoveDevice` of one's own device (else a discarded owner device voids its own
+   discarding with a backdated handover). The genesis device's self-introduction is never sealed
+   out: every other event rests on it.
 2. **Account-key adds die with the account (absolute, unchanged).** A `key_signature`-authorized
    `AddDevice` (branches 2/3) targeting account A is valid only if A is not tombstoned anywhere
    in the fold. The relay's authorship is transport, not authorization — the account key is —
@@ -270,8 +290,9 @@ below remain pure functions of the stored set (ancestry is derived from `prevIds
    re-entry; self-certifying ids pin every intro to the real device keys.
 3. **Admin demotions seal admin authority (interval-scoped, reversible).** An admin-gated event (`GrantAdmin`,
    `RemoveAdmin`, `RemoveDevice`/`RemoveAccount` of another account) authored by
-   a device of account A is valid only if, for every effective demotion (`RemoveAdmin(A)`)
-   sorting after it in canonical order, it is an ancestor of that demotion node. This kills
+   a device of account A is valid only if, for every authorized demotion (`RemoveAdmin(A)`, also
+   one that finds A demoted already) sorting after it in canonical order, it is an ancestor of
+   that demotion node. This kills
    backdated counter-demotions and backdated grants by soon-demoted admins, while re-grants
    restore positional validity going forward — the seal is interval-scoped by construction (a
    seal only voids what its demoter never vouched for), and vouches inherit transitively (once
@@ -337,7 +358,7 @@ move is an ancestor of the retaliation — positional logic already handles it: 
 is tombstoned and the retaliation fails) from concurrent ones (neither in the other's ancestry
 — which includes *every* backdated counter-revocation, since a post-hoc forgery can never
 enter the real revocation's ancestry). Concurrent opposing pairs — each `RemoveDevice`
-targeting the other's author, each `RemoveAdmin` targeting the other's author's account, both
+targeting the other's author, each `RemoveAdmin` or `RemoveAccount` targeting the other's author's account, both
 authorization-plausible (each author was admin or the target's account-sibling at its
 position) — resolve as **mutual destruction: both revocations stand**. The plausibility gate
 is load-bearing: a non-admin's forged counter-revocation fails authorization, forms no pair,
@@ -350,7 +371,7 @@ or devices fail authorization outright (owner irrevocable, owner devices unbanna
 no pair, and leave the owner's revocation standing alone. The owner is the network's repair
 path (mirrors the room tier's slot); exempting it is the price of keeping a repair path
 under forgery duels. Recovery is the existing machinery (the revoker's account survives a device ban;
-demotions are re-grantable). A persistent compromised admin burns one of its own devices per
+demotions are re-grantable; an account lost to a `RemoveAccount` joins again as a new one). A persistent compromised admin burns one of its own devices per
 mutual destruction — attrition favors the network at 20–40 users. This is the price of
 single-signer authority without quorums, and the depth-1 instance of the general doctrine:
 **in a validity paradox, the contested principal loses** (griefing over spying).
@@ -384,9 +405,9 @@ the owner.
 
 **Edge rules:**
 
-- Duplicate revocations: the first in canonical order defines the seal; later ones are
-  redundant — but an authorized ban mints even when its target is already dead (rule 1):
-  the seal is defined by the ban's own vouching set, not by its effect. Backdated duplicate
+- Duplicate revocations: each authorized one seals, also when its target is already dead or
+  demoted (rules 1 and 3): the seal is defined by the revocation's own vouching set, not by its
+  effect. Two admins who ban a device at the same time void what either had not seen. Backdated duplicate
   revocations are authorable only by admins/account siblings (trusted or
   already-compromised principals) — griefing-only, auditable.
 - A revocation never seals itself: a node is trivially outside its own ancestry, so the seal
@@ -599,8 +620,8 @@ payload type; a wire-borne INVITE is rejected.
     - is one-time; burn it after initial sync.
       Bidirectional QR was rejected: desktops often lack cameras.
 4. Newcomer syncs the global room from the sponsor, folds, and joins the mesh. Impersonation value is
-   bounded either way: events are signed, so an attacker can only serve a stale, censored, or
-   parallel-genesis DAG.
+   bounded either way: events are signed and the newcomer finds the genesis through the sponsor's
+   signature on its own addition (§3), so an attacker can only serve a stale or censored DAG.
 
 ### 8.1 Sponsor-side branch (automated from the invite)
 
@@ -720,7 +741,8 @@ are REJECTED:
   absolute-invalidation drafts (§11);
 - add concurrent with the ban (unsynced at ban time, arrives after) → ignored;
 - backdated add positioned before D's own **self-removal** → ignored (discarded-phone flow);
-- duplicate `RemoveDevice(D)`: the first in canonical order defines the seal;
+- duplicate `RemoveDevice(D)`: each seals, so a self-ban backdated on top of a forgery does not vouch for it
+  (`RevocationSealTest`; the same for `RemoveAccount` and `RemoveAdmin`);
 - add parked as an orphan on the banner's node at ban time → outside the vouching
   set → ignored;
 - cascade-ban: a survivor E dies to `RemoveDevice(E)`, never to a second `RemoveDevice(D)`;
