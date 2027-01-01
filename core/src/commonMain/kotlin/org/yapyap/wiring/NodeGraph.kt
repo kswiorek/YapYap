@@ -395,6 +395,7 @@ internal class NodeGraph(
         config = config.orchestratorConfig,
         mediaPush = mediaPush,
         genesisStore = DefaultNetworkGenesisStore(database),
+        peerKeyDirectory = identityStore,
     )
 
     private val torAccess = object : TorAccess {

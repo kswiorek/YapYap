@@ -13,8 +13,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Which founding event a device holds to (docs/modules/global events.md §3), against roots somebody forged. */
@@ -60,124 +60,165 @@ class GenesisPinTest {
     private suspend fun ProjectorHarness.realRoot(): MessageId =
         nodesOf<GlobalEventPayload.AddAccount> { it.accountId == account.accountId }.single().messageId
 
-    /** A device that holds what [h] holds and has not folded it yet. */
-    private suspend fun copyOf(h: ProjectorHarness, into: ProjectorHarness) {
+    /** Puts everything [h] holds into [into]: with its verdicts for the same device updated, else as sync brings it. */
+    private suspend fun copy(h: ProjectorHarness, into: ProjectorHarness, keepVerdicts: Boolean = false) {
         for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
-            into.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, VerificationState.PENDING)
+            val state = if (keepVerdicts) row.verificationState else VerificationState.PENDING
+            into.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, state)
         }
+    }
+
+    /** [sponsor]'s network adds a device of a new account, which has got the intro and nothing else yet. */
+    private suspend fun TestScope.newcomerTo(sponsor: ProjectorHarness): ProjectorHarness {
+        val (_, device) = sponsor.sponsor("newcomer", at = 11_000L)
+        runCurrent()
+        val newcomer = newHarness()
+        newcomer.become(device)
+        newcomer.identity.seedProvisionalPeerAccount(sponsor.account.record, AccountRole.MEMBER, "sponsor")
+        newcomer.identity.seedProvisionalPeerDevice(
+            sponsor.account.accountId,
+            sponsor.oldPhone.deviceType,
+            sponsor.oldPhone.record,
+            sponsor.oldPhone.torEndpoint,
+        )
+        newcomer.start()
+        runCurrent()
+        return newcomer
+    }
+
+    /** What a member who saw the newcomer's addition can make of it: one of its own, on a bigger network of its own. */
+    private suspend fun forgeAdditionOf(newcomer: ProjectorHarness, sponsor: ProjectorHarness): TestDevice {
+        val addition = sponsor.nodesOf<GlobalEventPayload.AddDevice> { it.deviceId != sponsor.oldPhone.deviceId }.single()
+        val attacker = forgeNetwork(newcomer)
+        val tip = newcomer.nodesOf<GlobalEventPayload.GrantAdmin>().last().messageId
+        newcomer.deliver(attacker, 50L, addition.decodeEvent(), listOf(tip))
+        // The same under the sponsor's name, which the attacker cannot sign for.
+        newcomer.store(newcomer.node(sponsor.oldPhone, 51L, addition.decodeEvent(), listOf(tip), attacker.signingPrivate))
+        return attacker
     }
 
     @Test
     fun forgedGenesis_withMoreEvents_changesNothing() = runTest {
         val h = network()
-        val before = h.projector.genesisHash()
+        val before = h.genesisStore.pinned()
 
         val attacker = forgeNetwork(h)
         runCurrent()
 
         assertOwnNetwork(h, attacker)
-        assertNotNull(before)
-        assertEquals(before, h.projector.genesisHash())
+        assertEquals(before, h.genesisStore.pinned())
     }
 
     @Test
-    fun genesisHash_ofACreatedNetwork_isTheHashOfItsRoot() = runTest {
+    fun createdNetwork_isPinnedByTheHashOfItsRoot() = runTest {
         val h = network()
 
         val root = h.messageRepo.findById(h.rootId())!!.payload
-        assertEquals(GenesisHash(h.crypto.sha256(root.signedBytes())), h.projector.genesisHash())
+        assertEquals(GenesisHash(h.crypto.sha256(root.signedBytes())), h.genesisStore.pinned())
     }
 
     @Test
-    fun deviceFromBeforePins_pinsInItsFirstFold() = runTest {
+    fun deviceFromBeforePins_holdsToTheNetworkItAccepted() = runTest {
         val h = network()
-        // The reboot carries the log and no pin, as a store of an earlier version does.
-        val upgraded = h.reboot().also { harnesses += it }
+        val attacker = forgeNetwork(h)
+        val tip = h.nodesOf<GlobalEventPayload.GrantAdmin>().last().messageId
+        h.deliver(attacker, 50L, h.keyedAddEvent(h.account, h.oldPhone), listOf(tip))
         runCurrent()
-        assertEquals(h.projector.genesisHash(), upgraded.projector.genesisHash())
+        val updated = ProjectorHarness.copyOf(h).also { harnesses += it }
+        copy(h, updated, keepVerdicts = true)
 
-        val attacker = forgeNetwork(upgraded)
+        updated.start()
         runCurrent()
 
-        assertOwnNetwork(upgraded, attacker)
+        assertOwnNetwork(updated, attacker)
+        assertEquals(h.genesisStore.pinned(), updated.genesisStore.pinned())
     }
 
     @Test
-    fun newcomer_followsTheIntroOverABiggerForgedNetwork() = runTest {
+    fun newcomer_followsItsAdditionToTheSponsorsGenesis() = runTest {
         val sponsor = network()
-        val attacker = forgeNetwork(sponsor)
-        runCurrent()
-        val newcomer = newHarness()
-        val account = newcomer.newAccount("newcomer")
-        newcomer.become(newcomer.newDevice(account, "newcomer-device"))
-        newcomer.start()
-        runCurrent()
+        val newcomer = newcomerTo(sponsor)
 
-        newcomer.projector.pinGenesis(assertNotNull(sponsor.projector.genesisHash()))
-        copyOf(sponsor, newcomer)
+        copy(sponsor, newcomer)
         newcomer.refold()
         runCurrent()
 
         assertEquals(sponsor.account.accountId, newcomer.identity.getOwnerAccountId())
-        assertFalse(newcomer.identity.isAccountOwner(attacker.account.accountId))
+        assertEquals(sponsor.genesisStore.pinned(), newcomer.genesisStore.pinned())
     }
 
     @Test
-    fun newcomer_withoutThePinnedGenesis_acceptsNothing() = runTest {
-        val newcomer = newHarness()
-        val account = newcomer.newAccount("newcomer")
-        newcomer.become(newcomer.newDevice(account, "newcomer-device"))
-        newcomer.start()
-        runCurrent()
-        newcomer.projector.pinGenesis(GenesisHash(ByteArray(32) { 7 }))
+    fun newcomer_ignoresAForgedAdditionOfItself() = runTest {
+        val sponsor = network()
+        val newcomer = newcomerTo(sponsor)
 
-        forgeNetwork(newcomer, size = 2)
+        forgeAdditionOf(newcomer, sponsor)
         runCurrent()
-
+        assertNull(newcomer.genesisStore.pinned())
         assertEquals(setOf(VerificationState.PENDING), newcomer.verdicts().values.toSet())
+
+        copy(sponsor, newcomer)
+        newcomer.refold()
+        runCurrent()
+        assertEquals(sponsor.account.accountId, newcomer.identity.getOwnerAccountId())
+        assertEquals(sponsor.genesisStore.pinned(), newcomer.genesisStore.pinned())
     }
 
     @Test
-    fun pinGenesis_beforeConfirmation_isReplacedByTheNextIntro() = runTest {
-        val h = newHarness()
-        h.start()
+    fun newcomer_waitsForTheWholeHistoryBehindItsAddition() = runTest {
+        val sponsor = network()
+        val newcomer = newcomerTo(sponsor)
+        // Newest first, as sync walks back from the head the intro names.
+        val history = sponsor.messageRepo.findAllInRoom(RoomId.GLOBAL).map { it.payload }.asReversed()
+
+        for (node in history.dropLast(1)) newcomer.store(node)
         runCurrent()
+        assertNull(newcomer.genesisStore.pinned())
 
-        h.projector.pinGenesis(GenesisHash(ByteArray(32) { 1 }))
-        h.projector.pinGenesis(GenesisHash(ByteArray(32) { 2 }))
-
-        assertEquals(GenesisHash(ByteArray(32) { 2 }), h.projector.genesisHash())
+        newcomer.store(history.last())
+        runCurrent()
+        assertEquals(sponsor.genesisStore.pinned(), newcomer.genesisStore.pinned())
     }
 
     @Test
-    fun pinGenesis_onAConfirmedDevice_isIgnored() = runTest {
-        val h = newHarness()
-        h.identity.insertLocalAccount(h.account.record, AccountRole.OWNER, provisional = true)
-        h.identity.insertLocalDevice(h.account.accountId, h.oldPhone.record, provisional = true)
-        h.start()
+    fun newcomer_whoseAdditionHasTwoParents_waitsForBoth() = runTest {
+        val sponsor = network()
+        // Two events at once, which the newcomer's addition then both builds on.
+        val base = sponsor.frontier()
+        val (_, member) = sponsor.sponsor("member", at = 10_500L)
         runCurrent()
-        h.genesis()
+        val late = sponsor.deliver(sponsor.oldPhone, 10_600L, GlobalEventPayload.GrantAdmin(member.account.accountId), base)
         runCurrent()
-        val own = h.projector.genesisHash()
+        val newcomer = newcomerTo(sponsor)
+        val history = sponsor.messageRepo.findAllInRoom(RoomId.GLOBAL).map { it.payload }
 
-        h.projector.pinGenesis(GenesisHash(ByteArray(32) { 7 }))
+        for (node in history.filter { it.messageId != late }) newcomer.store(node)
+        runCurrent()
+        assertNull(newcomer.genesisStore.pinned())
+        assertNull(newcomer.identity.getOwnerAccountId())
 
-        assertEquals(own, h.projector.genesisHash())
+        newcomer.store(history.single { it.messageId == late })
+        runCurrent()
+        assertEquals(sponsor.verdicts(), newcomer.verdicts())
+        assertEquals(sponsor.genesisStore.pinned(), newcomer.genesisStore.pinned())
     }
 
     @Test
-    fun createNetwork_afterAnAbandonedOnboarding_holdsToTheNewNetwork() = runTest {
-        val h = newHarness()
-        h.start()
+    fun recovery_answeredTwice_followsTheAdditionOfTheDeviceThatAnswered() = runTest {
+        val sponsor = network()
+        val newcomer = newcomerTo(sponsor)
+        // Somebody else's answer came first: an addition by a device the newcomer has not heard of.
+        val (_, other) = sponsor.sponsor("other", at = 12_000L)
         runCurrent()
-        val abandoned = GenesisHash(ByteArray(32) { 7 })
-        h.projector.pinGenesis(abandoned)
+        val addition = sponsor.nodesOf<GlobalEventPayload.AddDevice> { it.accountId != sponsor.account.accountId }
+            .first { it.decodeEvent().let { e -> e is GlobalEventPayload.AddDevice && e.deviceId != other.deviceId } }
+        newcomer.deliver(other, 12_500L, addition.decodeEvent(), listOf(addition.messageId))
 
-        h.genesis()
+        copy(sponsor, newcomer)
+        newcomer.refold()
         runCurrent()
 
-        assertNotEquals(abandoned, h.projector.genesisHash())
-        assertTrue(h.identity.isAccountOwner(h.account.accountId))
+        assertEquals(sponsor.genesisStore.pinned(), newcomer.genesisStore.pinned())
     }
 
     @Test

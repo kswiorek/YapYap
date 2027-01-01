@@ -7,7 +7,6 @@ import org.yapyap.crypto.store.BootstrapKeySource
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BootstrapHeader
@@ -60,7 +59,6 @@ class BootstrapIntroProtectionTest {
             deviceType = DeviceType.DESKTOP,
             torEndpoint = TorEndpoint("sponsorrelay.onion", 443),
             dagHeadTipIds = emptyList(),
-            genesis = GenesisHash(ByteArray(32) { 7 }),
         )
     }
 

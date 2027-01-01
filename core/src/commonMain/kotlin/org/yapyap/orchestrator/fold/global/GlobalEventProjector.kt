@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.identity.LocalIdentity
+import org.yapyap.crypto.identity.PeerKeyDirectory
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -24,6 +25,7 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.MessageDraft
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.graph.ancestorClosures
 import org.yapyap.orchestrator.fold.graph.canonicalOrder
@@ -219,15 +221,6 @@ internal interface GlobalEventProjector {
      */
     suspend fun seedProvisionalMember(accountId: AccountId)
 
-    /** The genesis this device holds to, for the newcomers it lets in; null until it is known. Waits for the boot fold. */
-    suspend fun genesisHash(): GenesisHash?
-
-    /**
-     * Holds this device to the [genesis] its sponsor's intro named. Ignored once the device is confirmed: from then on
-     * nothing changes which network it belongs to.
-     */
-    suspend fun pinGenesis(genesis: GenesisHash)
-
     /**
      * Still-active devices whose branch-1 `AddDevice` was authored by [authorDeviceId], per the
      * last committed fold — the cascade-ban source set for the ban UI (ban-first-then-query:
@@ -251,6 +244,7 @@ internal class DefaultGlobalEventProjector(
     private val config: StateFlow<OrchestratorConfig>,
     private val mediaPush: MediaPush,
     private val genesisStore: NetworkGenesisStore,
+    private val peerKeyDirectory: PeerKeyDirectory,
 ) : GlobalEventProjector {
 
     private val _stateChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
@@ -329,15 +323,6 @@ internal class DefaultGlobalEventProjector(
         roomRepository.upsertMember(RoomId.GLOBAL, accountId, RoomMemberRole.MEMBER)
     }
 
-    override suspend fun genesisHash(): GenesisHash? {
-        bootFolded.await()
-        return genesisStore.pinned()
-    }
-
-    override suspend fun pinGenesis(genesis: GenesisHash) = foldMutex.withLock {
-        if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) genesisStore.pin(genesis)
-    }
-
     override suspend fun publishGenesisAccount(
         account: AccountIdentity,
         device: DeviceIdentity,
@@ -359,7 +344,6 @@ internal class DefaultGlobalEventProjector(
                 displayName = account.displayName,
             ),
         )
-        // Replaces the pin an abandoned onboarding into another network may have left.
         genesisStore.pin(hashOf(genesis))
         val deviceAdd = append(
             GlobalEventPayload.AddDevice(
@@ -579,7 +563,11 @@ internal class DefaultGlobalEventProjector(
             val order = canonicalOrder(byId, children)
             val ancestors = ancestorClosures(byId)
             val pinned = genesisStore.pinned()
-            val genesis = if (pinned != null) pinnedGenesis(byId, pinned) else electGenesis(byId, children)
+            val genesis = if (pinned != null) pinnedGenesis(byId, pinned) else genesisOfOwnAddition(byId, ancestors)
+            // Before the commit: it confirms the sponsor, whose signature on our addition then shows nothing any more.
+            if (pinned == null && genesis != null) {
+                genesisStore.pin(hashOf(byId.getValue(genesis.nodeId).payload))
+            }
             val reachable = reachableFrom(byId, children, genesis)
             val genesisKey = genesisSelfIntroKey(order, byId, genesis)
             val nodes = HashMap<MessageId, FoldNode>(byId.size)
@@ -613,14 +601,10 @@ internal class DefaultGlobalEventProjector(
                 if (id !in reachable) continue
                 if (byId.getValue(id).ancestryComplete) continue
                 if (ancestors.getValue(id)
-                        .all { current.verdicts[it] == org.yapyap.orchestrator.dag.VerificationState.VERIFIED }
+                        .all { current.verdicts[it] == VerificationState.VERIFIED }
                 ) {
                     messageRepository.updateAncestryComplete(id, complete = true)
                 }
-            }
-            // Before the commit, whose DeviceAdded ends the onboarding: a confirmed device holds to its network for good.
-            if (pinned == null && genesis != null && localIdentity.getLocalDeviceId() in current.output.devices) {
-                genesisStore.pin(hashOf(byId.getValue(genesis.nodeId).payload))
             }
             commit(current, nodes, trigger)
             lastFoldDevices = current.output.devices
@@ -690,39 +674,38 @@ internal class DefaultGlobalEventProjector(
         genesisCandidates(byId).firstOrNull { hashOf(byId.getValue(it.nodeId).payload) == pinned }
 
     /**
-     * The genesis of a device that holds to none yet (§3): the candidate with the most transitive descendants. Only a
-     * device confirmed before pins existed elects, in its first fold: anybody can sign as many descendants of a root
-     * of their own as it takes to win.
+     * The genesis of a device that holds to none yet (§3): the root its own addition builds on. The sponsor signed that
+     * `AddDevice` on top of the history it holds to, and its key came with the intro. Nobody else's addition counts:
+     * anybody who knows this device's id can sign one on a root of their own. A device confirmed before pins existed
+     * goes by the addition it accepted then. Null until all the history behind the addition is here.
      */
-    private fun electGenesis(
+    private suspend fun genesisOfOwnAddition(
         byId: Map<MessageId, StoredMessage>,
-        children: Map<MessageId, List<MessageId>>
+        ancestors: Map<MessageId, Set<MessageId>>,
     ): GenesisInfo? {
-        val candidates = genesisCandidates(byId)
-        fun descendantsOf(root: MessageId): Int {
-            val seen = HashSet<MessageId>()
-            val stack = ArrayDeque<MessageId>()
-            seen.add(root)
-            stack.add(root)
-            while (stack.isNotEmpty()) {
-                for (child in children[stack.removeLast()].orEmpty()) {
-                    if (seen.add(child)) stack.add(child)
-                }
-            }
-            return seen.size - 1
+        val localDeviceId = localIdentity.getLocalDeviceId()
+        val additions = byId.values.filter { row ->
+            val event = runCatching { (row.payload as? DagPayload.GlobalEvent)?.decodeEvent() }.getOrNull()
+            event is GlobalEventPayload.AddDevice && event.deviceId == localDeviceId
         }
-        return candidates
-            .map { it to descendantsOf(it.nodeId) }
-            .sortedWith(
-                compareByDescending<Pair<GenesisInfo, Int>> { it.second }
-                    .thenBy { byId.getValue(it.first.nodeId).payload.createdAt }
-                    .thenBy { it.first.nodeId },
-            )
-            .firstOrNull()
-            ?.first
+        val own = additions.filter { it.verificationState == VerificationState.VERIFIED }
+            .ifEmpty { additions.filter { isSignedBySponsor(it.payload) } }
+        val candidates = genesisCandidates(byId)
+        return own.map { ancestors.getValue(it.payload.messageId) }
+            .filter { history -> history.all { it in byId } }
+            .firstNotNullOfOrNull { history -> candidates.singleOrNull { it.nodeId in history } }
     }
 
-    /** Nodes reachable from the winning root over present edges. */
+    /** Only an intro writes provisional rows of other devices; the chain writes confirmed ones. */
+    private suspend fun isSignedBySponsor(addition: DagPayload): Boolean {
+        val author = addition.authorDeviceId
+        if (!identityReader.isDeviceProvisional(author)) return false
+        val key = peerKeyDirectory.getDeviceIdentity(author)?.signingKey ?: return false
+        val signature = addition.authorSignature ?: return false
+        return cryptoProvider.verifyDetached(key, addition.signedBytes(), signature)
+    }
+
+    /** Nodes reachable from the genesis over present edges. */
     private fun reachableFrom(
         byId: Map<MessageId, StoredMessage>,
         children: Map<MessageId, List<MessageId>>,

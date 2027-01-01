@@ -1,5 +1,5 @@
 -- The network this device belongs to: the hash of its genesis event (docs/modules/global events.md §3). One row,
--- written once the device is confirmed or its sponsor's intro names it, and never changed by the chain.
+-- written when the network is created or the history behind this device's addition has arrived, and never changed.
 CREATE TABLE network_genesis (
     id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
     genesis_hash BLOB NOT NULL

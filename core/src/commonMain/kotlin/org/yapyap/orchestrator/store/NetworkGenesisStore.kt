@@ -21,6 +21,6 @@ internal class DefaultNetworkGenesisStore(
     }
 
     override suspend fun pin(genesis: GenesisHash): Unit = withContext(dbDispatcher) {
-        database.genesisQueries.upsertHash(genesis.bytes)
+        database.genesisQueries.insertHash(genesis.bytes)
     }
 }

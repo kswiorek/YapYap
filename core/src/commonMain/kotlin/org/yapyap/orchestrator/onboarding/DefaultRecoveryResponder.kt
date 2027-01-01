@@ -55,11 +55,16 @@ internal class DefaultRecoveryResponder(
         // Append before replying: the intro's dagHead must already include the requester's
         // AddDevice, so the newcomer syncs and finds itself in the chain. Not ready (this device
         // unconfirmed, or GLOBAL unchainable): no intro, and the requester has to ask again.
-        val genesis = projector.genesisHash() ?: return logNotAnswered(request, "no confirmed network yet")
         try {
             appendRecoveryAddDevice(request)
         } catch (e: DagException) {
-            return logNotAnswered(request, e.message)
+            AppLog.warn(
+                component = LogComponent.ORCHESTRATOR,
+                event = LogEvent.APPEND_REFUSED,
+                message = "Recovery request not answered while syncing",
+                fields = mapOf("device" to request.device.deviceId, "reason" to e.message),
+            )
+            return
         }
 
         val ownAccount = identityReader.getLocalAccountIdentity()
@@ -75,20 +80,10 @@ internal class DefaultRecoveryResponder(
                 torEndpoint = torEndpoint,
                 dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL).take(MAX_WIRE_ID_LIST)
                     .map { it.payload.messageId },
-                genesis = genesis,
             ),
             target = request.device.deviceId,
             targetEndpoint = request.torEndpoint,
             sharedSecret = request.sharedSecret,
-        )
-    }
-
-    private fun logNotAnswered(request: RecoveryRequest, reason: String?) {
-        AppLog.warn(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.APPEND_REFUSED,
-            message = "Recovery request not answered while syncing",
-            fields = mapOf("device" to request.device.deviceId, "reason" to reason),
         )
     }
 

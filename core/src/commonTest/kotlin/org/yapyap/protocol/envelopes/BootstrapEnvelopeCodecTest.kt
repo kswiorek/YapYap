@@ -6,7 +6,6 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
-import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.TorEndpoint
@@ -51,7 +50,6 @@ class BootstrapEnvelopeCodecTest {
             deviceType = DeviceType.DESKTOP,
             torEndpoint = TorEndpoint("sponsorrelay.onion", 443),
             dagHeadTipIds = listOf(MessageId(Uuid.random())),
-            genesis = GenesisHash(ByteArray(32) { 7 }),
         )
     }
 
@@ -95,8 +93,7 @@ class BootstrapEnvelopeCodecTest {
         // Re-encoding after decode must be byte-identical (stronger than field equality for
         // records whose ByteArray fields compare by reference).
         assertTrue(original.encode().contentEquals(decoded.encode()))
-        assertEquals(original.genesis, (decoded as Intro).genesis)
-        assertTrue(original.device.signedPreKey!!.signature.contentEquals(decoded.device.signedPreKey!!.signature))
+        assertTrue(original.device.signedPreKey!!.signature.contentEquals((decoded as Intro).device.signedPreKey!!.signature))
     }
 
     @Test
