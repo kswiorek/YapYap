@@ -185,8 +185,8 @@ internal sealed interface AccessKey {
 
 internal data class RoomReplayResult(
     val output: RoomFoldOutput,
-    /** First-in-canonical-order defining seal node per sealed account. */
-    val seals: Map<AccountId, MessageId>,
+    /** Every seal node per sealed account. */
+    val seals: Map<AccountId, Set<MessageId>>,
     /** The narrowings this walk applied, per key. */
     val narrowings: Map<AccessKey, Set<MessageId>>,
     /** The pin nodes valid at their position in this walk; the fixpoint's are the committed ones. */
@@ -200,7 +200,7 @@ internal data class RoomReplayResult(
  * on the restart.
  */
 internal data class RoomRevocationState(
-    val seals: Map<AccountId, MessageId>,
+    val seals: Map<AccountId, Set<MessageId>>,
     val narrowings: Map<AccessKey, Set<MessageId>>,
 )
 

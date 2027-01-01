@@ -61,7 +61,8 @@ Source: room events.md §3.
 ### Revocation seals the frontier it was appended at
 
 Because positions are self-declared and backdatable, every revocation additionally seals the frontier it was appended at
-(its vouching set = transitive closure of its `prevIds`, fixed and signed at append time). Device bans seal everything
+(its vouching set = transitive closure of its `prevIds`, fixed and signed at append time). Every revocation of a
+principal seals, not only the first, and an account removal seals all the account's devices. Device bans seal everything
 (full scope, terminal) — every event authored by the banned device that is not an ancestor of the ban is ignored.
 Account-key-authorized AddDevices die with the account (absolute). Admin demotions seal admin authority
 (interval-scoped, reversible — re-grants open a new interval). An invalidated AddDevice projects as an implied

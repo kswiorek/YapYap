@@ -744,7 +744,37 @@ class RoomFoldTest {
         val result = w.fold()
 
         assertEquals(row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, ban), memberOf(result, TAdmin))
-        assertEquals(ban, result.seals[TAdmin])
+        assertEquals(setOf(ban), result.seals[TAdmin])
+    }
+
+    @Test
+    fun removal_isNotReplacedByTheAdminsOwnEarlierLeave() {
+        val removals = listOf(
+            RoomEventPayload.MemberRemove(TAdmin, null),
+            RoomEventPayload.MemberBan(TAdmin),
+            RoomEventPayload.RemoveAdmin(TAdmin),
+        )
+        for (removal in removals) {
+            val w = textRoom()
+            val base = w.frontier()
+            val add = w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider), base)
+            w.emit(TAdmin, RoomEventPayload.MemberRemove(TAdmin, null), base + add)
+            w.emit(TOwner, removal, base)
+
+            assertNull(memberOf(w.fold(), TOutsider), removal.toString())
+        }
+    }
+
+    @Test
+    fun removeAdmin_ofAReappointedAdmin_sealsAgain() {
+        val w = textRoom()
+        w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        val base = w.frontier()
+        w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider), base)
+        w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin), base)
+
+        assertNull(memberOf(w.fold(), TOutsider))
     }
 
     @Test

@@ -42,7 +42,7 @@ private val LINKABLE_TYPES: Set<RoomType> = setOf(RoomType.TEXT_CHANNEL, RoomTyp
 private val roomRevocationRank = compareBy<RoomReplayResult>(
     { it.seals.size },
     { it.narrowings.values.sumOf { nodes -> nodes.size } },
-    { it.seals.values.map { node -> node.toString() }.sorted().joinToString() },
+    { it.seals.values.flatten().map { node -> node.toString() }.sorted().joinToString() },
     { it.narrowings.values.flatten().map { node -> node.toString() }.sorted().joinToString() },
 )
 
@@ -139,7 +139,10 @@ private class RoomFoldWalk(
     private val inviters = LinkedHashMap<AccountId, LinkedHashSet<AccountId>>()
     private var space: SpaceBuilder? = null
 
-    private val walkSeals = LinkedHashMap<AccountId, MessageId>()
+    private val walkSeals = LinkedHashMap<AccountId, MutableSet<MessageId>>()
+
+    /** Accounts that handed the room over: their own leave seals them, and no removal of the gone account adds to it. */
+    private val formerOwners = HashSet<AccountId>()
     private val walkNarrowings = LinkedHashMap<AccessKey, MutableSet<MessageId>>()
 
     /** Applied writes per value key, in canonical order: what an author saw is the last one in its ancestry. */
@@ -360,7 +363,7 @@ private class RoomFoldWalk(
             }
             // Withdrawing an invite (or declining one): back to the account's earlier state.
             RoomMemberStatus.INVITED -> restoreFormer(current, event.cause)
-            RoomMemberStatus.REMOVED, RoomMemberStatus.BANNED -> Unit
+            RoomMemberStatus.REMOVED, RoomMemberStatus.BANNED -> mintSealOnFormerMember(target, id)
         }
     }
 
@@ -394,6 +397,7 @@ private class RoomFoldWalk(
             )
         }
         owner = successor
+        formerOwners += author
         space?.run { formerOwners += author }
         refresh(listOf(author, successor), id)
     }
@@ -413,7 +417,11 @@ private class RoomFoldWalk(
         val target = event.targetAccountId
         val current = members[target] ?: return
         // The owner is irrevocable: no forgery can strip the room's repair path.
-        if (current.status != RoomMemberStatus.ACTIVE || target == owner) return
+        if (target == owner) return
+        if (current.status != RoomMemberStatus.ACTIVE) {
+            mintSealOnFormerMember(target, node.id)
+            return
+        }
         members[target] = current.copy(role = RoomMemberRole.MEMBER, cause = event.cause)
         mintSeal(target, node.id)
         refresh(target, node.id)
@@ -478,7 +486,7 @@ private class RoomFoldWalk(
                 refresh(target, id)
             }
             // Not holding READ: the ban is no boundary; an earlier one stays.
-            RoomMemberStatus.REMOVED, RoomMemberStatus.INVITED, null ->
+            RoomMemberStatus.REMOVED, RoomMemberStatus.INVITED, null -> {
                 put(
                     target,
                     RoomMemberRole.MEMBER,
@@ -486,8 +494,10 @@ private class RoomFoldWalk(
                     removalNodeId = current?.removalNodeId,
                     cause = event.cause
                 )
+                if (current?.status == RoomMemberStatus.REMOVED) mintSealOnFormerMember(target, id)
+            }
 
-            RoomMemberStatus.BANNED -> Unit
+            RoomMemberStatus.BANNED -> mintSealOnFormerMember(target, id)
         }
     }
 
@@ -892,8 +902,6 @@ private class RoomFoldWalk(
     // Authority: seals (demotions) and the concurrency rule
     // ------------------------------------------------------------------
 
-    private fun sealOf(account: AccountId): MessageId? = walkSeals[account] ?: carried.seals[account]
-
     // Plain target match (accounts only). A self-leave revokes its author, so it seals the
     // leaver's backdated admin-gated acts like any removal.
     private fun revokesPrincipal(event: RoomEventPayload?, target: AccountId): Boolean = when (event) {
@@ -915,28 +923,32 @@ private class RoomFoldWalk(
         if (member.status != RoomMemberStatus.ACTIVE) return false
         if (member.role == RoomMemberRole.ADMIN || member.role == RoomMemberRole.OWNER) return true
         // Demoted only by a concurrent mutual revoker → still admin here; settled demotions count.
-        val walkSeal = walkSeals[account]
-        if (walkSeal != null && mutuallyRevoked(walkSeal, id, event, account)) return true
-        val carriedSeal = carried.seals[account]
-        return carriedSeal != null && mutuallyRevoked(carriedSeal, id, event, account)
+        return walkSeals[account].orEmpty().any { mutuallyRevoked(it, id, event, account) } ||
+                carried.seals[account].orEmpty().any { mutuallyRevoked(it, id, event, account) }
     }
 
-    // Seal: voids admin-gated events at-or-before the seal that sit outside its ancestry.
-    // Post-seal events are positional (re-grants reopen).
-    private fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
-        val seal = sealOf(account) ?: return false
-        if (seal == id) return false
-        if (mutuallyRevoked(seal, id, event, account)) return false
-        if (positionOf.getValue(id) > positionOf.getValue(seal)) return false
-        return id !in ancestors.getValue(seal)
-    }
+    // Seal: voids admin-gated events before any seal that sit outside its ancestry. Post-seal
+    // events are positional (re-grants reopen). Only carried seals can sort after this node.
+    private fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean =
+        carried.seals[account].orEmpty().any { seal ->
+            positionOf.getValue(id) < positionOf.getValue(seal) &&
+                    id !in ancestors.getValue(seal) && !mutuallyRevoked(seal, id, event, account)
+        }
 
     private fun authorized(node: RoomFoldNode, event: RoomEventPayload): Boolean =
         effectiveAdmin(node.authorAccountId, node.id, event) && !sealed(node.authorAccountId, node.id, event)
 
-    /** Mint the interval-scoped seal on [target]; first in canonical order defines it. */
+    /** Mint an interval-scoped seal on [target]. Every revocation mints its own. */
     private fun mintSeal(target: AccountId, id: MessageId) {
-        if (target !in walkSeals) walkSeals[target] = id
+        walkSeals.getOrPut(target) { LinkedHashSet() }.add(id)
+    }
+
+    /**
+     * Seals [target], who is out already: without it, an account could vouch for its own backdated acts by
+     * leaving on top of them, dated before the removal others signed.
+     */
+    private fun mintSealOnFormerMember(target: AccountId, id: MessageId) {
+        if (target !in formerOwners) mintSeal(target, id)
     }
 
     private fun concurrent(a: MessageId, b: MessageId): Boolean =
