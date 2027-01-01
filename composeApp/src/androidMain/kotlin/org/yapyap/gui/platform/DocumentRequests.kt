@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -20,8 +21,8 @@ import org.yapyap.gui.session.runGuarded
 import kotlin.coroutines.resume
 
 /**
- * The system screens the file actions run through the activity on screen: the document picker, the save dialog and
- * the app that views a file. [registerSystemScreens] calls [register] as each activity is created, so the launchers are that
+ * The system screens the file actions run through the activity on screen: the document and photo pickers, the save
+ * dialog and the app that views a file. [registerSystemScreens] calls [register] as each activity is created, so the launchers are that
  * instance's, and a result that lands after the activity was recreated reaches the new instance's launcher.
  *
  * Whoever asked may be gone by then: the composition that waited ended with its activity, or the process died while
@@ -33,6 +34,7 @@ internal object DocumentRequests {
     private class Registered(
         val activity: ComponentActivity,
         val open: ActivityResultLauncher<Array<String>>,
+        val photos: ActivityResultLauncher<PickVisualMediaRequest>,
         val create: ActivityResultLauncher<NewDocument>,
     )
 
@@ -48,7 +50,7 @@ internal object DocumentRequests {
      * documents picked for a request that is gone.
      */
     fun register(activity: ComponentActivity, unclaimed: (List<Uri>) -> Unit) {
-        val open = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val picked = { uris: List<Uri> ->
             val waiting = picking
             picking = null
             if (waiting?.isActive == true) {
@@ -57,6 +59,8 @@ internal object DocumentRequests {
                 unclaimed(uris)
             }
         }
+        val open = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+        val photos = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(), picked)
         val create = activity.registerForActivityResult(CreateTypedDocument) { uri ->
             val waiting = creating
             creating = null
@@ -66,7 +70,7 @@ internal object DocumentRequests {
                 runGuarded { DocumentsContract.deleteDocument(activity.contentResolver, uri) }
             }
         }
-        val registered = Registered(activity, open, create)
+        val registered = Registered(activity, open, photos, create)
         current = registered
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
@@ -76,12 +80,20 @@ internal object DocumentRequests {
     }
 
     /** The documents the user picks, of [mimeTypes] (any type by default), several at once; empty when they cancel. */
-    suspend fun openDocuments(mimeTypes: Array<String> = arrayOf("*/*")): List<Uri> = withContext(Dispatchers.Main) {
-        val launcher = registered().open
+    suspend fun openDocuments(mimeTypes: Array<String> = arrayOf("*/*")): List<Uri> =
+        pick { open.launch(mimeTypes) }
+
+    /** The photos and videos the user picks, several at once; empty when they cancel. */
+    suspend fun openPhotos(): List<Uri> = pick {
+        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+    }
+
+    private suspend fun pick(launch: Registered.() -> Unit): List<Uri> = withContext(Dispatchers.Main) {
+        val registered = registered()
         suspendCancellableCoroutine { waiting ->
             picking?.cancel()
             picking = waiting
-            launcher.launch(mimeTypes)
+            registered.launch()
         }
     }
 

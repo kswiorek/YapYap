@@ -53,8 +53,12 @@ actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
  * file sent as a reference can still be read when someone fetches it later; Android keeps at most a few hundred such
  * grants per app and drops the oldest. A file whose grant cannot persist is copy-only.
  */
-actual suspend fun pickFiles(): List<LocalFile> {
-    val uris = DocumentRequests.openDocuments()
+actual suspend fun pickFiles(): List<LocalFile> = localFiles(DocumentRequests.openDocuments())
+
+/** The system photo picker, whose grants persist like a document's. Needs no permission. */
+actual suspend fun pickPhotos(): List<LocalFile> = localFiles(DocumentRequests.openPhotos())
+
+private suspend fun localFiles(uris: List<Uri>): List<LocalFile> {
     val resolver = appContext().contentResolver
     return withContext(Dispatchers.IO) { uris.mapNotNull { resolver.localFile(it) } }
 }

@@ -57,6 +57,7 @@ import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.embeds.EmbedPreviews
 import org.yapyap.gui.embeds.LocalEmbedPreviews
 import org.yapyap.gui.embeds.embedHttpClient
+import org.yapyap.gui.files.AttachedFile
 import org.yapyap.gui.files.FilesController
 import org.yapyap.gui.files.LocalFilesController
 import org.yapyap.gui.files.rememberFileActions
@@ -390,6 +391,8 @@ private fun ShellContent(
     // The room whose chat was closed last at Home and in each space: a swipe on a phone's list brings it back.
     var leftRooms by remember { mutableStateOf(emptyMap<RailDestination, RoomId>()) }
     val chatSwipe = remember { ChatSwipeState() }
+    // Files picked in a room but not sent yet, for when its chat opens again.
+    val trays = remember { mutableMapOf<RoomId, List<AttachedFile>>() }
     val spacesView = remember { SpacesViewState() }
     val openSpace = (destination as? RailDestination.Space)?.let { open ->
         spaces.firstOrNull { it.details.spaceId == open.spaceId }
@@ -1001,6 +1004,8 @@ private fun ShellContent(
                     callLines = voice && callChat,
                     callLive = roomId in shellCalls.live,
                     initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
+                    keepTray = { files -> if (files.isEmpty()) trays -= roomId else trays[roomId] = files },
+                    initialTray = trays[roomId].orEmpty(),
                     modifier = Modifier.fillMaxSize(),
                     onBack = onBack,
                 )

@@ -5,6 +5,7 @@ package org.yapyap.gui.capabilities
  * listen for, and the phone's call audio routes. A phone runs no push gateway.
  */
 actual fun platformCapabilities(): Capabilities = Capabilities(
+    photoPicker = true,
     desktopAudio = false,
     voiceDetection = false,
     strongAutoGain = false,

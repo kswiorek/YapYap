@@ -36,17 +36,17 @@ actual suspend fun openFile(source: FileSource, name: String, mimeType: String?)
 actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeType: String?): Boolean =
     withNamedFile(source, suggestedName) { SystemScreens.export(it) }
 
-/** Asks first whether to look in Photos or in Files: iOS has a picker for each. */
 actual suspend fun pickFiles(): List<LocalFile> {
-    val fromPhotos = choosePhotos() ?: return emptyList()
-    val picked = if (fromPhotos) {
-        photos(multiple = true, imagesOnly = false)
-    } else {
-        SystemScreens.openDocuments(listOf(UTTypeItem), multiple = true)
-    }
+    val picked = SystemScreens.openDocuments(listOf(UTTypeItem), multiple = true)
     return withContext(Dispatchers.IO) { picked.mapNotNull(::localFile) }
 }
 
+actual suspend fun pickPhotos(): List<LocalFile> {
+    val picked = photos(multiple = true, imagesOnly = false)
+    return withContext(Dispatchers.IO) { picked.mapNotNull(::localFile) }
+}
+
+/** Asks first whether to look in Photos or in Files: iOS has a picker for each. */
 actual suspend fun pickImage(): LocalFile? {
     val fromPhotos = choosePhotos() ?: return null
     val picked = if (fromPhotos) {

@@ -4,6 +4,7 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.io.files.Path
+import org.yapyap.gui.files.AttachedFile
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.state.RoomFixtures.me
 import org.yapyap.orchestrator.file.FileSource
@@ -24,7 +25,8 @@ class ChatFixture(private val scope: TestScope) {
     var localId: AccountId? = me
     val messaging = FakeMessagingService()
 
-    fun controller() = ChatController(scope.backgroundScope, messaging, room, { localId }, { null }, errors)
+    fun controller(tray: List<AttachedFile> = emptyList()) =
+        ChatController(scope.backgroundScope, messaging, room, { localId }, { null }, errors, tray)
 
     fun started() = controller().also {
         it.start()

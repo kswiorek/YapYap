@@ -33,6 +33,12 @@ expect suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
 expect suspend fun pickFiles(): List<LocalFile>
 
 /**
+ * The system's picker of photos and videos, several at once; empty when the user cancels. Throws where unsupported: only
+ * a phone has one (`Capabilities.photoPicker`).
+ */
+expect suspend fun pickPhotos(): List<LocalFile>
+
+/**
  * Puts the picture in [source] on the system clipboard, where other apps and [readClipboardFiles] take it from. The
  * desktop copies its pixels, of a GIF the first frame; a phone hands over the file as it is. Throws when it can't be read.
  */

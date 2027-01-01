@@ -40,24 +40,32 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowDown
+import compose.icons.fontawesomeicons.solid.FileAlt
+import compose.icons.fontawesomeicons.solid.Images
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Undo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.files.AttachTray
+import org.yapyap.gui.files.AttachedFile
 import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
+import org.yapyap.gui.platform.pickPhotos
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
@@ -93,6 +101,8 @@ import yapyap.composeapp.generated.resources.chat_typing_two
 import yapyap.composeapp.generated.resources.chat_unblock_to_message
 import yapyap.composeapp.generated.resources.chat_unwakeable
 import yapyap.composeapp.generated.resources.drop_to_attach
+import yapyap.composeapp.generated.resources.pick_source_files
+import yapyap.composeapp.generated.resources.pick_source_photos
 import kotlin.time.Duration.Companion.milliseconds
 
 /** Asks the chat view to bring a message of the room into view; a new instance is a new request, even for the same id. */
@@ -139,6 +149,9 @@ fun ChatView(
     onUnblock: (AccountId) -> Unit,
     persistDraft: (String) -> Unit,
     initialDraft: String,
+    /** The files waiting in the tray, kept like the draft but only while the app runs; [initialTray] as last given. */
+    keepTray: (List<AttachedFile>) -> Unit,
+    initialTray: List<AttachedFile>,
     modifier: Modifier = Modifier,
     chatPrefs: ChatPrefs = ChatPrefs(),
     onAuthorClick: (AccountId) -> Unit = {},
@@ -194,6 +207,7 @@ fun ChatView(
             localId = { currentLocalId },
             resolveName = { currentNames[it] },
             onError = { currentOnError(it) },
+            tray = initialTray,
         )
     }
     DisposableEffect(controller) {
@@ -214,6 +228,7 @@ fun ChatView(
     LaunchedEffect(composer) {
         persistDraft(composer)
     }
+    LaunchedEffect(ui.tray) { keepTray(ui.tray) }
     // The files go to the tray and the text after the draft; nothing is sent until the user sends it.
     LaunchedEffect(controller, share) {
         val incoming = share ?: return@LaunchedEffect
@@ -313,6 +328,16 @@ fun ChatView(
 
     var dropHovered by remember(roomId) { mutableStateOf(false) }
     val canAttach = access.canWrite && !LocalReadOnly.current
+    val photoPicker = LocalCapabilities.current.photoPicker
+    val openSheet = LocalOpenSheet.current
+    val attachSources = listOf(
+        ContextMenuItem(FontAwesomeIcons.Solid.Images, stringResource(Res.string.pick_source_photos)) {
+            controller.attachFromPicker(keepCopyMaxBytes, ::pickPhotos)
+        },
+        ContextMenuItem(FontAwesomeIcons.Solid.FileAlt, stringResource(Res.string.pick_source_files)) {
+            controller.attachFromPicker(keepCopyMaxBytes)
+        },
+    )
 
     Box(
         modifier.fillMaxSize()
@@ -426,7 +451,13 @@ fun ChatView(
                         },
                         reply = replyTarget,
                         onCancelReply = { replyTarget = null },
-                        onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
+                        onAttach = {
+                            if (photoPicker) {
+                                openSheet { dismiss -> YapActionList(attachSources, dismiss) }
+                            } else {
+                                controller.attachFromPicker(keepCopyMaxBytes)
+                            }
+                        },
                         members = mentionMembers,
                         rooms = roomRefs,
                         hasAttachments = ui.tray.isNotEmpty(),

@@ -49,6 +49,8 @@ data class Capabilities(
      * speaker in settings.
      */
     val callOutputRoutes: Boolean = false,
+    /** The system has a picker of photos beside the one of files, so attaching asks which: the phones. */
+    val photoPicker: Boolean = false,
     /**
      * This device may host services for the network, such as a push gateway (docs/modules/mobile/push-notifications.md): the
      * desktop, whose node stays up. A phone's node runs only now and then.

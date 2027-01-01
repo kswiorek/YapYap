@@ -89,8 +89,10 @@ class ChatController(
     private val localId: () -> AccountId?,
     private val resolveName: (AccountId) -> String?,
     private val onError: (String) -> Unit,
+    /** The files that waited in the tray when the chat was left. */
+    tray: List<AttachedFile> = emptyList(),
 ) {
-    private val _state = MutableStateFlow(ChatUiState())
+    private val _state = MutableStateFlow(ChatUiState(tray = tray))
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
     private var typingJob: Job? = null
     private val pickedBySend = mutableMapOf<Uuid, List<PickedFile>>()
@@ -228,10 +230,10 @@ class ChatController(
         send(p.text, maxBytes, p.replyTo)
     }
 
-    /** Opens the system file picker and adds what the user chose to the tray. */
-    fun attachFromPicker(keepCopyMaxBytes: Long) {
+    /** Opens the system's file picker, or [pick], and adds what the user chose to the tray. */
+    fun attachFromPicker(keepCopyMaxBytes: Long, pick: suspend () -> List<LocalFile> = ::pickFiles) {
         scope.launch {
-            val picked = runGuarded { pickFiles() }.getOrElse {
+            val picked = runGuarded { pick() }.getOrElse {
                 onError(getString(Res.string.chat_picker_failed))
                 return@launch
             }

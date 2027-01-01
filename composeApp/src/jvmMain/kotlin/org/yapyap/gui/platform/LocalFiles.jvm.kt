@@ -81,6 +81,9 @@ actual suspend fun pickFiles(): List<LocalFile> {
     return withContext(Dispatchers.IO) { picked.map { it.toLocalFile() } }
 }
 
+actual suspend fun pickPhotos(): List<LocalFile> =
+    throw UnsupportedOperationException("A desktop has no photo picker")
+
 actual suspend fun pickImage(): LocalFile? {
     val picked = pickOneFile(
         title = getString(Res.string.file_dialog_choose_image),

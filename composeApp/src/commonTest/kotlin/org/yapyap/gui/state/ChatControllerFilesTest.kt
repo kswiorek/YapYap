@@ -53,6 +53,16 @@ class ChatControllerFilesTest {
     }
 
     @Test
+    fun tray_filesOfTheLeftChat_waitInTheNextController() = runTest {
+        val f = fixture()
+        val left = f.started()
+        left.attach(listOf(f.file), keepCopyMaxBytes = 1000)
+        val waiting = left.state.value.tray
+
+        assertEquals(waiting, f.controller(tray = waiting).state.value.tray)
+    }
+
+    @Test
     fun outgoingSends_sentBeforeMessageLands_isNotAcknowledged() = runTest {
         val f = fixture()
         f.started()

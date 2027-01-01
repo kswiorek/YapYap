@@ -226,8 +226,11 @@ MIME type, since a stored copy is named by its `fileId` and has no extension to 
 - **`clipboardHasFiles()`, `readClipboardFiles()`.** What a paste would attach (§4).
 - **`pickFiles(): List<LocalFile>`.** Desktop: `FileDialog` (multi-select), the MIME from `Files.probeContentType`.
   Android: the system picker (`ACTION_OPEN_DOCUMENT`, any type, multi-select); each document's read grant is made
-  persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only. iOS: asks for
-  Photos or Files, then shows that picker (`SystemScreens`); the app gets a copy of its own, so every pick is copy-only.
+  persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only. iOS: the document
+  picker (`SystemScreens`); the app gets a copy of its own, so every pick is copy-only.
+- **`pickPhotos(): List<LocalFile>`.** The phones only (`Capabilities.photoPicker`), where the composer's `+` opens a
+  sheet that asks for Photos or Files. Android: the system photo picker (`PickMultipleVisualMedia`), which needs no
+  permission and whose grants persist like a document's. iOS: `PHPickerViewController`, copy-only.
 
 On iOS a file is opened in the system's preview (QuickLook), and is opened and saved under its own name through a
 hard link in the temporary directory (`PickedFiles`), which the next launch empties. When no app on an Android device
@@ -252,8 +255,10 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
 
 ## 4. Sending files
 
-- **Picking.** The composer's `+` opens `pickFiles`. The picked files show as chips in an **attach tray** above the
-  composer, each with a "Keep a copy" toggle and a remove ×. The core takes
+- **Picking.** The composer's `+` opens `pickFiles`. The picked files show as tiles in an **attach tray** above the
+  composer, a picture as itself and another file by its name and size, each with a "Keep a copy" checkbox and a remove ×.
+  On a Compact window they are one row that scrolls. Files not sent yet wait for the room's chat to open again, while the
+  app runs. The core takes
   whatever the GUI passes (`PickedFile.keepCopy`).
 - **The "Keep a copy" default** is on for files up to a GUI setting, `FilePrefs.keepCopyMaxBytes`,
   and off above it, so big files are referenced by default. It is the GUI's own setting: the GUI
@@ -278,7 +283,7 @@ or a desktop views a file's type, Open shows the open-failed toast; Save a copy 
 - **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
   (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
   puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
-  while the receiving activity lives, so the tray shows its "Keep a copy" switch on and disabled (`LocalFile.copyOnly`). The activity
+  while the receiving activity lives, so its tile has no "Keep a copy" checkbox (`LocalFile.copyOnly`). The activity
   is `singleTask`, so a share reaches the running app through `onNewIntent`; a share replayed from recents is ignored,
   as its grant is gone.
 - **Shared from another app (iOS).** iOS puts an app in the share sheet through an extension, a process of its own
