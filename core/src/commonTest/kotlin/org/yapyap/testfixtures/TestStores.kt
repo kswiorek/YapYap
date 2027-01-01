@@ -12,6 +12,7 @@ import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultMetadataRepository
+import org.yapyap.orchestrator.store.DefaultNetworkGenesisStore
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
 import org.yapyap.orchestrator.store.DefaultRoomFoldStore
 import org.yapyap.orchestrator.store.DefaultRoomRepository
@@ -47,6 +48,7 @@ internal class TestStores(
     val metadata = DefaultMetadataRepository(database, dispatcher)
     val accountSettings = DefaultAccountSettingsStore(database, dispatcher)
     val roomFold = DefaultRoomFoldStore(database, rooms, spaces, metadata, messages, accountSettings, dispatcher)
+    val networkGenesis = DefaultNetworkGenesisStore(database, dispatcher)
     val causalHolds = DefaultCausalHoldRepository(database, dispatcher)
     val pendingSyncs = DefaultPendingSyncRepository(database, dispatcher)
     val deliveries = DefaultMessageDeliveryRepository(database, dispatcher)

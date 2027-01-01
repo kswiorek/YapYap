@@ -287,6 +287,8 @@ internal class DefaultOnboardingProvider(
             torEndpoint = intro.torEndpoint,
         )
         projector.seedProvisionalMember(intro.account.accountId)
+        // Before the first global event arrives: this device never elects its network.
+        projector.pinGenesis(intro.genesis)
         syncCoordinator.requestFrontierSync(RoomId.GLOBAL, intro.dagHeadTipIds, atOnce = true)
         // SYNCING is terminal until the fold reports our own Add event: the projector's
         // stateChanges collector (see activate) drives COMPLETE + burn via onIdentityStateChange

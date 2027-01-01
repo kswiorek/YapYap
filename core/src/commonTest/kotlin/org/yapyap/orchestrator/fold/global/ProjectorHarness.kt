@@ -117,6 +117,7 @@ internal class ProjectorHarness private constructor(
     val identity = stores.identity
     val messageRepo = stores.messages
     val roomRepo = stores.rooms
+    val genesisStore = stores.networkGenesis
     val metadata = CountingMetadata(stores.metadata)
     val pipeline = FakeInboundMessagePipeline()
     val router = RecordingMessageCarrier()
@@ -170,6 +171,7 @@ internal class ProjectorHarness private constructor(
         metadata = metadata,
         config = config,
         mediaPush = MediaPush(attachments, roomRepo, identities),
+        genesisStore = genesisStore,
     )
 
     override fun close() = stores.close()

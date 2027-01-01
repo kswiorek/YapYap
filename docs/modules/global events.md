@@ -167,14 +167,19 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
 - **Genesis**: the `AddAccount` with `prevId == null` (DAG root) is OWNER by definition — with
   one hardening the self-declared positions force. `prevIds == []` is forgeable, so a banned
   device could append a second root for a fresh account (or the same account) with a forged
-  `createdAt` sorting first and steal genesis-owner / displace the true root. The fold resolves
-  this structurally: among empty-`prevIds` `AddAccount` nodes, genesis is the one with the most
-  transitive descendants in the stored graph (tiebreak earliest `(createdAt, messageId)`) — the
-  true root is the ancestor of (almost) the whole DAG, a forged root has (almost) no
-  descendants, and the pre-forgery margin is permanent (honest appends after the forgery
-  reference both roots equally). Only the winner confers owner-by-definition; other roots
-  validate as normal sponsored adds (no admin), and a same-account duplicate of the winner is
-  preempted (invalid) even when it sorts first. GUI surfaces this as "create new network"; the
+  `createdAt` sorting first and steal genesis-owner / displace the true root. So **each device holds
+  to one genesis**: the SHA-256 of its signed bytes (`GenesisHash`; the message id alone would not do,
+  its author chooses it), kept in `network_genesis`. The creator of a network pins it with the append, a
+  newcomer or recovering device gets it in the intro (§8) and pins it before its first sync. An intro
+  may replace the pin while the device is not confirmed; afterwards nothing does. Until the pinned
+  genesis has arrived everything stays PENDING. Only the pinned root confers owner-by-definition;
+  other roots and what hangs off them stay PENDING.
+  A device confirmed by a version without pins has none: its first fold elects the empty-`prevIds`
+  `AddAccount` with the most transitive descendants (tiebreak earliest `(createdAt, messageId)`), as
+  every fold did before, and pins it. That election is not safe to repeat: whoever signs more events on
+  a root of their own than the network has wins it.
+  The genesis device's key comes only from an `AddDevice` of the device that signed the genesis, whose
+  id derives from that key, so no forged introduction can take its place. GUI surfaces this as "create new network"; the
   counterpart "join existing network" is the same provisioning path
   minus the genesis event. (`insertLocalAccount` seeds the genesis role locally — the projector's first
   fold confirms it from the genesis event; fold immediately after genesis append so the GUI reflects it.)
@@ -604,7 +609,8 @@ payload type; a wire-borne INVITE is rejected.
 1. Newcomer generates keys locally (existing provisioning), displays QR: account/device keys, onion,
    account→device `key_signature`, **and a one-time shared secret**.
 2. Sponsor scans, appends `AddAccount` + `AddDevice` back-to-back into the global DAG, broadcasts.
-3. Sponsor sends the newcomer an **initiating packet** containing the sponsor's identity, protected
+3. Sponsor sends the newcomer an **initiating packet** containing the sponsor's identity and the
+   network's genesis (§3), protected
    with AEAD (ChaCha20-Poly1305) under a key derived (HKDF) from the QR shared secret. The secret:
     - never appears in the `AddDevice` event (that event is broadcast to the whole mesh, and mesh
       members learn the newcomer's onion from it during the vulnerable pre-sync window),
@@ -613,8 +619,8 @@ payload type; a wire-borne INVITE is rejected.
     - is one-time; burn it after initial sync.
       Bidirectional QR was rejected: desktops often lack cameras.
 4. Newcomer syncs the global room from the sponsor, folds, and joins the mesh. Impersonation value is
-   bounded either way: events are signed, so an attacker can only serve a stale, censored, or
-   parallel-genesis DAG.
+   bounded either way: events are signed and the intro names the genesis, so an attacker can only serve
+   a stale or censored DAG.
 
 ### 8.1 Sponsor-side branch (automated from the invite)
 
@@ -659,7 +665,8 @@ Three phases:
    itself in the chain; the responder's device row for the newcomer is chain-derived (no manual
    provisional inserts, no out-of-projector writes); the newcomer's sync requests verify against that
    row. Any member can respond — the authorization is the account signature, not responder rank.
-3. **Newcomer**: standard intro path — seed the responder's provisional rows, sync GLOBAL up to
+3. **Newcomer**: standard intro path — seed the responder's provisional rows, pin the genesis the intro
+   names (the responder is trusted for that: the user chose its endpoint), sync GLOBAL up to
    `dagHead`, find its own AddDevice, burn the secret, COMPLETE.
 
 Convergence: a request replayed to several nodes yields duplicate `AddDevice`s for one device_id —

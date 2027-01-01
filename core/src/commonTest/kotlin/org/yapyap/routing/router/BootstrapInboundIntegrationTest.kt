@@ -8,6 +8,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protection.envelope.BootstrapProtection
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
@@ -54,6 +55,7 @@ class BootstrapInboundIntegrationTest {
                 deviceType = DeviceType.DESKTOP,
                 torEndpoint = TorEndpoint("sponsor.onion", 80),
                 dagHeadTipIds = emptyList(),
+                genesis = GenesisHash(ByteArray(32) { 7 }),
             )
             val bootstrapEnvelope = BootstrapProtection(crypto) { secret.copyOf() }
                 .protect(

@@ -3,6 +3,8 @@ package org.yapyap.protocol.envelopes
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GENESIS_HASH_BYTES
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.TorEndpoint
@@ -147,7 +149,7 @@ internal sealed interface BootstrapPayload {
     }
 }
 
-/** Sponsor → newcomer: sponsor's identity + DAG head; AEAD-encrypted under the newcomer's secret. */
+/** Sponsor → newcomer: sponsor's identity, DAG head and the network's genesis; AEAD-encrypted under the newcomer's secret. */
 internal data class Intro(
     override val version: Int = 1,
     override val account: AccountIdentity,
@@ -156,6 +158,8 @@ internal data class Intro(
     override val torEndpoint: TorEndpoint,
     /** The sponsor's chainable frontier of the global room at reply time. */
     val dagHeadTipIds: List<MessageId>,
+    /** The network's genesis, which the newcomer then never elects from what others send it. */
+    val genesis: GenesisHash,
 ) : BootstrapPayload {
     override val kind: BootstrapPayloadKind = BootstrapPayloadKind.INTRO
 
@@ -168,6 +172,7 @@ internal data class Intro(
         BootstrapPayloadPrefix(version, account, device, deviceType, torEndpoint).encode(writer, kind)
         writer.writeInt(dagHeadTipIds.size)
         dagHeadTipIds.forEach { writer.writeMessageId(it) }
+        writer.writeBytes(genesis.bytes)
         return writer.toByteArray()
     }
 
@@ -177,6 +182,7 @@ internal data class Intro(
         other as Intro
         return version == other.version &&
                 dagHeadTipIds == other.dagHeadTipIds &&
+                genesis == other.genesis &&
                 deviceType == other.deviceType &&
                 torEndpoint == other.torEndpoint &&
                 account == other.account &&
@@ -186,6 +192,7 @@ internal data class Intro(
     override fun hashCode(): Int {
         var result = version
         result = 31 * result + dagHeadTipIds.hashCode()
+        result = 31 * result + genesis.hashCode()
         result = 31 * result + deviceType.hashCode()
         result = 31 * result + torEndpoint.onionAddress.hashCode()
         result = 31 * result + torEndpoint.port
@@ -198,6 +205,7 @@ internal data class Intro(
         fun decode(reader: ByteReader): Intro {
             val prefix = BootstrapPayloadPrefix.decode(reader)
             val dagHeadTipIds = reader.readMessageIdList(MAX_WIRE_ID_LIST)
+            val genesis = GenesisHash(reader.readBytes(GENESIS_HASH_BYTES))
             reader.requireFullyRead()
             return Intro(
                 version = prefix.version,
@@ -206,6 +214,7 @@ internal data class Intro(
                 deviceType = prefix.deviceType,
                 torEndpoint = prefix.torEndpoint,
                 dagHeadTipIds = dagHeadTipIds,
+                genesis = genesis,
             )
         }
     }

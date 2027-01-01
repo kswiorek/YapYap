@@ -57,7 +57,8 @@ are no cameras: a container has none.
 
 **An older version:** `-PolderVersion=v0.4.2-beta2`, a tag of this repository, also builds a desktop with that version's core
 (`Sandbox.desktop(older = true)`), which `Sandbox.update` later brings to today's version with its data kept. It is built from the tag's own testnet with today's video commands; what those lack in the
-older core is in `testnet/older`.
+older core is in `testnet/older`. Versions up to v0.4.4-beta2 can't join a network of a newer one or let it in: their
+intro has no genesis ([`global events.md`](global%20events.md) §3). Both groups below need a later tag as the older one.
 
 ## Writing a scenario
 

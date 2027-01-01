@@ -20,9 +20,9 @@ Source: global events.md §1, §7.
 
 Event folds run in canonical order (topological over `prevIds` edges, `(created_at ASC, message_id ASC)` tiebreak),
 never in arrival order — canonical order makes the fold deterministic and convergent for any node holding the same
-message set. The fold is a pure function of the stored message set — it folds the chainable graph (reachable from the
-winning genesis root, every ancestor VERIFIED) — and maintains its own shadow state; it cannot consult the live tables
-mid-rebuild. A full re-fold per trigger is correct and cheap at this network scale; optimize with watermarks only if
+message set. The fold is a pure function of the stored message set and the pinned genesis — it folds the chainable graph
+(reachable from that genesis, every ancestor VERIFIED) — and maintains its own shadow state; it cannot consult the live
+tables mid-rebuild. A full re-fold per trigger is correct and cheap at this network scale; optimize with watermarks only if
 ever needed.
 
 Source: global events.md §2.

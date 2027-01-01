@@ -13,6 +13,7 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.identity.IdentityStore
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.Intro
@@ -55,6 +56,7 @@ class DefaultOnboardingProviderTest {
         config: OrchestratorConfig = OrchestratorConfig(),
         identityKeyRepository: IdentityStore = InMemoryIdentityStore(),
         deliveries: MutableSharedFlow<BootstrapAck> = MutableSharedFlow(extraBufferCapacity = 16),
+        projector: NoopGlobalEventProjector = NoopGlobalEventProjector(),
     ): DefaultOnboardingProvider {
         val router = FakeOnboardingRouter(packets, deliveries)
         return DefaultOnboardingProvider(
@@ -63,7 +65,7 @@ class DefaultOnboardingProviderTest {
             syncCoordinator = RecordingSyncCoordinator(),
             identityReader = identityKeyRepository,
             provisionalSeeder = identityKeyRepository,
-            projector = NoopGlobalEventProjector(),
+            projector = projector,
             clock = clock,
             config = MutableStateFlow(config),
         )
@@ -80,6 +82,7 @@ class DefaultOnboardingProviderTest {
             deviceType = DeviceType.DESKTOP,
             torEndpoint = TorEndpoint("sponsor.onion", 80),
             dagHeadTipIds = emptyList(),
+            genesis = GenesisHash(ByteArray(32) { 7 }),
         ),
         receivedAt = start,
     )
@@ -183,6 +186,28 @@ class DefaultOnboardingProviderTest {
         deliveries.emit(BootstrapAck(target, account = null))
         runCurrent()
         assertEquals(OnboardingState.REQUEST_DELIVERED, provider.state.value)
+        provider.stop()
+    }
+
+    @Test
+    fun intro_pinsTheNetworkItNames() = runTest {
+        val sessionStore = BootstrapSessionStore(InMemoryKeyStore())
+        sessionStore.setActiveSecret(ByteArray(32) { 1 }, start + 5.minutes)
+        val packets = MutableSharedFlow<BootstrapPacketEvent>(extraBufferCapacity = 64)
+        val pinned = mutableListOf<GenesisHash>()
+        val projector = object : NoopGlobalEventProjector() {
+            override suspend fun pinGenesis(genesis: GenesisHash) {
+                pinned += genesis
+            }
+        }
+        val provider = providerUnderTest(FakeClock(start), sessionStore, packets, projector = projector)
+        provider.start(this)
+        runCurrent()
+
+        packets.emit(introEvent())
+        runCurrent()
+
+        assertEquals(listOf(GenesisHash(ByteArray(32) { 7 })), pinned)
         provider.stop()
     }
 

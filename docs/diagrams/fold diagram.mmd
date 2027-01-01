@@ -5,8 +5,8 @@
 flowchart TD
     LOAD["Load: all GLOBAL-room messages<br/>(no orphan / verdict filtering)"]
     SCAFFOLD["Scaffolding: child adjacency + canonical order<br/>(Kahn topo sort, createdAt/messageId tiebreak)<br/>+ memoized ancestor closures"]
-    GENESIS["Genesis election: empty-prevIds AddAccount<br/>with most transitive descendants"]
-    INPUT["Fold input: the chainable graph<br/>(ancestry-complete AND reachable from the winning root)"]
+    GENESIS["Genesis: the empty-prevIds AddAccount<br/>whose hash this device pinned"]
+    INPUT["Fold input: the chainable graph<br/>(ancestry-complete AND reachable from that root)"]
     WALK["Replay walk over canonical order<br/>into shadow state, with carried revocations"]
     LOOP{"found == carried?"}
     VERDICTS["Write verdicts (only on change)"]

@@ -31,7 +31,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -54,7 +54,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -128,7 +128,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -159,7 +159,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeRelations_addsRelationTable() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -180,7 +180,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeDeviceServices_addsServicesAndPushTargets() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -202,7 +202,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforePushTargets_addsTheTableAndKeepsTheServices() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         revertPushTargets()
@@ -223,7 +223,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeReadTips_countsEverythingHeldAsRead() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         revertReadTips()
         exec("INSERT INTO rooms (room_id, type, name) VALUES ('r', 'TEXT_CHANNEL', 'R')")
@@ -258,7 +258,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeOpenedContent_keepsThePacketsHandled() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertOpenedContent()
         exec("INSERT INTO dedup (packet_id, source_device_id, received_at) VALUES ('p', 'd', 1)")
         exec("PRAGMA user_version = 11")
@@ -273,7 +273,7 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeDueIndex_addsIt() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         revertDueIndex()
         exec("PRAGMA user_version = 12")
 
@@ -286,13 +286,25 @@ class DatabaseInitializerTest {
     @Test
     fun initialize_storeBeforeAccountSettings_addsTheTable() {
         initializer.initialize(driver)
-        exec("DROP TABLE account_settings")
+        revertAccountSettings()
         exec("PRAGMA user_version = 13")
 
         assertFalse(initializer.initialize(driver))
 
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
         assertTrue(tableExists("account_settings"))
+    }
+
+    @Test
+    fun initialize_storeBeforeNetworkGenesis_addsTheTable() {
+        initializer.initialize(driver)
+        revertNetworkGenesis()
+        exec("PRAGMA user_version = 14")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertTrue(tableExists("network_genesis"))
     }
 
     @Test
@@ -323,6 +335,17 @@ class DatabaseInitializerTest {
                     "signing_pub_key, encryption_pub_key, status) " +
                     "VALUES ('d', 0, 'a', 'DESKTOP', 'd.onion', 80, x'01', x'02', 'ACTIVE')",
         )
+    }
+
+    /** Undoes migration 14 on a current store: the pinned genesis goes. */
+    private fun revertNetworkGenesis() {
+        exec("DROP TABLE network_genesis")
+    }
+
+    /** Undoes migrations 13 and 14 on a current store: the account's settings go. */
+    private fun revertAccountSettings() {
+        revertNetworkGenesis()
+        exec("DROP TABLE account_settings")
     }
 
     /** Undoes migration 12 on a current store: the index of the outbox's due pass goes. */

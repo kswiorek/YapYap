@@ -17,6 +17,7 @@ import org.yapyap.protection.envelope.BootstrapProtection
 import org.yapyap.protection.envelope.ProtectedBootstrap
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
@@ -75,6 +76,7 @@ class BootstrapInboundHandlerTest {
             deviceType = DeviceType.DESKTOP,
             torEndpoint = TorEndpoint("sponsor.onion", 80),
             dagHeadTipIds = emptyList(),
+            genesis = GenesisHash(ByteArray(32) { 7 }),
         )
 
     private suspend fun sampleRecoveryRequest(deviceId: PeerId): RecoveryRequest {

@@ -70,6 +70,7 @@ internal class DefaultOnboardingService(
         if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
             return SponsorOutcome.Refused(SponsorRefusal.SponsorNotReady)
         }
+        val genesis = projector.genesisHash() ?: return SponsorOutcome.Refused(SponsorRefusal.SponsorNotReady)
 
         // Append before sending: the intro's dagHead must already include the newcomer's events.
         // A parked global frontier (open gaps at every tip) refuses the append — same outcome
@@ -99,6 +100,7 @@ internal class DefaultOnboardingService(
                 dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL).take(MAX_WIRE_ID_LIST)
                     .map { it.payload.messageId }
                     .ifEmpty { error("global room lost its head after publish") },
+                genesis = genesis,
             ),
             target = invite.device.deviceId,
             targetEndpoint = invite.torEndpoint,

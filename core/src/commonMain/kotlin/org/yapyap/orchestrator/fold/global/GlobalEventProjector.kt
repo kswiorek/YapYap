@@ -36,11 +36,13 @@ import org.yapyap.orchestrator.metadata.admittedFields
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataRepository
+import org.yapyap.orchestrator.store.NetworkGenesisStore
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -217,6 +219,15 @@ internal interface GlobalEventProjector {
      */
     suspend fun seedProvisionalMember(accountId: AccountId)
 
+    /** The genesis this device holds to, for the newcomers it lets in; null until it is known. Waits for the boot fold. */
+    suspend fun genesisHash(): GenesisHash?
+
+    /**
+     * Holds this device to the [genesis] its sponsor's intro named. Ignored once the device is confirmed: from then on
+     * nothing changes which network it belongs to.
+     */
+    suspend fun pinGenesis(genesis: GenesisHash)
+
     /**
      * Still-active devices whose branch-1 `AddDevice` was authored by [authorDeviceId], per the
      * last committed fold — the cascade-ban source set for the ban UI (ban-first-then-query:
@@ -239,6 +250,7 @@ internal class DefaultGlobalEventProjector(
     private val metadata: MetadataRepository,
     private val config: StateFlow<OrchestratorConfig>,
     private val mediaPush: MediaPush,
+    private val genesisStore: NetworkGenesisStore,
 ) : GlobalEventProjector {
 
     private val _stateChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
@@ -317,6 +329,15 @@ internal class DefaultGlobalEventProjector(
         roomRepository.upsertMember(RoomId.GLOBAL, accountId, RoomMemberRole.MEMBER)
     }
 
+    override suspend fun genesisHash(): GenesisHash? {
+        bootFolded.await()
+        return genesisStore.pinned()
+    }
+
+    override suspend fun pinGenesis(genesis: GenesisHash) = foldMutex.withLock {
+        if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) genesisStore.pin(genesis)
+    }
+
     override suspend fun publishGenesisAccount(
         account: AccountIdentity,
         device: DeviceIdentity,
@@ -331,27 +352,30 @@ internal class DefaultGlobalEventProjector(
         require(accountKeySignature.isNotEmpty()) { "genesis requires the account signature over the device binding" }
         val spk = devicePreKey(device)
         // The one write before confirmation: these two events are what confirm the genesis device.
-        write(
-            listOf(
-                GlobalEventPayload.AddAccount(
-                    accountId = account.accountId,
-                    accountSigningPublicKey = accountKey.bytes,
-                    displayName = account.displayName,
-                ),
-                GlobalEventPayload.AddDevice(
-                    accountId = account.accountId,
-                    deviceId = device.deviceId,
-                    signingPublicKey = device.signingKey.bytes,
-                    encryptionPublicKey = device.encryptionKey.bytes,
-                    torEndpoint = torEndpoint,
-                    deviceType = deviceType,
-                    keySignature = accountKeySignature,
-                    signedPreKeyId = spk?.first,
-                    signedPreKeyPublicKey = spk?.second,
-                    signedPreKeySignature = spk?.third,
-                ),
+        val genesis = append(
+            GlobalEventPayload.AddAccount(
+                accountId = account.accountId,
+                accountSigningPublicKey = accountKey.bytes,
+                displayName = account.displayName,
             ),
         )
+        // Replaces the pin an abandoned onboarding into another network may have left.
+        genesisStore.pin(hashOf(genesis))
+        val deviceAdd = append(
+            GlobalEventPayload.AddDevice(
+                accountId = account.accountId,
+                deviceId = device.deviceId,
+                signingPublicKey = device.signingKey.bytes,
+                encryptionPublicKey = device.encryptionKey.bytes,
+                torEndpoint = torEndpoint,
+                deviceType = deviceType,
+                keySignature = accountKeySignature,
+                signedPreKeyId = spk?.first,
+                signedPreKeyPublicKey = spk?.second,
+                signedPreKeySignature = spk?.third,
+            ),
+        )
+        commitAppended(listOf(genesis, deviceAdd))
     }
 
     override suspend fun publishSponsoredNewAccount(invite: Invite, grantAdmin: Boolean) {
@@ -506,12 +530,13 @@ internal class DefaultGlobalEventProjector(
         if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
             throw DagException.LocalDeviceUnconfirmed()
         }
-        write(events)
+        commitAppended(events.map { append(it) })
     }
 
-    /** [publish] without the confirmation check: the genesis is what confirms its device. */
-    private suspend fun write(events: List<GlobalEventPayload>) {
-        val nodes = events.map { dagEngine.append(RoomId.GLOBAL, MessageDraft.GlobalEvent(it)) }
+    private suspend fun append(event: GlobalEventPayload): DagPayload =
+        dagEngine.append(RoomId.GLOBAL, MessageDraft.GlobalEvent(event))
+
+    private suspend fun commitAppended(nodes: List<DagPayload>) {
         foldAndCommit("publish")
         broadcast(nodes)
         AppLog.info(
@@ -519,7 +544,8 @@ internal class DefaultGlobalEventProjector(
             event = LogEvent.MESSAGE_APPENDED,
             message = "Global events published to the control DAG",
             fields = mapOf(
-                "eventKinds" to events.map { it::class.simpleName },
+                "eventKinds" to nodes.filterIsInstance<DagPayload.GlobalEvent>()
+                    .map { it.decodeEvent()::class.simpleName },
                 "nodeCount" to nodes.size,
             ),
         )
@@ -552,7 +578,8 @@ internal class DefaultGlobalEventProjector(
             val children = childAdjacency(byId)
             val order = canonicalOrder(byId, children)
             val ancestors = ancestorClosures(byId)
-            val genesis = resolveGenesis(byId, children)
+            val pinned = genesisStore.pinned()
+            val genesis = if (pinned != null) pinnedGenesis(byId, pinned) else electGenesis(byId, children)
             val reachable = reachableFrom(byId, children, genesis)
             val genesisKey = genesisSelfIntroKey(order, byId, genesis)
             val nodes = HashMap<MessageId, FoldNode>(byId.size)
@@ -590,6 +617,10 @@ internal class DefaultGlobalEventProjector(
                 ) {
                     messageRepository.updateAncestryComplete(id, complete = true)
                 }
+            }
+            // Before the commit, whose DeviceAdded ends the onboarding: a confirmed device holds to its network for good.
+            if (pinned == null && genesis != null && localIdentity.getLocalDeviceId() in current.output.devices) {
+                genesisStore.pin(hashOf(byId.getValue(genesis.nodeId).payload))
             }
             commit(current, nodes, trigger)
             lastFoldDevices = current.output.devices
@@ -642,21 +673,32 @@ internal class DefaultGlobalEventProjector(
 
     /** Stored-graph helpers live in `fold/graph` (shared with the room tier). */
 
+    private suspend fun hashOf(genesis: DagPayload): GenesisHash =
+        GenesisHash(cryptoProvider.sha256(genesis.signedBytes()))
+
+    /** The parentless `AddAccount` events: the genesis, and any root somebody forged. */
+    private fun genesisCandidates(byId: Map<MessageId, StoredMessage>): List<GenesisInfo> =
+        byId.values.mapNotNull { row ->
+            val event = runCatching { (row.payload as? DagPayload.GlobalEvent)?.decodeEvent() }.getOrNull()
+            if (row.payload.prevIds.isEmpty() && event is GlobalEventPayload.AddAccount) {
+                GenesisInfo(row.payload.messageId, event.accountId)
+            } else null
+        }
+
+    /** The genesis this device holds to (§3), or null while it has not arrived. */
+    private suspend fun pinnedGenesis(byId: Map<MessageId, StoredMessage>, pinned: GenesisHash): GenesisInfo? =
+        genesisCandidates(byId).firstOrNull { hashOf(byId.getValue(it.nodeId).payload) == pinned }
+
     /**
-     * Genesis resolution (§3): the empty-`prevIds` `AddAccount` with the most transitive
-     * descendants. Forged roots have (almost) none; the pre-forgery margin is permanent.
+     * The genesis of a device that holds to none yet (§3): the candidate with the most transitive descendants. Only a
+     * device confirmed before pins existed elects, in its first fold: anybody can sign as many descendants of a root
+     * of their own as it takes to win.
      */
-    private fun resolveGenesis(
+    private fun electGenesis(
         byId: Map<MessageId, StoredMessage>,
         children: Map<MessageId, List<MessageId>>
     ): GenesisInfo? {
-        val candidates = byId.values.mapNotNull { row ->
-            val event = runCatching { (row.payload as? DagPayload.GlobalEvent)?.decodeEvent() }.getOrNull()
-            if (row.payload.prevIds.isEmpty() && event is GlobalEventPayload.AddAccount) {
-                row.payload.messageId to event.accountId
-            } else null
-        }
-        if (candidates.isEmpty()) return null
+        val candidates = genesisCandidates(byId)
         fun descendantsOf(root: MessageId): Int {
             val seen = HashSet<MessageId>()
             val stack = ArrayDeque<MessageId>()
@@ -670,14 +712,14 @@ internal class DefaultGlobalEventProjector(
             return seen.size - 1
         }
         return candidates
-            .map { (nodeId, accountId) -> Triple(nodeId, accountId, descendantsOf(nodeId)) }
+            .map { it to descendantsOf(it.nodeId) }
             .sortedWith(
-                compareByDescending<Triple<MessageId, AccountId, Int>> { it.third }
-                    .thenBy { byId.getValue(it.first).payload.createdAt }
-                    .thenBy { it.first },
+                compareByDescending<Pair<GenesisInfo, Int>> { it.second }
+                    .thenBy { byId.getValue(it.first.nodeId).payload.createdAt }
+                    .thenBy { it.first.nodeId },
             )
             .firstOrNull()
-            ?.let { GenesisInfo(it.first, it.second) }
+            ?.first
     }
 
     /** Nodes reachable from the winning root over present edges. */
@@ -700,18 +742,24 @@ internal class DefaultGlobalEventProjector(
         return reachable
     }
 
-    /** First self-authored `AddDevice` for the genesis account. */
-    private fun genesisSelfIntroKey(
+    /**
+     * The key of the device that signed the genesis, from its own `AddDevice`. The genesis names that device and its id
+     * derives from its key, so no other device can take the place.
+     */
+    private suspend fun genesisSelfIntroKey(
         order: List<MessageId>,
         byId: Map<MessageId, StoredMessage>,
         genesis: GenesisInfo?,
     ): GenesisKey? {
         if (genesis == null) return null
+        val founder = byId.getValue(genesis.nodeId).payload.authorDeviceId
         for (id in order) {
             val payload = byId.getValue(id).payload as? DagPayload.GlobalEvent ?: continue
             val event = runCatching { payload.decodeEvent() }.getOrNull() as? GlobalEventPayload.AddDevice
                 ?: continue
-            if (payload.authorDeviceId == event.deviceId && event.accountId == genesis.accountId) {
+            if (payload.authorDeviceId == founder && event.deviceId == founder &&
+                cryptoProvider.peerIdFromPublicKey(SigningPublicKey(event.signingPublicKey)) == founder
+            ) {
                 return GenesisKey(event.deviceId, event.signingPublicKey)
             }
         }

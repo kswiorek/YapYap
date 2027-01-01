@@ -8,6 +8,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapKeySource
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
@@ -43,6 +44,7 @@ class BootstrapSenderTest {
             deviceType = DeviceType.DESKTOP,
             torEndpoint = TorEndpoint("newcomer.onion", 80),
             dagHeadTipIds = emptyList(),
+            genesis = GenesisHash(ByteArray(32) { 7 }),
         )
 
     @Test

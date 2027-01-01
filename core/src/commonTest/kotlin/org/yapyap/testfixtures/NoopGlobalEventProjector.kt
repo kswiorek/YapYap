@@ -10,6 +10,7 @@ import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.global.NetworkPolicySource
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.GenesisHash
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DeviceService
@@ -53,4 +54,6 @@ internal open class NoopGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit
+    override suspend fun genesisHash(): GenesisHash? = null
+    override suspend fun pinGenesis(genesis: GenesisHash) = Unit
 }
